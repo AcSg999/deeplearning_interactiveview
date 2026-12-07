@@ -459,12 +459,48 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .pad-transport .timeline{flex:1 1 220px}
 .pad-foot{margin-bottom:0}
 @media(min-width:701px) and (max-width:1100px){
-  .lesson:has(#cnn-padding:not([hidden])){margin-top:21px}
-  .lesson:has(#cnn-padding:not([hidden])) .lesson-head h1{font-size:clamp(2rem,4.6vw,3rem);margin-bottom:7px}
-  .lesson:has(#cnn-padding:not([hidden])) .lesson-head p{margin-bottom:12px}
+  .lesson:has(:is(#cnn-padding,#cnn-group):not([hidden])){margin-top:21px}
+  .lesson:has(:is(#cnn-padding,#cnn-group):not([hidden])) .lesson-head h1{font-size:clamp(2rem,4.6vw,3rem);margin-bottom:7px}
+  .lesson:has(:is(#cnn-padding,#cnn-group):not([hidden])) .lesson-head p{margin-bottom:12px}
+  .lesson:has(.tabs a[href="#cnn/groups"]) .tabs{gap:4px}
+  .lesson:has(.tabs a[href="#cnn/groups"]) .tabs a{padding-inline:9px;font-size:.88rem}
   .pad-flow svg{height:161px}
 }
 @media(max-width:700px){.pad-head{display:grid}.pad-readout{grid-template-columns:1fr}.pad-flow{grid-template-columns:1fr}.pad-flow figure+figure{border-inline-start:none;border-block-start:1px solid var(--line)}}
+#cnn-group{padding:0;border:0;background:none;box-shadow:none}
+.group-toggle{display:flex;gap:5px;flex-wrap:wrap}
+.group-toggle button{min-height:32px;font-size:.78rem}
+.group-toggle [aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 15%,var(--surface))}
+.group-layout{display:grid;grid-template-columns:minmax(0,1.16fr) minmax(0,.90fr);border:1px solid var(--line);border-radius:8px}
+.group-map,.group-detail{min-width:0;padding:10px 12px}
+.group-detail{border-inline-start:1px solid var(--line)}
+.group-map table{border-collapse:separate;border-spacing:3px;width:100%;max-width:100%;table-layout:fixed;text-align:center;font:.82rem var(--mono)}
+.group-map caption{color:var(--muted);text-align:left;padding:0 3px 5px;font:700 .79rem system-ui}
+.group-map caption span{font-size:.73rem;font-weight:400;margin-left:8px}
+.group-map th,.group-map td{height:27px;vertical-align:middle}
+.group-map th{font-size:.76rem}
+.group-map td{border:1px solid var(--line);border-radius:3px}
+.group-present{background:var(--wash)}
+.group-missing{color:var(--muted);background:repeating-linear-gradient(135deg,var(--paper) 0 5px,var(--wash) 5px 6px)}
+.group-map .group-signal{font-weight:700;background:color-mix(in srgb,var(--accent) 16%,var(--surface))}
+.group-map .group-active td{border-block-color:var(--accent)}
+.group-map .group-active th{color:var(--accent)}
+.group-tune{display:grid;grid-template-columns:auto 1fr;gap:15px;align-items:start}
+.group-tune label{display:grid;font-size:.78rem;gap:2px;color:var(--muted);position:relative}
+.group-tune output{position:absolute;right:0;top:0;font:700 .76rem var(--mono);color:var(--ink)}
+.group-tune select{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);padding:4px;border-radius:4px}
+.group-tune input{margin:4px 0;accent-color:var(--accent)}
+.group-detail dl{margin:6px 0;font:.75rem var(--mono)}
+.group-detail dl div{border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:8px;padding:4px 0}
+.group-detail dt{color:var(--muted)}
+.group-detail dd{font-weight:700;margin:0;white-space:nowrap}
+.group-detail p{font-size:.77rem;margin-top:7px;min-height:2.8em}
+.group-result{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin-top:8px}
+.group-result button{border-radius:5px;min-width:0;display:grid;grid-template-columns:auto 1fr auto;justify-items:center;padding:5px 8px;gap:4px;font:.77rem var(--mono);white-space:nowrap}
+.group-result [aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 2px var(--accent)}
+.group-result small{font:inherit;color:var(--muted)}
+.group-result button.group-changed small{color:var(--accent);font-weight:700}
+@media(max-width:700px){.group-layout{grid-template-columns:1fr}.group-detail{border-inline-start:0;border-block-start:1px solid var(--line)}.group-result button{grid-template-columns:1fr}}
 #cnn-lenet{padding:0;border:0;background:none;box-shadow:none}
 .lenet-sheet{padding:14px 17px;border:1px solid var(--line);background:var(--surface);border-radius:14px}
 .lenet-head{display:flex;justify-content:space-between;gap:10px;align-items:center}
@@ -618,6 +654,7 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 <div class="page" id="cnn-lab" hidden></div>
 <div class="page" id="cnn-padding" hidden></div>
 <div class="page" id="cnn-stack" hidden></div>
+<div class="page" id="cnn-group" hidden></div>
 <div class="page" id="cnn-lenet" hidden></div>
 <div class="page" id="cnn-inception" hidden></div>
 <div class="page" id="resnet-lab" hidden></div>
@@ -1672,6 +1709,85 @@ function setupPaddingLab(){
   E("pad-kernel").onchange=E("pad-mode").onchange=choose;
   E("pad-edge").onclick=()=>t.seek(data.frames.length-1);
   render(0);writeSnippet();
+}
+// One spatial location, four input and output channels, 1×1 kernel, no bias.
+// Keep the common coefficients fixed while omitting connections across groups.
+const groupInput=[2,-1,3,4];
+const groupTable=[[2,-1,1,3],[1,2,-2,1],[-1,3,2,-1],[2,1,-1,2]];
+function traceGroups(groups,inputChannel,delta){
+  if(![1,2,4].includes(groups)||![0,1,2,3].includes(inputChannel)||!Number.isInteger(delta)||Math.abs(delta)>3)
+    throw RangeError("grouped convolution demo");
+  const span=4/groups,input=groupInput.map((v,c)=>v+(c===inputChannel?delta:0));
+  const links=groupTable.map((row,r)=>row.map((w,c)=>Math.floor(r/span)===Math.floor(c/span)?w:null));
+  const weight=links.map(row=>row.filter(w=>w!==null));
+  const sum=(row,x)=>row.reduce((s,w,c)=>s+(w??0)*x[c],0);
+  const baseline=links.map(row=>sum(row,groupInput)),output=links.map(row=>sum(row,input));
+  return {links,weight,input,baseInput:[...groupInput],baseline,output,change:output.map((v,i)=>v-baseline[i])};
+}
+globalThis.NNlabGroupedConv=Object.freeze({trace:traceGroups});
+function setupGroupLab(){
+  const host=E("cnn-group");
+  host.innerHTML='<section id="group-player" class="pad-sheet" aria-labelledby="group-title">'+
+    '<header class="pad-head"><div><span class="micro">02 / CHANNEL MIXING</span><h2 id="group-title">只改一个输入，哪些输出会变？</h2></div>'+
+    '<div class="group-toggle" role="group" aria-label="卷积分组数"><button data-groups="1">1 · 普通</button><button data-groups="2">2 · 分组</button><button data-groups="4">4 · 逐通道</button></div></header>'+
+    '<p class="pad-subtitle">固定一个像素、4 个输入和 4 个输出，使用 1 × 1 核。只比较通道间的连接，不移动空间窗口。</p>'+
+    '<div class="group-layout"><div class="group-map"><table aria-label="输入到输出的权重矩阵"><caption>输入 → 输出 <span>— 表示未连接，不是权重为零</span></caption>'+
+    '<thead><tr><th scope="col">核权重</th><th scope="col">X₁</th><th scope="col">X₂</th><th scope="col">X₃</th><th scope="col">X₄</th></tr></thead>'+
+    '<tbody id="group-rows"></tbody></table></div>'+
+    '<div class="group-detail"><div class="group-tune"><label>改哪个输入<select id="group-input"><option value="0">X₁</option><option value="1">X₂</option><option value="2">X₃</option><option value="3">X₄</option></select></label>'+
+    '<label for="group-delta">输入变化量 <output id="group-change"></output><input id="group-delta" type="range" min="-3" max="3" step="1" value="2"></label></div>'+
+    '<dl><div><dt>原值 → 新值</dt><dd id="group-values"></dd></div><div><dt>权重形状：输出 × 组内输入 × 核高 × 核宽</dt><dd id="group-weight-shape"></dd></div><div><dt>权重个数（无偏置）</dt><dd id="group-parameters"></dd></div></dl>'+
+    '<p id="group-explain"></p></div></div>'+
+    '<div class="group-result" id="group-result" role="group" aria-label="选择输出通道"></div>'+
+    '<div class="pad-transport" aria-label="通道播放控制"><button id="group-prev">上一步</button><button class="primary" id="group-play">连续播放</button><button id="group-next">下一步</button>'+timelineMarkup("group")+'</div>'+
+    '<p class="pad-foot">分组数要同时整除输入和输出通道数。这里 groups=4 时，每个输入只对应一个输出，是逐通道卷积的一个特例。</p></section>'+
+    '<details class="stack-code"><summary>PyTorch 对照：相同输入和权重</summary><pre><code id="group-code"></code></pre>'+
+    '<p><a href="https://docs.pytorch.org/docs/2.15/generated/torch.nn.Conv2d.html">PyTorch Conv2d：groups 定义</a> · <a href="#cnn/stack">回到层叠与感受野</a></p></details>';
+  let groups=2,at=0,ch=0,delta=2,s=traceGroups(groups,ch,delta);
+  const sub=i=>"₁₂₃₄"[i],x=i=>"X"+sub(i),y=i=>"Y"+sub(i);
+  const n=v=>v<0?"−"+Math.abs(v):String(v),signed=v=>v>0?"+"+v:n(v);
+  const grid=E("group-rows"),out=E("group-result");
+  out.innerHTML=Array.from({length:4},(_,i)=>'<button type="button" data-group-output="'+i+'"></button>').join("");
+  function draw(i){
+    at=i;
+    grid.innerHTML=s.links.map((row,r)=>'<tr'+(r===at?' class="group-active"':'')+'><th scope="row">'+y(r)+'</th>'+
+      row.map((w,c)=>'<td class="'+(w===null?'group-missing':c===ch&&delta!==0?'group-signal':'group-present')+'"'+(w===null?' aria-label="未连接"':'')+'>'+
+        (w===null?"—":n(w))+'</td>').join("")+'</tr>').join("");
+    out.querySelectorAll("button").forEach((b,j)=>{
+      const d=s.change[j];
+      b.setAttribute("aria-pressed",j===at);
+      b.classList.toggle("group-changed",d!==0);
+      b.innerHTML='<span>'+y(j)+'</span><b>'+n(s.baseline[j])+' → '+n(s.output[j])+'</b><small>Δ '+signed(d)+'</small>';
+    });
+    E("group-change").textContent=signed(delta);
+    E("group-delta").setAttribute("aria-valuetext","输入变化量 "+signed(delta));
+    E("group-values").textContent=x(ch)+" : "+n(groupInput[ch])+" → "+n(s.input[ch]);
+    E("group-weight-shape").textContent="4 × "+(4/groups)+" × 1 × 1";
+    E("group-parameters").textContent=s.weight.flat().length;
+    const w=s.links[at][ch];
+    E("group-explain").textContent=w===null?y(at)+" 不读取 "+x(ch)+"，所以这次扰动传不过去。":
+      y(at)+" 读取 "+x(ch)+"，权重为 "+n(w)+"；输出变化 "+n(w)+" × ("+signed(delta)+") = "+signed(s.change[at])+"。";
+    host.querySelectorAll("[data-groups]").forEach(e=>e.setAttribute("aria-pressed",String(+e.dataset.groups===groups)));
+  }
+  function writeSnippet(){
+    const list=a=>"["+a.join(", ")+"]";
+    E("group-code").textContent="import torch\nfrom torch import nn\n\nconv = nn.Conv2d(4, 4, kernel_size=1, groups="+groups+", bias=False)\n"+
+      "x = torch.tensor("+list(s.input)+", dtype=torch.float32).reshape(1, 4, 1, 1)\n"+
+      "with torch.no_grad():\n    conv.weight.copy_(torch.tensor([\n"+
+      s.weight.map(row=>"        "+list(row)+",").join("\n")+"\n    ]).reshape_as(conv.weight))\n"+
+      "    print(tuple(conv.weight.shape))\n    print(conv(x).flatten())";
+  }
+  const timeline=connectTimeline({prefix:"group",playId:"group-play",prevId:"group-prev",nextId:"group-next",
+    position:()=>at,end:()=>3,render:draw,interval:720,label:i=>"观察输出 "+y(i),
+    onStart:()=>{if(E("group-player").getBoundingClientRect().bottom>innerHeight)framePlayback(E("group-player"))}});
+  function recheck(i){
+    ch=+E("group-input").value;delta=+E("group-delta").value;s=traceGroups(groups,ch,delta);
+    timeline.seek(i);writeSnippet();
+  }
+  E("group-input").onchange=E("group-delta").oninput=()=>recheck(at);
+  host.querySelectorAll("[data-groups]").forEach(b=>b.onclick=()=>{groups=+b.dataset.groups;recheck(at)});
+  out.querySelectorAll("button").forEach(b=>b.onclick=()=>timeline.seek(+b.dataset.groupOutput));
+  draw(at);writeSnippet();
 }
 const stackLayers=[
   {name:"输入",hint:"一张 12×12 的图，只有一个通道。"},
@@ -3295,7 +3411,7 @@ function setupCoding(lesson){
 const names={mlp:"MLP",cnn:"CNN",resnet:"ResNet",densenet:"DenseNet",rnn:"RNN"};
 const tracks=[
   ["mlp","01","全连接",[["start","结构 · 线性层与 ReLU"],["lab","实验 · 前向、反向与 SGD"],["coding","代码 · 手写 nn.Module"]]],
-  ["cnn","02","空间",[["start","结构 · 局部连接与权重共享"],["lab","实验 · 滑窗与梯度累加"],["padding","实验 · 填充与边界"],["stack","实验 · 层叠与感受野"],["lenet","结构 · LeNet-5"],["inception","结构 · GoogLeNet / Inception v1"],["coding","代码 · 手写 TinyCNN"]]],
+  ["cnn","02","空间",[["start","结构 · 局部连接与权重共享"],["lab","实验 · 滑窗与梯度累加"],["padding","实验 · 填充与边界"],["stack","实验 · 层叠与感受野"],["groups","实验 · 卷积通道分组"],["lenet","结构 · LeNet-5"],["inception","结构 · GoogLeNet / Inception v1"],["coding","代码 · 手写 TinyCNN"]]],
   ["resnet","03","残差",[["start","结构 · 恒等与投影"],["lab","实验 · 捷径上的梯度"],["coding","代码 · 手写 BasicBlock"]]],
   ["densenet","04","密集连接",[["start","结构 · Concat 与通道来源"],["lab","实验 · 多层特征流和反向"],["transition","实验 · 压通道与降采样"],["coding","代码 · 手写 DenseBlock"],["examples","代码 · 结构示例"]]],
   ["rnn","05","序列",[["start","结构与实验 · 双向及深层 RNN"],["pyramid","实验 · 金字塔 RNN"],["coding","代码 · 手写 StackedBiRNN"],["examples","代码 · 结构示例"]]]
@@ -3499,7 +3615,7 @@ function route(){
     return;
   }
   const exampleTab=["examples","结构示例"];
-  const available=routeModel==="mlp"?chapters:routeModel==="rnn"?[chapters[0],["pyramid","02 金字塔 RNN"],chapters[2],exampleTab]:routeModel==="cnn"?[chapters[0],chapters[1],["padding","03 填充与边界"],["stack","04 层叠与感受野"],["lenet","05 LeNet-5"],["inception","06 Inception"],["coding","07 手写 PyTorch"],exampleTab]:routeModel==="resnet"?[...chapters,exampleTab]:[chapters[0],chapters[1],["transition","03 过渡层"],["coding","04 手写 PyTorch"],exampleTab];
+  const available=routeModel==="mlp"?chapters:routeModel==="rnn"?[chapters[0],["pyramid","02 金字塔 RNN"],chapters[2],exampleTab]:routeModel==="cnn"?[chapters[0],chapters[1],["padding","03 填充与边界"],["stack","04 层叠与感受野"],["groups","05 通道分组"],["lenet","06 LeNet-5"],["inception","07 Inception"],["coding","08 手写 PyTorch"],exampleTab]:routeModel==="resnet"?[...chapters,exampleTab]:[chapters[0],chapters[1],["transition","03 过渡层"],["coding","04 手写 PyTorch"],exampleTab];
   routePage=available.some(([v])=>v===requestedPage)?requestedPage:"start";
   visited.add(routeModel+"/"+routePage);save("nnlab-visited",[...visited].join("|"));
   const chap=available.find(([k])=>k===routePage)[1];
@@ -3526,6 +3642,10 @@ function route(){
     E("lesson-title").textContent="CNN：层叠如何扩大感受野？";
     E("lesson-intro").textContent="沿着一张图看空间尺寸、通道数和感受野怎样分别变化。";
   }
+  if(routePage==="groups"){
+    E("lesson-title").textContent="CNN：卷积怎样混合通道？";
+    E("lesson-intro").textContent="图像的高宽不变，只改变连接方式。观察同一个输入的变化能传到哪里。";
+  }
   if(routePage==="lenet"){
     E("lesson-title").textContent="LeNet-5：一个早期卷积网络";
     E("lesson-intro").textContent="跟着 1998 年论文逐层读形状，再看现代代码为什么常和原版不同。";
@@ -3551,6 +3671,8 @@ function route(){
   if(!E("cnn-padding").hidden)setupPaddingLab();
   E("cnn-stack").hidden=routePage!=="stack"||routeModel!=="cnn";
   if(!E("cnn-stack").hidden)setupCnnStack();
+  E("cnn-group").hidden=routePage!=="groups"||routeModel!=="cnn";
+  if(!E("cnn-group").hidden)setupGroupLab();
   E("cnn-lenet").hidden=routePage!=="lenet"||routeModel!=="cnn";
   if(!E("cnn-lenet").hidden)setupLeNet();
   E("cnn-inception").hidden=routePage!=="inception"||routeModel!=="cnn";
@@ -3563,13 +3685,13 @@ function route(){
   if(!E("densenet-transition").hidden)setupTransitionLab();
   lastRoute=routeModel+"/"+routePage;
   if(previous&&previous!==lastRoute){
-    const lessonMotionPanel=["overview","lab","cnn-lab","cnn-padding","cnn-stack","cnn-lenet","cnn-inception","resnet-lab","densenet-lab","densenet-transition","coding"].map(E).find(panel=>!panel.hidden);
+    const lessonMotionPanel=["overview","lab","cnn-lab","cnn-padding","cnn-stack","cnn-group","cnn-lenet","cnn-inception","resnet-lab","densenet-lab","densenet-transition","coding"].map(E).find(panel=>!panel.hidden);
     appearUi("lesson-content",lessonMotionPanel);
   }
 }
 function installChapterSearch(){
   const sheet=E("nnlab-search"),button=E("search-open"),input=E("search-input"),list=E("search-list");
-  const extra={"mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","cnn/lab":"互相关 卷积核 共享 梯度 cnn convolution backward","cnn/padding":"padding same valid 填充 边界 补零 偶数核 张量尺寸", "cnn/stack":"感受野 层叠 stride pooling receptive field 尺寸 通道 maxpool","cnn/lenet":"LeNet-5 1998 C3 C5 RBF 部分连接 早期卷积 分类","cnn/inception":"googlenet inception v1 bottleneck 3a 4a 4d concat 辅助头 降通道","cnn/coding":"cnn conv2d notebook 编辑器 torch pytorch 手写分类器","resnet/start":"捷径 残差 加法 shortcut","resnet/lab":"残差 恒等 投影 梯度 加法 projection shortcut","resnet/coding":"手写 basicblock 残差 工作台 conv2d batchnorm2d","densenet/start":"concat 拼接 通道 growth","densenet/lab":"梯度 汇总 增长率 denseblock concat","densenet/coding":"手写 denseblock concat 通道 pytorch 代码 工作台","densenet/transition":"压缩 过渡层 降采样 average pooling avgpool transition 1×1","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度","rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell","rnn/coding":"双向 RNN 手写 stackedbirnn 序列梯度 torch 工作台"};
+  const extra={"mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","cnn/lab":"互相关 卷积核 共享 梯度 cnn convolution backward","cnn/padding":"padding same valid 填充 边界 补零 偶数核 张量尺寸", "cnn/stack":"感受野 层叠 stride pooling receptive field 尺寸 通道 maxpool","cnn/groups":"分组 通道 混合 groups depthwise 逐通道 点卷积 1x1", "cnn/lenet":"LeNet-5 1998 C3 C5 RBF 部分连接 早期卷积 分类","cnn/inception":"googlenet inception v1 bottleneck 3a 4a 4d concat 辅助头 降通道","cnn/coding":"cnn conv2d notebook 编辑器 torch pytorch 手写分类器","resnet/start":"捷径 残差 加法 shortcut","resnet/lab":"残差 恒等 投影 梯度 加法 projection shortcut","resnet/coding":"手写 basicblock 残差 工作台 conv2d batchnorm2d","densenet/start":"concat 拼接 通道 growth","densenet/lab":"梯度 汇总 增长率 denseblock concat","densenet/coding":"手写 denseblock concat 通道 pytorch 代码 工作台","densenet/transition":"压缩 过渡层 降采样 average pooling avgpool transition 1×1","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度","rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell","rnn/coding":"双向 RNN 手写 stackedbirnn 序列梯度 torch 工作台"};
   const index=tracks.flatMap(([model,,info,stops])=>stops.filter(([slug])=>slug).map(([slug,title])=>{
     const key=model+"/"+slug;
     return {path:"#"+key,name:names[model],title,terms:(title+" "+names[model]+" "+info+" "+(extra[key]??"")).toLowerCase()};
