@@ -4127,8 +4127,19 @@ function hintDtypeDiagnostic(raw){
     "先看失败运算两个操作数的 dtype；若这一行是 Linear，再对比进入这层的张量与层权重。先找数据创建或精度设置在哪分叉，不要一律转换标签或模型。";
   return {kind:"dtype",title:"张量的数据类型不一致",types:[al,bl],text,next};
 }
+// Diagnose the operation actually reported, not an assumed "if" statement.
+function hintTruthDiagnostic(raw){
+  const match=/^(?:RuntimeError:[ \t]*)?Boolean value of Tensor with (more than one value|no values) is ambiguous\.?$/.exec(String(raw??"").trim());
+  if(!match)return null;
+  const empty=match[1]==="no values";
+  return {kind:"tensor-truth",empty,title:"张量不能直接判断真假",
+    text:empty?"这一步需要一个真假值，但收到的张量有 0 个元素。":
+      "这一步需要一个真假值，但收到的张量不止 1 个元素。报错没有说明你想逐元素判断，还是要得到一个整体结论。",
+    next:empty?"先看传进去的张量在这一步的形状，往前找第一个把元素清空的筛选、切片或批次。不要先把空张量自动当成假。":
+      "先在出错的表达式前核对这个张量的形状和 numel。再确认你需要每个位置各有结果，还是要给整个条件一个真假值。"};
+}
 function hintPastedDiagnostic(raw){
-  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw);
+  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw);
   if(evidence)return evidence;
   const matrix=hintMatmulDiagnostic(raw);
   return matrix?{...matrix,kind:"matrix",title:"矩阵乘法报错"}:null;
@@ -4283,6 +4294,19 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
     if(q.kind==="view"||q.kind==="element-count")offerReshapeCheck();
     if(q.kind==="broadcast-write")offerBroadcastCheck("inplace");
     if(q.kind==="grad-flags"||q.kind==="grad-observation")offerGradCheck();
+    if(q.kind==="tensor-truth"&&!q.empty){
+      const details=document.createElement("details"),summary=document.createElement("summary"),list=document.createElement("ul");
+      details.id="hint-tensor-truth";details.className="hint-helper";
+      summary.textContent="如何决定要保留几个真假值？";
+      for(const text of [
+        "每个位置各自判断：保留布尔张量。如果是合并两张掩码，先对照两边形状，再考虑逐元素逻辑而非 Python 的 and / or。",
+        "整体只要一个值：先写下是「至少一个」还是「全部」。如果只想沿某个轴判断，要确认其余轴是否还留下多个结果。",
+        "本来就应该只有一个元素：回到生成条件的那一行，查是哪一个轴没有按预期缩小。不要为消除报错随意取第一项。"
+      ]){
+        const item=document.createElement("li");item.textContent=text;list.append(item);
+      }
+      details.append(summary,list);refine.append(details);
+    }
   }
   function offerShapeCheck(){
     offerComparison("shape","对照形状",["预期形状","实际形状"],"(1, 3, 8, 8)",(expected,actual)=>{
