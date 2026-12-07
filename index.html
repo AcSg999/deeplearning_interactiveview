@@ -3747,8 +3747,37 @@ function hintLossBroadcastDiagnostic(raw){
       empty?"广播没有留下可比较的元素。先核对筛选或切片是否让批次/空间轴变成 0；这里只看形状，不判断损失的最终数值。":
       "从右边对齐以后，先找哪个轴被复制或补上了。若你想一一对应，先核对这个轴是样本、通道还是空间；这个警告不能决定该改预测还是标签。"};
 }
+// Detached from inference on API names: an internal operand label is not
+// usually the same as the variable in a learner's notebook.
+function hintDtypeDiagnostic(raw){
+  const s=String(raw??"").trim().replace(/^RuntimeError:[ \t]*/,"");
+  if(s.length>160)return null;
+  const aliases={float:"float32",double:"float64",half:"float16",bfloat16:"bfloat16",bool:"bool",
+    byte:"uint8",char:"int8",short:"int16",int:"int32",long:"int64",
+    complexfloat:"complex64",complexdouble:"complex128",complexhalf:"complex32",
+    "c10::half":"float16","c10::bfloat16":"bfloat16","c10::complex<float>":"complex64",
+    "c10::complex<double>":"complex128","signed char":"int8","unsigned char":"uint8",
+    "short int":"int16","long int":"int64"};
+  const names=new Set(Object.values(aliases));
+  const normalize=v=>{const k=v.toLowerCase();return names.has(k)?k:Object.hasOwn(aliases,k)?aliases[k]:null};
+  let m=/^(mat1|self) and (mat2) must have the same dtype, but got ([A-Za-z0-9:<> ]{1,29}) and ([A-Za-z0-9:<> ]{1,29})\.?$/.exec(s);
+  if(!m)m=/^expected (m1) and (m2) to have the same dtype, but got: ([A-Za-z0-9:<> ]{1,29}) != ([A-Za-z0-9:<> ]{1,29})\.?$/.exec(s);
+  let conv=false;
+  if(!m){
+    const c=/^Input type \(([A-Za-z0-9:<> ]{1,29})\) and (bias|weight) type \(([A-Za-z0-9:<> ]{1,29})\) should be the same\.?$/.exec(s);
+    if(c){conv=true;m=[c[0],"输入",c[2]==="bias"?"偏置":"权重",c[1],c[3]]}
+  }
+  if(!m)return null;
+  const [,left,right,a,b]=m,al=normalize(a),bl=normalize(b);
+  if(!al||!bl||al===bl)return null;
+  const text=left+" 是 torch."+al+"，"+right+" 是 torch."+bl+"。报错指出数据类型不同，不是矩阵尺寸或通道数不对。";
+  const next=conv?"若这行调用卷积，先并排查看传进去的张量和这层参数的 dtype。再回查哪一步改变了精度；报错不能单独决定改输入还是参数。":
+    left==="self"?"先看出错那行里相加的底项和右侧矩阵的 dtype。不是所有这类报错都在说两个乘积输入：这里点名的是 self 与 mat2。":
+    "先看失败运算两个操作数的 dtype；若这一行是 Linear，再对比进入这层的张量与层权重。先找数据创建或精度设置在哪分叉，不要一律转换标签或模型。";
+  return {kind:"dtype",title:"张量的数据类型不一致",types:[al,bl],text,next};
+}
 function hintPastedDiagnostic(raw){
-  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintLossBroadcastDiagnostic(raw);
+  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw);
   if(evidence)return evidence;
   const matrix=hintMatmulDiagnostic(raw);
   return matrix?{...matrix,kind:"matrix",title:"矩阵乘法报错"}:null;
