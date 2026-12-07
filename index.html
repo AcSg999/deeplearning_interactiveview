@@ -133,6 +133,9 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .res-connect.res-back .res-wire.res-hot{stroke:var(--backward)}
 .res-connect .res-time{fill:var(--muted);font:650 13px system-ui,sans-serif}
 .res-summary{margin-top:8px;display:grid;gap:5px}
+.res-ablation{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.45rem}
+.res-ablation span{display:flex;gap:.35rem}
+.res-ablation label{display:flex;align-items:center;gap:.45rem;font-size:.79rem;color:var(--muted)}
 .res-summary div{display:flex;align-items:start;justify-content:space-between;gap:6px;padding-top:5px;border-top:1px solid var(--line);font-size:.83rem}
 .res-change{font-weight:800;color:var(--accent)}
 @keyframes res-trace{from{opacity:.3}to{opacity:1}}
@@ -2604,15 +2607,16 @@ const resTMul=(m,v)=>m[0].map((_,j)=>m.reduce((a,r,i)=>a+r[j]*v[i],0));
 const resAdd=(a,b)=>a.map((v,i)=>v+b[i]);
 const resOuter=(a,b)=>a.map(x=>b.map(y=>x*y));
 const resRelu=x=>Math.max(0,x);
-function residualTrace(x,target,{w1,w2,p}){
+function residualTrace(x,target,{w1,w2,p},finalRelu=true){
   const z=resMul(w1,x),h=z.map(resRelu),f=resMul(w2,h);
-  const skip=p?resMul(p,x):x.slice(),u=resAdd(f,skip),out=u.map(resRelu);
+  const skip=p?resMul(p,x):x.slice(),u=resAdd(f,skip);
+  const mask=u.map(v=>Number(!finalRelu||v>0)),out=finalRelu?u.map(resRelu):u.slice();
   const e=out.map((v,i)=>v-target[i]);
   const loss=dot(e,e)/(2*out.length);
-  const du=e.map((v,i)=>u[i]>0?v/out.length:0);
+  const dy=e.map(v=>v/out.length),du=dy.map((v,i)=>v*mask[i]);
   const dz=resTMul(w2,du).map((v,i)=>z[i]>0?v:0);
   const dxMain=resTMul(w1,dz),dxSkip=p?resTMul(p,du):du.slice();
-  return {z,h,f,skip,u,out,loss,du,dxMain,dxSkip,dx:resAdd(dxMain,dxSkip),
+  return {z,h,f,skip,u,out,loss,dy,mask,du,dxMain,dxSkip,dx:resAdd(dxMain,dxSkip),
     grad:{w1:resOuter(dz,x),w2:resOuter(du,h),p:p?resOuter(du,x):null}};
 }
 function residualUpdate(params,grad,step){
@@ -2621,7 +2625,7 @@ function residualUpdate(params,grad,step){
 }
 globalThis.DLResidual=Object.freeze({initial:residualParams,trace:residualTrace,update:residualUpdate,
   x:[...residualX],target:[...residualTarget]});
-function residualLabSvg(s,step,projected){
+function residualLabSvg(s,step,projected,finalRelu){
   const back=step===4||step===5,lit=step>0;
   const box=(x,y,w,label,value,on)=>'<g class="res-box'+(on?' res-on':'')+'"><rect x="'+x+'" y="'+y+'" width="'+w+'" height="48" rx="8"/><text x="'+(x+w/2)+'" y="'+(y+20)+'">'+label+'</text><text class="res-value" x="'+(x+w/2)+'" y="'+(y+38)+'">'+value+'</text></g>';
   const path=(d,kind,at)=>'<path class="res-wire '+kind+(at?' res-hot':'')+'" d="'+d+'" '+(back?'marker-start':'marker-end')+'="url(#res-tip)"/>';
@@ -2631,11 +2635,11 @@ function residualLabSvg(s,step,projected){
     path("M133 80H186","main",step===1||back)+path("M352 80H379","main",step===2||back)+
     path("M149 80V167H185","shortcut",step===1||back)+path("M352 167H414V107","shortcut",step===2||back)+
     path("M447 80H476","readout",step===3||back)+
-    box(12,56,120,"输入 x",back&&step>=5?val(s.dx,5):vec(residualX),step===0||step===5)+
-    box(187,56,165,"残差支路 F",back?val(s.dxMain,4):val(s.f,1),step===1||back)+
-    box(187,143,165,projected?"投影捷径 P":"恒等捷径 I",back?val(s.dxSkip,4):val(s.skip,1),step===1||back)+
+    box(12,56,120,back?"输入梯度 ∂L/∂x":"输入 x",back?val(s.dx,5):vec(residualX),step===0||step===5)+
+    box(187,56,165,back?"主路返到 x":"残差支路 F",back?val(s.dxMain,4):val(s.f,1),step===1||back)+
+    box(187,143,165,back?(projected?"投影捷径返到 x":"恒等捷径返到 x"):(projected?"投影捷径 P":"恒等捷径 I"),back?val(s.dxSkip,4):val(s.skip,1),step===1||back)+
     box(381,56,65,"+",back?"∂L/∂u":step>=2?"已相加":"·",step===2||back)+
-    box(478,56,142,"ReLU",val(s.out,3),step===3)+
+    box(478,56,142,back?"输出梯度 ∂L/∂y":(finalRelu?"相加后 ReLU":"相加后直出"),back?val(s.dy,4):val(s.out,3),step===3||back)+
     '<text x="416" y="25" class="res-time" text-anchor="middle">'+(back?'反向：右 → 左':'前向：左 → 右')+'</text></svg>';
 }
 // The same vector block, trained on a fixed two-example dataset. The browser
@@ -2732,34 +2736,40 @@ function setupResEpochs(el){
 function setupResidualLab(){
   const el=E("resnet-lab");
   const stages=["输入","两条支路","相加","激活与损失","拆开梯度","梯度汇总","参数更新"];
-  let projected=false,p=residualParams(false),step=0,last=null;
-  el.innerHTML='<p class="lab-lead">把一个特征图位置简化成 2 维输入，隔离相加、捷径和 ReLU。这里不模拟卷积空间滑动或 BN。先试尺寸相同，再切到 2→3，看什么时候要加投影。</p>'+
+  let projected=false,p=residualParams(false),step=0,last=null,finalRelu=true;
+  el.innerHTML='<p class="lab-lead">把一个特征图位置简化成 2 维输入，隔离相加、捷径和 ReLU。这里不模拟卷积空间滑动或 BN。比较恒等与投影，再到反向阶段切换相加后的 ReLU，看看梯度在哪一步被挡住。</p>'+
     '<div class="lab"><section><div class="sim-card sim-diagram"><div class="sim-heading"><div><span class="micro">LIVE TRACE / RESNET</span><h3>同一个输入，两条路</h3></div><span class="phase-tag" id="res-count"></span></div>'+
-    '<div class="controls res-mode" role="group" aria-label="残差捷径"><button data-proj="0">恒等 · 2→2</button><button data-proj="1">投影 · 2→3</button></div>'+
+    '<div class="controls res-mode res-ablation"><span role="group" aria-label="残差捷径"><button data-proj="0">恒等 · 2→2</button><button data-proj="1">投影 · 2→3</button></span>'+
+    '<label for="res-final">相加后的操作 <select id="res-final"><option value="1">ReLU（原始）</option><option value="0">直出（对照）</option></select></label></div>'+
     '<div id="res-graph" class="graph" tabindex="0"></div><p id="res-note" class="sim-note"></p></div>'+
     '<div class="sim-card sim-controls"><button id="res-prev">上一步</button><button id="res-play" class="primary">播放</button><button id="res-next">下一步</button><button id="res-reset">复位</button>'+timelineMarkup("res")+'</div>'+
     '<div class="sim-card sim-film"><span class="micro">逐帧回看 / FILMSTRIP</span><div class="meter">'+stages.map((label,i)=>'<button data-res-step="'+i+'">'+label+'</button>').join("")+'</div></div></section>'+
     '<aside><div class="sim-card sim-caption"><span class="micro">这一拍 / THIS STEP</span><div id="res-current" class="step" aria-live="polite"></div><button id="res-apply" class="primary" hidden>应用一次 SGD</button></div>'+
     '<div class="sim-card sim-caption"><span class="micro">分路检查 / PATH CHECK</span><div id="res-paths"></div></div></aside></div>'+
-    '<p class="sim-note">见 <a href="https://openaccess.thecvf.com/content_cvpr_2016/papers/He_Deep_Residual_Learning_CVPR_2016_paper.pdf#page=3">ResNet 原论文 §3.2</a>；<a href="#resnet/examples">查看 BasicBlock 结构示例 →</a></p>';
+    '<p class="sim-note">直出只移除相加后的激活，不是完整的预激活块。<a href="https://arxiv.org/abs/1603.05027">Identity Mappings §2–4</a>；<a href="#resnet/examples">查看 BasicBlock 结构示例 →</a></p>';
   function paint(){
-    const target=residualTarget.slice(0,projected?3:2),s=residualTrace(residualX,target,p);
-    E("res-graph").innerHTML=residualLabSvg(s,step,projected);
+    const target=residualTarget.slice(0,projected?3:2),s=residualTrace(residualX,target,p,finalRelu);
+    const mask="["+s.mask.join(", ")+"]";
+    const blocked=s.mask.flatMap((v,i)=>v===0?[String(i+1)]:[]);
+    E("res-graph").innerHTML=residualLabSvg(s,step,projected,finalRelu);
     E("res-count").textContent=(step+1)+" / "+stages.length;
     E("res-note").textContent=projected?"原输入是 2 维，不能直接加到 3 维的 F(x)。P 把两路变成同宽。":"两路同是 2 维，捷径直接传 x，不需要训练额外参数。";
     const text=[
       ["两条路径读同一个 x","主路计算变化量，捷径决定原输入如何到达加号。","x = "+vec(residualX)],
       ["先各算各的","F 经过两次线性变换，中间一次 ReLU；捷径"+(projected?"先用 P 对齐输出宽度。":"原样传 x。"),"F(x) = "+vec(s.f)+"；捷径 = "+vec(s.skip)],
       ["同宽才可以逐项加","不靠广播补齐。相加后仍只有 "+s.u.length+" 个值，不是拼接。","u = F(x) + "+(projected?"Px":"x")+" = "+vec(s.u)],
-      ["只让正值从最终 ReLU 通过","用输出与目标的 ½ MSE 计算损失。","y = "+vec(s.out)+"；目标 "+vec(target)+"；L = "+s.loss.toFixed(5)],
-      ["加号把同一份梯度给两边","先通过最终 ReLU：本来为负的项被遮断，然后相同的 ∂L/∂u 才流入两路。","∂L/∂F = ∂L/∂捷径 = ∂L/∂u = "+vec(s.du)],
+      [finalRelu?"相加后再做 ReLU":"相加后直接输出","用实际输出与目标算 ½ MSE。切换末端操作也会改变输出与上游梯度，不是在改捷径。","y = "+vec(s.out)+"；目标 "+vec(target)+"；L = "+s.loss.toFixed(5)],
+      ["最终激活先筛选，才轮到两条路",!finalRelu?"直出没有末端门控。∂L/∂y 原样到达加法节点，再给两路各一份。":
+        blocked.length?"第 "+blocked.join("、")+" 个相加值 ≤ 0，对应梯度在分路之前已被 ReLU 截断；恒等捷径也绕不过它。":"这次相加值全为正，最终 ReLU 不截断梯度。两边各收到相加节点的梯度。",
+        "∂L/∂u = ∂L/∂y ⊙ "+mask+" = "+vec(s.du)],
       ["同一个 x 的两份梯度在输入合并",projected?"捷径梯度先乘 Pᵀ，再和残差支路相加。":"捷径是恒等映射，梯度原样回来，再与残差路相加。","∂L/∂x = "+vec(s.dxMain)+" + "+vec(s.dxSkip)+" = "+vec(s.dx)],
       ["只更新有参数的部分",projected?"W₁、W₂ 和 P 都可更新；按按钮才执行 SGD。":"只更新 W₁、W₂，不更新恒等捷径；按按钮才执行 SGD。","学习率 η = 0.15；θ′ = θ − η∇L"]
     ][step];
     E("res-current").innerHTML='<h3>'+text[0]+'</h3><p>'+text[1]+'</p><code class="formula">'+text[2]+'</code>'+
       (last?'<p class="res-change">最近一步 SGD：损失 '+last[0].toFixed(5)+' → '+last[1].toFixed(5)+'</p>':'');
     E("res-paths").innerHTML='<div class="res-summary"><div><b>输入宽度</b><code>2</code></div><div><b>相加宽度</b><code>'+s.u.length+'</code></div>'+
-      (step>=4?'<div><b>加号收到</b><code>'+vec(s.du)+'</code></div><div><b>主路返到 x</b><code>'+vec(s.dxMain)+'</code></div><div><b>捷径返到 x</b><code>'+vec(s.dxSkip)+'</code></div>':'')+'</div>';
+      (step>=4?'<div><b>输出梯度 ∂L/∂y</b><code>'+vec(s.dy)+'</code></div><div><b>末端通过掩码</b><code>'+mask+'</code></div>'+
+      '<div><b>加号收到 ∂L/∂u</b><code>'+vec(s.du)+'</code></div><div><b>主路返到 x</b><code>'+vec(s.dxMain)+'</code></div><div><b>捷径返到 x</b><code>'+vec(s.dxSkip)+'</code></div>':'')+'</div>';
     E("res-apply").hidden=step!==6;
     el.querySelectorAll("[data-proj]").forEach(b=>b.setAttribute("aria-pressed",String(Boolean(+b.dataset.proj)===projected)));
     el.querySelectorAll("[data-res-step]").forEach((b,i)=>{if(i===step)b.setAttribute("aria-current","step");else b.removeAttribute("aria-current")});
@@ -2768,9 +2778,10 @@ function setupResidualLab(){
     position:()=>step,end:()=>stages.length-1,render:i=>{step=i;paint()},interval:970,label:i=>stages[i]});
   const go=timeline.seek;
   E("res-reset").onclick=()=>{p=residualParams(projected);last=null;go(0)};
+  E("res-final").onchange=()=>{finalRelu=E("res-final").value==="1";last=null;go(step)};
   E("res-apply").onclick=()=>{
-    const target=residualTarget.slice(0,projected?3:2),s=residualTrace(residualX,target,p);
-    p=residualUpdate(p,s.grad,.15);last=[s.loss,residualTrace(residualX,target,p).loss];
+    const target=residualTarget.slice(0,projected?3:2),s=residualTrace(residualX,target,p,finalRelu);
+    p=residualUpdate(p,s.grad,.15);last=[s.loss,residualTrace(residualX,target,p,finalRelu).loss];
     go(0);E("res-next").focus();
   };
   el.querySelectorAll("[data-proj]").forEach(b=>b.onclick=()=>{projected=Boolean(+b.dataset.proj);p=residualParams(projected);last=null;go(0)});
