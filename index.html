@@ -498,6 +498,12 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .in-network-rail small{color:var(--accent);font:11px system-ui}
 #in-aux-note{margin:2px 0}
 @media(max-width:690px){.in-board{grid-template-columns:1fr}.in-input,.in-out{padding:8px}}
+#hint-shape-check{flex:1 0 100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) auto;gap:6px;align-items:end;margin:3px 0}
+#hint-shape-check label{display:grid;gap:3px;min-width:0}
+#hint-shape-check input{width:100%;min-width:0}
+#hint-shape-clue{grid-column:1/-1;margin:2px 0;color:#b8d5f4}
+#hint-shape-clue:empty{display:none}
+@media(max-width:670px){#hint-shape-check{grid-template-columns:repeat(2,minmax(0,1fr))}#hint-shape-check button{justify-self:start}}
 </style>
 </head>
 <body>
@@ -1881,6 +1887,32 @@ function observeHintDraft(source){
   }
   return null;
 }
+// A comparison of two explicit observations, not inference about a program.
+function hintShape(raw){
+  const s=String(raw??"").trim().normalize("NFKC");
+  if(s.length>90)return null;
+  const wrapped=/^(?:torch\.Size\(\[([^\[\]]*)\]\)|\[([^\[\]]*)\]|\(([^()]*)\))$/.exec(s);
+  let fields;
+  if(wrapped){
+    const inside=wrapped.slice(1).find(x=>x!==undefined).trim();
+    if(!inside)return [];
+    fields=inside.replace(/,\s*$/,"").split(",").map(x=>x.trim());
+  } else if(/^\d+(?:\s*[x×]\s*\d+)+$/i.test(s)){
+    fields=s.split(/[x×]/i).map(x=>x.trim());
+  } else return null;
+  if(fields.length>8||fields.some(x=>!/^\d{1,9}$/.test(x)))return null;
+  return fields.map(Number);
+}
+function hintShapeClue(expected,observed){
+  const a=hintShape(expected),b=hintShape(observed);
+  if(a===null||b===null)return "只填两组形状，例如 (1, 3, 8, 8) 或 torch.Size([1, 3, 8, 8])。不接受代码、切片或未知维度。";
+  if(a.length!==b.length){
+    return "维数不同：预期 "+a.length+" 维，实际 "+b.length+" 维。先在结构图找第一次多出或少了一个轴的位置；光看最终形状，不能确定是哪一层。";
+  }
+  const i=a.findIndex((n,j)=>n!==b[j]);
+  if(i<0)return "形状相同。用同一条输入，只挑一个输出位置比较数值，先确认第一个相差的值出现在哪里。";
+  return "第 "+(i+1)+" 个轴最先不同：预期 "+a[i]+"，实际 "+b[i]+"。沿结构图找这个轴第一次变成实际值的那一层；先别改其它轴。";
+}
 function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,jump=()=>{}){
   let decision=null,level=0;
   const question=E("hint-question"),choice=E("hint-topic"),output=E("hint-result"),follow=E("hint-more"),refine=E("hint-refine");
@@ -1901,6 +1933,24 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
     }
     output.setAttribute("tabindex","-1");output.focus({preventScroll:true});
   }
+  function offerShapeCheck(){
+    const form=document.createElement("form");
+    form.id="hint-shape-check";form.setAttribute("aria-label","对照两组张量形状");
+    const field=(id,name)=>{
+      const label=document.createElement("label"),input=document.createElement("input");
+      input.id=id;input.maxLength=90;input.autocomplete="off";input.placeholder="(1, 3, 8, 8)";
+      label.append(name,input);form.append(label);
+      return input;
+    };
+    const expected=field("hint-shape-want","预期形状"),actual=field("hint-shape-got","实际形状");
+    const button=document.createElement("button"),result=document.createElement("p");
+    button.type="submit";button.textContent="对照形状";
+    result.id="hint-shape-clue";result.setAttribute("role","status");
+    form.append(button,result);
+    form.onsubmit=e=>{e.preventDefault();result.textContent=hintShapeClue(expected.value,actual.value)};
+    form.oninput=()=>{result.textContent=""};
+    refine.append(form);
+  }
   function guideByObservation(){
     const routes=[
       ["start","还不知道在哪写","先定位第一个空白",
@@ -1918,6 +1968,7 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
         const back=document.createElement("button");
         back.type="button";back.id="hint-return-observations";back.textContent="换一个情况";
         back.onclick=offerObservationChoice;refine.append(back);
+        if(id==="output")offerShapeCheck();
       };
       refine.append(b);
     }
