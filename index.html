@@ -677,6 +677,11 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .dense-epoch-strip .channel-view small{font-size:.68rem}
 .hint-helper{flex:1 0 100%;font-size:.84rem}
 .hint-helper summary{cursor:pointer;color:#b8d5f4}
+#hint-class-index-check{grid-template-columns:repeat(2,minmax(0,1fr));gap:.4rem .5rem}
+#hint-class-index-check button{grid-column:1/-1;justify-self:start}
+#hint-class-index>small{display:block;margin:.24rem 0;color:var(--muted)}
+#hint-class-index-clue{color:var(--ink);border-inline-start:2px solid var(--accent);padding-inline-start:.42rem}
+#hint-compare-error summary{color:var(--ink)}
 #hint-broadcast-grid>div{display:grid;grid-template-columns:3.8rem repeat(var(--axis-count),minmax(0,1fr));align-items:center;gap:.25rem;margin:.14rem 0}
 #hint-broadcast-grid b{min-width:3.8rem}
 #hint-broadcast-grid code{padding:.13rem .26rem;min-width:2.15em;text-align:center;overflow-wrap:anywhere;border:1px solid #8296b86b;border-radius:.24rem}
@@ -3065,6 +3070,34 @@ function hintShape(raw,allowInferred=false){
   if(fields.length>8||fields.some(x=>!/^\d{1,9}$/.test(x)&&!(allowInferred&&x==="-1")))return null;
   return fields.map(Number);
 }
+// Explicit class-index target checker. No source execution and no guesses
+// about whether a same-shaped target was intended as probabilities.
+function hintClassIndexLoss(scoresRaw,targetRaw,dtypeRaw="",labelRaw=""){
+  const x=hintShape(scoresRaw),y=hintShape(targetRaw),show=a=>"("+a.join(", ")+(a.length===1?",":"")+")";
+  const state=(kind,message)=>({kind,message});
+  if(x===null||y===null)return state("shape-input","只填 logits 和标签的实际形状，例如 (4, 3) 与 (4,)。单样本的标量标签写 ()。");
+  if(!x.length)return state("rank","logits 至少有一个类别轴。未批处理时用 (C,)，不是标量。先核对传进损失函数的 logits。");
+  const axis=Number(x.length!==1),width=x[axis];
+  if(!width)return state("classes","logits 的类别轴 C 为 0。先检查分类层确实输出类别分数；这里无法核对标签。");
+  const expected=x.filter((_,i)=>i!==axis);
+  if(y.length!==expected.length||y.some((n,i)=>n!==expected[i])){
+    if(x.length===y.length&&x.every((v,i)=>v===y[i]))return state("same-shape",
+      "标签与 logits 同形。若用类别编号，标签应是 "+show(expected)+"，没有 C 轴；若用类别概率，这是另一种模式，本工具不判断。");
+    return state("target-shape","类别轴是 logits 的轴 "+axis+"，C = "+width+"。编号标签应是 "+show(expected)+"，实际是 "+show(y)+"。先核对标签是否多出一轴或遗漏批次、空间轴。");
+  }
+  if(expected.includes(0))return state("empty","形状对应，但批次或空间轴为空，没有标签可比。先检查筛选或切片，不要用空批次的平均损失下结论。");
+  const d=String(dtypeRaw??"").trim(),l=String(labelRaw??"").trim().normalize("NFKC").replace(/^−/,"-");
+  if(d&&d!=="long")return state("dtype","形状符合类别编号模式，但标签应按文档使用 torch.long / int64。先检查标签是整数编号，还是浮点概率；不要直接上一句类型转换掩盖区别。");
+  if(l&&!/^[+-]?\d{1,9}$/.test(l))return state("label-input","只填一个实际标签编号，例如 2 或 −100（可用普通减号）。不贴列表、张量或代码。");
+  if(l){
+    const t=Number(l);
+    if(t===-100)return state("ignored","−100 是默认 ignore_index。这个位置默认不计入损失；先确认你是否本来就想忽略这条标签。");
+    if(t<0||t>=width)return state("label-range","这个标签超出 0 到 "+(width-1)+"。先查类别编号映射是否从 0 开始，别为了通过检查随意扩分类头。");
+  }
+  return state("consistent","当前形状对应"+(d?"、编号类型符合文档":"")+(l?"，这一条标签也在 0 到 "+(width-1)+" 范围内":"")+"。"+
+    (!d?"未核对 dtype；先看标签是不是 torch.long。":!l?"尚未提供实际类别值；先取一条标签检查范围。":"其余标签、logits 的 dtype 和数值不在这次核对内。"));
+}
+globalThis.NNlabClassIndexHint=Object.freeze({inspect:hintClassIndexLoss});
 function hintShapeClue(a,b){
   if(a===null||b===null)return "只填两组形状，例如 (1, 3, 8, 8) 或 torch.Size([1, 3, 8, 8])。不接受代码、切片或未知维度。";
   if(a.length!==b.length){
@@ -3384,6 +3417,32 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
     offerComparison("matmul","检查矩阵乘法",["左输入形状","右输入形状"],"(2, 3)",
       (left,right)=>hintMatmul(left,right).message,details);
   }
+  function offerClassIndexCheck(){
+    const details=document.createElement("details"),summary=document.createElement("summary"),form=document.createElement("form");
+    details.id="hint-class-index";details.className="hint-helper";
+    summary.textContent="排查 CrossEntropyLoss 的类别编号标签";
+    form.id="hint-class-index-check";form.className="hint-compare";
+    form.setAttribute("aria-label","检查类别编号标签，不检查概率标签");
+    const field=(id,label,placeholder,dtype=false)=>{
+      const wrap=document.createElement("label"),input=document.createElement(dtype?"select":"input");
+      input.id="hint-class-index-"+id;
+      if(dtype)for(const [v,t] of [["","不确定"],["long","int64 (long)"],["other","其他 dtype"]]){
+        const option=document.createElement("option");option.value=v;option.textContent=t;input.append(option);
+      }
+      else{input.placeholder=placeholder;input.maxLength=id==="label"?14:90;input.autocomplete="off";}
+      wrap.append(label,input);form.append(wrap);return input;
+    };
+    const x=field("scores","logits 形状","(4, 3)"),y=field("target","标签形状","(4,)"),
+      d=field("dtype","标签 dtype（可选）","",true),l=field("label","一条标签（可选）","2");
+    const button=document.createElement("button"),result=document.createElement("p");
+    button.type="submit";button.textContent="核对编号标签";
+    result.id="hint-class-index-clue";result.setAttribute("role","status");
+    const intro=document.createElement("small");
+    intro.textContent="只核对 CrossEntropyLoss 的整数类别编号，采用默认 ignore_index = −100。";
+    form.append(button,result);details.append(summary,intro,form);refine.append(details);
+    form.oninput=()=>{result.textContent=""};
+    form.onsubmit=e=>{e.preventDefault();result.textContent=hintClassIndexLoss(x.value,y.value,d.value,l.value).message};
+  }
   function offerAssertCloseCheck(){
     const details=document.createElement("details"),summary=document.createElement("summary"),form=document.createElement("form");
     const field=document.createElement("textarea"),label=document.createElement("label"),button=document.createElement("button"),result=document.createElement("p");
@@ -3414,7 +3473,7 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
         back.type="button";back.id="hint-return-observations";back.textContent="换一个情况";
         back.onclick=offerObservationChoice;refine.append(back);
         if(id==="output"){offerShapeCheck();offerBroadcastCheck();offerMatmulCheck()}
-        if(id==="error"){offerAssertCloseCheck();offerReshapeCheck()}
+        if(id==="error"){offerAssertCloseCheck();offerReshapeCheck();offerClassIndexCheck()}
       };
       refine.append(b);
     }
