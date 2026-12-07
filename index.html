@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="从框图和真实数值，到手写 PyTorch：MLP、CNN、ResNet 与 DenseNet 交互教材。">
+<meta name="description" content="从框图和真实数值，到手写 PyTorch：MLP、CNN、ResNet、DenseNet 与 RNN 交互教材。">
 <title>神经网络工坊 · Deep Learning Atlas</title>
 <style>
 :root{color-scheme:light;--paper:#f4f3ef;--surface:#fcfcfb;--wash:#eeede8;--ink:#1b1b19;--muted:#55544f;--fine:#686761;--line:#dbd9d0;--dots:#d8d5c9;--blue:#2a78d6;--green:#178763;--violet:#7650be;--accent:var(--blue);--forward:#235fae;--backward:#ac4c2b;--mint:#eaf1fc;--rose:#f8eae1;--shadow:0 2px 15px #2826140b;--mono:ui-monospace,SFMono-Regular,Consolas,monospace}
@@ -50,22 +50,39 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .reader-card.dense-lesson{margin-top:0;padding-top:15px}
 @media(max-width:720px){.reader-card{padding:13px 14px}.reader-note{grid-template-columns:1fr;gap:10px}.reader-note .reader-card{min-height:0}.topology{gap:12px}.topology-step{padding:7px 4px}.topology-step strong{font-size:.73rem}.topology-step code{font-size:.65rem}.topology-step::after{right:-11px;font-size:.75rem}}
 @media(max-width:420px){.topology{gap:13px;grid-template-columns:1fr}.topology-step{display:flex;align-items:center;justify-content:space-between;padding:6px 9px;border-top:1px solid var(--line);border-left:2px solid var(--accent);gap:8px}.topology-step::after{content:"↓";top:auto;bottom:-16px;right:50%;transform:none}.topology-step code{margin:0;font-size:.71rem}.topology-step strong{font-size:.81rem}}
+
+:root{--teal:#16848b}:root[data-theme=dark]{--teal:#58d0d7}
+.route-group[data-track=rnn]{--track:var(--teal)}
+@media(min-width:1000px){.road{grid-template-columns:repeat(5,minmax(0,1fr))}.road::before{background:linear-gradient(90deg,var(--blue) 0 20%,var(--green) 20% 40%,var(--violet) 40% 60%,var(--amber) 60% 80%,var(--teal) 80% 92%,transparent 92%)}}
+@media(min-width:721px) and (max-width:999px){.road{grid-template-columns:repeat(3,minmax(0,1fr))}.road::before{display:none}}
+.rnn-lanes{padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--paper);margin:12px 0}
+.rnn-row{display:grid;grid-template-columns:minmax(58px,.7fr) repeat(3,minmax(0,1fr));align-items:center;gap:5px;margin:4px 0;font-size:.83rem}
+.rnn-row strong{line-height:1.25}
+.rnn-row div{min-height:31px;padding:4px 2px;text-align:center;border:1px solid var(--line);border-radius:6px;background:var(--surface);overflow-wrap:anywhere}
+.rnn-row .rnn-active{border-color:var(--teal);color:var(--ink);background:color-mix(in srgb,var(--teal) 16%,var(--surface));animation:rnn-step .36s ease-out}
+.rnn-row[data-dir="left"] .rnn-active:not(.rnn-grad){--rnn-from:8px;border-color:var(--violet);background:color-mix(in srgb,var(--violet) 15%,var(--surface))}
+.rnn-row[data-dir="right"] .rnn-active:not(.rnn-grad){--rnn-from:-8px}
+.rnn-row .rnn-grad{border-color:var(--backward);background:var(--rose)}
+.rnn-layer-title{font-size:.82rem;font-weight:750;color:var(--muted);border-top:1px solid var(--line);margin-top:8px;padding-top:7px}
+#rnn-demo [aria-pressed=true]{border-color:var(--teal);background:var(--mint)}
+@keyframes rnn-step{from{transform:translate(var(--rnn-from,0px),3px);opacity:.5}to{transform:none;opacity:1}}
+@media(prefers-reduced-motion:reduce){.rnn-row .rnn-active{animation:none}}
 </style>
 </head>
 <body>
 <header class="top"><div class="wrap"><a class="brand" href="#map"><i aria-hidden="true"></i><span>DL Atlas</span></a><nav class="crumbs" id="crumbs" aria-label="当前位置"></nav><div class="top-actions"><button id="search-open" class="search-trigger" type="button" aria-label="搜索章节" aria-haspopup="dialog"><b aria-hidden="true">⌕</b><span>搜索</span><kbd>Ctrl K</kbd></button><a class="button symbols-link" href="#symbols">图例</a><button id="theme" type="button" aria-label="切换明暗主题">☾</button></div></div></header>
 <main class="wrap" id="workspace">
 <section id="map"><header class="map-title"><div><div class="micro">深度学习 · 线路总览</div><h1>神经网络学习地图</h1><p>每一站只学一件事：先看结构，再动手算，最后用 PyTorch 写出来。可以顺着线路走，也可以直接进实验。</p></div><a class="button primary" href="#mlp/start">从 MLP 开始 ▸</a></header>
-<div class="micro map-caption">学习主线 / MLP → CNN → RESNET → DENSENET</div>
+<div class="micro map-caption">学习主线 / MLP → CNN → RESNET → DENSENET → RNN</div>
 <nav class="road" id="road" aria-label="模型路线图"></nav>
 <div class="map-legend"><span>○ 可学习</span><span>● 已访问</span><span>◌ 待开放</span></div></section>
-<section class="lesson" id="symbols" hidden><header class="lesson-head"><div class="micro">阅读说明</div><h1>地图与图解</h1><p>在线路图中选择一个站点，随时回到当前模型的其他章节。</p></header><div class="page"><div class="micro">颜色与记号</div><p>蓝、绿、紫、琥珀四条线路依次是 MLP、CNN、ResNet 和 DenseNet。圆点填色表示已访问；虚线圆点尚未开放。</p><p>实验中蓝色连线是前向信号，橙色是非零权重梯度。θ 表示可学习参数，∂L/∂θ 是参数的梯度，η 是学习率。</p><a class="button" href="#map">回到地图</a></div></section>
+<section class="lesson" id="symbols" hidden><header class="lesson-head"><div class="micro">阅读说明</div><h1>地图与图解</h1><p>在线路图中选择一个站点，随时回到当前模型的其他章节。</p></header><div class="page"><div class="micro">颜色与记号</div><p>蓝、绿、紫、琥珀、青五条线路依次是 MLP、CNN、ResNet、DenseNet 和 RNN。圆点填色表示已访问；虚线圆点尚未开放。</p><p>实验中蓝色连线是前向信号，橙色是非零权重梯度。θ 表示可学习参数，∂L/∂θ 是参数的梯度，η 是学习率。</p><a class="button" href="#map">回到地图</a></div></section>
 <section class="lesson" id="lesson" aria-labelledby="lesson-title" hidden><header class="lesson-head"><div id="lesson-num" class="micro"></div><h1 id="lesson-title"></h1><p id="lesson-intro"></p><nav class="tabs" id="tabs" aria-label="章节"></nav></header>
 <div class="page" id="overview"></div>
 <div class="page" id="lab" hidden></div>
 <div class="page" id="coding" hidden></div>
 </section>
-<footer>参考：<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Linear.html">PyTorch Linear</a> · <a href="https://docs.pytorch.org/tutorials/beginner/basics/autogradqs_tutorial.html">Autograd</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Conv2d.html">Conv2d</a> · <a href="https://arxiv.org/abs/1512.03385">ResNet 论文</a> · <a href="https://arxiv.org/abs/1608.06993">DenseNet 论文</a>。网页可离线打开。</footer>
+<footer>参考：<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Linear.html">PyTorch Linear</a> · <a href="https://docs.pytorch.org/tutorials/beginner/basics/autogradqs_tutorial.html">Autograd</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Conv2d.html">Conv2d</a> · <a href="https://arxiv.org/abs/1512.03385">ResNet 论文</a> · <a href="https://arxiv.org/abs/1608.06993">DenseNet 论文</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.RNN.html">PyTorch RNN</a>。网页可离线打开。</footer>
 </main>
 <dialog class="atlas-search" id="atlas-search" aria-labelledby="search-heading"><div class="search-head"><label><span id="search-heading" class="micro">跳转章节</span><input id="search-input" type="search" placeholder="搜模型、章节或术语…" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="search-list" autocomplete="off"></label><button type="button" id="search-close">关闭</button></div><p id="search-empty" class="search-empty" hidden>没找到已开放的章节。试试 MLP、梯度、卷积或拼接。</p><ul id="search-list" class="search-list" role="listbox" aria-label="已开放的章节"></ul><p class="search-help">↑ ↓ 选择　Enter 前往　Esc 返回</p></dialog>
 <noscript>请启用 JavaScript 以使用交互实验。</noscript>
@@ -102,7 +119,13 @@ const model={
     flow:[["块输入 x₀","[N, 64, H, W]"],["第 1 层读 x₀","生成 16 通道"],["第 2 层读 [x₀, x₁]","80 → 新 16 通道"],["块输出","[N, 96, H, W]"]],
     insight:"Concat 像把两叠纸上下叠放：编号变成一个长序列，但每一页的内容没变。只要 H、W 对齐，torch.cat(..., dim=1) 就在 NCHW 的通道轴保留各组各自的数值。下一层卷积可以分开读，也可以把它们混合。",
     limit:"块内每层添加 k 个通道，k 是增长率。拼接的输入越来越宽；过渡层通常用 1×1 卷积压通道，并用池化降空间分辨率。保留各组不是强制后续各组一直独立。",
-    chapters:"先做拼接对照实验；多层反向与 PyTorch 手写章节待开放。"}
+    chapters:"先做拼接对照实验；多层反向与 PyTorch 手写章节待开放。"},
+  rnn:{n:"05 / 序列模型",title:"RNN：两个方向，怎样按顺序算？",
+    lead:"横向是序列的位置，纵向才是网络层数。用三步序列对照单层和双层 BiRNN，走完一次真实算数的 SGD。",
+    flow:[["输入序列","[B, T, D]"],["双向递推","每个方向 H 维"],["同刻拼接","[B, T, 2H]"],["两种用法","接预测头 / 再叠一层"]],
+    insight:"左向右和右向左可以各算各的。它们都是前向计算：对每个位置，把前缀与后缀的状态拼接，交给预测头，或交给下一层的两个方向。增加深度不增加时间步。",
+    limit:"双向模型在位置 t 会用到 t 之后的输入。整句标注可以这么做；只见到前缀的流式预测不能把未来数据喂进去。训练时沿时间反传和右向左扫描不是一回事。",
+    chapters:"数值实验已开放。PyTorch 手写练习待开放。"}
 };
 const stages=["输入","线性层","ReLU","预测","损失","反向","更新"];
 const chapters=[["start","01 结构"],["lab","02 数值实验"],["coding","03 手写 PyTorch"]];
@@ -209,6 +232,7 @@ function outline(key){
   return '<section class="reader-card"><span class="micro">架构图 / ARCHITECTURE</span><h2>沿着数据流看每一层</h2>'+figure+'</section>'+
     '<div class="reader-note"><section class="reader-card"><span class="micro">关键洞见 / IDEA</span><h2>这一步解决什么？</h2><p>'+m.insight+'</p></section>'+
     '<section class="reader-card"><span class="micro">边界 / TRADE-OFF</span><h2>什么时候不够用？</h2><p>'+m.limit+'</p></section></div>'+
+    (key==="rnn"?'<section class="reader-card" id="rnn-demo"></section>':"")+
     (key==="densenet"?'<section class="reader-card dense-lesson" id="dense-demo"></section>':"")+
     '<div class="reader-finish"><p>'+m.chapters+'</p>'+(key==="mlp"?'<a class="button primary" href="#mlp/lab">进入数值实验 →</a>':'<a class="button" href="#map">返回线路图</a>')+'</div>';
 }
@@ -235,6 +259,132 @@ function denseDemo(){
   }
   wrap.querySelectorAll("[data-read]").forEach(b=>b.onclick=()=>{mode=Number(b.dataset.read);read()});read();
 }
+// Each row is [left → right, right → left] with independent parameters.
+// Within a direction, the same recurrent weight is used at all three positions.
+const recurrentLayers=[
+  [{u:[.6],w:.40},{u:[-.45],w:.32}],
+  [{u:[.52,-.20],w:.38},{u:[.28,.57],w:-.24}]
+];
+const sequence=[[.8],[-.4],[1]];
+const labels=[.2,-.1,.5], readout=[.7,-.5], rnnLR=.1;
+function rnnSample(layers,head=readout){
+  let input=sequence;
+  const states=layers.map(layer=>{
+    const rows=layer.map(({u,w},d)=>{
+      const values=Array(3);let prev=0;
+      for(const t of d?[2,1,0]:[0,1,2]){
+        values[t]=prev=Math.tanh(dot(u,input[t])+w*prev);
+      }
+      return values;
+    });
+    const joined=sequence.map((_,t)=>[rows[0][t],rows[1][t]]);
+    const trace={input,rows,joined};input=joined;return trace;
+  });
+  const pred=input.map(v=>dot(v,head)), error=pred.map((y,t)=>y-labels[t]);
+  const loss=dot(error,error)/6;
+  const headGrad=head.map((_,d)=>input.reduce((sum,v,t)=>sum+v[d]*error[t]/3,0));
+  let incoming=error.map(e=>head.map(w=>w*e/3));
+  const grads=layers.map(()=>null);
+  for(let l=layers.length-1;l>=0;l--){
+    const {rows,input:layerInput}=states[l];
+    const lower=layerInput.map(v=>v.map(()=>0));
+    grads[l]=layers[l].map(({u,w},d)=>{
+      let carry=0;
+      const du=u.map(()=>0),dw=Array(3);
+      const order=d?[0,1,2]:[2,1,0];
+      for(const t of order){
+        const delta=(incoming[t][d]+carry)*(1-rows[d][t]**2);
+        const prev=rows[d][t+(d?1:-1)]??0;
+        dw[t]=delta*prev; carry=delta*w;
+        u.forEach((v,i)=>{du[i]+=delta*layerInput[t][i];lower[t][i]+=delta*v});
+      }
+      return {u:du,w:dw.reduce((a,b)=>a+b,0),dw};
+    });
+    incoming=lower;
+  }
+  return {states,pred,loss,grads,headGrad};
+}
+function rnnUpdate(layers,head,grad){
+  return {
+    layers:layers.map((layer,l)=>layer.map(({u,w},d)=>({
+      u:u.map((v,i)=>v-rnnLR*grad.grads[l][d].u[i]),w:w-rnnLR*grad.grads[l][d].w
+    }))),
+    head:head.map((v,i)=>v-rnnLR*grad.headGrad[i])
+  };
+}
+globalThis.DLRecurrent=Object.freeze({sample:rnnSample,update:rnnUpdate,layers:structuredClone(recurrentLayers),head:[...readout]});
+let stopRnn=()=>{};
+function recurrentDemo(){
+  const el=E("rnn-demo");if(!el)return;
+  el.innerHTML='<div class="sim-heading"><div><span class="micro">TRAINING TRACE / 训练时间线</span><h2>同一条序列，两种深度</h2></div><span class="phase-tag" id="rnn-count"></span></div>'+
+    '<div class="controls" role="group" aria-label="循环层深度"><button data-depth="1">单层双向</button><button data-depth="2">双层双向</button></div>'+
+    '<div id="rnn-lanes" class="rnn-lanes" aria-label="按层和时间显示状态"></div>'+
+    '<div class="controls" aria-label="时间线播放控制"><button id="rnn-prev">上一步</button><button id="rnn-play" class="primary">播放</button><button id="rnn-next">下一步</button><button id="rnn-reset">回到输入</button></div>'+
+    '<div class="meter" id="rnn-film" aria-label="跳转训练阶段"></div>'+
+    '<div id="rnn-caption" class="step" aria-live="polite"></div>';
+  let depth=1,frame=0,run=null;
+  stopRnn=()=>{clearInterval(run);run=null;if(el.isConnected)E("rnn-play").textContent="播放"};
+  function redraw(){
+    const layers=recurrentLayers.slice(0,depth),a=rnnSample(layers);
+    const updated=rnnUpdate(layers,readout,a),b=rnnSample(updated.layers,updated.head);
+    const end=depth*3, total=end+5;
+    frame=Math.max(0,Math.min(total-1,frame));
+    const titles=["输入",...layers.flatMap((_,i)=>[1,2,3].map(t=>"层 "+(i+1)+" · "+t)),"预测","损失","反传","更新"];
+    const cls=(fresh,back)=>fresh?' class="rnn-active'+(back?' rnn-grad':'')+'"':'';
+    const row=(label,vals,fresh,back=false,dir="")=>'<div class="rnn-row" data-dir="'+dir+'"><strong>'+label+'</strong>'+vals.map((v,t)=>
+      '<div'+cls(fresh(t),back)+'><code>'+v+'</code></div>').join("")+'</div>';
+    const after=frame===total-1,back=frame===total-2;
+    const s=after?b:a;
+    let grid=row("序列",sequence.map(([v],i)=>"x"+(i+1)+"="+fmt(v)),()=>frame===0);
+    s.states.forEach(({rows,joined},l)=>{
+      const scans=frame-3*l,which=frame-1-3*l;
+      const label="第 "+(l+1)+" 层";
+      grid+='<div class="rnn-layer-title">'+label+(l===0?' · 每个方向读 xₜ':' · 每个方向读下层同刻的 [→, ←]')+'</div>';
+      rows.forEach((values,d)=>{
+        const i=t=>d?2-t:t;
+        grid+=row(d?"← 右到左":"→ 左到右",values.map((v,t)=>scans>i(t)?fmt(v):"·"),t=>which===i(t),false,d?"left":"right");
+      });
+      grid+=row("拼接 2H",joined.map((v,t)=>scans>Math.max(t,2-t)?vec(v):"·"),t=>scans===Math.max(t,2-t)+1);
+      if(back)a.grads[l].forEach(({dw},d)=>{grid+=row(d?"∂w ← 贡献":"∂w → 贡献",dw.map(v=>v.toFixed(5)),()=>true,true)});
+    });
+    grid+=row("预测 pₜ",s.pred.map(v=>frame>end?fmt(v):"·"),()=>frame===end+1||after);
+    E("rnn-lanes").innerHTML=grid;
+    const values=a.grads.at(-1)[0];
+    let expl=["输入到位","整条序列可见。两个方向的边界状态都初始化为 0。","h₀→ = 0；末端 h← = 0"];
+    if(frame>0&&frame<=end){
+      const l=Math.floor((frame-1)/3),t=(frame-1)%3;
+      expl=["第 "+(l+1)+" 层 · 扫描第 "+(t+1)+" 拍",
+        "两个方向在做的都是前向计算：左路处理 t="+(t+1)+"，右路处理 t="+(3-t)+"。同一位置的两路值都到了，才拼接。",
+        "h = tanh(u·input + w·前一状态)"];
+    }else if(frame===end+1)expl=["读出每个位置的预测","把顶层同一时刻的两路状态交给线性读出头。","pₜ = 0.7 hₜ→ − 0.5 hₜ←"];
+    else if(frame===end+2)expl=["预测和标签比较","先算每个位置的平方误差，再平均（乘 ½）。","L = "+fmt(a.loss)+"；标签 "+vec(labels)];
+    else if(back)expl=["沿计算图反传","从损失出发，先过读出头，再沿两条递推链各自倒着走。前向的 → 链此时按 t=3、2、1 反传；← 链则按 t=1、2、3。每条链的共享参数要汇总三个位置的贡献。","顶层 → 的 ∂L/∂w = "+values.dw.map(v=>v<0?"("+v.toFixed(5)+")":v.toFixed(5)).join(" + ")+" = "+values.w.toFixed(5)];
+    else if(after)expl=["更新参数，再跑一次前向","先用刚才的所有梯度更新参数，然后用同一样本重新算一次。回看步骤不会多更新一次。","θ′ = θ − 0.1∇L；L: "+fmt(a.loss)+" → "+fmt(b.loss)];
+    E("rnn-caption").innerHTML='<h3>'+expl[0]+'</h3><p>'+expl[1]+'</p><code class="formula">'+expl[2]+'</code>';
+    E("rnn-count").textContent=String(frame+1).padStart(2,"0")+" / "+String(total).padStart(2,"0");
+    E("rnn-prev").disabled=frame===0;E("rnn-next").disabled=after;
+    E("rnn-film").innerHTML=titles.map((s,i)=>'<button data-frame="'+i+'"'+(i===frame?' aria-current="step"':'')+'>'+s+'</button>').join("");
+    el.querySelectorAll("[data-depth]").forEach(x=>x.setAttribute("aria-pressed",String(+x.dataset.depth===depth)));
+  }
+  function go(n){frame=n;redraw()}
+  E("rnn-prev").onclick=()=>{stopRnn();go(frame-1)};
+  E("rnn-next").onclick=()=>{stopRnn();go(frame+1)};
+  E("rnn-reset").onclick=()=>{stopRnn();go(0)};
+  E("rnn-film").onclick=e=>{
+    const b=e.target.closest("[data-frame]");if(!b)return;
+    stopRnn();go(+b.dataset.frame);
+    el.querySelector('[data-frame="'+frame+'"]').focus();
+  };
+  E("rnn-play").onclick=()=>{
+    if(run){stopRnn();return}
+    if(frame===3*depth+4)go(0);
+    E("rnn-play").textContent="暂停";
+    run=setInterval(()=>{go(frame+1);if(frame===3*depth+4)stopRnn()},1050);
+  };
+  el.querySelectorAll("[data-depth]").forEach(b=>b.onclick=()=>{stopRnn();depth=+b.dataset.depth;go(0)});
+  redraw();
+}
+
 function setupLab(){
   E("lab").innerHTML='<p class="lab-lead">把一轮训练拆成七拍。图里的节点、亮起的伪代码行和右侧的实数都对应同一步。</p>'+
     '<div class="lab"><section aria-label="可视化图解"><div class="sim-card sim-diagram"><div class="sim-heading"><div><span class="micro">图解 / MLP</span><h3>一条样本的计算路径</h3></div><span class="phase-tag" id="motion-phase">01 / 07</span></div>'+
@@ -487,12 +637,13 @@ function setupCoding(){
   E("open-hints").onclick=()=>{E("ide-hints").open=true;E("hint-question").focus()};
   paintEditor();probe();
 }
-const names={mlp:"MLP",cnn:"CNN",resnet:"ResNet",densenet:"DenseNet"};
+const names={mlp:"MLP",cnn:"CNN",resnet:"ResNet",densenet:"DenseNet",rnn:"RNN"};
 const tracks=[
   ["mlp","01","全连接",[["start","结构 · 线性层与 ReLU"],["lab","实验 · 前向、反向与 SGD"],["coding","代码 · 手写 nn.Module"]]],
   ["cnn","02","空间",[["start","结构 · 局部连接与权重共享"],[null,"实验 · 滑窗与梯度累加"],[null,"代码 · 手写 CNN"]]],
   ["resnet","03","残差",[["start","结构 · 恒等与投影"],[null,"实验 · 捷径上的梯度"],[null,"代码 · 手写 BasicBlock"]]],
-  ["densenet","04","密集连接",[["start","结构 · Concat 与通道来源"],[null,"实验 · 多层特征流和反向"],[null,"代码 · 手写 Dense Block"]]]
+  ["densenet","04","密集连接",[["start","结构 · Concat 与通道来源"],[null,"实验 · 多层特征流和反向"],[null,"代码 · 手写 Dense Block"]]],
+  ["rnn","05","序列",[["start","结构与实验 · 双向及深层 RNN"],[null,"代码 · 手写堆叠 BiRNN"]]]
 ];
 function saved(key,fallback){try{return localStorage.getItem(key)??fallback}catch{return fallback}}
 function save(key,val){try{localStorage.setItem(key,val)}catch{}}
@@ -515,7 +666,7 @@ E("theme").onclick=()=>{
   theme(next);save("dl-atlas-theme",next);
 };
 function route(){
-  stop();const [requested,requestedPage]=location.hash.slice(1).split("/");
+  stop();stopRnn();const [requested,requestedPage]=location.hash.slice(1).split("/");
   routeModel=Object.hasOwn(model,requested)?requested:"";
   const active=Boolean(routeModel),isSymbols=requested==="symbols";
   E("map").hidden=active||isSymbols; E("lesson").hidden=!active; E("symbols").hidden=!isSymbols;
@@ -527,7 +678,7 @@ function route(){
   routePage=routeModel==="mlp"&&chapters.some(([v])=>v===requestedPage)?requestedPage:"start";
   visited.add(routeModel+"/"+routePage);save("dl-atlas-visited",[...visited].join("|"));
   const chap=chapters.find(([k])=>k===routePage)[1];
-  document.documentElement.style.setProperty("--accent","var(--"+({mlp:"blue",cnn:"green",resnet:"violet",densenet:"amber"}[routeModel])+")");
+  document.documentElement.style.setProperty("--accent","var(--"+({mlp:"blue",cnn:"green",resnet:"violet",densenet:"amber",rnn:"teal"}[routeModel])+")");
   E("crumbs").innerHTML='<a href="#map">地图</a><span aria-hidden="true">›</span><a href="#'+routeModel+'/start">'+names[routeModel]+'</a><span aria-hidden="true">›</span><b>'+chap+'</b>';
   E("lesson-num").textContent=model[routeModel].n;
   E("lesson-title").textContent=model[routeModel].title;
@@ -536,12 +687,13 @@ function route(){
     '<a href="#'+routeModel+'/'+v+'"'+(v===routePage?' aria-current="page"':'')+'>'+l+'</a>').join("");
   E("overview").innerHTML=outline(routeModel);
   if(routeModel==="densenet")denseDemo();
+  if(routeModel==="rnn")recurrentDemo();
   E("overview").hidden=routePage!=="start";E("lab").hidden=routePage!=="lab";E("coding").hidden=routePage!=="coding";
   if(routePage==="lab")paint();
 }
 function installAtlasSearch(){
   const sheet=E("atlas-search"),button=E("search-open"),input=E("search-input"),list=E("search-list");
-  const extra={"mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","resnet/start":"捷径 残差 加法 shortcut","densenet/start":"concat 拼接 通道 growth"};
+  const extra={"mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","resnet/start":"捷径 残差 加法 shortcut","densenet/start":"concat 拼接 通道 growth","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度"};
   const index=tracks.flatMap(([model,,info,stops])=>stops.filter(([slug])=>slug).map(([slug,title])=>{
     const key=model+"/"+slug;
     return {path:"#"+key,name:names[model],title,terms:(title+" "+names[model]+" "+info+" "+(extra[key]??"")).toLowerCase()};
