@@ -38,6 +38,18 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 @media(max-width:900px){#lab .lab{grid-template-columns:minmax(0,1fr)}.sim-code li{font-size:.81rem}}
 @media(max-width:500px){.sim-film .meter{grid-template-columns:repeat(4,minmax(0,1fr))}.sim-film .meter button{min-height:44px}.sim-controls button{min-height:44px}.sim-controls b{width:100%;margin-left:4px}.sim-diagram{padding:11px}.sim-diagram svg{min-height:0}}
 @media(prefers-reduced-motion:reduce){.sim-current{animation:none}}
+#overview{background:transparent;border:0;box-shadow:none;padding:0;display:grid;gap:13px}
+.reader-card{min-width:0;padding:16px 19px;background:var(--surface);border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow)}
+.reader-card h2{font:790 1.04rem/1.35 system-ui;margin-bottom:5px}.reader-card p{margin:7px 0 0;color:var(--muted)}
+.reader-note{display:grid;grid-template-columns:1fr 1fr;gap:12px}.reader-card .micro{margin:0 0 5px}
+.topology{margin-top:15px;display:grid;grid-template-columns:repeat(var(--stops),minmax(0,1fr));gap:19px}
+.topology-step{position:relative;min-width:0;padding:10px 8px;background:var(--paper);border:1px solid var(--line);border-top:2px solid var(--accent);border-radius:7px}
+.topology-step::after{content:"→";position:absolute;right:-17px;top:50%;transform:translateY(-50%);color:var(--fine);font-weight:800}.topology-step:last-child::after{content:none}
+.topology-step strong{display:block;line-height:1.35;font-size:.91rem;overflow-wrap:anywhere}.topology-step code{display:block;margin-top:5px;color:var(--muted);font-size:.76rem;overflow-wrap:anywhere}.reader-note .reader-card{min-height:134px}
+.reader-finish{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding-inline:2px}.reader-finish p{font-size:.85rem;color:var(--muted);margin:0!important}
+.reader-card.dense-lesson{margin-top:0;padding-top:15px}
+@media(max-width:720px){.reader-card{padding:13px 14px}.reader-note{grid-template-columns:1fr;gap:10px}.reader-note .reader-card{min-height:0}.topology{gap:12px}.topology-step{padding:7px 4px}.topology-step strong{font-size:.73rem}.topology-step code{font-size:.65rem}.topology-step::after{right:-11px;font-size:.75rem}}
+@media(max-width:420px){.topology{gap:13px;grid-template-columns:1fr}.topology-step{display:flex;align-items:center;justify-content:space-between;padding:6px 9px;border-top:1px solid var(--line);border-left:2px solid var(--accent);gap:8px}.topology-step::after{content:"↓";top:auto;bottom:-16px;right:50%;transform:none}.topology-step code{margin:0;font-size:.71rem}.topology-step strong{font-size:.81rem}}
 </style>
 </head>
 <body>
@@ -191,10 +203,14 @@ function residualDiagram(){
 }
 function outline(key){
   const m=model[key];
-  const flows=m.flow.map(([title,shape])=>'<div><b>'+title+'</b><small>'+shape+'</small></div>').join('<span aria-hidden="true">→</span>');
-  return '<div class="micro">架构图 / ARCHITECTURE</div>'+(key==="resnet"?'<div class="graph" style="margin-bottom:18px">'+residualDiagram()+'</div>':'<div class="flow" aria-label="按顺序排列的结构和张量形状">'+flows+'</div>')+
-    '<div class="insights"><article><h3>关键洞见</h3><p>'+m.insight+'</p></article><article><h3>什么时候不够用</h3><p>'+m.limit+'</p></article></div>'+
-    '<p style="margin-top:17px;font-size:.87rem">'+m.chapters+'</p>'+(key==="mlp"?'<a class="button primary" href="#mlp/lab">进入数值实验 →</a>':key==="densenet"?'<section class="dense-lesson" id="dense-demo"></section>':"");
+  const figure=key==="resnet"?'<div class="graph" style="margin-top:12px">'+residualDiagram()+'</div>':
+    '<div class="topology" style="--stops:'+m.flow.length+'" aria-label="按顺序排列的架构与张量形状">'+
+    m.flow.map(([title,shape])=>'<div class="topology-step"><strong>'+title+'</strong><code>'+shape+'</code></div>').join("")+'</div>';
+  return '<section class="reader-card"><span class="micro">架构图 / ARCHITECTURE</span><h2>沿着数据流看每一层</h2>'+figure+'</section>'+
+    '<div class="reader-note"><section class="reader-card"><span class="micro">关键洞见 / IDEA</span><h2>这一步解决什么？</h2><p>'+m.insight+'</p></section>'+
+    '<section class="reader-card"><span class="micro">边界 / TRADE-OFF</span><h2>什么时候不够用？</h2><p>'+m.limit+'</p></section></div>'+
+    (key==="densenet"?'<section class="reader-card dense-lesson" id="dense-demo"></section>':"")+
+    '<div class="reader-finish"><p>'+m.chapters+'</p>'+(key==="mlp"?'<a class="button primary" href="#mlp/lab">进入数值实验 →</a>':'<a class="button" href="#map">返回线路图</a>')+'</div>';
 }
 function denseDemo(){
   const same=[["A",[2,5]],["B",[7,1]]];
