@@ -630,6 +630,17 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .inception-sheet{padding:14px 17px;border:1px solid var(--line);background:var(--surface);border-radius:14px}
 .in-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .in-head h2{font-size:1.26rem;margin:2px 0 10px}
+.in-design{display:flex;align-items:flex-end;flex-direction:column;gap:4px}
+.in-design>label{color:var(--muted);font-size:.78rem;white-space:nowrap}
+.in-design input{accent-color:var(--accent)}
+.in-budget{display:flex;flex-wrap:wrap;gap:5px 12px;font-size:.78rem;color:var(--muted)}
+.in-budget b{font:700 .85rem var(--mono);color:var(--ink)}
+@media(min-width:701px) and (max-width:1100px){
+  .lesson:has(#cnn-inception:not([hidden])){margin-top:21px}
+  .lesson:has(#cnn-inception:not([hidden])) .lesson-head h1{font-size:clamp(2rem,4.6vw,3rem);margin-bottom:7px}
+  .lesson:has(#cnn-inception:not([hidden])) .lesson-head p{margin-bottom:9px}
+  #cnn-inception .inception-sheet{padding-block:10px}
+}
 .in-board{display:grid;grid-template-columns:minmax(110px,.9fr) minmax(270px,3fr) minmax(145px,1.2fr);gap:12px;align-items:stretch}
 .in-input,.in-out{display:grid;place-content:center;gap:4px;min-width:0;border:1px solid var(--line);background:var(--surface);border-radius:5px;text-align:center}
 .in-board code{font:700 12px var(--mono)}
@@ -2487,70 +2498,110 @@ function setupLeNet(){
   paint(0);
 }
 
-const inceptionBranches=[
-  {label:"1×1",prep:"直接投影",op:"1×1 卷积",out:64,weight:192*64},
-  {label:"3×3",prep:"1×1 · 192→96",op:"3×3 · 96→128",out:128,weight:192*96+9*96*128},
-  {label:"5×5",prep:"1×1 · 192→16",op:"5×5 · 16→32",out:32,weight:192*16+25*16*32},
-  {label:"池化",prep:"3×3 最大池化",op:"1×1 · 192→32",out:32,weight:192*32}
-];
-function traceInception(inputWidth){
-  if(!Number.isInteger(inputWidth)||inputWidth<3||inputWidth>224)throw RangeError("width");
+// The original paper's two consecutive 28×28 modules. Counts exclude bias.
+const inceptionWidth={
+  "3a":{c:192,out:[64,128,32,32],reduce:[96,16]},
+  "3b":{c:256,out:[128,192,96,64],reduce:[128,32]}
+};
+function traceInception(inputWidth,moduleId="3a",reduce=true){
+  if(!Number.isInteger(inputWidth)||inputWidth<3||inputWidth>224||
+      !Object.hasOwn(inceptionWidth,moduleId)||typeof reduce!=="boolean")throw RangeError("Inception configuration");
+  const {c,out,reduce:[r3,r5]}=inceptionWidth[moduleId],k=[1,3,5,1];
   let start=0;
-  return inceptionBranches.map(b=>{
-    const end=start+b.out, row={...b,start,end,shape:[1,b.out,inputWidth,inputWidth]};
+  return out.map((channels,i)=>{
+    const kernel=k[i],via=reduce&&kernel>1?(i===1?r3:r5):0,end=start+channels;
+    const prep=i===3?"3×3 最大池化":via?"1×1 · "+c+"→"+via:"直接读取 "+c+" C";
+    const row={label:i===3?"池化":kernel+"×"+kernel,prep,op:kernel+"×"+kernel+" · "+(via||c)+"→"+channels,
+      out:channels,weight:c*via+kernel*kernel*(via||c)*channels,direct:kernel*kernel*c*channels,
+      start,end,shape:[1,channels,inputWidth,inputWidth],via,kernel};
     start=end;return row;
   });
 }
 globalThis.NNlabInception=Object.freeze({trace:traceInception});
 function setupInception(){
   const host=E("cnn-inception");
-  host.innerHTML='<section class="inception-sheet" aria-labelledby="in-title"><header class="in-head">'+
-    '<div><span class="micro">GOOGLENET / INCEPTION (3a)</span><h2 id="in-title">一张输入，四条并行支路</h2></div>'+
-    '<span class="phase-tag">N × C × H × W</span></header>'+
-    '<div class="in-board"><div class="in-input"><b>同一输入</b><code>1 × 192 × 28 × 28</code></div>'+
+  host.innerHTML='<section id="in-player" class="inception-sheet" aria-labelledby="in-title"><header class="in-head">'+
+    '<div><span class="micro">GOOGLENET / INCEPTION</span><h2 id="in-title">一张输入，四条并行支路</h2></div>'+
+    '<div class="in-design"><div class="group-toggle" role="group" aria-label="选择论文模块">'+
+    '<button type="button" data-in-module="3a">3a · 192 → 256</button><button type="button" data-in-module="3b">3b · 256 → 480</button></div>'+
+    '<label><input type="checkbox" id="in-reduce" checked> 宽核前保留 1×1 降维</label></div></header>'+
+    '<div class="in-board"><div class="in-input"><b>同一输入</b><code id="in-shape"></code></div>'+
     '<div id="in-lanes" aria-label="选择要检查的支路"></div>'+
-    '<div class="in-out"><b>沿 C 拼接</b><code>1 × 256 × 28 × 28</code><div id="in-slices" aria-label="拼接后的通道切片"></div></div></div>'+
+    '<div class="in-out"><b>沿 C 拼接</b><code id="in-joined"></code><div id="in-slices" aria-label="拼接后的通道切片"></div></div></div>'+
     '<p class="in-caption" id="in-caption"></p>'+
+    '<div class="in-budget"><span>无偏置卷积权重</span> <b id="in-weights"></b><span id="in-counterfactual"></span></div>'+
     '<div class="in-transport"><button id="in-prev">上一步</button><button id="in-play" class="primary">连续播放</button><button id="in-next">下一步</button>'+timelineMarkup("in")+'</div>'+
     '<div class="in-network"><div><b>整网的辅助分类器</b><label><input type="checkbox" id="in-train" checked> 从训练视角看</label></div>'+
     '<div class="in-network-rail"><span>3a → 3b</span><span>4a <small data-aux>辅助头</small></span><span>4b → 4c</span><span>4d <small data-aux>辅助头</small></span><span>4e → 5a → 5b</span><b>主分类头</b></div>'+
-    '<p id="in-aux-note"></p></div><p class="stack-note">结构演示，不是训练过程。步幅均为 1；3×3 / 5×5 卷积分别填充 1 / 2，池化填充 1，保证四路高宽相同。'+
-    '<a href="https://openaccess.thecvf.com/content_cvpr_2015/papers/Szegedy_Going_Deeper_With_2015_CVPR_paper.pdf#page=5">原论文表 1 与辅助头</a></p></section>'+
-    '<details class="stack-code"><summary>跑一下 PyTorch：复现 3a 的四条支路</summary><pre id="in-torch"><code>import torch\nfrom torch import nn\n\ndef conv(a, b, k):\n    return [nn.Conv2d(a, b, k, padding=k // 2), nn.ReLU()]\n\nbranches = nn.ModuleList([\n    nn.Sequential(*conv(192, 64, 1)),\n    nn.Sequential(*conv(192, 96, 1), *conv(96, 128, 3)),\n    nn.Sequential(*conv(192, 16, 1), *conv(16, 32, 5)),\n    nn.Sequential(nn.MaxPool2d(3, stride=1, padding=1), *conv(192, 32, 1)),\n])\nx = torch.ones(1, 192, 28, 28)\nwith torch.no_grad():\n    ys = [branch(x) for branch in branches]\n    print([tuple(y.shape) for y in ys])\n    print(tuple(torch.cat(ys, dim=1).shape))</code></pre>'+
-    '<p>这是原论文 3a 的通道宽度和空间运算，不包含权重或整个 GoogLeNet。<a href="#cnn/coding">先手写一个 CNN →</a></p></details>';
-  const lanes=E("in-lanes"), slices=E("in-slices"),trace=traceInception(28);
-  lanes.innerHTML=trace.map((l,i)=>'<button type="button" data-lane="'+i+'"><b>'+l.label+'</b><span>'+l.prep+'</span><span>'+l.op+'</span><code>'+l.out+' C</code></button>').join("");
-  slices.innerHTML=trace.map((l,i)=>'<span style="flex:'+l.out+'" data-lane="'+i+'" title="通道 '+(l.start+1)+'–'+l.end+'">'+l.out+'</span>').join("");
-  let at=0,branch=-1,timeline;
-  const labels=["输入","四路并行","拼接","整网训练与推理"];
+    '<p id="in-aux-note"></p></div><p class="stack-note">步幅均为 1，3×3 / 5×5 分别填充 1 / 2，池化填充 1。去掉降维只是成本对照：高宽与输出通道数相同，不代表两种网络的输出值或精度相同。'+
+    '<a href="https://openaccess.thecvf.com/content_cvpr_2015/papers/Szegedy_Going_Deeper_With_2015_CVPR_paper.pdf#page=5">原论文表 1</a></p></section>'+
+    '<details class="stack-code"><summary id="in-torch-label"></summary><pre id="in-torch"><code></code></pre>'+
+    '<p>可复制到独立 Python 环境验证形状与权重数；不是整网或预训练权重。<a href="#cnn/coding">先手写一个 CNN →</a></p></details>';
+  const lanes=E("in-lanes"),slices=E("in-slices"),nums=v=>v.toLocaleString("en-US");
+  const moduleButtons=[...host.querySelectorAll("[data-in-module]")], labels=["输入","四路并行","拼接","整网训练与推理"];
+  let at=0,branch=-1,moduleId="3a",reduce=true,trace=traceInception(28),timeline;
+  const nsum=rows=>rows.reduce((sum,l)=>sum+l.weight,0);
+  function rebuild(){
+    trace=traceInception(28,moduleId,reduce);
+    const {c}=inceptionWidth[moduleId],out=trace.at(-1).end;
+    E("in-shape").textContent="1 × "+c+" × 28 × 28";
+    E("in-joined").textContent="1 × "+out+" × 28 × 28";
+    lanes.innerHTML=trace.map((l,i)=>'<button type="button" data-lane="'+i+'"><b>'+l.label+'</b><span>'+l.prep+'</span><span>'+l.op+'</span><code>'+l.out+' C</code></button>').join("");
+    slices.innerHTML=trace.map((l,i)=>'<span style="flex:'+l.out+'" data-lane="'+i+'" title="通道 '+(l.start+1)+'–'+l.end+'">'+l.out+'</span>').join("");
+    moduleButtons.forEach(el=>el.setAttribute("aria-pressed",String(el.dataset.inModule===moduleId)));
+    const saved=nsum(traceInception(28,moduleId,true)),direct=nsum(traceInception(28,moduleId,false));
+    E("in-weights").textContent=nums(nsum(trace));
+    E("in-counterfactual").textContent=reduce?"对照 · 不降维 "+nums(direct)+"，多 "+nums(direct-saved):
+      "对照 · 论文版 "+nums(saved)+"，少 "+nums(direct-saved);
+    const ops=trace.map((l,i)=>{
+      const start=i===3?"nn.MaxPool2d(3, stride=1, padding=1), ":"";
+      const via=l.via?"*conv("+c+", "+l.via+", 1), ":"";
+      return "    nn.Sequential("+start+via+"*conv("+(l.via||c)+", "+l.out+", "+l.kernel+")),";
+    });
+    E("in-torch-label").textContent="PyTorch 对照："+moduleId+" "+(reduce?"论文宽度":"去掉降维后的形状");
+    E("in-torch").firstElementChild.textContent=[
+      "import torch","from torch import nn","","def conv(a, b, k):",
+      "    return [nn.Conv2d(a, b, k, padding=k // 2, bias=False), nn.ReLU()]","",
+      "branches = nn.ModuleList([",...ops,"])",
+      "x = torch.ones(1, "+c+", 28, 28)","with torch.no_grad():","    ys = [branch(x) for branch in branches]",
+      "    print([tuple(y.shape) for y in ys])","    print(tuple(torch.cat(ys, dim=1).shape))"
+    ].join("\n");
+  }
   function trainView(){
     const train=E("in-train").checked;
     host.querySelectorAll("[data-aux]").forEach(e=>e.hidden=!train);
     E("in-aux-note").textContent=train?"训练：4a、4d 各接一个辅助分类器。总损失 = 主损失 + 0.3 ×（两项辅助损失之和）。":
-      "推理：不用辅助分类器，只输出主分类头的结果。3a 本身在训练和推理时都执行。";
+      "推理：不用辅助分类器，只输出主分类头的结果。3a 和 3b 在训练与推理时都执行。";
   }
   function paint(i){
     at=i;host.dataset.beat=String(i);
-    if(at<=1)branch=-1;
+    if(i<=1)branch=-1;
     for(const el of host.querySelectorAll("[data-lane]")){
-      const chosen=+el.dataset.lane===branch;
-      el.toggleAttribute("data-picked",chosen);
-      if(el.tagName==="BUTTON")el.setAttribute("aria-pressed",String(chosen));
+      const picked=+el.dataset.lane===branch;
+      el.toggleAttribute("data-picked",picked);
+      if(el.tagName==="BUTTON")el.setAttribute("aria-pressed",String(picked));
     }
+    const {c}=inceptionWidth[moduleId];
     const messages=[
-      "把同一个 192 通道张量分给四条路，不是提前把 192 个通道切成四份。",
-      "四路可独立计算，输出分别有 64、128、32、32 个通道。先做 1×1 降通道，可大幅减小宽核的参数量。",
-      "每一路仍是 28×28。拼接保留四块结果：64 + 128 + 32 + 32 = 256，不把它们求和。",
-      "继续看整网：辅助分类器在 4a、4d，不在这个 3a 模块里。勾选和取消，比较训练与推理。"
+      (moduleId==="3b"?"3a 的 256 个输出通道，一起作为 3b 的输入。":"把同一个 192 通道张量分给四条路，不是先切四份。"),
+      reduce?"四路各自计算。3×3、5×5 先读 1×1 降维后的张量，少做昂贵的宽核乘法。":
+        "四路各自计算。去掉降维后，3×3 和 5×5 都直接读 "+c+" 个输入通道。",
+      "高宽仍是 28×28。沿 C 保留四块结果："+trace.map(l=>l.out).join(" + ")+" = "+trace.at(-1).end+"，不是逐元素相加。",
+      "辅助分类器在 4a、4d，不属于 3a 或 3b。切换训练或推理，比较它们何时启用。"
     ];
     const row=trace[branch];
     E("in-caption").textContent=row?
-      row.label+"支路 → 输出通道 "+(row.start+1)+"–"+row.end+"。本路卷积权重 "+row.weight.toLocaleString("en-US")+
-      " 个（不含偏置）"+(branch===2?"；若直接做 192→32 的 5×5，则是 153,600 个。":"。"):messages[i];
+      row.label+"支路 → 输出通道 "+(row.start+1)+"–"+row.end+"。本路卷积权重 "+nums(row.weight)+
+      " 个（不含偏置）"+(row.via?"；若直接做 "+c+"→"+row.out+" 的 "+row.label+"，则是 "+nums(row.direct)+" 个。":"。"):messages[i];
   }
+  rebuild();
   timeline=connectTimeline({prefix:"in",playId:"in-play",prevId:"in-prev",nextId:"in-next",
-    position:()=>at,end:()=>3,render:i=>{branch=-1;paint(i)},label:i=>labels[i],interval:1550});
-  lanes.onclick=e=>{const node=e.target.closest("button[data-lane]");if(node){timeline.seek(2);branch=+node.dataset.lane;paint(2)}};
+    position:()=>at,end:()=>3,render:paint,label:i=>labels[i],interval:1550,
+    onStart:()=>{branch=-1;if(E("in-player").getBoundingClientRect().bottom>innerHeight)framePlayback(E("in-player"))}});
+  function update(){reduce=E("in-reduce").checked;rebuild();timeline.seek(at)}
+  moduleButtons.forEach(el=>el.onclick=()=>{moduleId=el.dataset.inModule;update()});
+  E("in-reduce").onchange=update;
+  lanes.onclick=e=>{const node=e.target.closest("button[data-lane]");if(node){branch=+node.dataset.lane;timeline.seek(2)}};
   E("in-train").onchange=trainView;
   paint(0);trainView();
 }
@@ -4402,7 +4453,7 @@ function route(){
   }
   if(routePage==="inception"){
     E("lesson-title").textContent="GoogLeNet：把不同尺度并在一起";
-    E("lesson-intro").textContent="追踪 3a 的四路输出，再把整网切到训练或推理看看。";
+    E("lesson-intro").textContent="看 3a 的输出接进 3b，再比较拿掉 1×1 降维会多花多少权重。";
   }
   if(routePage==="pyramid"){
     E("lesson-title").textContent="Pyramid RNN：合并相邻时间步";
