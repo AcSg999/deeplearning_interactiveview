@@ -1679,13 +1679,19 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
     const action=document.createElement("button");
     action.type="button";action.id="hint-inspect-draft";action.textContent="检查当前草稿";
     action.onclick=()=>{
-      const source=editor.value,run=context(),observation=observeHintDraft(source);
+      const source=editor.value,run=context(),observation=run?.message?null:observeHintDraft(source);
       const line=run?.line??observation?.line;
       const heading=document.createElement("small"),p=document.createElement("p");
-      heading.textContent=run?.line?"这份代码刚才的本地报错":observation?"当前草稿观察":"还缺一条信息";
-      p.textContent=run?.line?run.message:observation?.message??
+      heading.textContent=run?.message?"这份代码刚才的本地报错":observation?"当前草稿观察":"还缺一条信息";
+      p.textContent=run?.message||observation?.message||
         "是运行时报错误，还是能运行但结果不对？告诉我出问题的那一行，或你预期看到的输出。";
-      refine.replaceChildren();output.replaceChildren(heading,p);output.setAttribute("tabindex","-1");output.focus({preventScroll:true});
+      refine.replaceChildren();output.replaceChildren(heading,p);
+      if(run?.message&&!run.line){
+        const detail=document.createElement("small");
+        detail.textContent="运行器没有定位到某一行。先在终端对照预期与实际，不猜哪一行写错。";
+        output.append(detail);
+      }
+      output.setAttribute("tabindex","-1");output.focus({preventScroll:true});
       addJump("hint-draft-line",line,()=>source===editor.value&&(!run||run===context()));
     };
     refine.append(action);
@@ -2025,7 +2031,7 @@ function setupCoding(lesson){
     diagram+'<div class="ide-shape" aria-label="输入到输出形状"><code>'+before+'</code><span aria-hidden="true">→</span><code>'+after+'</code></div>'+
     '<p class="ide-intro">'+intro+'</p><span id="kernel" class="kernel" role="status">检查内核…</span>'+hints+'</aside></div></div>';
   const input=E("code-cell"),painted=E("ide-colors"),numbers=E("ide-lines"),output=E("cell-output");
-  let ready=false,running=false,runCount=0,errorLine=null,leaveTab=false,recent=null,resetHints=()=>{};
+  let ready=false,running=false,runCount=0,draftRevision=0,errorLine=null,leaveTab=false,recent=null,resetHints=()=>{};
   const current=()=>E("code-cell")===input;
   input.value=saved(draft,rnn?rnnCell:dense?denseCell:resnet?resnetCell:cnn?cnnCell:mlpCell);
   if(guide)E("ide-guide").innerHTML=guide;
@@ -2092,7 +2098,7 @@ function setupCoding(lesson){
     if(!ready)await probe();
     if(!current())return;
     if(!ready){write(["后端未连接。请启动 python serve.py 并从 localhost 打开工作台。"],"fail");return}
-    running=true;const n=++runCount,submitted=input.value;errorLine=null;recent=null;resetHints();E("go-line").hidden=true;
+    running=true;const n=++runCount,submitted=input.value,submittedRevision=draftRevision;errorLine=null;recent=null;resetHints();E("go-line").hidden=true;
     E("cell-count").textContent="In ["+n+"] · 正在执行";
     E("run-cell").disabled=E("grade-cell").disabled=true;
     status("PyTorch CPU · 忙碌",true);
@@ -2102,13 +2108,17 @@ function setupCoding(lesson){
         body:JSON.stringify({mode,lesson,source:submitted}),signal:AbortSignal.timeout(10000)});
       const data=await r.json();
       if(!current())return;
-      write(["Out ["+n+"]",...(Number.isInteger(data.line)?["第 "+data.line+" 行"]:[]),...(Array.isArray(data.lines)?data.lines:["无输出。"])],data.ok?"pass":"fail");
-      if(input.value===submitted&&Number.isInteger(data.line)&&data.line>0&&data.line<=submitted.split("\n").length){
+      const sameDraft=draftRevision===submittedRevision&&input.value===submitted;
+      write(["Out ["+n+"]",...(!sameDraft?["这是上一版草稿的输出；重新运行才会检查当前代码。"]:[]),
+        ...(Number.isInteger(data.line)?["第 "+data.line+" 行"]:[]),...(Array.isArray(data.lines)?data.lines:["无输出。"])],data.ok?"pass":"fail");
+      if(sameDraft&&Number.isInteger(data.line)&&data.line>0&&data.line<=submitted.split("\n").length){
         errorLine=data.line;E("go-line").hidden=false;
       }
-      if(!data.ok&&input.value===submitted&&(Object.hasOwn(rules,data.hint)||errorLine)){
-        const message=Array.isArray(data.lines)?String(data.lines.at(-1)??"").slice(0,260):"";
-        recent={key:data.hint,line:errorLine,message};
+      // Only a structured exercise result may supply evidence; ignore
+      // transport status/errors and results for any older draft revision.
+      if(!data.ok&&sameDraft&&(r.ok||r.status===422)){
+        const message=Array.isArray(data.lines)?String(data.lines.at(-1)??"").trim().slice(0,260):"";
+        if(message)recent={key:data.hint,line:errorLine,message};
       }
     }catch{
       ready=false;if(current())write(["运行未完成。请确认 localhost 后端仍在运行，再试一次。"],"fail");
@@ -2139,7 +2149,7 @@ function setupCoding(lesson){
     const a=document.createElement("a"),url=URL.createObjectURL(new Blob([input.value],{type:"text/plain;charset=utf-8"}));
     a.href=url;a.download=file;a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);
   };
-  input.oninput=()=>{errorLine=null;recent=null;E("go-line").hidden=true;resetHints();save(draft,input.value);paintEditor()};
+  input.oninput=()=>{draftRevision++;errorLine=null;recent=null;E("go-line").hidden=true;resetHints();save(draft,input.value);paintEditor()};
   input.onscroll=syncScroll;
   for(const type of ["click","keyup","select"])input.addEventListener(type,coords);
   input.addEventListener("keydown",e=>{
