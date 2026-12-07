@@ -62,3 +62,35 @@ Neither fallback showed a portable benefit at the existing error rate:
 the first gained nothing on the new probe, and the second added errors.
 Keep the web lesson's existing clarification path. Do not retune against
 these test scores and report the same sets as fresh evidence.
+
+### Behavioral pairs: can the same words mean a different request?
+
+Run `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python experiments/hint_intent/paired_probe.py`
+with CPU PyTorch, NumPy and Node. This freezes 14 original pairs (28 requests)
+separately from the training, validation and previous test sets. Following the
+paired behavioral testing idea of [Ribeiro et al. (ACL 2020)](https://aclanthology.org/2020.acl-main.442/),
+a pair passes only if both answers are appropriate, including a needed
+clarification or decline. The wording can shift between a hint and an opt-out,
+between two priorities, or from one blocker to an unresolved mix. Two pairs
+check a new context that should not change the selected topic. No CheckList
+code or dataset is used.
+
+Gates were selected on the existing validation split, before scoring any pair.
+A unanimous DAN challenger adds a route only when all three trained seeds agree
+on the category and the weakest confidence and margin pass its validation gate.
+All fallback policies leave explicit routes from the existing engine intact.
+
+| Policy | Correct hint routes | Wrong routes | Wrong routes on expected abstentions | Both sides correct (of 14) |
+| --- | ---: | ---: | ---: | ---: |
+| Rules only | 8 | 7 | 4 | 2 |
+| Rules + character n-gram MLP | 8 | 8 | 5 | 2 |
+| Rules + DAN (each of three seeds) | 8 | 7 | 4 | 2 |
+| Rules + unanimous DAN | 8 | 8 | 4 | 2 |
+
+None improved this held-out probe, including consensus. Rules already give a
+wrong route in three of the four opt-out pairs. Adding a model only on
+clarification cannot fix those existing decisions. A promising next check is
+explicit “no hint” scope and a narrow choice when two requests appear, with
+fresh paired examples rather than retuning against this audit. Neither a
+route nor an abstention score measures usefulness on topics outside the
+existing hint bank. No weights or UI changes are part of this experiment.
