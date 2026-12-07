@@ -510,6 +510,14 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 #conv-epoch-kernel button{padding:2px;font-size:.72rem}
 #conv-epoch-cell{min-height:1.7em}
 @media(max-width:650px){.conv-epoch-body{grid-template-columns:1fr}}
+#res-epoch-panel .res-mode{margin:0 0 .42rem}
+#res-epoch-paths{margin:.5rem 0;gap:.3rem}
+#res-epoch-paths > div{padding:.25rem .45rem}
+.res-epoch-chart svg{display:block;width:100%;max-height:170px}
+.res-epoch-chart path{fill:none;stroke:var(--line)}
+.res-epoch-chart polyline{fill:none;stroke:var(--violet);stroke-width:2.5}
+.res-epoch-chart circle{fill:var(--violet)}
+.res-epoch-chart text{font:11px var(--mono);fill:var(--muted)}
 </style>
 </head>
 <body>
@@ -1692,6 +1700,97 @@ function residualLabSvg(s,step,projected){
     box(478,56,142,"ReLU",val(s.out,3),step===3)+
     '<text x="416" y="25" class="res-time" text-anchor="middle">'+(back?'反向：右 → 左':'前向：左 → 右')+'</text></svg>';
 }
+// The same vector block, trained on a fixed two-example dataset. The browser
+// calculates the trace; the regression independently checks PyTorch autograd.
+function resEpochTrace(projected=false,rate=.15){
+  const width=projected?3:2;
+  const data=[
+    {id:"A",x:[.7,-.4],target:[.48,.36,.25].slice(0,width)},
+    {id:"B",x:[.3,.58],target:[.44,.25,.19].slice(0,width)}
+  ];
+  const evalLoss=p=>data.reduce((n,q)=>n+residualTrace(q.x,q.target,p).loss,0)/data.length;
+  let p=residualParams(projected);
+  const frames=[{epoch:0,n:0,phase:"eval",p,mean:evalLoss(p)}];
+  for(let epoch=1;epoch<=5;epoch++){
+    for(const [i,q] of data.entries()){
+      const n=(epoch-1)*data.length+i,t=residualTrace(q.x,q.target,p);
+      frames.push({epoch,n,phase:"gradient",p,q,t});
+      const after=residualUpdate(p,t.grad,rate);
+      frames.push({epoch,n:n+1,phase:"step",p:after,prior:p,q,t,after:residualTrace(q.x,q.target,after)});
+      p=after;
+    }
+    frames.push({epoch,n:epoch*data.length,phase:"eval",p,mean:evalLoss(p)});
+  }
+  return frames;
+}
+globalThis.NNlabResidualEpochTrace=resEpochTrace;
+function setupResEpochs(el){
+  const manual=el.querySelector(".lab"),lead=el.querySelector(".lab-lead");
+  lead.insertAdjacentHTML("beforebegin",'<div class="mlp-lenses" role="group" aria-label="残差实验模式">'+
+    '<button id="res-lens-step" aria-pressed="true">拆解一步 · 两条梯度</button><button id="res-lens-epochs" aria-pressed="false">连续训练 · 5 个 epoch</button></div>'+
+    '<section id="res-epoch-panel" class="sim-card epoch-panel" hidden aria-label="残差块五轮训练">'+
+    '<div class="epoch-title"><div><span class="micro">训练实验 / RESIDUAL BLOCK</span><h3>有梯度，不一定有参数可更新</h3></div><span class="phase-tag" id="res-epoch-badge"></span></div>'+
+    '<div class="controls res-mode" role="group" aria-label="训练所用的捷径"><button id="res-epoch-i" aria-pressed="true">恒等 · 2→2</button><button id="res-epoch-p" aria-pressed="false">投影 · 2→3</button></div>'+
+    '<p class="epoch-intro">每轮依次训练 A、B，完成两次 SGD。固定两条样本，轮末只评估半均方误差（½ MSE）。这是向量版残差块，不包含卷积和 BN。</p>'+
+    '<div class="epoch-body"><figure><figcaption>两条训练样本的平均损失 · 轮末</figcaption><div class="res-epoch-chart" id="res-epoch-chart"></div></figure>'+
+    '<div class="epoch-readout"><p class="micro" id="res-epoch-counter"></p><strong id="res-epoch-action"></strong>'+
+    '<div class="res-summary" id="res-epoch-paths"></div><p id="res-epoch-explain"></p></div></div>'+
+    '<div class="epoch-control"><button id="res-epoch-prev">上一步</button><button id="res-epoch-play" class="primary">连续播放</button><button id="res-epoch-next">下一步</button><button id="res-epoch-reset">回到初始</button>'+timelineMarkup("res-epoch")+'</div>'+
+    '<p class="epoch-note">η = 0.15，不加动量。切换捷径会启动另一个不同输出宽度的算例，不用两边的损失判优劣。</p></section>');
+  let projected=false,at=0,trace=resEpochTrace(),timeline;
+  const dec=n=>n.toFixed(5);
+  const display=(label,v)=>'<div><b>'+label+'</b><code>'+v+'</code></div>';
+  function paint(i){
+    at=i;
+    const f=trace[i],t=f.t,update=f.phase==="step",evaluate=f.phase==="eval";
+    E("res-epoch-badge").textContent=i?"EPOCH "+f.epoch+" / 5":"训练前";
+    E("res-epoch-counter").textContent="SGD "+f.n+" / 10";
+    E("res-epoch-action").textContent=evaluate?(i?"轮末：":"初始：")+"平均损失 "+dec(f.mean):
+      "样本 "+f.q.id+" · "+(update?"已更新参数":"沿两条路反传");
+    const side=projected?"P[0,0]":"恒等捷径";
+    function parameter(k){
+      const current=f.p[k][0][0];
+      if(update)return dec(f.prior[k][0][0])+" → "+dec(current);
+      return dec(current)+(evaluate?"":"；梯度 "+dec(t.grad[k][0][0]));
+    }
+    E("res-epoch-paths").innerHTML=(t?display("主路给输入",vec(t.dxMain))+display("捷径给输入",vec(t.dxSkip))+
+      display("输入收到的总梯度",vec(t.dx)):"")+display("W₂[0,0]",parameter("w2"))+
+      display(side,projected?parameter("p"):"无参数可改");
+    E("res-epoch-explain").textContent=evaluate?"损失用同一份参数测两条样本，不做更新。":
+      update?"该样本损失 "+dec(t.loss)+" → "+dec(f.after.loss)+"。下一样本从更新后的参数继续。":
+      projected?"捷径用 Pᵀ 把梯度传回输入，同时算出 P 自己的参数梯度。":
+      "加号把梯度分给两路。恒等捷径会把梯度传给输入，但没有自己的可训练参数。";
+    const points=trace.filter(q=>q.phase==="eval"),limit=Math.max(...points.map(q=>q.mean),1e-12);
+    const xy=points.map((q,j)=>[48+59*j,112-80*q.mean/limit]);
+    const seen=xy.filter((_,j)=>j<=Math.floor(i/5));
+    E("res-epoch-chart").innerHTML='<svg viewBox="0 0 374 138" role="img" aria-label="横轴 epoch，纵轴平均损失"><path d="M48 30V112H343"/><text x="3" y="34">'+dec(limit)+'</text><text x="31" y="115">0</text>'+
+      xy.map(([x],j)=>'<text x="'+x+'" y="133" text-anchor="middle">'+(j||"初始")+'</text>').join("")+
+      '<polyline points="'+seen.map(v=>v.join(",")).join(" ")+'"/>'+
+      seen.map(([x,y],j)=>'<circle cx="'+x+'" cy="'+y+'" r="3.6"><title>'+dec(points[j].mean)+'</title></circle>').join("")+'</svg>';
+  }
+  timeline=connectTimeline({prefix:"res-epoch",playId:"res-epoch-play",prevId:"res-epoch-prev",nextId:"res-epoch-next",
+    position:()=>at,end:()=>trace.length-1,render:paint,interval:650,label:i=>{
+      const f=trace[i];return i?"第 "+f.epoch+" 轮，"+(f.phase==="eval"?"轮末评估":f.q.id+(f.phase==="step"?" 更新":" 求梯度")):"训练前";
+    }});
+  function mode(value){
+    projected=value;trace=resEpochTrace(value);
+    E("res-epoch-i").setAttribute("aria-pressed",String(!value));
+    E("res-epoch-p").setAttribute("aria-pressed",String(value));
+    timeline.seek(0);
+  }
+  function view(show){
+    activeTimeline?.();
+    E("res-epoch-panel").hidden=!show;manual.hidden=show;lead.hidden=show;
+    E("res-lens-step").setAttribute("aria-pressed",String(!show));E("res-lens-epochs").setAttribute("aria-pressed",String(show));
+  }
+  E("res-lens-step").onclick=()=>view(false);
+  E("res-lens-epochs").onclick=()=>view(true);
+  E("res-epoch-i").onclick=()=>mode(false);
+  E("res-epoch-p").onclick=()=>mode(true);
+  E("res-epoch-reset").onclick=()=>timeline.seek(0);
+  paint(0);
+}
+
 function setupResidualLab(){
   const el=E("resnet-lab");
   const stages=["输入","两条支路","相加","激活与损失","拆开梯度","梯度汇总","参数更新"];
@@ -1739,6 +1838,7 @@ function setupResidualLab(){
   el.querySelectorAll("[data-proj]").forEach(b=>b.onclick=()=>{projected=Boolean(+b.dataset.proj);p=residualParams(projected);last=null;go(0)});
   el.querySelectorAll("[data-res-step]").forEach((b,i)=>b.onclick=()=>go(i));
   paint();
+  setupResEpochs(el);
 }
 
 const epochExamples=[
