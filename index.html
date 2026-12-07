@@ -312,16 +312,64 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .transition-panels .conv-grid>*{font-size:clamp(.61rem,1.2vw,.78rem)}
 #tr-pool button{min-height:36px}
 @media(max-width:1050px){.transition-panels{grid-template-columns:repeat(2,minmax(0,1fr))}.transition-panels>div:last-child{max-width:180px;grid-column:1/-1}}
+/* Starter cards are a separate reading surface, not a new layout for the model chapters. */
+:root{--torch-accent:#a74833}
+:root[data-theme=dark]{--torch-accent:#f39778}
+.torch-onramp{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:15px;text-decoration:none;
+  padding:10px 14px;margin:0 0 19px;border:1px solid var(--line);border-left:3px solid var(--torch-accent);border-radius:8px;background:var(--surface)}
+.torch-onramp:hover{border-color:var(--torch-accent)}
+.torch-start-num{font:750 .9rem var(--mono);color:var(--torch-accent)}
+.torch-onramp b{display:block;font-size:1.02rem}
+.torch-onramp small{color:var(--muted);font-size:.82rem}
+.torch-start-cta{font-size:.83rem;font-weight:740;color:var(--torch-accent)}
+.torch-heading h1{font-size:clamp(1.95rem,5.3vw,3.42rem)}
+.torch-syllabus{display:flex;gap:7px 19px;flex-wrap:wrap;color:var(--muted);font-size:.83rem;
+  border-block:1px solid var(--line);padding:8px 0;margin-bottom:16px}
+.torch-syllabus span:first-child{color:var(--torch-accent);font-weight:750}
+.torch-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px}
+.torch-card{display:flex;flex-direction:column;min-width:0;border:1px solid var(--line);border-radius:10px;background:var(--surface);perspective:1600px}
+.torch-face-stack{display:grid;flex:1;transform-style:preserve-3d;transition:transform 340ms var(--motion-out)}
+.torch-card[data-flipped] .torch-face-stack{transform:rotateY(180deg)}
+.torch-face{min-width:0;grid-area:1/1;backface-visibility:hidden;display:flex;flex-direction:column;padding:16px 17px;min-height:240px}
+.torch-front{cursor:pointer}
+.torch-back{transform:rotateY(180deg)}
+.torch-face[aria-hidden=true]{pointer-events:none}
+.torch-card-index{display:flex;justify-content:space-between;gap:9px;margin-bottom:10px;color:var(--muted);font:700 .76rem var(--mono)}
+.torch-card-index span:first-child{color:var(--torch-accent)}
+.torch-front h2{font-size:1.25rem;letter-spacing:-.025em;margin:4px 0 7px}
+.torch-front p,.torch-back p{color:var(--muted);font-size:.89rem}
+.torch-example-flow{display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding-top:13px;margin-top:auto;font:.78rem var(--mono)}
+.torch-example-flow span:not(.torch-arrow){border:1px solid var(--line);background:var(--paper);border-radius:5px;padding:3px 6px}
+.torch-arrow{color:var(--torch-accent)}
+.torch-back pre{margin:0 0 6px;font-size:.77rem;padding:9px 10px}
+.torch-back a{align-self:flex-start;color:var(--torch-accent);font-size:.8rem;margin-top:auto;padding-top:6px}
+.torch-flip-bar{display:flex;align-items:center;justify-content:space-between;gap:7px;
+  border-top:1px solid var(--line);padding:7px 13px;color:var(--muted);font:700 .76rem var(--mono)}
+.torch-flip-bar button{min-height:35px;font-size:.79rem;border-radius:6px}
+.torch-flip-bar button:hover{border-color:var(--torch-accent)}
+.torch-next{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+@media(max-width:650px){.torch-cards{grid-template-columns:minmax(0,1fr)}}
+@media(prefers-reduced-motion:reduce){
+  .torch-face-stack,.torch-card[data-flipped] .torch-face-stack,.torch-back{transform:none;transition:none}
+  .torch-face[aria-hidden=true]{visibility:hidden}
+}
 </style>
 </head>
 <body>
 <header class="top"><div class="wrap"><a class="brand" href="#map"><svg class="brand-mark" viewBox="0 0 25 23" aria-hidden="true"><path d="M4 5L13 11L21 4M4 18L13 11L21 19" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="4" cy="5" r="2.6"/><circle cx="4" cy="18" r="2.6"/><circle cx="13" cy="11" r="3.2"/><circle cx="21" cy="4" r="2.6"/><circle cx="21" cy="19" r="2.6"/></svg><span>NNlab</span></a><nav class="crumbs" id="crumbs" aria-label="当前位置"></nav><div class="top-actions"><button id="search-open" class="search-trigger" type="button" aria-label="搜索章节" aria-haspopup="dialog"><b aria-hidden="true">⌕</b><span>搜索</span><kbd>Ctrl K</kbd></button><a class="button symbols-link" href="#symbols">图例</a><button id="theme" type="button" aria-label="切换明暗主题">☾</button></div></div></header>
 <main class="wrap" id="workspace">
-<section id="map"><header class="map-title"><div><div class="micro">深度学习 · 线路总览</div><h1>NNlab</h1><p>交互式神经网络实验室。先看结构，再动手算，最后用 PyTorch 写出来。可以顺着线路走，也可以直接进实验。</p></div><a class="button primary" href="#mlp/start">从 MLP 开始 ▸</a></header>
-<div class="micro map-caption">学习主线 / MLP → CNN → RESNET → DENSENET → RNN</div>
+<section id="map"><header class="map-title"><div><div class="micro">深度学习 · 线路总览</div><h1>NNlab</h1><p>交互式神经网络实验室。先看结构，再动手算，最后用 PyTorch 写出来。可以顺着线路走，也可以直接进实验。</p></div><a class="button primary" href="#pytorch/start">从 PyTorch 开始 ▸</a></header>
+<a class="torch-onramp" href="#pytorch/start"><span class="torch-start-num">00</span><span><b>PyTorch</b><small>先会用张量、模型和训练循环，再进 MLP</small></span><span class="torch-start-cta">入门卡片 <span aria-hidden="true">→</span></span></a>
+<div class="micro map-caption">学习主线 / PyTorch → MLP → CNN → RESNET → DENSENET → RNN</div>
 <nav class="road" id="road" aria-label="模型路线图"></nav>
 <div class="map-legend"><span>○ 可学习</span><span>● 已访问</span><span>◌ 待开放</span></div></section>
-<section class="lesson" id="symbols" hidden><header class="lesson-head"><div class="micro">阅读说明</div><h1>地图与图解</h1><p>在线路图中选择一个站点，随时回到当前模型的其他章节。</p></header><div class="page"><div class="micro">颜色与记号</div><p>蓝、绿、紫、琥珀、青五条线路依次是 MLP、CNN、ResNet、DenseNet 和 RNN。圆点填色表示已访问；虚线圆点尚未开放。</p><p>实验中蓝色连线是前向信号，橙色是非零权重梯度。θ 表示可学习参数，∂L/∂θ 是参数的梯度，η 是学习率。</p><a class="button" href="#map">回到地图</a></div></section>
+<section id="torch-start" class="lesson" aria-labelledby="torch-title" hidden>
+<header class="lesson-head torch-heading"><div class="micro">00 / 路线起点</div><h1 id="torch-title" tabindex="-1">PyTorch：先把一个模型跑起来</h1><p>从张量、批次到训练和保存。每张卡正面讲概念，翻面看一个可以独立运行的小例子。</p></header>
+<div class="torch-syllabus" aria-label="学习顺序"><span>01 准备数据</span><span>02 定义模型</span><span>03 训练模型</span><span>04 使用模型</span></div>
+<div id="torch-cards" class="torch-cards"></div>
+<footer class="torch-next"><p>卡片和代码可离线阅读；运行示例请使用你自己安装了 PyTorch 的 Python 环境。<br>章节顺序参考 <a href="https://docs.pytorch.org/tutorials/beginner/basics/intro.html">PyTorch Learn the Basics</a>。</p><a class="button primary" href="#mlp/start">下一站：MLP →</a></footer>
+</section>
+<section class="lesson" id="symbols" hidden><header class="lesson-head"><div class="micro">阅读说明</div><h1>地图与图解</h1><p>在线路图中选择一个站点，随时回到当前模型的其他章节。</p></header><div class="page"><div class="micro">颜色与记号</div><p>PyTorch 是路线起点；蓝、绿、紫、琥珀、青五条模型线路依次是 MLP、CNN、ResNet、DenseNet 和 RNN。圆点填色表示已访问；虚线圆点尚未开放。</p><p>实验中蓝色连线是前向信号，橙色是非零权重梯度。θ 表示可学习参数，∂L/∂θ 是参数的梯度，η 是学习率。</p><a class="button" href="#map">回到地图</a></div></section>
 <section class="lesson" id="lesson" aria-labelledby="lesson-title" hidden><header class="lesson-head"><div id="lesson-num" class="micro"></div><h1 id="lesson-title"></h1><p id="lesson-intro"></p><nav class="tabs" id="tabs" aria-label="章节"></nav></header>
 <div class="page" id="overview"></div>
 <div class="page" id="lab" hidden></div>
@@ -1740,6 +1788,133 @@ E("theme").onclick=()=>{
   theme(next);save("nnlab-theme",next);
   finishUiMotion("theme",E("theme"),[{rotate:"-16deg",opacity:.75},{rotate:"0deg",opacity:1}],225);
 };
+// Original CPU-only miniatures following the conceptual order of PyTorch Learn the Basics.
+// Each is independent, not an answer to a later NNlab exercise.
+const torchDocs="https://docs.pytorch.org/tutorials/beginner/basics/";
+const torchCards=[
+ {group:"准备数据",title:"张量与形状",key:"Tensor",doc:"tensorqs_tutorial.html",
+  brief:"张量不只是数据：先检查它的形状、类型和设备。形状决定哪些维度能喂给下一层。",
+  flow:["2 × 2","reshape","1 × 4"],answer:"reshape 改形状，不改元素顺序。输出 (1, 4)、torch.float32、cpu。",
+  code:`import torch
+
+x = torch.tensor([[1., 2.], [3., 4.]])
+y = x.reshape(1, 4)
+print(tuple(y.shape), y.dtype, y.device)`},
+ {group:"准备数据",title:"样本与小批次",key:"DataLoader",doc:"data_tutorial.html",
+  brief:"Dataset 描述一份样本；DataLoader 把若干样本整理成 batch。这里保留输入和标签的配对。",
+  flow:["3 个样本","batch = 2","先取 2 条"],answer:"第一次取到 x 的形状 (2, 2)，对应标签是 [0, 1]。",
+  code:`import torch
+from torch.utils.data import DataLoader, TensorDataset
+
+x = torch.tensor([[0., 1.], [2., 3.], [4., 5.]])
+dataset = TensorDataset(x, torch.tensor([0, 1, 0]))
+xb, yb = next(iter(DataLoader(dataset, batch_size=2)))
+print(tuple(xb.shape), yb.tolist())`},
+ {group:"准备数据",title:"把原始数值变成输入",key:"Transform",doc:"transforms_tutorial.html",
+  brief:"预处理负责把原数据变成模型需要的格式。这个变换只做类型转换与缩放，不包含训练。",
+  flow:["uint8","÷ 255","float32"],answer:"应得到 0.0 和 1.0。这是缩放到 [0, 1]，不是按均值和标准差标准化。",
+  code:`import torch
+
+def to_input(pixels):
+    return pixels.to(torch.float32) / 255
+
+raw = torch.tensor([[0, 255]], dtype=torch.uint8)
+print(to_input(raw).tolist())`},
+ {group:"定义模型",title:"层如何组成模型",key:"nn.Module",doc:"buildmodel_tutorial.html",
+  brief:"用模块注册层，再定义数据怎么流过它们。Linear 把每条样本的两个特征变成一个。",
+  flow:["[N, 2]","Linear","[N, 1]"],answer:"输入包含三条样本，输出形状是 (3, 1)。ReLU 不改形状。",
+  code:`import torch
+from torch import nn
+
+model = nn.Sequential(nn.Linear(2, 1), nn.ReLU())
+x = torch.ones(3, 2)
+print(tuple(model(x).shape))`},
+ {group:"训练模型",title:"反向传播算出梯度",key:"Autograd",doc:"autogradqs_tutorial.html",
+  brief:"给张量打开梯度追踪，前向运算记录计算关系。对标量损失调用 backward，再读相应参数的梯度。",
+  flow:["w = 2","loss = w²","w.grad = 4"],answer:"梯度是 4.0，w 仍然是 2.0。backward 只计算，不更新参数。",
+  code:`import torch
+
+w = torch.tensor(2., requires_grad=True)
+loss = w.square()
+loss.backward()
+print(w.grad.item(), w.item())`},
+ {group:"训练模型",title:"优化器执行一步更新",key:"SGD",doc:"optimization_tutorial.html",
+  brief:"先清除旧梯度，再前向计算损失、反向求导、更新权重。不要把求梯度和更新参数当成同一步。",
+  flow:["清梯度","反传","更新"],answer:"损失是 w²；学习率 0.1 将 w 从 2.0 更新到 1.6。",
+  code:`import torch
+
+w = torch.nn.Parameter(torch.tensor(2.))
+opt = torch.optim.SGD([w], lr=0.1)
+opt.zero_grad()
+loss = w.square()
+loss.backward()
+opt.step()
+print(round(w.item(), 2))`},
+ {group:"使用模型",title:"只推理，不跟踪梯度",key:"eval · no_grad",doc:"saveloadrun_tutorial.html",
+  brief:"eval 改变 Dropout、BatchNorm 等层的行为；no_grad 不记录梯度。二者管的不是同一件事。",
+  flow:["eval()","no_grad()","预测"],answer:"eval 后 Dropout 不再随机丢弃；输出为 1.0，且不需要梯度。",
+  code:`import torch
+from torch import nn
+
+model = nn.Sequential(nn.Dropout(0.5), nn.ReLU())
+model.eval()
+x = torch.ones(1, requires_grad=True)
+with torch.no_grad():
+    y = model(x)
+print(y.item(), y.requires_grad)`},
+ {group:"使用模型",title:"保存与恢复参数",key:"state_dict",doc:"saveloadrun_tutorial.html",
+  brief:"state_dict 保存参数和持久缓冲区，不保存你的模型类。恢复前先创建相同结构。",
+  flow:["参数","权重快照","相同结构"],answer:"只加载自己刚写入的权重，输出 True。为方便独立运行，用内存替代磁盘文件。",
+  code:`import io
+import torch
+from torch import nn
+
+model, restored = nn.Linear(2, 1), nn.Linear(2, 1)
+buf = io.BytesIO()
+torch.save(model.state_dict(), buf)
+buf.seek(0)
+state = torch.load(buf, weights_only=True)
+restored.load_state_dict(state)
+x = torch.ones(1, 2)
+print(torch.equal(model(x), restored(x)))`}
+];
+globalThis.NNlabTorchCards=Object.freeze(torchCards.map(c=>Object.freeze({title:c.title,code:c.code})));
+function setupTorchStart(){
+  const board=E("torch-cards");
+  if(board.children.length)return;
+  torchCards.forEach((card,i)=>{
+    const id="torch-card-"+i,article=document.createElement("article");
+    article.className="torch-card";
+    article.setAttribute("aria-labelledby",id+"-title");
+    article.innerHTML='<div class="torch-face-stack" id="'+id+'-faces">'+
+      '<div class="torch-face torch-front"><div class="torch-card-index"><span>'+String(i+1).padStart(2,"0")+'</span><span>'+card.group+'</span></div>'+
+      '<h2 id="'+id+'-title">'+card.title+'</h2><p>'+card.brief+'</p>'+
+      '<div class="torch-example-flow" aria-label="'+card.flow.join(" 到 ")+'">'+card.flow.map(v=>'<span>'+v+'</span>').join('<span aria-hidden="true" class="torch-arrow">→</span>')+'</div></div>'+
+      '<div class="torch-face torch-back" aria-hidden="true" inert><div class="torch-card-index"><span>'+String(i+1).padStart(2,"0")+'</span><span>Python · '+card.key+'</span></div>'+
+      '<pre tabindex="0" aria-label="'+card.title+' 示例代码"><code></code></pre><p>'+card.answer+'</p>'+
+      '<a href="'+torchDocs+card.doc+'" target="_blank" rel="noopener noreferrer">PyTorch 官方教程 ↗</a></div></div>'+
+      '<div class="torch-flip-bar"><span>'+card.key+'</span><button type="button" aria-controls="'+id+'-faces" aria-pressed="false">翻到示例代码 ↻</button></div>';
+    article.querySelector("code").textContent=card.code;
+    const button=article.querySelector("button"),front=article.querySelector(".torch-front"),back=article.querySelector(".torch-back");
+    let flipped=false;
+    function turn(){
+      const focusInside=front.contains(document.activeElement)||back.contains(document.activeElement);
+      if(focusInside)button.focus({preventScroll:true});
+      flipped=!flipped;
+      article.toggleAttribute("data-flipped",flipped);
+      front.inert=flipped;back.inert=!flipped;
+      front.setAttribute("aria-hidden",String(flipped));back.setAttribute("aria-hidden",String(!flipped));
+      button.setAttribute("aria-pressed",String(flipped));
+      button.textContent=flipped?"翻回概念 ↺":"翻到示例代码 ↻";
+    }
+    button.onclick=turn;
+    article.onclick=e=>{
+      if(e.target.closest("a,button,pre")||window.getSelection()?.toString())return;
+      turn();
+    };
+    board.append(article);
+  });
+}
 const tabs=E("tabs");
 let lastRoute="";
 function chapterMarker(){
@@ -1760,8 +1935,16 @@ function route(){
   const previous=lastRoute;
   uiMotion.get("lesson-content")?.cancel();const [requested,requestedPage]=location.hash.slice(1).split("/");
   routeModel=Object.hasOwn(model,requested)?requested:"";
-  const active=Boolean(routeModel),isSymbols=requested==="symbols";
-  E("map").hidden=active||isSymbols; E("lesson").hidden=!active; E("symbols").hidden=!isSymbols;
+  const active=Boolean(routeModel),isSymbols=requested==="symbols",isTorch=requested==="pytorch";
+  E("map").hidden=active||isSymbols||isTorch; E("lesson").hidden=!active; E("symbols").hidden=!isSymbols;E("torch-start").hidden=!isTorch;
+  if(isTorch){
+    document.documentElement.style.setProperty("--accent","var(--torch-accent)");
+    E("crumbs").innerHTML='<a href="#map">地图</a><span aria-hidden="true">›</span><b>PyTorch</b>';
+    lastRoute="pytorch";
+    setupTorchStart();
+    if(previous&&previous!==lastRoute)appearUi("lesson-content",E("torch-cards"));
+    return;
+  }
   if(!active){
     document.documentElement.style.removeProperty("--accent");
     E("crumbs").innerHTML=isSymbols?'<a href="#map">地图</a><span aria-hidden="true">›</span><b>图例</b>':'';
@@ -1825,6 +2008,7 @@ function installChapterSearch(){
     const key=model+"/"+slug;
     return {path:"#"+key,name:names[model],title,terms:(title+" "+names[model]+" "+info+" "+(extra[key]??"")).toLowerCase()};
   }));
+  index.unshift({path:"#pytorch/start",name:"PyTorch",title:"入门 · PyTorch 基础卡片",terms:"pytorch 入门 基础 张量 tensor dataset autograd 优化器 sgd dataloader 保存 训练"});
   let picked=0,results=[],returnFocus=null,navigating=false;
   function mark(){
     Array.from(list.children).forEach((r,i)=>r.setAttribute("aria-selected",String(i===picked)));
@@ -1862,7 +2046,7 @@ function installChapterSearch(){
     }else if(e.key==="Enter"){e.preventDefault();choose(picked)}
   });
   sheet.addEventListener("close",()=>{
-    if(navigating){const target=E("lesson-title");target.tabIndex=-1;requestAnimationFrame(()=>target.focus({preventScroll:true}))}
+    if(navigating){const target=location.hash.startsWith("#pytorch")?E("torch-title"):E("lesson-title");target.tabIndex=-1;requestAnimationFrame(()=>target.focus({preventScroll:true}))}
     else returnFocus?.focus({preventScroll:true});
   });
   addEventListener("keydown",e=>{
