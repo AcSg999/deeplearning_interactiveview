@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="从框图和真实数值，到手写 PyTorch：MLP、CNN 与 ResNet 交互教材。">
+<title>神经网络工坊 · Deep Learning Atlas</title>
+<style>
+:root{color-scheme:light;--paper:#f5f2ea;--surface:#fffdf7;--ink:#222e28;--muted:#526159;--line:#d8ddd1;--green:#245644;--mint:#e3eee3;--brick:#913c30;--rose:#f6e6df;--mono:ui-monospace,SFMono-Regular,Consolas,monospace;--reading:Georgia,"Noto Serif CJK SC","Songti SC",serif}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.65 system-ui,sans-serif}button,input,textarea{font:inherit}button,a,input,textarea,summary{outline-offset:4px}button{cursor:pointer}button:disabled{cursor:default;opacity:.55}a{color:var(--green)}[hidden]{display:none!important}
+.wrap{width:min(100% - 44px,1130px);margin-inline:auto}.top{border-bottom:1px solid var(--line);background:var(--surface)}.top .wrap{min-height:59px;display:flex;align-items:center;justify-content:space-between;gap:12px}.brand{font-weight:800;text-decoration:none;color:var(--ink)}.brand b{color:var(--green);margin-right:8px}.micro{color:var(--muted);font-size:.76rem;letter-spacing:.09em;font-weight:700}.hero{padding:51px 0 30px;display:grid;grid-template-columns:minmax(0,1fr) 225px;align-items:end;gap:26px;border-bottom:1px solid var(--line)}h1,h2,h3,p{margin:0}h1,h2{font-family:var(--reading);font-weight:700;line-height:1.2}h1{font-size:clamp(2.5rem,6.3vw,5.2rem);letter-spacing:-.055em;margin:11px 0 15px}.hero p{max-width:600px;color:var(--muted)}.margin-note{color:var(--muted);border-left:2px solid var(--green);padding-left:15px;font-size:.89rem}.margin-note strong{color:var(--green);display:block;font-family:var(--mono)}
+.road{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;padding:18px 0 26px}.route{display:block;min-width:0;border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:12px 15px;text-decoration:none;color:var(--ink);position:relative}.route[aria-current]{border:1px solid var(--green);box-shadow:inset 0 -3px var(--green);background:var(--mint)}.route b{display:block;font-size:1.17rem}.route small{display:block;color:var(--muted);margin-top:1px}.route span{font:700 .74rem var(--mono);color:var(--green)}.route:hover{border-color:var(--green)}
+.lesson{border:1px solid var(--line);border-radius:10px;background:var(--surface);overflow:hidden;margin-bottom:24px}.lesson-head{padding:21px 24px 0}.lesson-head h2{font-size:2rem;margin:5px 0 14px}.tabs{display:flex;gap:16px;flex-wrap:wrap;border-bottom:1px solid var(--line)}.tabs a{padding:8px 1px;border-bottom:2px solid transparent;text-decoration:none;color:var(--muted);font-weight:700}.tabs a[aria-current]{border-color:var(--green);color:var(--green)}.page{padding:24px}.page>p{color:var(--muted);margin:0 0 15px}.flow{display:flex;flex-wrap:wrap;align-items:center;gap:9px;margin:2px 0 18px}.flow div{display:grid;gap:2px;background:var(--mint);padding:10px 13px;border:1px solid var(--line);border-radius:5px}.flow small{font-family:var(--mono)}.flow span{color:var(--green)}.insights{display:grid;grid-template-columns:1fr 1fr;gap:16px}.insights article{border-top:1px solid var(--line);padding:12px 0 0}.insights p{color:var(--muted);margin-top:5px}
+.lab{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(240px,1fr);gap:18px;align-items:start}.graph{border:1px solid var(--line);background:#f7f8f1;border-radius:7px;overflow:hidden}.graph svg{font:13px var(--mono);display:block;width:100%;height:auto;color:var(--ink)}.graph .wire{stroke:#b4bfb2;stroke-width:1.4;fill:none}.node circle{fill:white;stroke:#90a797;stroke-width:1.7}.node text{fill:var(--ink);text-anchor:middle}.node .value{font-size:15px;font-weight:700}.graph[data-phase="线性层"] .hidden circle,.graph[data-phase="ReLU"] .hidden circle,.graph[data-phase="预测"] .result circle,.graph[data-phase="损失"] .result circle,.graph[data-phase="更新"] .result circle{fill:#d6ebd5;stroke:var(--green)}.graph[data-phase="反向"] .node circle{fill:var(--rose);stroke:var(--brick)}.graph .signal{fill:none;stroke:var(--green);stroke-width:3;stroke-dasharray:8 7;animation:run .7s linear infinite}.graph[data-phase="反向"] .signal{stroke:var(--brick);animation-direction:reverse}@keyframes run{to{stroke-dashoffset:-30}}
+.controls{display:flex;flex-wrap:wrap;gap:8px;margin:11px 0}button,.button{border:1px solid var(--line);padding:6px 11px;min-height:40px;border-radius:5px;background:var(--surface);color:var(--ink);font-weight:700;text-decoration:none}.primary{background:var(--green);color:white;border-color:var(--green)}.dials{display:grid;gap:6px;margin:0 0 12px}.dials label{display:grid;grid-template-columns:50px minmax(75px,1fr) 54px;align-items:center;gap:10px;font-family:var(--mono);font-size:.83rem}.dials output{text-align:right}.dials input{width:100%;accent-color:var(--green)}.step{border-top:2px solid var(--green);padding:10px 0}.step p{margin-top:4px;color:var(--muted)}.formula{display:block;white-space:pre-wrap;overflow-wrap:anywhere;font: .81rem/1.5 var(--mono);margin:6px 0 0;padding:8px 9px;background:var(--mint);border-radius:4px}.meter{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:9px}.meter button{min-height:34px;font:700 .75rem/1 var(--mono);padding:5px 8px}.meter [aria-current]{border-color:var(--green);background:var(--mint)}
+pre{background:#1d2b25;color:#f2f4e9;border-radius:7px;padding:16px;overflow:auto;font:13px/1.55 var(--mono);margin:11px 0}code{font-family:var(--mono)}details{border-top:1px solid var(--line);padding:10px 0}summary{cursor:pointer;font-weight:700}.answers label{display:block;margin:7px 0}.answers input{border:1px solid var(--line);background:#fff;border-radius:4px;padding:6px 8px;max-width:100%;width:min(100%,29rem);font:13px var(--mono)}.answers label span{display:block}.notice{color:var(--muted);min-height:1.4rem}footer{color:var(--muted);margin:14px 0 28px;font-size:.86rem}
+@media(max-width:720px){.wrap{width:calc(100% - 28px)}.hero{grid-template-columns:1fr;padding-top:28px;gap:12px}.margin-note{display:none}.lab,.insights{grid-template-columns:1fr}.lesson-head{padding:16px 15px 0}.page{padding:15px}.road{gap:7px}.route{padding:9px}.route small{font-size:.72rem}.graph svg{min-height:150px}.top .micro{display:none}}
+@media(prefers-reduced-motion:reduce){.graph .signal{animation:none}}
+</style>
+</head>
+<body>
+<header class="top"><div class="wrap"><a class="brand" href="#mlp/start"><b>DL</b>神经网络工坊</a><span class="micro">结构 / 数值 / 代码</span></div></header>
+<main class="wrap">
+<section class="hero"><div><div class="micro">深度学习 · 从图纸到代码</div><h1>动手造一个网络</h1><p>从一个输入开始，沿着连线看它变成预测。再把梯度往回送，亲手更新一次参数，最后用 PyTorch 写下同一条计算路径。</p></div><div class="margin-note"><strong>学习路线</strong>先看每层做什么，再跟一个具体例子走一遍，最后关掉提示自己写。</div></section>
+<nav class="road" aria-label="模型路线图">
+<a class="route" data-model="mlp" href="#mlp/start"><span>01 / 基础</span><b>MLP</b><small>全连接与非线性</small></a>
+<a class="route" data-model="cnn" href="#cnn/start"><span>02 / 空间</span><b>CNN</b><small>卷积与权重共享</small></a>
+<a class="route" data-model="resnet" href="#resnet/start"><span>03 / 深度</span><b>ResNet</b><small>残差与捷径分支</small></a>
+</nav>
+<section class="lesson" aria-labelledby="lesson-title"><header class="lesson-head"><div id="lesson-num" class="micro"></div><h2 id="lesson-title"></h2><nav class="tabs" id="tabs" aria-label="章节"></nav></header>
+<div class="page" id="overview"></div>
+<div class="page" id="lab" hidden></div>
+<div class="page" id="coding" hidden></div>
+</section>
+<footer>参考：<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Linear.html">PyTorch Linear</a> · <a href="https://docs.pytorch.org/tutorials/beginner/basics/autogradqs_tutorial.html">Autograd</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Conv2d.html">Conv2d</a> · <a href="https://arxiv.org/abs/1512.03385">ResNet 论文</a>。网页可离线打开。</footer>
+</main>
+<noscript>请启用 JavaScript 以使用交互实验。</noscript>
+<script>
+"use strict";
+const copy=p=>({w:p.w.map(r=>r.slice()),b:p.b.slice(),v:p.v.slice(),c:p.c});
+const initial={w:[[.8,-.4],[-.3,.75]],b:[.10,-.04],v:[.62,-.50],c:.07};
+const dot=(a,b)=>a.reduce((sum,n,i)=>sum+n*b[i],0);
+function differentiate(p,x,target){
+  const z=p.w.map((row,i)=>dot(row,x)+p.b[i]);
+  const h=z.map(n=>Math.max(0,n));
+  const pred=dot(p.v,h)+p.c, error=pred-target;
+  const dz=z.map((n,i)=>n>0?error*p.v[i]:0);
+  return {z,h,pred,error,loss:.5*error**2,
+    grad:{w:dz.map(n=>x.map(k=>k*n)),b:dz,v:h.map(n=>error*n),c:error}};
+}
+function update(p,g,lr){
+  return {w:p.w.map((row,i)=>row.map((n,j)=>n-lr*g.w[i][j])),
+    b:p.b.map((n,i)=>n-lr*g.b[i]),v:p.v.map((n,i)=>n-lr*g.v[i]),c:p.c-lr*g.c};
+}
+globalThis.DLMath=Object.freeze({differentiate,update,initial:copy(initial)});
+const E=id=>document.getElementById(id);
+const fmt=n=>Math.abs(n)<.0005?"0.000":n.toFixed(3);
+const vec=x=>"["+x.map(fmt).join(", ")+"]";
+const model={
+  mlp:{n:"01 / 全连接网络",title:"MLP：从输入到预测",lead:"训练一个有两个输入、两个隐藏单元、一个输出的小网络。结构图、交互和代码用同样的尺寸。",flow:[["输入","[N, 2]"],["Linear","2 → 2"],["ReLU","[N, 2]"],["Linear","2 → 1"],["预测","[N, 1]"]],
+    insight:"每个隐藏单元都读到所有输入。两层纯线性变换仍然只是一个仿射变换；插入 ReLU 后才有非线性表达能力。",limit:"全连接不利用邻接关系。把大图直接摊平，权重随输入尺寸增加，同一种局部纹理在不同位置也不会自动共享检测器。",chapters:"第 1 节：线性层和 ReLU · 第 2 节：前向、梯度与 SGD · 第 3 节：手写 nn.Module"},
+  cnn:{n:"02 / 卷积神经网络",title:"CNN：同一个检测器扫过整张图",lead:"这个结构例使用 NCHW 张量，3×3 核、步幅 1、无填充。滑窗实验和 PyTorch 练习会分节补上。",flow:[["输入","[N, 1, 5, 5]"],["Conv2d","1 → 2 通道"],["ReLU","[N, 2, 3, 3]"],["汇聚","[N, 2]"],["Linear","[N, K]"]],
+    insight:"卷积核只读取局部窗口，但同样的权重会在许多位置重复使用。反向时，同一个核权重收到来自各位置的梯度并求和。",limit:"步幅、填充改变尺寸与边界行为。卷积能让局部模式随输入移动，不等于最终输出始终是平移不变的。",chapters:"待制作：可移动滑窗 · 共享参数的梯度 · 手写卷积分类器"},
+  resnet:{n:"03 / 残差网络",title:"ResNet：学变化，保留原输入",lead:"从一个 BasicBlock 开始。输入沿主支路计算 F(x)，沿捷径传递 x；两路形状必须匹配才可以相加。",flow:[["输入 x","[N, C, H, W]"],["残差支路 F(x)","3×3 → BN → ReLU → 3×3 → BN"],["相加 ⊕","F(x) + x"],["ReLU","[N, C, H, W]"]],
+    insight:"在相加节点，上游梯度会传给两个输入。对恒等捷径，相加前对 x 的导数有一条直接路径；这有助于训练深层网络，但不保证任何深度都好训练。",limit:"改变通道数或步幅时，恒等捷径不能直接相加。可以用带相同步幅的 1×1 投影匹配形状，再相加。",chapters:"待制作：恒等与投影 · 两条梯度路径 · 手写 BasicBlock"}
+};
+const stages=["输入","线性层","ReLU","预测","损失","反向","更新"];
+const chapters=[["start","01 结构"],["lab","02 数值实验"],["coding","03 手写 PyTorch"]];
+let p=copy(initial), x=[.7,-.2],target=.8,lr=.12,step=0,updates=0,timer=null,last="",routeModel="mlp",routePage="start";
+const nodes=[
+  [65,87,"输入 x₁","input"],[65,169,"输入 x₂","input"],
+  [230,87,"隐藏 h₁","hidden"],[230,169,"隐藏 h₂","hidden"],[398,128,"预测 ŷ","result"]
+];
+const connections=[
+  [0,2],[0,3],[1,2],[1,3],[2,4],[3,4]
+];
+function graph(a){
+  const key=stages[step];
+  const lines=connections.map(([i,j],k)=>{
+    const [x1,y1]=nodes[i],[x2,y2]=nodes[j];
+    const channel=j===4?i-2:j-2;
+    const gradient=k<4?a.grad.w[channel][i]:a.grad.v[channel];
+    const on=(step===1&&k<4)||(step===3&&k>=4)||(step===5&&Math.abs(gradient)>1e-12);
+    const d="M "+(x1+33)+" "+y1+" C "+(x1+85)+" "+y1+" "+(x2-85)+" "+y2+" "+(x2-33)+" "+y2;
+    return '<path class="wire" d="'+d+'"/>'+(on?'<path class="signal" d="'+d+'"/>':"");
+  }).join("");
+  const values=[...x,...(step===1?a.z:step>=2?a.h:["·","·"]),step>=3?a.pred:"·"];
+  E("mlp-graph").dataset.phase=key;
+  E("mlp-graph").innerHTML='<svg viewBox="0 0 460 240" role="img" aria-label="'+key+'：各节点显示当前数值"><title>两输入、两隐藏单元、一输出</title>'+
+    lines+nodes.map(([xx,yy,label,cls],i)=>'<g class="node '+cls+'" transform="translate('+xx+' '+yy+')"><circle r="33"/><text y="-7">'+label+'</text><text class="value" y="15">'+(typeof values[i]==="number"?fmt(values[i]):values[i])+'</text></g>').join("")+
+    '<text x="230" y="222" text-anchor="middle">'+(step===5?"← 仅高亮非零权重梯度":step===6?"参数还未改动 · 应用后才更新":"数据从左到右 →")+'</text></svg>';
+}
+function paint(){
+  const a=differentiate(p,x,target),next=update(p,a.grad,lr),after=differentiate(next,x,target);
+  E("dial-x1").textContent=fmt(x[0]);E("dial-x2").textContent=fmt(x[1]);
+  E("dial-target").textContent=fmt(target);E("dial-lr").textContent=fmt(lr);
+  graph(a);
+  const rows=[
+    ["设定输入与目标","调一调 x₁ 或 x₂。观察隐藏层中的某个单元何时会被 ReLU 关掉。","x = "+vec(x)+"；y = "+fmt(target)],
+    ["加权求和：z = Wx + b","两行权重分别读同一组输入，因此有两个 z。","z₁ = "+vec(p.w[0])+" · "+vec(x)+" + "+fmt(p.b[0])+" = "+fmt(a.z[0])+"\nz₂ = "+fmt(a.z[1])],
+    ["激活：h = max(0, z)","负输入输出 0。ReLU 在这里给后续梯度一扇门：z ≤ 0 时采用 0 梯度。","z = "+vec(a.z)+"\nh = "+vec(a.h)],
+    ["输出：ŷ = v·h + c","这里用回归输出，最后一层不加激活。","ŷ = "+vec(p.v)+" · "+vec(a.h)+" + "+fmt(p.c)+" = "+fmt(a.pred)],
+    ["损失：½(ŷ − y)²","这个损失衡量单个样本的预测误差。½ 会把求导时的 2 抵消。","ŷ − y = "+fmt(a.error)+"\nL = "+fmt(a.loss)],
+    ["反向传播：算梯度，不改参数","先求 ∂L/∂ŷ，再回到输出和隐藏层。被 ReLU 关闭的单元收不到这个样本的梯度。","∂L/∂ŷ = "+fmt(a.error)+"\n∂L/∂v = "+vec(a.grad.v)+"\n∂L/∂z = "+vec(a.grad.b)+"\n∂L/∂W[0] = "+vec(a.grad.w[0])],
+    ["SGD：把梯度变成一次更新","先看预览。优化器才会真正写入参数；学习率过大时不保证损失下降。","W[0,0]："+fmt(p.w[0][0])+" → "+fmt(next.w[0][0])+"\n学习率 η = "+fmt(lr)+"\n同一样本损失："+fmt(a.loss)+" → "+fmt(after.loss)]
+  ];
+  const [h,d,f]=rows[step];
+  E("step-name").textContent=h;E("step-text").textContent=d;E("formula").textContent=f;
+  E("apply").hidden=step!==6;
+  E("prev").disabled=step===0;E("next").disabled=step===6;
+  E("play").disabled=step===6&&!timer;
+  E("play").textContent=timer?"暂停":"播放";
+  for(const b of E("meter").children){if(Number(b.dataset.step)===step)b.setAttribute("aria-current","step");else b.removeAttribute("aria-current")}
+  E("run-status").textContent=last||"已更新 "+updates+" 次 · 损失 "+fmt(a.loss);
+}
+function stop(){if(timer!==null){clearInterval(timer);timer=null}}
+function go(n){stop();step=n;paint()}
+function play(){
+  if(timer!==null){stop();paint();return}
+  if(step===6)return;
+  timer=setInterval(()=>{step++;if(step===6)stop();paint()},900);
+  paint();
+}
+function residualDiagram(){
+  return '<svg viewBox="0 0 620 205" role="img" aria-label="残差基本块。残差支路和捷径在加法节点汇合。"><defs><marker id="tip" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#245644"/></marker></defs>'+
+    '<g stroke="#245644" stroke-width="2" fill="none" marker-end="url(#tip)"><path d="M60 85H115"/><path d="M382 85H440"/><path d="M486 85H532"/><path d="M90 85V155H465V108"/></g>'+
+    '<g fill="#e3eee3" stroke="#59816e"><rect x="115" y="57" width="267" height="56" rx="5"/><circle cx="463" cy="85" r="21"/><rect x="532" y="64" width="69" height="42" rx="4"/></g>'+
+    '<g fill="#222e28" text-anchor="middle" font-family="system-ui" font-size="15"><text x="42" y="90">x</text><text x="248" y="82">Conv → BN → ReLU → Conv → BN</text><text x="248" y="101">F(x)</text><text x="463" y="90">＋</text><text x="566" y="90">ReLU</text><text x="278" y="178">恒等捷径 x / 尺寸不同用 1×1 投影</text></g></svg>';
+}
+function outline(key){
+  const m=model[key];
+  const flows=m.flow.map(([title,shape])=>'<div><b>'+title+'</b><small>'+shape+'</small></div>').join('<span aria-hidden="true">→</span>');
+  return '<p>'+m.lead+'</p>'+(key==="resnet"?'<div class="graph" style="margin-bottom:18px">'+residualDiagram()+'</div>':'<div class="flow" aria-label="按顺序排列的结构和张量形状">'+flows+'</div>')+
+    '<div class="insights"><article><h3>关键洞见</h3><p>'+m.insight+'</p></article><article><h3>什么时候不够用</h3><p>'+m.limit+'</p></article></div>'+
+    '<p style="margin-top:17px;font-size:.87rem">'+m.chapters+'</p>'+(key==="mlp"?'<a class="button primary" href="#mlp/lab">进入数值实验 →</a>':"");
+}
+function setupLab(){
+  E("lab").innerHTML='<p>一个样本，两层 Linear。用同一个算例对照结构、ReLU、梯度和参数更新。更新前可以来回看，参数只会在点「应用这一步」时改变。</p>'+
+    '<div class="lab"><div><div id="mlp-graph" class="graph"></div><div class="controls"><button id="prev">上一步</button><button id="play">播放</button><button id="next" class="primary">下一步</button><button id="reset">复位</button></div>'+
+    '<p class="notice" id="run-status" role="status"></p></div><div><div class="dials">'+
+    dial("x1","x₁",-1,1,.05,.7)+dial("x2","x₂",-1,1,.05,-.2)+dial("target","目标 y",-1,1,.05,.8)+dial("lr","步长 η",.01,.6,.01,.12)+
+    '</div><div class="meter" id="meter" aria-label="跳转步骤">'+stages.map((s,i)=>'<button type="button" data-step="'+i+'">'+(i+1)+'. '+s+'</button>').join("")+
+    '</div><div class="step" aria-live="polite"><h3 id="step-name"></h3><p id="step-text"></p><code id="formula" class="formula"></code></div><button class="primary" id="apply" hidden>应用这一步</button></div></div>'+
+    '<p style="margin-top:17px"><a href="#mlp/coding">去 PyTorch 写下同一个网络 →</a></p>';
+  E("prev").onclick=()=>go(step-1);E("next").onclick=()=>go(step+1);E("play").onclick=play;
+  E("reset").onclick=()=>{
+    p=copy(initial); x=[.7,-.2];target=.8;lr=.12;updates=0;last="";
+    for(const [id,value] of Object.entries({x1:x[0],x2:x[1],target,lr}))E("input-"+id).value=value;
+    go(0);
+  };
+  E("apply").onclick=()=>{
+    const a=differentiate(p,x,target);
+    p=update(p,a.grad,lr);updates++;
+    last="第 "+updates+" 步已应用：损失 "+fmt(a.loss)+" → "+fmt(differentiate(p,x,target).loss);
+    go(0);
+  };
+  E("meter").onclick=e=>{const b=e.target.closest("button[data-step]");if(b)go(Number(b.dataset.step))};
+  for(const id of ["x1","x2","target","lr"])E("input-"+id).oninput=e=>{
+    const n=Number(e.target.value);
+    if(id==="x1")x[0]=n;
+    if(id==="x2")x[1]=n;
+    if(id==="target")target=n;
+    if(id==="lr")lr=n;
+    last="";paint();
+  };
+}
+function dial(id,label,min,max,step,value){
+  return '<label for="input-'+id+'"><span>'+label+'</span><input id="input-'+id+'" type="range" min="'+min+'" max="'+max+'" step="'+step+'" value="'+value+'"><output id="dial-'+id+'"></output></label>';
+}
+const pyTemplate=[
+ "import torch","from torch import nn","","class TinyMLP(nn.Module):",
+ "    def __init__(self):","        super().__init__()","        self.hidden = __H__",
+ "        self.out = __O__","","    def forward(self, x):","        h = __R__","        return __Y__",
+ "","model = TinyMLP()","x = torch.tensor([[0.7, -0.2]])","target = torch.tensor([[0.8]])",
+ "with torch.no_grad():","    model.hidden.weight.copy_(torch.tensor([[0.8, -0.4], [-0.3, 0.75]]))",
+ "    model.hidden.bias.copy_(torch.tensor([0.10, -0.04]))",
+ "    model.out.weight.copy_(torch.tensor([[0.62, -0.50]]))","    model.out.bias.copy_(torch.tensor([0.07]))",
+ "opt = torch.optim.SGD(model.parameters(), lr=0.12)","opt.zero_grad()","pred = model(x)",
+ "assert pred.shape == (1, 1)","assert torch.allclose(pred, torch.tensor([[0.5288]]))",
+ "loss = 0.5 * (pred - target).square().mean()","loss.backward()",
+ "assert model.hidden.weight.grad[1].abs().max().item() == 0.0","opt.step()",
+ "with torch.no_grad():","    new_loss = 0.5 * (model(x) - target).square().mean()",
+ "assert new_loss.item() < loss.item()",
+ "print(f'prediction={pred.item():.4f}; loss {loss.item():.5f} -> {new_loss.item():.5f}')",""
+].join("\n");
+const ideal=["nn.Linear(2, 2)","nn.Linear(2, 1)","torch.relu(self.hidden(x))","self.out(h)"];
+const tags=["__H__","__O__","__R__","__Y__"];
+const labels=["隐藏线性层","输出线性层","隐藏激活","输出表达式"];
+const canon=s=>s.replace(/\s+/g,"");
+function source(answers){return tags.reduce((src,tag,i)=>src.replace(tag,()=>answers[i]||"TODO"),pyTemplate)}
+function setupCoding(){
+  E("coding").innerHTML='<p>完成四行关键代码。下面的训练脚本直接复用数值实验的初始权重、输入和目标。浏览器只检查写法，不执行 Python；下载后用本地 PyTorch 跑测试。</p>'+
+    '<form class="answers" id="answers">'+labels.map((label,i)=>'<label><span>'+String(i+1)+'. '+label+'</span><input id="answer-'+i+'" spellcheck="false" autocomplete="off" placeholder="在这里填表达式"></label>').join("")+
+    '<div class="controls"><button type="submit" class="primary">检查四行</button><button type="button" id="download">下载当前脚本</button><button type="button" id="download-solution">下载参考解</button></div></form>'+
+    '<p class="notice" id="answer-status" role="status"></p>'+
+    '<details><summary>提示一：看尺寸</summary><p>两层权重的形状依次是 [2, 2] 与 [1, 2]。PyTorch 的 Linear 参数顺序是输入维度、输出维度。</p></details>'+
+    '<details><summary>提示二：看数据流</summary><p>先对第一个 Linear 的结果做 ReLU，再把这个隐藏向量交给第二层。回归输出直接返回。</p></details>'+
+    '<details><summary>展开参考解</summary><pre><code id="solution-preview"></code></pre></details>'+
+    '<pre><code id="py-preview"></code></pre><p>保存脚本后运行 <code>python mlp_exercise.py</code>；缺少 PyTorch 时参照 <a href="https://pytorch.org/get-started/locally/">官方安装说明</a>。</p>';
+  const read=()=>labels.map((_,i)=>E("answer-"+i).value.trim());
+  const refresh=()=>{E("py-preview").textContent=source(read())};
+  E("solution-preview").textContent=source(ideal);
+  E("answers").oninput=()=>{E("answer-status").textContent="";refresh()};
+  E("answers").onsubmit=e=>{
+    e.preventDefault();
+    const mismatched=read().map((n,i)=>canon(n)===canon(ideal[i])||
+      (i===2&&canon(n)==="self.hidden(x).relu()")?null:labels[i]).filter(Boolean);
+    E("answer-status").textContent=mismatched.length?"建议核对："+mismatched.join("、")+"。其他等价写法请用本地脚本验证。":"四行与参考写法一致。下一步下载，再在本地验证输出、梯度和损失。";
+  };
+  function download(code,name){
+    const a=document.createElement("a"),url=URL.createObjectURL(new Blob([code],{type:"text/plain;charset=utf-8"}));
+    a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);
+  }
+  E("download").onclick=()=>download(source(read()),"mlp_exercise.py");
+  E("download-solution").onclick=()=>download(source(ideal),"mlp_solution.py");
+  refresh();
+}
+function route(){
+  stop();const [requested,requestedPage]=location.hash.slice(1).split("/");
+  routeModel=Object.hasOwn(model,requested)?requested:"mlp";
+  routePage=routeModel==="mlp"&&chapters.some(([v])=>v===requestedPage)?requestedPage:"start";
+  E("lesson-num").textContent=model[routeModel].n;E("lesson-title").textContent=model[routeModel].title;
+  document.querySelectorAll(".route").forEach(a=>{
+    if(a.dataset.model===routeModel)a.setAttribute("aria-current","page");
+    else a.removeAttribute("aria-current");
+  });
+  E("tabs").innerHTML=(routeModel==="mlp"?chapters:chapters.slice(0,1)).map(([v,l])=>
+    '<a href="#'+routeModel+'/'+v+'"'+(v===routePage?' aria-current="page"':'')+'>'+l+'</a>').join("");
+  E("overview").innerHTML=outline(routeModel);
+  E("overview").hidden=routePage!=="start";E("lab").hidden=routePage!=="lab";E("coding").hidden=routePage!=="coding";
+  if(routePage==="lab")paint();
+}
+setupLab();setupCoding();addEventListener("hashchange",route);route();
+</script>
+</body>
+</html>
