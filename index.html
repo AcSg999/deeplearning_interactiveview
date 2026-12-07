@@ -6,28 +6,30 @@
 <meta name="description" content="从框图和真实数值，到手写 PyTorch：MLP、CNN 与 ResNet 交互教材。">
 <title>神经网络工坊 · Deep Learning Atlas</title>
 <style>
-:root{color-scheme:light;--paper:#f5f2ea;--surface:#fffdf7;--ink:#222e28;--muted:#526159;--line:#d8ddd1;--green:#245644;--mint:#e3eee3;--brick:#913c30;--rose:#f6e6df;--mono:ui-monospace,SFMono-Regular,Consolas,monospace;--reading:Georgia,"Noto Serif CJK SC","Songti SC",serif}
-*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.65 system-ui,sans-serif}button,input,textarea{font:inherit}button,a,input,textarea,summary{outline-offset:4px}button{cursor:pointer}button:disabled{cursor:default;opacity:.55}a{color:var(--green)}[hidden]{display:none!important}
-.wrap{width:min(100% - 44px,1130px);margin-inline:auto}.top{border-bottom:1px solid var(--line);background:var(--surface)}.top .wrap{min-height:59px;display:flex;align-items:center;justify-content:space-between;gap:12px}.brand{font-weight:800;text-decoration:none;color:var(--ink)}.brand b{color:var(--green);margin-right:8px}.micro{color:var(--muted);font-size:.76rem;letter-spacing:.09em;font-weight:700}.hero{padding:51px 0 30px;display:grid;grid-template-columns:minmax(0,1fr) 225px;align-items:end;gap:26px;border-bottom:1px solid var(--line)}h1,h2,h3,p{margin:0}h1,h2{font-family:var(--reading);font-weight:700;line-height:1.2}h1{font-size:clamp(2.5rem,6.3vw,5.2rem);letter-spacing:-.055em;margin:11px 0 15px}.hero p{max-width:600px;color:var(--muted)}.margin-note{color:var(--muted);border-left:2px solid var(--green);padding-left:15px;font-size:.89rem}.margin-note strong{color:var(--green);display:block;font-family:var(--mono)}
-.road{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;padding:18px 0 26px}.route{display:block;min-width:0;border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:12px 15px;text-decoration:none;color:var(--ink);position:relative}.route[aria-current]{border:1px solid var(--green);box-shadow:inset 0 -3px var(--green);background:var(--mint)}.route b{display:block;font-size:1.17rem}.route small{display:block;color:var(--muted);margin-top:1px}.route span{font:700 .74rem var(--mono);color:var(--green)}.route:hover{border-color:var(--green)}
-.lesson{border:1px solid var(--line);border-radius:10px;background:var(--surface);overflow:hidden;margin-bottom:24px}.lesson-head{padding:21px 24px 0}.lesson-head h2{font-size:2rem;margin:5px 0 14px}.tabs{display:flex;gap:16px;flex-wrap:wrap;border-bottom:1px solid var(--line)}.tabs a{padding:8px 1px;border-bottom:2px solid transparent;text-decoration:none;color:var(--muted);font-weight:700}.tabs a[aria-current]{border-color:var(--green);color:var(--green)}.page{padding:24px}.page>p{color:var(--muted);margin:0 0 15px}.flow{display:flex;flex-wrap:wrap;align-items:center;gap:9px;margin:2px 0 18px}.flow div{display:grid;gap:2px;background:var(--mint);padding:10px 13px;border:1px solid var(--line);border-radius:5px}.flow small{font-family:var(--mono)}.flow span{color:var(--green)}.insights{display:grid;grid-template-columns:1fr 1fr;gap:16px}.insights article{border-top:1px solid var(--line);padding:12px 0 0}.insights p{color:var(--muted);margin-top:5px}
-.lab{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(240px,1fr);gap:18px;align-items:start}.graph{border:1px solid var(--line);background:#f7f8f1;border-radius:7px;overflow:hidden}.graph svg{font:13px var(--mono);display:block;width:100%;height:auto;color:var(--ink)}.graph .wire{stroke:#b4bfb2;stroke-width:1.4;fill:none}.node circle{fill:white;stroke:#90a797;stroke-width:1.7}.node text{fill:var(--ink);text-anchor:middle}.node .value{font-size:15px;font-weight:700}.graph[data-phase="线性层"] .hidden circle,.graph[data-phase="ReLU"] .hidden circle,.graph[data-phase="预测"] .result circle,.graph[data-phase="损失"] .result circle,.graph[data-phase="更新"] .result circle{fill:#d6ebd5;stroke:var(--green)}.graph[data-phase="反向"] .node circle{fill:var(--rose);stroke:var(--brick)}.graph .signal{fill:none;stroke:var(--green);stroke-width:3;stroke-dasharray:8 7;animation:run .7s linear infinite}.graph[data-phase="反向"] .signal{stroke:var(--brick);animation-direction:reverse}@keyframes run{to{stroke-dashoffset:-30}}
-.controls{display:flex;flex-wrap:wrap;gap:8px;margin:11px 0}button,.button{border:1px solid var(--line);padding:6px 11px;min-height:40px;border-radius:5px;background:var(--surface);color:var(--ink);font-weight:700;text-decoration:none}.primary{background:var(--green);color:white;border-color:var(--green)}.dials{display:grid;gap:6px;margin:0 0 12px}.dials label{display:grid;grid-template-columns:50px minmax(75px,1fr) 54px;align-items:center;gap:10px;font-family:var(--mono);font-size:.83rem}.dials output{text-align:right}.dials input{width:100%;accent-color:var(--green)}.step{border-top:2px solid var(--green);padding:10px 0}.step p{margin-top:4px;color:var(--muted)}.formula{display:block;white-space:pre-wrap;overflow-wrap:anywhere;font: .81rem/1.5 var(--mono);margin:6px 0 0;padding:8px 9px;background:var(--mint);border-radius:4px}.meter{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:9px}.meter button{min-height:34px;font:700 .75rem/1 var(--mono);padding:5px 8px}.meter [aria-current]{border-color:var(--green);background:var(--mint)}
-pre{background:#1d2b25;color:#f2f4e9;border-radius:7px;padding:16px;overflow:auto;font:13px/1.55 var(--mono);margin:11px 0}code{font-family:var(--mono)}details{border-top:1px solid var(--line);padding:10px 0}summary{cursor:pointer;font-weight:700}.answers label{display:block;margin:7px 0}.answers input{border:1px solid var(--line);background:#fff;border-radius:4px;padding:6px 8px;max-width:100%;width:min(100%,29rem);font:13px var(--mono)}.answers label span{display:block}.notice{color:var(--muted);min-height:1.4rem}footer{color:var(--muted);margin:14px 0 28px;font-size:.86rem}
-@media(max-width:720px){.wrap{width:calc(100% - 28px)}.hero{grid-template-columns:1fr;padding-top:28px;gap:12px}.margin-note{display:none}.lab,.insights{grid-template-columns:1fr}.lesson-head{padding:16px 15px 0}.page{padding:15px}.road{gap:7px}.route{padding:9px}.route small{font-size:.72rem}.graph svg{min-height:150px}.top .micro{display:none}}
+:root{color-scheme:light;--paper:#f4f3ef;--surface:#fcfcfb;--wash:#eeede8;--ink:#1b1b19;--muted:#55544f;--fine:#686761;--line:#dbd9d0;--dots:#d8d5c9;--blue:#2a78d6;--green:#178763;--violet:#7650be;--accent:var(--blue);--forward:#235fae;--backward:#ac4c2b;--mint:#eaf1fc;--rose:#f8eae1;--shadow:0 2px 15px #2826140b;--mono:ui-monospace,SFMono-Regular,Consolas,monospace}
+:root[data-theme=dark]{color-scheme:dark;--paper:#151514;--surface:#20201e;--wash:#282824;--ink:#f2f1ed;--muted:#bcbab2;--fine:#aaa89d;--line:#3e3d37;--dots:#3a3932;--blue:#70aaff;--green:#58cda4;--violet:#b699f7;--forward:#91bbfc;--backward:#f9ac8d;--mint:#26354b;--rose:#482d27;--shadow:0 4px 17px #0004}
+*{box-sizing:border-box}body{margin:0;color:var(--ink);background-color:var(--paper);background-image:radial-gradient(var(--dots) .85px,transparent .85px);background-size:22px 22px;font:15px/1.6 system-ui,"Segoe UI",sans-serif}button,input,textarea{font:inherit}button,a,input,textarea,summary{outline-offset:4px}:focus-visible{outline:2px solid var(--accent)}button{cursor:pointer}button:disabled{cursor:default;opacity:.5}a{color:var(--ink)}[hidden]{display:none!important}
+.wrap{width:min(100% - 48px,1130px);margin-inline:auto}.top{position:sticky;top:0;z-index:4;border-bottom:1px solid var(--line);background:var(--paper)}.top .wrap{width:calc(100% - 34px);min-height:55px;display:flex;align-items:center;gap:17px}.brand{display:inline-flex;align-items:center;gap:9px;white-space:nowrap;font-weight:800;text-decoration:none}.brand i{display:block;width:21px;height:21px;border:4px solid var(--blue);border-radius:50%;position:relative}.brand i::after{content:"";position:absolute;top:5px;left:-3px;right:-3px;height:3px;background:var(--ink);border-radius:2px}.crumbs{display:flex;align-items:center;flex:1;gap:9px;font-size:.86rem;color:var(--muted);min-width:0}.crumbs a{text-decoration:none}.crumbs a:hover{text-decoration:underline}.crumbs b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}.top-actions{margin-left:auto;display:flex;gap:8px}
+button,.button{display:inline-flex;align-items:center;justify-content:center;min-height:38px;border:1px solid var(--line);padding:6px 12px;border-radius:100px;background:var(--surface);color:var(--ink);font-weight:700;text-decoration:none;white-space:nowrap}.primary{background:var(--ink);color:var(--paper);border-color:var(--ink)}.top-actions a,.top-actions button{box-shadow:var(--shadow);font-size:.85rem;min-height:35px}.top-actions button{width:36px;padding:0}.micro{color:var(--fine);font-size:.73rem;letter-spacing:.13em;font-weight:800}.phase-tag{font:800 .71rem var(--mono);border:1px solid var(--line);border-radius:999px;padding:1px 8px;color:var(--muted);white-space:nowrap}
+h1,h2,h3,p{margin:0}h1,h2{font-weight:800;line-height:1.16}h1{font-size:clamp(2.32rem,5.6vw,4.05rem);letter-spacing:-.045em;margin:11px 0 14px}.map-title{display:flex;justify-content:space-between;gap:15px;align-items:flex-start;padding:39px 0 32px}.map-title p{color:var(--muted);max-width:43rem}.map-title>.button{margin-top:9px}.map-caption{margin-bottom:11px}
+.road{position:relative;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px;padding:29px 0 33px;border-top:1px solid var(--line)}.road::before{content:"";position:absolute;z-index:0;top:73px;left:11px;right:0;height:4px;border-radius:6px;background:linear-gradient(90deg,var(--blue) 0 34%,var(--green) 34% 68%,var(--violet) 68% 91%,transparent 91%)}.route-group{--track:var(--blue);position:relative;min-width:0}.route-group[data-track=cnn]{--track:var(--green)}.route-group[data-track=resnet]{--track:var(--violet)}.route-group::after{content:"";position:absolute;top:49px;bottom:20px;left:12px;width:4px;border-radius:4px;background:var(--track);pointer-events:none}.route{display:inline-grid;grid-template-rows:31px 23px;justify-items:start;gap:3px;color:var(--ink);font-weight:800;text-decoration:none;position:relative;z-index:1}.route b{font-size:1.02rem;align-self:start}.route .line-number{font:800 .75rem var(--mono);min-width:26px;padding:2px 5px;text-align:center;border:2px solid var(--paper);background:var(--track);color:#101010;border-radius:999px}.route .group-label{padding:0 8px;color:var(--muted);font-size:.78rem;font-weight:500}.route:hover b,.station[href]:hover{text-decoration:underline}.station-stack{display:grid;gap:2px;margin:9px 0 0;padding:0;list-style:none}.station{z-index:1;position:relative;min-height:40px;display:flex;gap:11px;align-items:center;padding-left:6px;font-size:.94rem;font-weight:650;text-decoration:none}.station::before{content:"";z-index:1;width:12px;height:12px;flex:none;border:2px solid var(--track);border-radius:50%;background:var(--paper)}.station:hover::before,.station[data-visited]::before{background:var(--track)}.station:not([href]){color:var(--fine);font-weight:500}.station:not([href])::before{border-style:dashed}.map-legend{display:flex;gap:18px;flex-wrap:wrap;color:var(--muted);font-size:.82rem;border-top:1px solid var(--line);padding-top:14px}
+.lesson{margin:32px 0 30px}.lesson-head{padding:9px 0 15px}.lesson-head h1{font-size:clamp(2rem,5.4vw,3.7rem);margin:9px 0 11px}.lesson-head p{font-size:1.09rem;color:var(--muted);max-width:52rem;margin-bottom:18px}.tabs{display:flex;gap:7px;flex-wrap:wrap}.tabs a{padding:5px 12px;min-height:35px;border-radius:100px;background:var(--surface);border:1px solid var(--line);text-decoration:none;color:var(--muted);font-weight:700}.tabs a[aria-current]{border-color:var(--accent);color:var(--ink);background:var(--mint)}
+.page{padding:20px 23px;border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow);background:var(--surface)}.page>p{color:var(--muted);margin:0 0 13px}.page>p:last-child{margin:0}.page .micro{display:block;margin-bottom:9px}.flow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:2px 0 19px}.flow div{display:grid;gap:2px;background:var(--wash);padding:8px 12px;border:1px solid var(--line);border-radius:9px}.flow small{font-family:var(--mono)}.flow span{color:var(--muted)}.insights{display:grid;grid-template-columns:1fr 1fr;gap:12px}.insights article{padding:14px;border-radius:12px;background:var(--wash)}.insights h3{font-size:.83rem;letter-spacing:.08em;color:var(--fine)}.insights p{margin-top:6px}.graph{border:1px solid var(--line);background:var(--paper);border-radius:12px;overflow:hidden}.graph svg{font:13px var(--mono);display:block;width:100%;height:auto;color:var(--ink);fill:var(--ink)}.graph .wire{stroke:var(--fine);opacity:.48;stroke-width:1.3;fill:none}.node circle{fill:var(--surface);stroke:var(--fine);stroke-width:1.6}.node text{fill:var(--ink);text-anchor:middle}.node .value{font-size:15px;font-weight:700}.graph[data-phase="线性层"] .hidden circle,.graph[data-phase="ReLU"] .hidden circle,.graph[data-phase="预测"] .result circle,.graph[data-phase="损失"] .result circle,.graph[data-phase="更新"] .result circle{fill:var(--mint);stroke:var(--forward)}.graph[data-phase="反向"] .result circle,.graph[data-phase="反向"] .node.active circle{fill:var(--rose);stroke:var(--backward)}.graph .signal{fill:none;stroke:var(--forward);stroke-width:3;stroke-dasharray:8 7;animation:run .7s linear infinite}.graph[data-phase="反向"] .signal{stroke:var(--backward);animation-direction:reverse}@keyframes run{to{stroke-dashoffset:-30}}
+.lab{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(245px,1fr);gap:17px;align-items:start}.controls{display:flex;flex-wrap:wrap;gap:7px;margin:11px 0}.dials{display:grid;gap:6px;margin:0 0 12px}.dials label{display:grid;grid-template-columns:50px minmax(75px,1fr) 54px;align-items:center;gap:10px;font-family:var(--mono);font-size:.83rem}.dials output{text-align:right}.dials input{width:100%;accent-color:var(--blue)}.step{border-top:1px solid var(--line);padding:10px 0}.step p{margin-top:4px;color:var(--muted)}.formula{display:block;white-space:pre-wrap;overflow-wrap:anywhere;font:.86rem/1.5 var(--mono);margin-top:6px;padding:10px 11px;background:var(--wash);border-radius:9px}.meter{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:9px}.meter button{min-height:33px;font:700 .75rem/1 var(--mono);padding:5px 8px}.meter [aria-current]{border-color:var(--accent);background:var(--mint)}
+pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:auto;font:13px/1.55 var(--mono);margin:11px 0}code{font-family:var(--mono)}details{border-top:1px solid var(--line);padding:10px 0}summary{cursor:pointer;font-weight:700}.answers label{display:block;margin:7px 0}.answers input{border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:8px;padding:7px 9px;max-width:100%;width:min(100%,29rem);font:13px var(--mono)}.answers label span{display:block}.notice{color:var(--muted);min-height:1.4rem}footer{color:var(--muted);margin:25px 0 29px;font-size:.84rem}
+@media(max-width:720px){.wrap{width:calc(100% - 29px)}.top .wrap{width:calc(100% - 24px);gap:10px}.brand{font-size:.91rem}.crumbs{font-size:.76rem;gap:5px}.crumbs b{display:none}.top-actions .symbols-link{display:none}.map-title{display:block;padding:24px 0 22px}.map-title>.button{margin-top:14px}.map-title h1{margin-bottom:8px}.road{grid-template-columns:1fr;gap:0;padding:6px 0 13px}.road::before{display:none}.route-group{padding:10px 0 4px;border-bottom:1px solid var(--line)}.route-group:last-child{border-bottom:0}.route-group::after{top:54px}.station{min-height:42px}.lesson{margin-top:17px}.page{padding:15px}.lab,.insights{grid-template-columns:1fr}.graph svg{min-height:150px}}
 @media(prefers-reduced-motion:reduce){.graph .signal{animation:none}}
 </style>
 </head>
 <body>
-<header class="top"><div class="wrap"><a class="brand" href="#mlp/start"><b>DL</b>神经网络工坊</a><span class="micro">结构 / 数值 / 代码</span></div></header>
-<main class="wrap">
-<section class="hero"><div><div class="micro">深度学习 · 从图纸到代码</div><h1>动手造一个网络</h1><p>从一个输入开始，沿着连线看它变成预测。再把梯度往回送，亲手更新一次参数，最后用 PyTorch 写下同一条计算路径。</p></div><div class="margin-note"><strong>学习路线</strong>先看每层做什么，再跟一个具体例子走一遍，最后关掉提示自己写。</div></section>
-<nav class="road" aria-label="模型路线图">
-<a class="route" data-model="mlp" href="#mlp/start"><span>01 / 基础</span><b>MLP</b><small>全连接与非线性</small></a>
-<a class="route" data-model="cnn" href="#cnn/start"><span>02 / 空间</span><b>CNN</b><small>卷积与权重共享</small></a>
-<a class="route" data-model="resnet" href="#resnet/start"><span>03 / 深度</span><b>ResNet</b><small>残差与捷径分支</small></a>
-</nav>
-<section class="lesson" aria-labelledby="lesson-title"><header class="lesson-head"><div id="lesson-num" class="micro"></div><h2 id="lesson-title"></h2><nav class="tabs" id="tabs" aria-label="章节"></nav></header>
+<header class="top"><div class="wrap"><a class="brand" href="#map"><i aria-hidden="true"></i><span>DL Atlas</span></a><nav class="crumbs" id="crumbs" aria-label="当前位置"></nav><div class="top-actions"><a class="button symbols-link" href="#symbols">图例</a><button id="theme" type="button" aria-label="切换明暗主题">☾</button></div></div></header>
+<main class="wrap" id="workspace">
+<section id="map"><header class="map-title"><div><div class="micro">深度学习 · 线路总览</div><h1>神经网络学习地图</h1><p>每一站只学一件事：先看结构，再动手算，最后用 PyTorch 写出来。可以顺着线路走，也可以直接进实验。</p></div><a class="button primary" href="#mlp/start">从 MLP 开始 ▸</a></header>
+<div class="micro map-caption">学习主线 / MLP → CNN → RESNET</div>
+<nav class="road" id="road" aria-label="模型路线图"></nav>
+<div class="map-legend"><span>○ 可学习</span><span>● 已访问</span><span>◌ 待开放</span></div></section>
+<section class="lesson" id="symbols" hidden><header class="lesson-head"><div class="micro">阅读说明</div><h1>地图与图解</h1><p>在线路图中选择一个站点，随时回到当前模型的其他章节。</p></header><div class="page"><div class="micro">颜色与记号</div><p>蓝、绿、紫三条线路分别是 MLP、CNN 和 ResNet。圆点填色表示已访问；虚线圆点尚未开放。</p><p>实验中蓝色连线是前向信号，橙色是非零权重梯度。θ 表示可学习参数，∂L/∂θ 是参数的梯度，η 是学习率。</p><a class="button" href="#map">回到地图</a></div></section>
+<section class="lesson" id="lesson" aria-labelledby="lesson-title" hidden><header class="lesson-head"><div id="lesson-num" class="micro"></div><h1 id="lesson-title"></h1><p id="lesson-intro"></p><nav class="tabs" id="tabs" aria-label="章节"></nav></header>
 <div class="page" id="overview"></div>
 <div class="page" id="lab" hidden></div>
 <div class="page" id="coding" hidden></div>
@@ -87,7 +89,7 @@ function graph(a){
   const values=[...x,...(step===1?a.z:step>=2?a.h:["·","·"]),step>=3?a.pred:"·"];
   E("mlp-graph").dataset.phase=key;
   E("mlp-graph").innerHTML='<svg viewBox="0 0 460 240" role="img" aria-label="'+key+'：各节点显示当前数值"><title>两输入、两隐藏单元、一输出</title>'+
-    lines+nodes.map(([xx,yy,label,cls],i)=>'<g class="node '+cls+'" transform="translate('+xx+' '+yy+')"><circle r="33"/><text y="-7">'+label+'</text><text class="value" y="15">'+(typeof values[i]==="number"?fmt(values[i]):values[i])+'</text></g>').join("")+
+    lines+nodes.map(([xx,yy,label,cls],i)=>'<g class="node '+cls+(i===2&&Math.abs(a.grad.b[0])>1e-12||i===3&&Math.abs(a.grad.b[1])>1e-12?' active':'')+'" transform="translate('+xx+' '+yy+')"><circle r="33"/><text y="-7">'+label+'</text><text class="value" y="15">'+(typeof values[i]==="number"?fmt(values[i]):values[i])+'</text></g>').join("")+
     '<text x="230" y="222" text-anchor="middle">'+(step===5?"← 仅高亮非零权重梯度":step===6?"参数还未改动 · 应用后才更新":"数据从左到右 →")+'</text></svg>';
 }
 function paint(){
@@ -122,15 +124,15 @@ function play(){
   paint();
 }
 function residualDiagram(){
-  return '<svg viewBox="0 0 620 205" role="img" aria-label="残差基本块。残差支路和捷径在加法节点汇合。"><defs><marker id="tip" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#245644"/></marker></defs>'+
-    '<g stroke="#245644" stroke-width="2" fill="none" marker-end="url(#tip)"><path d="M60 85H115"/><path d="M382 85H440"/><path d="M486 85H532"/><path d="M90 85V155H465V108"/></g>'+
-    '<g fill="#e3eee3" stroke="#59816e"><rect x="115" y="57" width="267" height="56" rx="5"/><circle cx="463" cy="85" r="21"/><rect x="532" y="64" width="69" height="42" rx="4"/></g>'+
-    '<g fill="#222e28" text-anchor="middle" font-family="system-ui" font-size="15"><text x="42" y="90">x</text><text x="248" y="82">Conv → BN → ReLU → Conv → BN</text><text x="248" y="101">F(x)</text><text x="463" y="90">＋</text><text x="566" y="90">ReLU</text><text x="278" y="178">恒等捷径 x / 尺寸不同用 1×1 投影</text></g></svg>';
+  return '<svg viewBox="0 0 620 205" role="img" aria-label="残差基本块。残差支路和捷径在加法节点汇合。"><defs><marker id="tip" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="var(--accent)"/></marker></defs>'+
+    '<g stroke="var(--accent)" stroke-width="2" fill="none" marker-end="url(#tip)"><path d="M60 85H115"/><path d="M382 85H440"/><path d="M486 85H532"/><path d="M90 85V155H465V108"/></g>'+
+    '<g fill="var(--wash)" stroke="var(--accent)"><rect x="115" y="57" width="267" height="56" rx="5"/><circle cx="463" cy="85" r="21"/><rect x="532" y="64" width="69" height="42" rx="4"/></g>'+
+    '<g fill="var(--ink)" text-anchor="middle" font-family="system-ui" font-size="15"><text x="42" y="90">x</text><text x="248" y="82">Conv → BN → ReLU → Conv → BN</text><text x="248" y="101">F(x)</text><text x="463" y="90">＋</text><text x="566" y="90">ReLU</text><text x="278" y="178">恒等捷径 x / 尺寸不同用 1×1 投影</text></g></svg>';
 }
 function outline(key){
   const m=model[key];
   const flows=m.flow.map(([title,shape])=>'<div><b>'+title+'</b><small>'+shape+'</small></div>').join('<span aria-hidden="true">→</span>');
-  return '<p>'+m.lead+'</p>'+(key==="resnet"?'<div class="graph" style="margin-bottom:18px">'+residualDiagram()+'</div>':'<div class="flow" aria-label="按顺序排列的结构和张量形状">'+flows+'</div>')+
+  return '<div class="micro">架构图 / ARCHITECTURE</div>'+(key==="resnet"?'<div class="graph" style="margin-bottom:18px">'+residualDiagram()+'</div>':'<div class="flow" aria-label="按顺序排列的结构和张量形状">'+flows+'</div>')+
     '<div class="insights"><article><h3>关键洞见</h3><p>'+m.insight+'</p></article><article><h3>什么时候不够用</h3><p>'+m.limit+'</p></article></div>'+
     '<p style="margin-top:17px;font-size:.87rem">'+m.chapters+'</p>'+(key==="mlp"?'<a class="button primary" href="#mlp/lab">进入数值实验 →</a>':"");
 }
@@ -215,22 +217,59 @@ function setupCoding(){
   E("download-solution").onclick=()=>download(source(ideal),"mlp_solution.py");
   refresh();
 }
+const names={mlp:"MLP",cnn:"CNN",resnet:"ResNet"};
+const tracks=[
+  ["mlp","01","全连接",[["start","结构 · 线性层与 ReLU"],["lab","实验 · 前向、反向与 SGD"],["coding","代码 · 手写 nn.Module"]]],
+  ["cnn","02","空间",[["start","结构 · 局部连接与权重共享"],[null,"实验 · 滑窗与梯度累加"],[null,"代码 · 手写 CNN"]]],
+  ["resnet","03","残差",[["start","结构 · 恒等与投影"],[null,"实验 · 捷径上的梯度"],[null,"代码 · 手写 BasicBlock"]]]
+];
+function saved(key,fallback){try{return localStorage.getItem(key)??fallback}catch{return fallback}}
+function save(key,val){try{localStorage.setItem(key,val)}catch{}}
+let visited=new Set(saved("dl-atlas-visited","").split("|").filter(Boolean));
+function road(){
+  E("road").innerHTML=tracks.map(([id,n,tag,stops])=>
+    '<section class="route-group" data-track="'+id+'"><a class="route" data-model="'+id+'" href="#'+id+'/start"><b>'+names[id]+'<span class="group-label">'+tag+'</span></b><span class="line-number">'+n+'</span></a><ul class="station-stack">'+
+    stops.map(([key,label])=>key?'<li><a class="station" '+(visited.has(id+"/"+key)?'data-visited ':'')+'href="#'+id+'/'+key+'">'+label+'</a></li>':
+      '<li><span class="station" aria-disabled="true">'+label+'</span></li>').join("")+'</ul></section>').join("");
+}
+const defaultTheme=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";
+function theme(value){
+  document.documentElement.dataset.theme=value;
+  E("theme").textContent=value==="dark"?"☀":"☾";
+  E("theme").setAttribute("aria-label",value==="dark"?"切换到浅色主题":"切换到深色主题");
+}
+theme(saved("dl-atlas-theme",defaultTheme));
+E("theme").onclick=()=>{
+  const next=document.documentElement.dataset.theme==="dark"?"light":"dark";
+  theme(next);save("dl-atlas-theme",next);
+};
 function route(){
   stop();const [requested,requestedPage]=location.hash.slice(1).split("/");
-  routeModel=Object.hasOwn(model,requested)?requested:"mlp";
+  routeModel=Object.hasOwn(model,requested)?requested:"";
+  const active=Boolean(routeModel),isSymbols=requested==="symbols";
+  E("map").hidden=active||isSymbols; E("lesson").hidden=!active; E("symbols").hidden=!isSymbols;
+  if(!active){
+    document.documentElement.style.removeProperty("--accent");
+    E("crumbs").innerHTML=isSymbols?'<a href="#map">地图</a><span aria-hidden="true">›</span><b>图例</b>':'';
+    road();return;
+  }
   routePage=routeModel==="mlp"&&chapters.some(([v])=>v===requestedPage)?requestedPage:"start";
-  E("lesson-num").textContent=model[routeModel].n;E("lesson-title").textContent=model[routeModel].title;
-  document.querySelectorAll(".route").forEach(a=>{
-    if(a.dataset.model===routeModel)a.setAttribute("aria-current","page");
-    else a.removeAttribute("aria-current");
-  });
+  visited.add(routeModel+"/"+routePage);save("dl-atlas-visited",[...visited].join("|"));
+  const chap=chapters.find(([k])=>k===routePage)[1];
+  document.documentElement.style.setProperty("--accent","var(--"+({mlp:"blue",cnn:"green",resnet:"violet"}[routeModel])+")");
+  E("crumbs").innerHTML='<a href="#map">地图</a><span aria-hidden="true">›</span><a href="#'+routeModel+'/start">'+names[routeModel]+'</a><span aria-hidden="true">›</span><b>'+chap+'</b>';
+  E("lesson-num").textContent=model[routeModel].n;
+  E("lesson-title").textContent=model[routeModel].title;
+  E("lesson-intro").textContent=model[routeModel].lead;
   E("tabs").innerHTML=(routeModel==="mlp"?chapters:chapters.slice(0,1)).map(([v,l])=>
     '<a href="#'+routeModel+'/'+v+'"'+(v===routePage?' aria-current="page"':'')+'>'+l+'</a>').join("");
   E("overview").innerHTML=outline(routeModel);
   E("overview").hidden=routePage!=="start";E("lab").hidden=routePage!=="lab";E("coding").hidden=routePage!=="coding";
   if(routePage==="lab")paint();
 }
-setupLab();setupCoding();addEventListener("hashchange",route);route();
+setupLab();setupCoding();
+addEventListener("hashchange",()=>{route();scrollTo(0,0)});
+route();
 </script>
 </body>
 </html>
