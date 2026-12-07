@@ -299,6 +299,19 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
   .ide-side{padding:0 3px}
   .ide-mini svg{max-height:72px}
 }
+/* Input, projection and pooling retain fixed, readable cells across steps. */
+.transition-board{padding:12px 13px}
+.transition-board .conv-grid .window{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 15%,var(--surface))}
+.transition-board .conv-grid [aria-pressed=true]{background:color-mix(in srgb,var(--accent) 15%,var(--surface))}
+.transition-panels{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1.3fr) minmax(0,.8fr);gap:10px;padding-top:9px}
+.transition-panels .controls{margin:5px 0;gap:4px}
+.transition-panels .controls button{min-height:38px;padding:4px 8px;font-size:.8rem}
+.transition-panels .controls [aria-pressed=true]{border-color:var(--accent);background:var(--mint)}
+.transition-panels h3{font-size:.9rem}
+.transition-panels p{font-size:.75rem;min-height:38px;display:flex;align-items:center;margin:5px 0;color:var(--muted)}
+.transition-panels .conv-grid>*{font-size:clamp(.61rem,1.2vw,.78rem)}
+#tr-pool button{min-height:36px}
+@media(max-width:1050px){.transition-panels{grid-template-columns:repeat(2,minmax(0,1fr))}.transition-panels>div:last-child{max-width:180px;grid-column:1/-1}}
 </style>
 </head>
 <body>
@@ -315,6 +328,7 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 <div class="page" id="cnn-lab" hidden></div>
 <div class="page" id="resnet-lab" hidden></div>
 <div class="page" id="densenet-lab" hidden></div>
+<div class="page" id="densenet-transition" hidden></div>
 <div class="page" id="coding" hidden></div>
 </section>
 <footer>参考：<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Linear.html">PyTorch Linear</a> · <a href="https://docs.pytorch.org/tutorials/beginner/basics/autogradqs_tutorial.html">Autograd</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Conv2d.html">Conv2d</a> · <a href="https://arxiv.org/abs/1512.03385">ResNet 论文</a> · <a href="https://arxiv.org/abs/1608.06993">DenseNet 论文</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.RNN.html">PyTorch RNN</a>。网页可离线打开。</footer>
@@ -354,7 +368,7 @@ const model={
     flow:[["块输入 x₀","[N, 64, H, W]"],["第 1 层读 x₀","生成 16 通道"],["第 2 层读 [x₀, x₁]","80 → 新 16 通道"],["块输出","[N, 96, H, W]"]],
     insight:"Concat 像把两叠纸上下叠放：编号变成一个长序列，但每一页的内容没变。只要 H、W 对齐，torch.cat(..., dim=1) 就在 NCHW 的通道轴保留各组各自的数值。下一层卷积可以分开读，也可以把它们混合。",
     limit:"块内每层添加 k 个通道，k 是增长率。拼接的输入越来越宽；过渡层通常用 1×1 卷积压通道，并用池化降空间分辨率。保留各组不是强制后续各组一直独立。",
-    chapters:"拼接对照和两层梯度实验已开放；PyTorch 手写运行待开放。"},
+    chapters:"拼接、两层反向与过渡层实验已开放；PyTorch 手写运行待开放。"},
   rnn:{n:"05 / 序列模型",title:"RNN：两个方向，怎样按顺序算？",
     lead:"横向是序列的位置，纵向才是网络层数。用三步序列对照单层和双层 BiRNN，走完一次真实算数的 SGD。",
     flow:[["输入序列","[B, T, D]"],["双向递推","每个方向 H 维"],["同刻拼接","[B, T, 2H]"],["两种用法","接预测头 / 再叠一层"]],
@@ -628,6 +642,70 @@ function setupDenseLab(){
     last=[before.loss,denseTrace(denseX,p).loss];timeline.seek(0);E("dense-next").focus();
   };
   el.querySelectorAll("[data-dense-beat]").forEach((n,i)=>n.onclick=()=>timeline.seek(i));
+  paint();
+}
+// Exact per-position channel projection and 2×2 spatial average, with no padding.
+const transitionPlanes=Array.from({length:4},(_,i)=>Array.from({length:16},(_,j)=>{
+  const r=j>>2,c=j%4;
+  return [j+1,2*(r+1)-c,Math.max(0,3+r-c),(r-c)/2][i];
+}));
+const transitionWeights=[[.5,-.25,.75,.5],[-.2,.6,.25,.8]];
+const poolWindow=index=>[0,1,4,5].map(offset=>8*(index>>1)+2*(index%2)+offset);
+function transitionTrace(input,weights){
+  const mixed=weights.map(w=>input[0].map((_,j)=>dot(w,input.map(plane=>plane[j]))));
+  return {mixed,pooled:mixed.map(plane=>Array.from({length:4},(_,i)=>poolWindow(i).reduce((a,j)=>a+plane[j],0)/4))};
+}
+globalThis.NNlabTransition=Object.freeze({trace:transitionTrace,window:poolWindow,example:()=>({input:structuredClone(transitionPlanes),weights:structuredClone(transitionWeights)})});
+function setupTransitionLab(){
+  const el=E("densenet-transition"),labels=["输入","混合通道","选择窗口","池化完成"];
+  const trace=transitionTrace(transitionPlanes,transitionWeights);
+  let step=0,source=0,out=0,cell=0;
+  el.innerHTML='<p class="lab-lead">Dense Block 把通道拼宽，过渡层把通道和空间尺寸分别缩小。这个小实验从 <strong>4 × 4 × 4</strong>（通道 × 高 × 宽）走到 <strong>2 × 2 × 2</strong>。原结构在卷积前还有 BN；这里从 BN 后的特征开始，只演示两种压缩。</p>'+
+    '<div class="lab"><section><div class="sim-card transition-board"><span class="micro">TRANSITION / 1×1 CONV → AVGPOOL</span>'+
+    '<div class="transition-panels"><div><h3>输入通道</h3><div id="tr-in-choices" class="controls" role="group" aria-label="查看输入通道"></div><div id="tr-input" class="conv-grid" style="--n:4"></div></div>'+
+    '<div><h3>投影结果</h3><div id="tr-out-choices" class="controls" role="group" aria-label="选择输出通道"></div><div id="tr-mixed" class="conv-grid" style="--n:4"></div></div>'+
+    '<div><h3>池化结果</h3><p>点格子选窗口</p><div id="tr-pool" class="conv-grid" style="--n:2" aria-label="选择池化窗口"></div></div></div></div>'+
+    '<div class="sim-card sim-controls"><button id="tr-prev">上一步</button><button id="tr-play" class="primary">连续播放</button><button id="tr-next">下一步</button><button id="tr-reset">复位</button>'+timelineMarkup("tr")+'</div></section>'+
+    '<aside><div class="sim-card sim-caption"><div class="step" id="tr-explanation" aria-live="polite"></div></div>'+
+    '<p class="sim-note">别混淆：1×1 不看邻格；2×2 平均只在各自通道内看邻格。</p></aside></div>'+
+    '<p class="sim-note">结构来源：<a href="https://openaccess.thecvf.com/content_cvpr_2017/papers/Huang_Densely_Connected_Convolutional_CVPR_2017_paper.pdf#page=3">DenseNet 论文 §3</a>。此页用 JavaScript 离线计算。</p>';
+  E("tr-in-choices").innerHTML=transitionPlanes.map((_,i)=>'<button data-input-plane="'+i+'">C'+(i+1)+'</button>').join("");
+  E("tr-out-choices").innerHTML=transitionWeights.map((_,i)=>'<button data-output-plane="'+i+'">C'+(i+1)+'</button>').join("");
+  E("tr-pool").innerHTML=trace.pooled[0].map((_,i)=>'<button data-pool-cell="'+i+'" aria-label="池化位置 '+(i+1)+'"></button>').join("");
+  const num=v=>String(Number(v.toFixed(3)));
+  function paint(){
+    const window=poolWindow(cell);
+    const mark=(i,phase)=>step>=phase&&window.includes(i);
+    const grid=(values,visible,phase)=>values.map((v,i)=>'<span'+(mark(i,phase)?' class="window"':'')+'>'+ (visible?num(v):"·") +'</span>').join("");
+    E("tr-input").innerHTML=grid(transitionPlanes[source],true,2);
+    E("tr-mixed").innerHTML=grid(trace.mixed[out],step>=1,2);
+    E("tr-pool").querySelectorAll("button").forEach((b,i)=>{
+      b.textContent=step>=3||step===2&&i===cell?num(trace.pooled[out][i]):"·";
+      b.setAttribute("aria-pressed",String(i===cell&&step>=2));
+    });
+    el.querySelectorAll("[data-input-plane]").forEach(b=>b.setAttribute("aria-pressed",String(+b.dataset.inputPlane===source)));
+    el.querySelectorAll("[data-output-plane]").forEach(b=>b.setAttribute("aria-pressed",String(+b.dataset.outputPlane===out)));
+    const terms=window.map(i=>trace.mixed[out][i]);
+    const sample=transitionPlanes.map(plane=>plane[window[0]]);
+    const detail=[
+      ["看一个通道，而不是看一个像素","四个输入通道各有一张 4×4 特征图。点 C1–C4 看原始值。","形状：[4, 4, 4]"],
+      ["1×1：同一位置混合四个数","每个输出通道有一组不同权重。不读取周围像素，所以高和宽不变。","输出 C"+(out+1)+" 所选窗口的首格："+vec(sample)+" · "+vec(transitionWeights[out])+" = "+num(trace.mixed[out][window[0]])+"\n形状：[2, 4, 4]"],
+      ["2×2：只平均这一张图的四格","高亮重合的位置。点击池化结果中的任一格，换到另一个不重叠的窗口；两个输出通道分别做。","("+terms.map(num).join(" + ")+") ÷ 4 = "+num(trace.pooled[out][cell])],
+      ["现在通道和空间都压缩了","通道由 1×1 卷积从 4 减到 2；高度和宽度由 stride=2 的平均池化各减半。","[4, 4, 4] → [2, 4, 4] → [2, 2, 2]"]
+    ][step];
+    const explanation=E("tr-explanation");explanation.replaceChildren();
+    for(const [tag,msg] of [["h3",detail[0]],["p",detail[1]],["code",detail[2]]]){
+      const n=document.createElement(tag);n.textContent=msg;
+      if(tag==="code")n.className="formula";
+      explanation.append(n);
+    }
+  }
+  const timeline=connectTimeline({prefix:"tr",playId:"tr-play",prevId:"tr-prev",nextId:"tr-next",
+    position:()=>step,end:()=>labels.length-1,render:i=>{step=i;paint()},interval:1350,label:i=>labels[i]});
+  E("tr-reset").onclick=()=>{source=out=cell=0;timeline.seek(0)};
+  E("tr-in-choices").onclick=e=>{const b=e.target.closest("[data-input-plane]");if(b){source=+b.dataset.inputPlane;timeline.seek(step)}};
+  E("tr-out-choices").onclick=e=>{const b=e.target.closest("[data-output-plane]");if(b){out=+b.dataset.outputPlane;timeline.seek(Math.max(1,step))}};
+  E("tr-pool").onclick=e=>{const b=e.target.closest("[data-pool-cell]");if(b){cell=+b.dataset.poolCell;timeline.seek(2)}};
   paint();
 }
 // Each row is [left → right, right → left] with independent parameters.
@@ -1616,7 +1694,7 @@ const tracks=[
   ["mlp","01","全连接",[["start","结构 · 线性层与 ReLU"],["lab","实验 · 前向、反向与 SGD"],["coding","代码 · 手写 nn.Module"]]],
   ["cnn","02","空间",[["start","结构 · 局部连接与权重共享"],["lab","实验 · 滑窗与梯度累加"],["coding","代码 · 手写 TinyCNN"]]],
   ["resnet","03","残差",[["start","结构 · 恒等与投影"],["lab","实验 · 捷径上的梯度"],["coding","代码 · 手写 BasicBlock"]]],
-  ["densenet","04","密集连接",[["start","结构 · Concat 与通道来源"],["lab","实验 · 多层特征流和反向"],["examples","代码 · 结构示例"]]],
+  ["densenet","04","密集连接",[["start","结构 · Concat 与通道来源"],["lab","实验 · 多层特征流和反向"],["transition","实验 · 压通道与降采样"],["examples","代码 · 结构示例"]]],
   ["rnn","05","序列",[["start","结构与实验 · 双向及深层 RNN"],["pyramid","实验 · 金字塔 RNN"],["examples","代码 · 结构示例"]]]
 ];
 function saved(key,fallback){
@@ -1683,7 +1761,7 @@ function route(){
     return;
   }
   const exampleTab=["examples","结构示例"];
-  const available=routeModel==="mlp"?chapters:routeModel==="rnn"?[chapters[0],["pyramid","02 金字塔 RNN"],exampleTab]:routeModel==="cnn"?[...chapters,exampleTab]:routeModel==="resnet"?[...chapters,exampleTab]:[chapters[0],chapters[1],exampleTab];
+  const available=routeModel==="mlp"?chapters:routeModel==="rnn"?[chapters[0],["pyramid","02 金字塔 RNN"],exampleTab]:routeModel==="cnn"?[...chapters,exampleTab]:routeModel==="resnet"?[...chapters,exampleTab]:[chapters[0],chapters[1],["transition","03 过渡层"],exampleTab];
   routePage=available.some(([v])=>v===requestedPage)?requestedPage:"start";
   visited.add(routeModel+"/"+routePage);save("nnlab-visited",[...visited].join("|"));
   const chap=available.find(([k])=>k===routePage)[1];
@@ -1719,15 +1797,17 @@ function route(){
   if(!E("resnet-lab").hidden)setupResidualLab();
   E("densenet-lab").hidden=routePage!=="lab"||routeModel!=="densenet";
   if(!E("densenet-lab").hidden)setupDenseLab();
+  E("densenet-transition").hidden=routePage!=="transition"||routeModel!=="densenet";
+  if(!E("densenet-transition").hidden)setupTransitionLab();
   lastRoute=routeModel+"/"+routePage;
   if(previous&&previous!==lastRoute){
-    const lessonMotionPanel=["overview","lab","cnn-lab","resnet-lab","densenet-lab","coding"].map(E).find(panel=>!panel.hidden);
+    const lessonMotionPanel=["overview","lab","cnn-lab","resnet-lab","densenet-lab","densenet-transition","coding"].map(E).find(panel=>!panel.hidden);
     appearUi("lesson-content",lessonMotionPanel);
   }
 }
 function installChapterSearch(){
   const sheet=E("nnlab-search"),button=E("search-open"),input=E("search-input"),list=E("search-list");
-  const extra={"mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","cnn/lab":"互相关 卷积核 共享 梯度 cnn convolution backward","cnn/coding":"cnn conv2d notebook 编辑器 torch pytorch 手写分类器","resnet/start":"捷径 残差 加法 shortcut","resnet/lab":"残差 恒等 投影 梯度 加法 projection shortcut","resnet/coding":"手写 basicblock 残差 工作台 conv2d batchnorm2d","densenet/start":"concat 拼接 通道 growth","densenet/lab":"梯度 汇总 增长率 denseblock concat","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度","rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell"};
+  const extra={"mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","cnn/lab":"互相关 卷积核 共享 梯度 cnn convolution backward","cnn/coding":"cnn conv2d notebook 编辑器 torch pytorch 手写分类器","resnet/start":"捷径 残差 加法 shortcut","resnet/lab":"残差 恒等 投影 梯度 加法 projection shortcut","resnet/coding":"手写 basicblock 残差 工作台 conv2d batchnorm2d","densenet/start":"concat 拼接 通道 growth","densenet/lab":"梯度 汇总 增长率 denseblock concat","densenet/transition":"压缩 过渡层 降采样 average pooling avgpool transition 1×1","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度","rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell"};
   const index=tracks.flatMap(([model,,info,stops])=>stops.filter(([slug])=>slug).map(([slug,title])=>{
     const key=model+"/"+slug;
     return {path:"#"+key,name:names[model],title,terms:(title+" "+names[model]+" "+info+" "+(extra[key]??"")).toLowerCase()};
