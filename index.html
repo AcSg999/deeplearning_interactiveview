@@ -702,6 +702,9 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .hint-compare input{width:100%;min-width:0}
 .hint-compare p{grid-column:1/-1;margin:2px 0;color:#b8d5f4}
 .hint-compare p:empty{display:none}
+.hint-grad-compare{grid-template-columns:repeat(3,minmax(0,1fr)) auto}
+.hint-grad-compare select{min-width:0;width:100%}
+@media(max-width:670px){.hint-grad-compare{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:670px){.hint-compare{grid-template-columns:repeat(2,minmax(0,1fr))}.hint-compare button{justify-self:start}}
 #cnn-lab [hidden]{display:none!important}
 .conv-epoch-body{grid-template-columns:minmax(0,1.1fr) minmax(245px,1fr)}
@@ -3536,8 +3539,40 @@ function hintReshapeDiagnostic(raw){
   return {kind:"element-count",title:"改变形状时的元素数报错",text,
     next:"先对照失败那一行实际收到的形状，确认目标应该保留哪些轴。尝试把每个目标维度对应回原来的数据，而不是靠复制、转轴或更换 API 消除报错。"};
 }
+// Classify observations, not Python execution or a guess about the draft.
+function hintGradFlags(needs,leaf,fn){
+  const present=[needs,leaf,fn].every(v=>v==="yes"||v==="no");
+  if(!present)return {kind:"missing",text:"先检查同一个张量的三个属性，把实际观察填齐。不要把模型输出的属性填成 loss 的。"};
+  if(needs==="no"&&leaf==="yes"&&fn==="no")return {kind:"not-tracked",
+    text:"这个张量当前不要求梯度。先对比它创建时和发生异常前的 requires_grad，再看值是在哪一步变成 False 的。仅凭这三个值不能判断是创建时没开启、detach，还是无梯度上下文造成的。"};
+  if(needs==="yes"&&leaf==="no"&&fn==="yes")return {kind:"intermediate",
+    text:"这是有反传记录的中间张量。默认不把它的梯度存进 .grad；None 不等于梯度没经过。先看参与 loss 的叶子参数是否有梯度。确实要观察这个中间值，再确认是否在反传前对它保留梯度。"};
+  if(needs==="yes"&&leaf==="yes"&&fn==="no")return {kind:"leaf",
+    text:"这是需要梯度的叶子张量。先确认实际反传的 loss 是否读到这个同一对象，再区分 .grad 是在反传前、反传后，还是清除梯度后读的。它没有 grad_fn 本身不是错误。"};
+  return {kind:"unknown",text:"这一组属性不属于这里覆盖的常见张量。请核对三个值是否都来自同一个对象、同一次运行；先不猜原因。"};
+}
+globalThis.NNlabGradEvidence=Object.freeze({inspect:hintGradFlags});
+function hintGradDiagnostic(raw){
+  const s=String(raw??"").trim();
+  if(/^(?:RuntimeError: )?element 0 of tensors does not require grad and does not have a grad_fn\.?$/.test(s))
+    return {kind:"grad-flags",title:"反传的起点未被记录",
+      text:"报错说传给反传的第一个输出不要求梯度，也没有 grad_fn。它描述的是反传起点，不是某个参数的 .grad。",
+      next:"先检查实际传给反传的张量，例如 loss 的 requires_grad、is_leaf、grad_fn。再沿产生它的运算往前找；现在不能断定是 detach、无梯度上下文，还是一开始就没跟踪。"};
+  if(/^(?:RuntimeError: )?One of the differentiated Tensors appears to not have been used in the graph\. Set allow_unused=True if this is the desired behavior\.$/.test(s))
+    return {kind:"grad-flags",title:"待求导的输入没连到这次输出",
+      text:"这次指定的至少一个求导输入不在反传经过的路径上。它本身可能完全符合 requires_grad=True。",
+      next:"先对照传给 grad 的输入对象与计算 loss 实际用了哪个对象。这里不能确定是哪一个输入，也不要先用 allow_unused 掩盖意外断开的路径。"};
+  const subject="(?:[A-Za-z_][\\w]*(?:\\.[A-Za-z_][\\w]*)*\\.grad|\\.grad)";
+  const observed=new RegExp("^(?:为什么\\s*|why\\s+(?:is\\s+)?)?"+subject+"\\s*(?:is|=|为|是)\\s*None[？?。.]?$","i");
+  const englishQuestion=new RegExp("^why\\s+is\\s+"+subject+"\\s+None[?]?$","i");
+  if(observed.test(s)||englishQuestion.test(s))
+    return {kind:"grad-observation",title:"先分清 .grad 没存和反传没走",
+      text:".grad 为 None 不足以判断梯度断了。非叶子默认不保留 .grad，叶子也可能还没反传、未参与这个 loss 或已经清除梯度。",
+      next:"先填同一个张量实际读到的三个值；检查器不运行你的草稿，不会改代码。"};
+  return null;
+}
 function hintPastedDiagnostic(raw){
-  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw);
+  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw);
   if(evidence)return evidence;
   const matrix=hintMatmulDiagnostic(raw);
   return matrix?{...matrix,kind:"matrix",title:"矩阵乘法报错"}:null;
@@ -3668,11 +3703,30 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
     offerComparison("reshape","核对元素数",["改变前的实际形状","目标形状（可含一个 -1）"],"(2, 3, 4)",
       (input,target)=>compareReshapeCounts(input,target).text,details);
   }
+  function offerGradCheck(){
+    const details=document.createElement("details"),summary=document.createElement("summary"),form=document.createElement("form");
+    details.id="hint-grad-details";details.className="hint-helper";
+    summary.textContent="用实际属性排查 .grad";
+    form.id="hint-grad-check";form.className="hint-compare hint-grad-compare";
+    const inputs=[["needs","requires_grad","True","False"],["leaf","is_leaf","True","False"],["fn","grad_fn","不是 None","是 None"]].map(([key,title,yes,no])=>{
+      const label=document.createElement("label"),select=document.createElement("select");
+      select.id="hint-grad-"+key;
+      select.append(new Option("未查看",""),new Option(yes,"yes"),new Option(no,"no"));
+      label.append(title,select);form.append(label);return select;
+    });
+    const run=document.createElement("button"),out=document.createElement("p");
+    run.type="submit";run.textContent="核对观察";
+    out.id="hint-grad-clue";out.setAttribute("role","status");
+    form.append(run,out);details.append(summary,form);refine.append(details);
+    form.oninput=()=>{out.textContent=""};
+    form.onsubmit=e=>{e.preventDefault();out.textContent=hintGradFlags(...inputs.map(el=>el.value)).text};
+  }
   function showPasted(q,fromDraft=false){
-    presentEvidence((fromDraft?"当前运行的":"你贴出的")+q.title,q.text,q.next);
+    presentEvidence(q.kind==="grad-observation"?q.title:(fromDraft?"当前运行的":"你贴出的")+q.title,q.text,q.next);
     if(q.kind==="cat")offerConcatCheck(q);
     if(q.kind==="view"||q.kind==="element-count")offerReshapeCheck();
     if(q.kind==="broadcast-write")offerBroadcastCheck("inplace");
+    if(q.kind==="grad-flags"||q.kind==="grad-observation")offerGradCheck();
   }
   function offerShapeCheck(){
     offerComparison("shape","对照形状",["预期形状","实际形状"],"(1, 3, 8, 8)",(expected,actual)=>{
@@ -3789,7 +3843,7 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
         const back=document.createElement("button");
         back.type="button";back.id="hint-return-observations";back.textContent="换一个情况";
         back.onclick=offerObservationChoice;refine.append(back);
-        if(id==="output"){offerShapeCheck();offerBroadcastCheck();offerMatmulCheck()}
+        if(id==="output"){offerShapeCheck();offerBroadcastCheck();offerMatmulCheck();offerGradCheck()}
         if(id==="error"){offerAssertCloseCheck();offerReshapeCheck();offerClassIndexCheck();offerBroadcastCheck("inplace")}
       };
       refine.append(b);
