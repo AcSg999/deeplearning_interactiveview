@@ -498,6 +498,21 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 @media(max-width:700px){.head-board{grid-template-columns:1fr}.head-planes{border-inline-end:0;border-bottom:1px solid var(--line)}.head-lane{grid-template-columns:1fr 1fr}.head-lane>div:first-child{grid-column:1/-1}}
 
 #cnn-stack{padding:0;border:0;background:none;box-shadow:none}
+#pp-player{padding-top:10px;scroll-margin-top:66px}
+#pp-player .epoch-title{flex-wrap:wrap}
+.pyr-pair-controls{display:flex;gap:5px 12px;flex-wrap:wrap;font-size:.78rem;color:var(--muted)}
+.pyr-pair-board{display:grid;gap:4px;padding:7px 0;border-block:1px solid var(--line)}
+.pp-row{display:grid;grid-template-columns:78px minmax(0,1fr);gap:7px;align-items:center}
+.pp-row b{font-size:.8rem}
+.pp-row b small{display:block;font:11px var(--mono);color:var(--muted)}
+.pp-tiles{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:4px}
+.pp-tiles button{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:2px;border-radius:4px;padding:4px;min-height:34px;font:700 12px var(--mono);background:var(--surface)}
+.pp-tiles [aria-pressed="true"]{border-color:var(--accent);color:var(--accent)}
+.pp-tiles span{padding:3px 0;text-align:center;border-radius:3px;background:var(--wash)}
+.pp-tiles [data-placeholder]{border:1px dashed var(--accent);background:none;color:var(--muted)}
+.pp-tiles [data-dropped]{text-decoration:line-through;color:var(--muted);border-style:dashed}
+.pp-tiles[data-wait]{opacity:.38}
+#pp-pick{font:12px var(--mono);margin:2px 0;min-height:2.1em}
 .cnn-stack-sheet,.stack-code{padding:14px 16px;border:1px solid var(--line);background:var(--surface);border-radius:15px}
 .stack-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .stack-head h2{font-size:1.25rem;margin:3px 0}
@@ -1521,6 +1536,78 @@ function framePlayback(stage){
   // Align once so even later frames with more numeric rows have room.
   stage.scrollIntoView({block:"start",behavior:"instant"});
 }
+// This isolates adjacent pairing after a lower layer has already produced
+// states. There is no LSTM scan between the two illustrated pairing steps.
+function pyramidPairs(length=7,pad=true){
+  if(!Number.isInteger(length)||length<5||length>8||typeof pad!=="boolean")throw RangeError("Pyramid pairing fixture");
+  const first=Array.from({length},(_,i)=>({data:[i+1,(i+1)%3-1],source:[i+1]}));
+  const levels=[{rows:first,discarded:[]}];
+  for(let k=0;k<2;k++){
+    const prior=levels[k].rows,rows=[],width=prior[0].data.length,group=prior[0].source.length;
+    for(let j=0;j+1<prior.length;j+=2){
+      rows.push({data:[...prior[j].data,...prior[j+1].data],source:[...prior[j].source,...prior[j+1].source]});
+    }
+    let discarded=[];
+    if(prior.length%2){
+      const tail=prior.at(-1);
+      if(pad)rows.push({data:[...tail.data,...Array(width).fill(0)],source:[...tail.source,...Array(group).fill(0)]});
+      else discarded=tail.source.slice();
+    }
+    levels.push({rows,discarded});
+  }
+  return levels;
+}
+globalThis.NNlabPyramidPairs=pyramidPairs;
+function setupPyramidPairs(){
+  const lab=E("pp-player"),names=["下层已有状态","第一次拼接","第二次拼接","检查尾部去向"];
+  lab.innerHTML='<header class="epoch-title"><div><span class="micro">PYRAMID / ODD LENGTHS</span><h3>最后一个位置没有搭档，怎么办？</h3></div>'+
+    '<div class="pyr-pair-controls"><label>有效位置 <select id="pp-n" aria-label="有效序列长度">'+[5,6,7,8].map(n=>'<option'+(n===7?' selected':'')+'>'+n+'</option>').join("")+'</select></label>'+
+    '<label>奇数尾部 <select id="pp-mode" aria-label="选择如何处理奇数尾部"><option value="pad">补空位 · 向上取整</option><option value="trim">丢掉尾部 · 向下取整</option></select></label></div></header>'+
+    '<p class="epoch-intro">这里只取已算好的两维下层状态，连续做两次相邻拼接。不是 pBLSTM 的完整实现；真实上层还要重新递推，状态宽度另行设置。</p>'+
+    '<div class="pyr-pair-board" id="pp-rows"></div>'+
+    '<p class="in-caption" id="pp-caption"></p><p id="pp-pick" class="sim-note"></p>'+
+    '<div class="epoch-control"><button id="pp-prev">上一步</button><button id="pp-play" class="primary">连续播放</button>'+
+    '<button id="pp-next">下一步</button>'+timelineMarkup("pp")+'</div>'+
+    '<p class="epoch-note">虚线格是无来源的占位，不是实际观测。真实批训练需要把有效长度与掩码带到递推、注意力和损失；双向模型不宜在忘记掩码时扫描补行。<a href="https://research.google.com/pubs/archive/44926.pdf#page=4">LAS 原论文 §3.1</a>讲的是相邻拼接，不在这里假定它选哪种奇数策略。</p>';
+  let at=0,chosen=null;
+  const rows=E("pp-rows"),marks=["已编码","第一组","第二组"];
+  const sub=n=>n?"h"+timeSub(n):"垫";
+  function describe(level,idx,data){
+    const r=data[level].rows[idx];if(!r)return "";
+    return "第 "+(level+1)+" 排第 "+(idx+1)+" 格 · ["+r.data.join(", ")+"] · 来源 "+r.source.map(sub).join("、");
+  }
+  function draw(i,refocus=false){
+    at=i;
+    const pad=E("pp-mode").value==="pad",n=+E("pp-n").value,levels=pyramidPairs(n,pad),max=Math.min(i,2);
+    const final=levels[2].rows.flatMap(r=>r.source),dropped=levels.flatMap(l=>l.discarded);
+    rows.innerHTML=levels.map((l,j)=>{
+      const active=i>=j,showDrop=levels[j+1]?.discarded.length&&i>=j+1;
+      const tiles=l.rows.map((r,k)=>'<button type="button" data-pair-level="'+j+'" data-pair-index="'+k+'"'+
+        (active?'':' disabled')+(chosen?.[0]===j&&chosen?.[1]===k?' aria-pressed="true"':' aria-pressed="false"')+
+        (showDrop&&k===l.rows.length-1?' data-dropped':'')+' style="grid-column:span '+r.source.length+'">'+
+        r.source.map(s=>'<span'+(!s?' data-placeholder':'')+'>'+sub(s)+'</span>').join("")+'</button>').join("");
+      return '<div class="pp-row"><b>'+marks[j]+'<small>'+l.rows.length+' × '+l.rows[0].data.length+'</small></b><div class="pp-tiles"'+(active?'':' data-wait')+'>'+tiles+'</div></div>';
+    }).join("");
+    const desc=chosen&&chosen[0]<=max?describe(...chosen,levels):"";
+    E("pp-pick").textContent=desc||describe(max,levels[max].rows.length-1,levels);
+    E("pp-caption").textContent=[
+      "第一排是 "+n+" 个有效位置，每个状态两维。先猜下一层会留下几个位置。",
+      "第一次把相邻两格合起来： "+n+" → "+levels[1].rows.length+"，每个拼接输入从 2 维变成 4 维。",
+      "再次分组： "+levels[1].rows.length+" → "+levels[2].rows.length+"。这排的 8 维只是两次拼接的形状演示。",
+      dropped.length?"丢弃策略在这两次拼接中没带上 "+dropped.map(sub).join("、")+"。":
+        final.includes(0)?"保留尾部的代价是加入 "+final.filter(x=>x===0).length+" 个占位来源。最终共有 "+final.filter(Boolean).length+" 个真实来源。":
+        "这次没有奇数余项；两种策略会保留同样的真实来源。"
+    ][i];
+    if(refocus&&chosen)rows.querySelector('[data-pair-level="'+chosen[0]+'"][data-pair-index="'+chosen[1]+'"]')?.focus();
+  }
+  const t=connectTimeline({prefix:"pp",playId:"pp-play",prevId:"pp-prev",nextId:"pp-next",position:()=>at,
+    end:()=>3,render:i=>draw(i),label:i=>names[i],interval:1400,onStart:()=>framePlayback(lab)});
+  for(const id of ["pp-n","pp-mode"])E(id).onchange=()=>{chosen=null;t.seek(at)};
+  rows.onclick=e=>{const b=e.target.closest("button[data-pair-level]");if(!b)return;
+    chosen=[+b.dataset.pairLevel,+b.dataset.pairIndex];t.pause();draw(at,true)};
+  E("pp-detail").ontoggle=e=>{if(!e.target.open)t.pause()};
+  draw(0);
+}
 function pyramidDemo(){
   const el=E("rnn-pyramid");if(!el)return;
   const widths=[8,4,2],end=14;
@@ -1531,7 +1618,8 @@ function pyramidDemo(){
     '<div id="pyr-graph" class="seq-graph" tabindex="0" aria-label="完整金字塔框图"></div>'+
     '<div id="pyr-step" class="step" aria-live="polite"></div></div>'+
     '<div class="meter" id="pyr-film" aria-label="跳转层"></div>'+
-    '<p class="sim-note">上层时间步较少，但每次拼接的输入更宽；速度取决于实现和数据。标注的 x 区间只是分组来源，不是双向状态能看到的全部上下文。</p>';
+    '<p class="sim-note">上层时间步较少，但每次拼接的输入更宽；速度取决于实现和数据。标注的 x 区间只是分组来源，不是双向状态能看到的全部上下文。</p>'+
+    '<details id="pp-detail" class="stack-code"><summary>边界实验 · 奇数个时间步</summary><section id="pp-player"></section></details>';
   const schedule=[["输入",0],["第 1 层",1],["第 2 层",9],["第 3 层",13],["编码完成",14]];
   function paintPyramid(){
     const trace=sequenceBeats(widths,beat),s=symbolicNew(trace);
@@ -1560,7 +1648,7 @@ function pyramidDemo(){
     const b=e.target.closest("[data-beat]");if(!b)return;
     timeline.seek(+b.dataset.beat);el.querySelector('[data-beat="'+beat+'"]').focus();
   };
-  paintPyramid();
+  paintPyramid();setupPyramidPairs();
 }
 
 const recurrentTrainData=[
