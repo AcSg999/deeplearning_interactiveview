@@ -572,6 +572,30 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .group-result small{font:inherit;color:var(--muted)}
 .group-result button.group-changed small{color:var(--accent);font-weight:700}
 @media(max-width:700px){.group-layout{grid-template-columns:1fr}.group-detail{border-inline-start:0;border-block-start:1px solid var(--line)}.group-result button{grid-template-columns:1fr}}
+.dw-selected{display:inline-flex;align-items:center;min-height:32px;padding:0 11px;border-radius:99px;border:1px solid var(--accent);background:color-mix(in srgb,var(--accent) 15%,var(--surface));color:var(--ink);font-size:.78rem;font-weight:700}
+.dw-config{display:flex;flex-wrap:wrap;align-items:center;gap:8px 20px;margin:6px 0 9px;color:var(--muted);font-size:.78rem}
+.dw-config label{display:inline-flex;align-items:center;gap:6px}
+.dw-config select{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);padding:3px 5px;border-radius:4px}
+.dw-config input{margin:0;accent-color:var(--accent)}
+.dw-config output{min-width:2em;text-align:right;font-family:var(--mono);color:var(--ink)}
+.dw-config fieldset{display:flex;gap:9px;align-items:center;border:0;padding:0;margin:0}
+.dw-config legend{float:left;margin:0 6px 0 0;padding:0}
+.dw-board{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.dw-stage{padding:8px 12px 10px;min-width:0;border-block-start:2px solid transparent}
+.dw-stage+.dw-stage{border-inline-start:1px solid var(--line)}
+.dw-stage[data-current=true]{border-block-start-color:var(--accent);background:var(--wash)}
+.dw-stage h3{font-size:.88rem;margin:0 0 2px}
+.dw-stage p{font-size:.72rem;color:var(--muted);margin:0 0 4px}
+.dw-maps{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.dw-maps figure{margin:0;min-width:0}
+.dw-maps figcaption{font:700 .74rem var(--mono);margin:0 0 2px}
+.dw-maps table{width:100%;table-layout:fixed;text-align:center;border-spacing:2px;font:.79rem var(--mono);font-variant-numeric:tabular-nums}
+.dw-maps td{height:23px;border:1px solid var(--line);border-radius:2px;background:var(--surface);color:var(--muted)}
+.dw-maps td[data-changed]{color:var(--ink);font-weight:700;background:color-mix(in srgb,var(--accent) 18%,var(--surface))}
+.dw-maps td[data-center]{outline:1px solid var(--accent);outline-offset:-1px}
+.dw-caption{display:flex;gap:10px;align-items:baseline;margin:9px 0 4px;min-height:1.5em;font-size:.79rem;color:var(--muted)}
+.dw-caption b{color:var(--ink);white-space:nowrap}
+@media(max-width:700px){.dw-board{grid-template-columns:1fr}.dw-stage+.dw-stage{border-inline-start:0;border-block-start:1px solid var(--line)}.dw-caption{display:grid;gap:2px}}
 #cnn-lenet{padding:0;border:0;background:none;box-shadow:none}
 .lenet-sheet{padding:14px 17px;border:1px solid var(--line);background:var(--surface);border-radius:14px}
 .lenet-head{display:flex;justify-content:space-between;gap:10px;align-items:center}
@@ -1894,7 +1918,7 @@ function setupGroupLab(){
   const host=E("cnn-group");
   host.innerHTML='<section id="group-player" class="pad-sheet" aria-labelledby="group-title">'+
     '<header class="pad-head"><div><span class="micro">02 / CHANNEL MIXING</span><h2 id="group-title">只改一个输入，哪些输出会变？</h2></div>'+
-    '<div class="group-toggle" role="group" aria-label="卷积分组数"><button data-groups="1">1 · 普通</button><button data-groups="2">2 · 分组</button><button data-groups="4">4 · 逐通道</button></div></header>'+
+    '<div class="group-toggle" role="group" aria-label="卷积分组数"><button data-groups="1">1 · 普通</button><button data-groups="2">2 · 分组</button><button data-groups="4">4 · 逐通道</button><button id="group-depthwise">深度可分卷积 →</button></div></header>'+
     '<p class="pad-subtitle">固定一个像素、4 个输入和 4 个输出，使用 1 × 1 核。只比较通道间的连接，不移动空间窗口。</p>'+
     '<div class="group-layout"><div class="group-map"><table aria-label="输入到输出的权重矩阵"><caption>输入 → 输出 <span>— 表示未连接，不是权重为零</span></caption>'+
     '<thead><tr><th scope="col">核权重</th><th scope="col">X₁</th><th scope="col">X₂</th><th scope="col">X₃</th><th scope="col">X₄</th></tr></thead>'+
@@ -1952,7 +1976,103 @@ function setupGroupLab(){
   E("group-input").onchange=E("group-delta").oninput=()=>recheck(at);
   host.querySelectorAll("[data-groups]").forEach(b=>b.onclick=()=>{groups=+b.dataset.groups;recheck(at)});
   out.querySelectorAll("button").forEach(b=>b.onclick=()=>timeline.seek(+b.dataset.groupOutput));
+  E("group-depthwise").onclick=()=>{timeline.pause();setupDepthwiseLab(host);E("dw-play").focus()};
   draw(at);writeSnippet();
+}
+// Same-padded spatial correlation first; a second operator then mixes channels.
+// Each run is an explicit fixed-weight forward trace, not a training epoch.
+const dwInput=[[[1,-1,2],[0,2,1],[-2,1,0]],[[0,2,-1],[1,-1,3],[2,0,1]]];
+const dwKernels=[[[0,1,-1],[2,1,0],[-1,0,1]],[[1,0,2],[0,2,-1],[1,-1,0]]];
+const dwMix=[[2,-1],[-1,2]];
+function traceDepthwise(channel,delta){
+  if(![0,1].includes(channel)||!Number.isInteger(delta)||Math.abs(delta)>3)throw RangeError("depthwise trace");
+  const grid=f=>Array.from({length:3},(_,u)=>Array.from({length:3},(_,v)=>f(u,v)));
+  const input=dwInput.map((a,c)=>grid((u,v)=>a[u][v]+(c===channel&&u===1&&v===1?delta:0)));
+  const run=x=>{
+    const spatial=x.map((a,c)=>grid((u,v)=>dwKernels[c].reduce((s,row,i)=>
+      s+row.reduce((w,k,j)=>w+k*(a[u+i-1]?.[v+j-1]??0),0),0)));
+    const output=dwMix.map(w=>grid((u,v)=>w[0]*spatial[0][u][v]+w[1]*spatial[1][u][v]));
+    return {spatial,output};
+  };
+  const base=run(dwInput),next=run(input),diff=(a,b)=>a.map((m,c)=>grid((u,v)=>m[u][v]-b[c][u][v]));
+  return {input,base,spatial:next.spatial,output:next.output,
+    dInput:diff(input,dwInput),dSpatial:diff(next.spatial,base.spatial),dOutput:diff(next.output,base.output)};
+}
+globalThis.NNlabDepthwiseConv=Object.freeze({trace:traceDepthwise});
+function setupDepthwiseLab(host){
+  host.innerHTML='<section id="dw-player" class="pad-sheet" aria-labelledby="dw-title">'+
+    '<header class="pad-head"><div><span class="micro">02 / CHANNEL MIXING</span><h2 id="dw-title">先扫空间，再混通道</h2></div>'+
+    '<div class="group-toggle" role="group" aria-label="通道实验"><button id="dw-back">分组矩阵</button>'+
+    '<span class="dw-selected" aria-current="true">深度可分卷积</span></div></header>'+
+    '<p class="pad-subtitle">只改一张输入图的中心像素。看变化何时留在原通道，又何时传到两张输出图。</p>'+
+    '<div class="dw-config"><label for="dw-channel">扰动通道 <select id="dw-channel"><option value="0">X₁</option><option value="1">X₂</option></select></label>'+
+    '<label class="dw-delta" for="dw-delta">变化量 <input id="dw-delta" type="range" min="-3" max="3" step="1" value="2"><output id="dw-amount"></output></label>'+
+    '<fieldset><legend>显示</legend><label><input type="radio" name="dw-view" value="values">实际值</label>'+
+    '<label><input type="radio" name="dw-view" value="change" checked>差值 Δ</label></fieldset></div>'+
+    '<div class="dw-board" id="dw-board"></div>'+
+    '<div class="dw-caption"><b id="dw-beat"></b><span id="dw-explain"></span></div>'+
+    '<div class="pad-transport" aria-label="深度可分卷积播放控制"><button id="dw-prev">上一步</button><button class="primary" id="dw-play">连续播放</button><button id="dw-next">下一步</button>'+timelineMarkup("dw")+'</div>'+
+    '<p class="pad-foot">不计偏置：普通 3×3 卷积 36 个权重；逐通道 18 ＋ 1×1 混合 4 ＝ 22。输出同形，不能表达任意同尺寸普通卷积核。</p></section>'+
+    '<details class="stack-code"><summary>PyTorch 对照：逐通道卷积与 1×1 混合</summary><pre><code id="dw-code"></code></pre>'+
+    '<p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Conv2d.html">PyTorch：Conv2d 参数</a> · '+
+    '<a href="https://arxiv.org/abs/1704.04861">MobileNets：两步因式分解</a></p></details>';
+  const beats=["只改 X 的中心","3×3 分别扫过","把同一坐标的数对齐","1×1 沿通道加权"];
+  let i=0,ch=0,delta=2,mode="change",read=traceDepthwise(ch,delta);
+  const signed=n=>n>0?"+"+n:n<0?"−"+-n:"0",cell=n=>mode==="change"?signed(n):n<0?"−"+-n:String(n);
+  const sub=j=>"₁₂"[j];
+  function group(label,note,symbol,vals,change,reached,active){
+    const current=active?' data-current="true"':'';
+    return '<section class="dw-stage"'+current+'><h3>'+label+'</h3><p>'+note+'</p><div class="dw-maps">'+
+      vals.map((mat,c)=>'<figure><figcaption>'+symbol+sub(c)+'</figcaption>'+
+        '<table aria-label="'+symbol+sub(c)+'，'+(reached?(mode==="change"?"差值":"实际值"):"待计算")+'"><tbody>'+
+        mat.map((row,y)=>'<tr>'+row.map((v,x)=>{
+          const highlight=reached&&change[c][y][x]!==0,center=reached&&y===1&&x===1;
+          return '<td'+(highlight?' data-changed="true"':'')+(center?' data-center="true"':'')+'>'+
+            (reached?cell(v):"·")+'</td>';
+        }).join("")+'</tr>').join("")+'</tbody></table></figure>').join("")+'</div></section>';
+  }
+  function render(step){
+    i=step;
+    const {input,spatial,output,dInput,dSpatial,dOutput}=read,diff=mode==="change";
+    E("dw-board").innerHTML=group("输入","只改一个中心像素","X",diff?dInput:input,dInput,true,i===0)+
+      group("逐通道 3×3","各算各的，通道仍分开","D",diff?dSpatial:spatial,dSpatial,i>=1,i===1)+
+      group("逐点 1×1","同一坐标做通道加权","Y",diff?dOutput:output,dOutput,i>=3,i>=2);
+    E("dw-beat").textContent=beats[i];
+    const source="X"+sub(ch),D="D"+sub(ch);
+    const a=dSpatial[0][1][1],b=dSpatial[1][1][1];
+    E("dw-explain").textContent=[
+      source+" 的中心格："+dwInput[ch][1][1]+" → "+input[ch][1][1]+"。另一个输入通道完全不变。",
+      "中心格 Δ"+D+" = "+dwKernels[ch][1][1]+" × ("+signed(delta)+") = "+signed(dSpatial[ch][1][1])+
+      "。另一个通道 D"+sub(1-ch)+" 的 9 格都不变。",
+      "只取两个 D 在同一个位置的值。以中心格为例，差值是 ("+signed(a)+", "+signed(b)+")；此步没有再扫邻居。",
+      "中心格 ΔY₁ = 2 × ("+signed(a)+") − ("+signed(b)+") = "+signed(dOutput[0][1][1])+
+      "；ΔY₂ = −("+signed(a)+") + 2 × ("+signed(b)+") = "+signed(dOutput[1][1][1])+"。"
+    ][i];
+    E("dw-amount").textContent=signed(delta);
+    E("dw-delta").setAttribute("aria-valuetext","中心像素变化 "+signed(delta));
+  }
+  function snippet(){
+    E("dw-code").textContent=
+      "import torch\nfrom torch import nn\n\nx = torch.tensor("+JSON.stringify(read.input)+", dtype=torch.float32)[None]\n"+
+      "dw = nn.Conv2d(2, 2, 3, padding=1, groups=2, bias=False)\n"+
+      "pw = nn.Conv2d(2, 2, 1, bias=False)\n"+
+      "with torch.no_grad():\n"+
+      "    dw.weight.copy_(torch.tensor("+JSON.stringify(dwKernels)+")[:, None])\n"+
+      "    pw.weight.copy_(torch.tensor("+JSON.stringify(dwMix)+")[:, :, None, None])\n"+
+      "    d = dw(x)  # [N, 2, H, W]: spatial only\n"+
+      "    y = pw(d)  # [N, 2, H, W]: mix channels at each location\n"+
+      "    print(d[0], y[0])";
+  }
+  const time=connectTimeline({prefix:"dw",playId:"dw-play",prevId:"dw-prev",nextId:"dw-next",
+    position:()=>i,end:()=>3,render,interval:1150,label:j=>beats[j],
+    onStart:()=>{if(E("dw-player").getBoundingClientRect().bottom>innerHeight)framePlayback(E("dw-player"))}});
+  E("dw-back").onclick=()=>{time.pause();setupGroupLab();E("group-depthwise").focus()};
+  E("dw-channel").onchange=E("dw-delta").oninput=()=>{
+    ch=+E("dw-channel").value;delta=+E("dw-delta").value;read=traceDepthwise(ch,delta);
+    time.seek(i);snippet();
+  };
+  host.querySelectorAll('[name="dw-view"]').forEach(r=>r.onchange=()=>{mode=r.value;time.seek(i)});
+  render(0);snippet();
 }
 const stackLayers=[
   {name:"输入",hint:"一张 12×12 的图，只有一个通道。"},
