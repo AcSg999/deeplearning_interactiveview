@@ -467,6 +467,23 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
   .pad-flow svg{height:161px}
 }
 @media(max-width:700px){.pad-head{display:grid}.pad-readout{grid-template-columns:1fr}.pad-flow{grid-template-columns:1fr}.pad-flow figure+figure{border-inline-start:none;border-block-start:1px solid var(--line)}}
+.spatial-lenses{display:flex;align-items:center;gap:5px;margin:0 0 8px}
+.spatial-lenses button{padding:4px 10px;font-size:.78rem;min-height:28px}
+.spatial-lenses [aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 -2px var(--accent)}
+.spatial-lenses span{margin-right:6px}
+@media(min-width:701px) and (max-width:1100px){
+  #pad-player .pad-flow svg{height:135px}
+  #cnn-padding .spatial-lenses{margin-bottom:5px}
+  #cnn-padding .pad-sheet{padding-block:9px}
+  .lesson:has(#cnn-padding:not([hidden])) .lesson-head p{margin-bottom:7px}
+}
+#sampling-player .pad-flow svg{height:152px}
+#sampling-player .pad-window{stroke-dasharray:4 3;stroke-width:1.5}
+#sampling-player .smp-gap{fill:var(--surface);stroke:var(--accent);stroke-dasharray:2 3;stroke-width:1}
+#sampling-player .smp-anchor{fill:var(--accent)}
+#sampling-player .pad-readout{grid-template-columns:minmax(0,1.05fr) minmax(0,1fr)}
+#sampling-player .pad-readout strong{overflow-wrap:anywhere}
+@media(max-width:700px){#sampling-player .pad-readout{grid-template-columns:1fr}}
 #cnn-group{padding:0;border:0;background:none;box-shadow:none}
 .group-toggle{display:flex;gap:5px;flex-wrap:wrap}
 .group-toggle button{min-height:32px;font-size:.78rem}
@@ -1637,7 +1654,7 @@ function tracePadding(size,padding){
 globalThis.NNlabPadding=Object.freeze({trace:tracePadding});
 function setupPaddingLab(){
   const host=E("cnn-padding");
-  host.innerHTML='<section class="pad-sheet" id="pad-player" aria-labelledby="pad-title">'+
+  host.innerHTML=samplingTabs("padding")+'<section class="pad-sheet" id="pad-player" aria-labelledby="pad-title">'+
     '<header class="pad-head"><div><span class="micro">02 / SPATIAL LAB</span><h2 id="pad-title">边界上的零从哪来？</h2></div>'+
     '<div class="pad-selects"><label>卷积核<select id="pad-kernel"><option value="3">3 × 3</option><option value="2" selected>2 × 2</option></select></label>'+
     '<label>填充<select id="pad-mode"><option value="valid">VALID · 不填</option><option value="same" selected>SAME · 同尺寸</option><option value="one">padding=1 · 四边各一格</option></select></label></div></header>'+
@@ -1708,7 +1725,96 @@ function setupPaddingLab(){
   }
   E("pad-kernel").onchange=E("pad-mode").onchange=choose;
   E("pad-edge").onclick=()=>t.seek(data.frames.length-1);
+  E("lens-sampling").onclick=()=>{t.pause();setupSamplingLab();E("lens-sampling").focus()};
   render(0);writeSnippet();
+}
+// With no padding: stride advances the anchor; dilation spaces taps relative to it.
+function traceSampling(stride,dilation){
+  if(![1,2].includes(stride)||![1,2].includes(dilation))throw RangeError("sampling demo");
+  const image=paddingImage,kernel=paddingKernels[2],H=image.length,W=image[0].length;
+  const span=1+(kernel.length-1)*dilation,rows=1+Math.floor((H-span)/stride),cols=1+Math.floor((W-span)/stride);
+  const frames=Array.from({length:rows*cols},(_,i)=>{
+    const row=Math.floor(i/cols),col=i%cols,anchor=[row*stride,col*stride];
+    const terms=kernel.flatMap((line,ky)=>line.map((k,kx)=>{
+      const r=anchor[0]+ky*dilation,c=anchor[1]+kx*dilation;
+      return {r,c,k,v:image[r][c]};
+    }));
+    return {row,col,anchor,terms,total:terms.reduce((s,q)=>s+q.k*q.v,0)};
+  });
+  return {image,kernel,span,rows,cols,frames};
+}
+globalThis.NNlabSampling=Object.freeze({trace:traceSampling});
+function samplingTabs(current){
+  return '<div class="spatial-lenses" role="group" aria-label="空间参数实验"><span class="micro">选择实验</span>'+
+    '<button id="lens-padding" aria-pressed="'+(current==="padding")+'">填充与边界</button>'+
+    '<button id="lens-sampling" aria-pressed="'+(current==="sampling")+'">步幅与膨胀</button></div>';
+}
+function setupSamplingLab(){
+  const host=E("cnn-padding");
+  host.innerHTML=samplingTabs("sampling")+
+    '<section class="pad-sheet" id="sampling-player" aria-labelledby="smp-title">'+
+    '<header class="pad-head"><div><span class="micro">02 / SPATIAL LAB</span><h2 id="smp-title">移动窗口，还是拉开采样点？</h2></div>'+
+    '<div class="pad-selects"><label>步幅 stride<select id="smp-stride"><option>1</option><option>2</option></select></label>'+
+    '<label>膨胀 dilation<select id="smp-dilation"><option>1</option><option selected>2</option></select></label></div></header>'+
+    '<p class="pad-subtitle">固定 4 × 5 输入和四个核权重，不补边。<b>先只改步幅</b>看锚点怎样移动，再只改膨胀看窗口内取哪些点。</p>'+
+    '<div class="pad-flow"><figure><figcaption><span>01 / 输入与采样</span><b>4 × 5</b></figcaption><div id="smp-input"></div></figure>'+
+    '<figure class="pad-weight"><figcaption><span>02 / 固定核</span><b>2 × 2</b></figcaption><div id="smp-weights"></div><p>4 个权重不变</p></figure>'+
+    '<figure><figcaption><span>03 / 输出</span><b id="smp-shape"></b></figcaption><div id="smp-output"></div></figure></div>'+
+    '<div class="pad-readout"><div><span class="micro" id="smp-location"></span><strong id="smp-terms"></strong><small id="smp-samples"></small></div>'+
+    '<div><span class="micro">覆盖范围 / 输出高 × 宽</span><strong id="smp-size"></strong><small id="smp-anchor-path"></small></div></div>'+
+    '<div class="pad-transport"><button id="smp-prev">上一步</button><button class="primary" id="smp-play">连续播放</button><button id="smp-next">下一步</button>'+timelineMarkup("smp")+'</div>'+
+    '<p class="pad-foot">实色格参与相乘；虚框内的空心格未被采样，不是填零。坐标从 0 开始，幅度在高和宽两个轴上相同。</p></section>'+
+    '<details class="stack-code"><summary>PyTorch 对照：切换 stride 与 dilation</summary><pre><code id="smp-code"></code></pre>'+
+    '<p><a href="https://docs.pytorch.org/docs/2.15/generated/torch.nn.Conv2d.html">PyTorch Conv2d：采样间隔和输出尺寸</a></p></details>';
+  let step=0,stride=1,dilation=2,s=traceSampling(stride,dilation);
+  const fmt=n=>String(n).replace("-","−"),coord=(a,b)=>"("+a+", "+b+")";
+  function grid(H,W,label,classOf,valOf,overlay=()=> ""){
+    const d=34,x=(214-W*d)/2,y=(144-H*d)/2;
+    return '<svg viewBox="0 0 214 144" role="img" aria-label="'+label+'"><g transform="translate('+x+' '+y+')">'+
+      Array.from({length:H},(_,r)=>Array.from({length:W},(_,c)=>{
+        const [cs,dot]=classOf(r,c),px=c*d,py=r*d;
+        return '<g><rect class="'+cs+'" x="'+(px+1)+'" y="'+(py+1)+'" width="32" height="32" rx="3"/>'+
+          '<text x="'+(px+17)+'" y="'+(py+17)+'" dominant-baseline="central" text-anchor="middle" '+(valOf(r,c)==="·"?'class="pad-dot"':"")+'>'+valOf(r,c)+'</text>'+
+          (dot?'<circle class="smp-anchor" cx="'+(px+6)+'" cy="'+(py+6)+'" r="2.5"/>':"")+'</g>';
+      }).join("")).join("")+overlay(d)+'</g></svg>';
+  }
+  function render(i){
+    step=i;
+    const {image,kernel,span,rows,cols,frames}=s,f=frames[i],[ay,ax]=f.anchor;
+    const tapped=(r,c)=>f.terms.some(t=>t.r===r&&t.c===c);
+    E("smp-input").innerHTML=grid(image.length,image[0].length,"当前锚点 "+coord(ay,ax)+"，采样 "+f.terms.map(t=>coord(t.r,t.c)).join("、"),(r,c)=>{
+      const inside=r>=ay&&r<ay+span&&c>=ax&&c<ax+span;
+      return [tapped(r,c)?"pad-scan":inside?"smp-gap":"pad-cell",r===ay&&c===ax];
+    },(r,c)=>fmt(image[r][c]),d=>'<rect class="pad-window" x="'+(ax*d+.5)+'" y="'+(ay*d+.5)+'" width="'+(span*d-1)+'" height="'+(span*d-1)+'" rx="3"/>');
+    E("smp-weights").innerHTML=grid(2,2,"同一组权重，位置不交换",()=>["pad-cell",false],(r,c)=>fmt(kernel[r][c]));
+    E("smp-output").innerHTML=grid(rows,cols,"累计输出，当前 "+coord(f.row,f.col)+" 为 "+f.total,
+      (r,c)=>[r===f.row&&c===f.col?"pad-scan":"pad-cell",false],
+      (r,c)=>r*cols+c<=i?fmt(frames[r*cols+c].total):"·");
+    E("smp-shape").textContent=rows+" × "+cols;
+    E("smp-location").textContent="输出 "+coord(f.row,f.col)+" / 输入锚点 "+coord(ay,ax);
+    E("smp-terms").textContent=f.terms.map(t=>fmt(t.v)+"×"+(t.k<0?"("+fmt(t.k)+")":t.k)).join(" + ")+" = "+fmt(f.total);
+    E("smp-samples").textContent="采样坐标："+f.terms.map(t=>coord(t.r,t.c)).join("  ");
+    E("smp-size").textContent=span+" × "+span+" 覆盖 · (⌊(4−"+span+")/"+stride+"⌋+1) × (⌊(5−"+span+")/"+stride+"⌋+1)";
+    const next=frames[i+1];
+    E("smp-anchor-path").textContent=next?"锚点 "+coord(ay,ax)+" → "+coord(...next.anchor)+(next.row!==f.row?"（换行）":""):"最后一个合法窗口，不越界。";
+  }
+  function snippet(){
+    E("smp-code").textContent="import torch\nfrom torch import nn\n\nx = torch.tensor("+JSON.stringify(s.image)+", dtype=torch.float32)[None, None]\n"+
+      "conv = nn.Conv2d(1, 1, 2, stride="+stride+", dilation="+dilation+", bias=False)\n"+
+      "with torch.no_grad():\n    conv.weight.copy_(torch.tensor("+JSON.stringify(s.kernel)+")[None, None])\n"+
+      "y = conv(x)\nprint(y.shape, y[0, 0])";
+  }
+  const t=connectTimeline({prefix:"smp",playId:"smp-play",prevId:"smp-prev",nextId:"smp-next",
+    position:()=>step,end:()=>s.frames.length-1,render,interval:380,
+    label:i=>"输入锚点 "+coord(...s.frames[i].anchor),
+    onStart:()=>{if(E("sampling-player").getBoundingClientRect().bottom>innerHeight)framePlayback(E("sampling-player"))}});
+  function choose(){
+    stride=Number(E("smp-stride").value);dilation=Number(E("smp-dilation").value);
+    s=traceSampling(stride,dilation);step=0;t.seek(0);snippet();
+  }
+  E("smp-stride").onchange=E("smp-dilation").onchange=choose;
+  E("lens-padding").onclick=()=>{t.pause();setupPaddingLab();E("lens-padding").focus()};
+  render(0);snippet();
 }
 // One spatial location, four input and output channels, 1×1 kernel, no bias.
 // Keep the common coefficients fixed while omitting connections across groups.
@@ -3426,7 +3532,7 @@ function setupCoding(lesson){
 const names={mlp:"MLP",cnn:"CNN",resnet:"ResNet",densenet:"DenseNet",rnn:"RNN"};
 const tracks=[
   ["mlp","01","全连接",[["start","结构 · 线性层与 ReLU"],["lab","实验 · 前向、反向与 SGD"],["coding","代码 · 手写 nn.Module"]]],
-  ["cnn","02","空间",[["start","结构 · 局部连接与权重共享"],["lab","实验 · 滑窗与梯度累加"],["padding","实验 · 填充与边界"],["stack","实验 · 层叠与感受野"],["groups","实验 · 卷积通道分组"],["lenet","结构 · LeNet-5"],["inception","结构 · GoogLeNet / Inception v1"],["coding","代码 · 手写 TinyCNN"]]],
+  ["cnn","02","空间",[["start","结构 · 局部连接与权重共享"],["lab","实验 · 滑窗与梯度累加"],["padding","实验 · 空间采样"],["stack","实验 · 层叠与感受野"],["groups","实验 · 卷积通道分组"],["lenet","结构 · LeNet-5"],["inception","结构 · GoogLeNet / Inception v1"],["coding","代码 · 手写 TinyCNN"]]],
   ["resnet","03","残差",[["start","结构 · 恒等与投影"],["lab","实验 · 捷径上的梯度"],["coding","代码 · 手写 BasicBlock"]]],
   ["densenet","04","密集连接",[["start","结构 · Concat 与通道来源"],["lab","实验 · 多层特征流和反向"],["transition","实验 · 压通道与降采样"],["coding","代码 · 手写 DenseBlock"],["examples","代码 · 结构示例"]]],
   ["rnn","05","序列",[["start","结构与实验 · 双向及深层 RNN"],["pyramid","实验 · 金字塔 RNN"],["coding","代码 · 手写 StackedBiRNN"],["examples","代码 · 结构示例"]]]
@@ -3630,7 +3736,7 @@ function route(){
     return;
   }
   const exampleTab=["examples","结构示例"];
-  const available=routeModel==="mlp"?chapters:routeModel==="rnn"?[chapters[0],["pyramid","02 金字塔 RNN"],chapters[2],exampleTab]:routeModel==="cnn"?[chapters[0],chapters[1],["padding","03 填充与边界"],["stack","04 层叠与感受野"],["groups","05 通道分组"],["lenet","06 LeNet-5"],["inception","07 Inception"],["coding","08 手写 PyTorch"],exampleTab]:routeModel==="resnet"?[...chapters,exampleTab]:[chapters[0],chapters[1],["transition","03 过渡层"],["coding","04 手写 PyTorch"],exampleTab];
+  const available=routeModel==="mlp"?chapters:routeModel==="rnn"?[chapters[0],["pyramid","02 金字塔 RNN"],chapters[2],exampleTab]:routeModel==="cnn"?[chapters[0],chapters[1],["padding","03 空间采样"],["stack","04 层叠与感受野"],["groups","05 通道分组"],["lenet","06 LeNet-5"],["inception","07 Inception"],["coding","08 手写 PyTorch"],exampleTab]:routeModel==="resnet"?[...chapters,exampleTab]:[chapters[0],chapters[1],["transition","03 过渡层"],["coding","04 手写 PyTorch"],exampleTab];
   routePage=available.some(([v])=>v===requestedPage)?requestedPage:"start";
   visited.add(routeModel+"/"+routePage);save("nnlab-visited",[...visited].join("|"));
   const chap=available.find(([k])=>k===routePage)[1];
@@ -3650,8 +3756,8 @@ function route(){
       [{transform:"translate("+dx+"px,"+dy+"px) scaleX("+ratio+")"},{transform:"none"}],250);
   }
   if(routePage==="padding"){
-    E("lesson-title").textContent="CNN：填充如何改变边界？";
-    E("lesson-intro").textContent="比较不填充、同尺寸和固定一格；看不同大小的核从边缘取到了什么。";
+    E("lesson-title").textContent="CNN：卷积在哪里读图？";
+    E("lesson-intro").textContent="先看边缘的零从哪来，再比较步幅和膨胀如何改变读图的位置。";
   }
   if(routePage==="stack"){
     E("lesson-title").textContent="CNN：层叠如何扩大感受野？";
@@ -3706,7 +3812,7 @@ function route(){
 }
 function installChapterSearch(){
   const sheet=E("nnlab-search"),button=E("search-open"),input=E("search-input"),list=E("search-list");
-  const extra={"mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","cnn/lab":"互相关 卷积核 共享 梯度 cnn convolution backward","cnn/padding":"padding same valid 填充 边界 补零 偶数核 张量尺寸", "cnn/stack":"感受野 层叠 stride pooling receptive field 尺寸 通道 maxpool","cnn/groups":"分组 通道 混合 groups depthwise 逐通道 点卷积 1x1", "cnn/lenet":"LeNet-5 1998 C3 C5 RBF 部分连接 早期卷积 分类","cnn/inception":"googlenet inception v1 bottleneck 3a 4a 4d concat 辅助头 降通道","cnn/coding":"cnn conv2d notebook 编辑器 torch pytorch 手写分类器","resnet/start":"捷径 残差 加法 shortcut","resnet/lab":"残差 恒等 投影 梯度 加法 projection shortcut","resnet/coding":"手写 basicblock 残差 工作台 conv2d batchnorm2d","densenet/start":"concat 拼接 通道 growth","densenet/lab":"梯度 汇总 增长率 denseblock concat","densenet/coding":"手写 denseblock concat 通道 pytorch 代码 工作台","densenet/transition":"压缩 过渡层 降采样 average pooling avgpool transition 1×1","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度","rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell","rnn/coding":"双向 RNN 手写 stackedbirnn 序列梯度 torch 工作台"};
+  const extra={"mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","cnn/lab":"互相关 卷积核 共享 梯度 cnn convolution backward","cnn/padding":"padding same valid 填充 边界 补零 偶数核 张量尺寸 stride dilation 步幅 膨胀 空洞卷积", "cnn/stack":"感受野 层叠 stride pooling receptive field 尺寸 通道 maxpool","cnn/groups":"分组 通道 混合 groups depthwise 逐通道 点卷积 1x1", "cnn/lenet":"LeNet-5 1998 C3 C5 RBF 部分连接 早期卷积 分类","cnn/inception":"googlenet inception v1 bottleneck 3a 4a 4d concat 辅助头 降通道","cnn/coding":"cnn conv2d notebook 编辑器 torch pytorch 手写分类器","resnet/start":"捷径 残差 加法 shortcut","resnet/lab":"残差 恒等 投影 梯度 加法 projection shortcut","resnet/coding":"手写 basicblock 残差 工作台 conv2d batchnorm2d","densenet/start":"concat 拼接 通道 growth","densenet/lab":"梯度 汇总 增长率 denseblock concat","densenet/coding":"手写 denseblock concat 通道 pytorch 代码 工作台","densenet/transition":"压缩 过渡层 降采样 average pooling avgpool transition 1×1","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度","rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell","rnn/coding":"双向 RNN 手写 stackedbirnn 序列梯度 torch 工作台"};
   const index=tracks.flatMap(([model,,info,stops])=>stops.filter(([slug])=>slug).map(([slug,title])=>{
     const key=model+"/"+slug;
     return {path:"#"+key,name:names[model],title,terms:(title+" "+names[model]+" "+info+" "+(extra[key]??"")).toLowerCase()};
