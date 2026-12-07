@@ -1,5 +1,5 @@
 import unittest
-from serve import LessonError, parse_model, run, run_cnn, run_dense, run_resnet
+from serve import LessonError, parse_model, run, run_cnn, run_dense, run_resnet, run_rnn
 
 MODEL = """import torch
 from torch import nn
@@ -103,6 +103,57 @@ class DenseRunnerTest(unittest.TestCase):
             parse_model(DENSE_BLOCK.replace("self.a(x).relu()", "x.view(1, 2, 3, 4)"), "densenet")
         with self.assertRaises(LessonError):
             parse_model(DENSE_BLOCK.replace("(3, 1, 1,", "(4, 1, 1,"), "densenet")
+
+
+RNN_MODEL = """import torch
+from torch import nn
+
+class StackedBiRNN(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.low = nn.RNN(2, 2, batch_first=True, bidirectional=True, bias=False)
+        self.high = nn.RNN(4, 2, batch_first=True, bidirectional=True, bias=False)
+        self.head = nn.Linear(4, 1, bias=False)
+
+    def forward(self, x):
+        first, _ = self.low(x)
+        second, final = self.high(first)
+        return self.head(second)
+"""
+
+
+class RecurrentRunnerTest(unittest.TestCase):
+    def test_both_directions_match_explicit_scans_and_gradients(self):
+        result = run_rnn(RNN_MODEL, True)
+        self.assertTrue(result["ok"], result)
+        self.assertIn("(1, 3, 2) → (1, 3, 1)", result["lines"][1])
+        self.assertIn("两层双向权重", result["lines"][-1])
+
+    def test_tuple_indexing_and_unpacked_results_equivalent(self):
+        variant = RNN_MODEL.replace("first, _ = self.low(x)", "first = self.low(x)[0]")
+        variant = variant.replace("second, final = self.high(first)", "second = self.high(first)[0]")
+        self.assertEqual(run_rnn(variant, True), run_rnn(RNN_MODEL, True))
+
+    def test_rejects_final_state_or_bypassed_upper_sequence(self):
+        with self.assertRaisesRegex(LessonError, "每个时间位"):
+            run_rnn(RNN_MODEL.replace("self.head(second)", "final"), True)
+        bypass = run_rnn(RNN_MODEL.replace("self.head(second)", "self.head(first)"), True)
+        self.assertFalse(bypass["ok"])
+        self.assertIn("逐位置预测不符", bypass["lines"][-1])
+        with self.assertRaisesRegex(LessonError, "把逐位置序列取出来"):
+            run_rnn(RNN_MODEL.replace("first, _ = self.low(x)", "first = self.low(x)"), False)
+
+    def test_configuration_and_operations_are_bounded(self):
+        for snippet,edit in (
+            ("batch_first=True","batch_first=False"),
+            ("bidirectional=True","bidirectional=False"),
+            ("nn.RNN(4, 2,","nn.RNN(8, 2,"),
+            ("first, _ = self.low(x)","first = self.low(x)[2]"),
+            ("first, _ = self.low(x)","first, first = self.low(x)"),
+            ("first, _ = self.low(x)","first, _ = self.low(x.view(1,3,2))"),
+        ):
+            with self.subTest(edit=edit),self.assertRaises(LessonError):
+                parse_model(RNN_MODEL.replace(snippet,edit,1),"rnn")
 
 
 class RunnerTest(unittest.TestCase):

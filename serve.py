@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent
 LOCK = Lock()
 LIMIT = 16_384
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,31}\Z")
-MODEL_NAMES = {"mlp": "TinyMLP", "cnn": "TinyCNN", "resnet": "BasicBlock", "densenet": "DenseBlock"}
+MODEL_NAMES = {"mlp": "TinyMLP", "cnn": "TinyCNN", "resnet": "BasicBlock", "densenet": "DenseBlock", "rnn": "StackedBiRNN"}
 
 
 class LessonError(ValueError):
@@ -43,7 +43,7 @@ def parse_model(source, lesson="mlp"):
     """Translate a bounded, lesson-specific subset into tensor operations."""
     if not isinstance(lesson, str) or lesson not in MODEL_NAMES:
         raise LessonError("这个章节还没有本地练习。")
-    cnn, resnet, dense = (lesson == name for name in ("cnn", "resnet", "densenet"))
+    cnn, resnet, dense, rnn = (lesson == name for name in ("cnn", "resnet", "densenet", "rnn"))
     model_name = MODEL_NAMES[lesson]
     if not isinstance(source, str) or len(source.encode("utf-8", errors="replace")) > 12_000:
         raise LessonError("练习文件太长。")
@@ -127,6 +127,25 @@ def parse_model(source, lesson="mlp"):
                 "这两层 BatchNorm2d 要和卷积输出的 2 个通道一致。", "bn")
             layers[where[1]] = ("bn2d",)
             continue
+        if rnn and fn in {("nn", "RNN"), ("nn", "Linear")}:
+            args, opts = list(value.args), {}
+            flags = {"bias", "batch_first", "bidirectional"} if fn[1] == "RNN" else {"bias"}
+            for pair in value.keywords:
+                need(pair.arg in flags and pair.arg not in opts and isinstance(pair.value, ast.Constant),
+                    pair, "这次只用默认 tanh、单层 RNN 和练习指定的布尔开关。")
+                opts[pair.arg] = pair.value.value
+            sizes = tuple(v.value for v in args) if all(
+                isinstance(v, ast.Constant) and type(v.value) is int for v in args) else ()
+            if fn[1] == "RNN":
+                need(sizes in {(2, 2), (4, 2)} and set(opts) == flags and opts["bias"] is False
+                    and opts["batch_first"] is True and opts["bidirectional"] is True, value,
+                    "两层分开声明为 RNN(2, 2) 和 RNN(4, 2)，均需 batch_first=True、bidirectional=True、bias=False。")
+                layers[where[1]] = ("birnn", sizes[0])
+            else:
+                need(sizes == (4, 1) and set(opts) == flags and opts["bias"] is False, value,
+                    "逐位置读出层需要把 4 维映射成 1 维，bias=False。")
+                layers[where[1]] = ("rnnhead",)
+            continue
         if dense and fn == ("nn", "Conv2d"):
             args, opts = list(value.args), {}
             for pair in value.keywords:
@@ -159,14 +178,16 @@ def parse_model(source, lesson="mlp"):
             layers[where[1]] = ("conv", 1, 2, 3)
             continue
         need(not value.keywords, value, "请使用位置参数定义 Linear 或 ReLU。")
-        if not (resnet or dense) and fn == ("nn", "Linear"):
+        if not (resnet or dense or rnn) and fn == ("nn", "Linear"):
             need(len(value.args) == 2 and all(isinstance(x, ast.Constant) and type(x.value) is int
                 and 1 <= x.value <= 16 for x in value.args), statement, "Linear 需要两个 1 到 16 的整数维度。")
             layers[where[1]] = ("linear", *(x.value for x in value.args))
-        elif fn == ("nn", "ReLU"):
+        elif not rnn and fn == ("nn", "ReLU"):
             need(not value.args, statement, "当前练习的 ReLU 不需要参数。")
             layers[where[1]] = ("relu",)
         else:
+            if rnn:
+                raise LessonError("这里只声明双向 RNN 和逐位置的 Linear 读出。", statement.lineno)
             if dense:
                 raise LessonError("DenseBlock 的层只支持 1×1 Conv2d 和 ReLU。", statement.lineno)
             support = "BasicBlock 支持 Conv2d、BatchNorm2d 和 ReLU。" if resnet else (
@@ -178,6 +199,9 @@ def parse_model(source, lesson="mlp"):
         need(len(layers) <= 6 and params.count(("resconv",)) == 2
             and params.count(("bn2d",)) == 2 and len(params) == 4, init,
             "请准备两层卷积和两层 BatchNorm2d，每层使用不同的名称。")
+    elif rnn:
+        need(sorted(layers.values()) == [("birnn", 2), ("birnn", 4), ("rnnhead",)], init,
+            "需要两个不同输入宽度的双向层，以及一个逐位置读出层。")
     elif dense:
         need(len(layers) <= 4 and sorted(params) == [("denseconv", 2), ("denseconv", 3)], init,
             "需要两个不同的卷积核：一个读原来的 2 通道，一个读拼接后的 3 通道。", "channels")
@@ -201,6 +225,11 @@ def parse_model(source, lesson="mlp"):
             return ("var", node.id)
         if resnet and isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
             return ("add", expression(node.left, depth + 1), expression(node.right, depth + 1), node.lineno)
+        if rnn and isinstance(node, ast.Subscript):
+            idx = node.slice
+            need(isinstance(idx, ast.Constant) and type(idx.value) is int and idx.value in (0, 1),
+                node, "这里只支持读取 RNN 返回的两项：逐位置序列或最终状态。")
+            return ("rnnpart", expression(node.value, depth + 1), idx.value, node.lineno)
         need(isinstance(node, ast.Call), node, "这里只支持变量和课程允许的张量运算。")
         if dense and path(node.func) == ("torch", "cat"):
             if len(node.args) == 2 and not node.keywords:
@@ -239,6 +268,16 @@ def parse_model(source, lesson="mlp"):
         raise LessonError("这个调用不在本章支持的 PyTorch 范围内。", node.lineno)
 
     for statement in forward.body[:-1]:
+        target = statement.targets[0] if isinstance(statement, ast.Assign) and len(statement.targets) == 1 else None
+        if rnn and isinstance(target, (ast.Tuple, ast.List)):
+            need(len(target.elts) == 2 and all(isinstance(n, ast.Name) and
+                (n.id == "_" or NAME.fullmatch(n.id)) and n.id != "self" for n in target.elts)
+                and target.elts[0].id != target.elts[1].id, target,
+                "请用两个不同的变量接收 RNN 返回值；不使用的值可以写成 _。")
+            names = tuple(n.id for n in target.elts)
+            operations.append((names, expression(statement.value), target.lineno))
+            local.update(names)
+            continue
         need(isinstance(statement, ast.Assign) and len(statement.targets) == 1
             and isinstance(statement.targets[0], ast.Name) and NAME.fullmatch(statement.targets[0].id)
             and statement.targets[0].id != "self", statement, "中间结果请赋给简单的局部变量。")
@@ -255,13 +294,20 @@ class ParsedNetwork(nn.Module):
         supported = {"linear": nn.Linear, "relu": nn.ReLU, "conv": nn.Conv2d,
                      "resconv": lambda: nn.Conv2d(2, 2, 3, padding=1, bias=False),
                      "bn2d": lambda: nn.BatchNorm2d(2),
-                     "denseconv": lambda c: nn.Conv2d(c, 1, 1, bias=False)}
+                     "denseconv": lambda c: nn.Conv2d(c, 1, 1, bias=False),
+                     "birnn": lambda d: nn.RNN(d, 2, batch_first=True, bidirectional=True, bias=False),
+                     "rnnhead": lambda: nn.Linear(4, 1, bias=False)}
         self.layers = nn.ModuleList(supported[s[0]](*s[1:]) for s in specs.values()).double()
         self.lookup = {name: i for i, name in enumerate(specs)}
         self.linear = [layer for layer in self.layers if isinstance(layer, nn.Linear)]
 
     def forward(self, x):
         env = {self.input_name: x}
+
+        def parts(result, line):
+            if not (isinstance(result, tuple) and len(result) == 2):
+                raise LessonError("只有 RNN 层返回「逐位置序列、最终状态」这两项。", line)
+            return result
 
         def visit(expr):
             if len(expr) == 2:
@@ -271,15 +317,19 @@ class ParsedNetwork(nn.Module):
                 if a.shape != b.shape:
                     raise LessonError("残差相加要求两个张量形状完全相同，不做广播。", expr[3], "merge")
                 return a + b
+            if expr[0] == "rnnpart" and len(expr) == 4:
+                return parts(visit(expr[1]), expr[3])[expr[2]]
             if expr[0] == "cat" and isinstance(expr[2], int):
-                parts = tuple(visit(child) for child in expr[1])
-                shape = parts[0].shape
-                if (any(p.ndim != 4 or (p.shape[0], *p.shape[2:]) != (shape[0], *shape[2:]) for p in parts)
-                    or sum(p.shape[1] for p in parts) > 4):
+                tensors = tuple(visit(child) for child in expr[1])
+                shape = tensors[0].shape
+                if (any(p.ndim != 4 or (p.shape[0], *p.shape[2:]) != (shape[0], *shape[2:]) for p in tensors)
+                    or sum(p.shape[1] for p in tensors) > 4):
                     raise LessonError("只沿通道追加特征，批次与空间尺寸不变，最多 4 通道。", expr[2], "concat")
-                return torch.cat(parts, dim=1)
+                return torch.cat(tensors, dim=1)
             name, child, op = expr
             arg = visit(child)
+            if not isinstance(arg, torch.Tensor):
+                raise LessonError("RNN 返回两项。把逐位置序列取出来，再传给下一层。")
             if op == "builtin":
                 if name == "spatial_mean":
                     if arg.ndim != 4:
@@ -288,8 +338,12 @@ class ParsedNetwork(nn.Module):
                 return torch.relu(arg)
             return self.layers[self.lookup[name]](arg)
 
-        for name, expr in self.ops:
-            env[name] = visit(expr)
+        for name, expr, *line in self.ops:
+            result = visit(expr)
+            if line:
+                env.update(zip(name, parts(result, line[0])))
+            else:
+                env[name] = result
         return visit(self.result)
 
 
@@ -535,6 +589,83 @@ def run_dense(source, grade):
         raise LessonError("张量计算失败。检查第二层是不是读到了 3 个通道，以及返回值是否保留旧特征。", hint="channels") from None
 
 
+def run_rnn(source, grade):
+    model = ParsedNetwork(parse_model(source, "rnn"))
+    layers = sorted((p for p in model.layers if isinstance(p, nn.RNN)), key=lambda p: p.input_size)
+    (head,) = model.linear
+    params = [p for layer in layers for p in layer.parameters()] + [head.weight]
+    with torch.no_grad():
+        for i, p in enumerate(params):
+            grid = torch.arange(p.numel(), dtype=p.dtype)
+            p.copy_((.39*torch.sin(grid*.86+i*.91)+.08*torch.cos(grid*.43-i)).reshape_as(p))
+    frozen = [p.detach().clone() for p in params]
+
+    def sample(n, t):
+        g = torch.arange(n*t*2, dtype=torch.float64).reshape(n, t, 2)
+        return .67*torch.sin(.51*g)+.27*torch.cos(.83*g)
+
+    def objective(value):
+        weights = torch.linspace(.4, 1.1, value.shape[1], dtype=value.dtype).reshape(1, -1, 1)
+        return .5*((value-.24).square()*weights).mean()
+
+    def checked(x):
+        y = model(x)
+        shape = (*x.shape[:2], 1)
+        if not isinstance(y, torch.Tensor) or y.shape != shape:
+            raise LessonError(f"请返回每个时间位的预测 {shape}，不是最终隐藏状态或整个 RNN 返回值。")
+        return y
+
+    def reference(x, weights):
+        def scan(seq, wx, wh, reverse):
+            state = seq.new_zeros(seq.shape[0], 2)
+            values = []
+            for t in (range(seq.shape[1]-1, -1, -1) if reverse else range(seq.shape[1])):
+                state = torch.tanh(nn.functional.linear(seq[:, t], wx) + nn.functional.linear(state, wh))
+                values.append(state)
+            if reverse:
+                values.reverse()
+            return torch.stack(values, dim=1)
+
+        for i in (0, 4):
+            x = torch.cat((scan(x, weights[i], weights[i+1], False),
+                scan(x, weights[i+2], weights[i+3], True)), dim=2)
+        return nn.functional.linear(x, weights[-1])
+
+    try:
+        x = sample(1, 3)
+        y = checked(x)
+        loss = objective(y)
+        loss.backward()
+        torch.optim.SGD(model.parameters(), lr=.11).step()
+        with torch.no_grad():
+            updated = objective(checked(x))
+        frame = ", ".join(f"{v:.5f}" for v in y[0, :, 0].detach().tolist())
+        lines = [f"PyTorch {torch.__version__} · CPU",
+                 f"公开样例 {tuple(x.shape)} → {tuple(y.shape)}；逐位预测=[{frame}]",
+                 f"反传 + SGD  loss {loss.item():.5f} → {updated.item():.5f}"]
+        if grade:
+            with torch.no_grad():
+                for p, value in zip(params, frozen):
+                    p.copy_(value)
+            for n, t in ((2, 3), (3, 5)):
+                model.zero_grad(set_to_none=True)
+                a = sample(n, t).requires_grad_()
+                b = a.detach().clone().requires_grad_()
+                weights = [w.detach().clone().requires_grad_() for w in frozen]
+                actual, wanted = checked(a), reference(b, weights)
+                if not torch.allclose(actual, wanted, rtol=1e-7, atol=1e-10):
+                    return {"ok": False, "lines": lines + ["✗ 逐位置预测不符：检查两层的顺序和同一时刻的方向拼接。"]}
+                objective(actual).backward()
+                objective(wanted).backward()
+                grads = [(a.grad, b.grad), *((p.grad, w.grad) for p, w in zip(params, weights))]
+                if not all(u is not None and v is not None and torch.allclose(u, v, rtol=1e-7, atol=1e-10) for u, v in grads):
+                    return {"ok": False, "lines": lines + ["✗ 梯度不符：检查送进第二层的是整条状态序列。"]}
+            lines += ["✓ 两种序列长度的批量形状与逐位预测一致。", "✓ 输入、两层双向权重和读出层的梯度一致。"]
+        return {"ok": True, "lines": lines}
+    except RuntimeError:
+        raise LessonError("张量计算失败。检查各层的输入宽度，以及有没有把最终状态当作时间序列。") from None
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "NNlab/1"
 
@@ -590,7 +721,7 @@ class Handler(BaseHTTPRequestHandler):
             lesson = request.get("lesson", "mlp")
             if not isinstance(lesson, str) or lesson not in MODEL_NAMES:
                 raise LessonError("这个章节还没有本地练习。")
-            runner = {"mlp": run, "cnn": run_cnn, "resnet": run_resnet, "densenet": run_dense}[lesson]
+            runner = {"mlp": run, "cnn": run_cnn, "resnet": run_resnet, "densenet": run_dense, "rnn": run_rnn}[lesson]
             result = runner(request.get("source"), request["mode"] == "grade")
             self.result(200, result)
         except LessonError as err:
