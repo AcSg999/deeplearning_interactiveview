@@ -28,7 +28,7 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .route-group[data-track=densenet]{--track:var(--amber)}
 .dense-lesson{border-top:1px solid var(--line);margin-top:18px;padding-top:15px}.dense-lesson p{color:var(--muted);margin:6px 0}.dense-lesson .flow{margin:11px 0}.flow .dense-lane{display:flex;gap:5px;align-items:center;border:0}.dense-lane b,.channel-view span{display:inline-grid;place-items:center;min-width:35px;min-height:33px;border-radius:5px;background:var(--mint);color:var(--forward);font:800 .89rem var(--mono)}.dense-lane.B b,.channel-view .origin-b{background:var(--rose);color:var(--backward)}.channel-view .muted-channel{opacity:.4}.channel-view{display:inline-flex;gap:5px;margin-left:8px}.dense-choices{display:flex;gap:5px;flex-wrap:wrap;margin:7px 0 13px}.dense-choices [aria-pressed=true]{border-color:var(--amber);background:var(--wash)}.dense-result{background:var(--wash);border-radius:10px;padding:11px 13px}.dense-result .dense-add{border-top:1px solid var(--line);padding-top:9px}
 @media(max-width:720px){.road{grid-template-columns:1fr}}
-.ide-hints{background:#252830;border-block:1px solid #414b5c;padding:11px 13px}.ide-hints summary{color:#c4dcfc;font-weight:700}.ide-hints form{display:grid;grid-template-columns:minmax(145px,1fr) minmax(130px,.6fr) auto;gap:7px;margin-top:10px}.ide-hints label{display:grid;gap:3px;color:#c8cbd5;font-size:.8rem}.ide-hints input,.ide-hints select{min-width:0;width:100%;font:inherit;padding:6px;border:1px solid #565c6b;border-radius:4px;background:#1d212a;color:#edf2fb}.ide-hints form button{align-self:end}.ide-hint-output{color:#e1e7f3;margin-top:8px}.ide-hint-output small{display:block;color:#b4bed1}.ide-hint-output p{margin:3px 0}.hint-refine{display:flex;gap:5px;flex-wrap:wrap;margin-top:7px}.ide-hints #hint-more{margin-top:7px}
+.ide-hints{background:#252830;border-block:1px solid #414b5c;padding:11px 13px}.ide-hints summary{color:#c4dcfc;font-weight:700}.ide-hints form{display:grid;grid-template-columns:minmax(145px,1fr) minmax(130px,.6fr) auto;gap:7px;margin-top:10px}.ide-hints label{display:grid;gap:3px;color:#c8cbd5;font-size:.8rem}.ide-hints input,.ide-hints textarea,.ide-hints select{min-width:0;width:100%;font:inherit;padding:6px;border:1px solid #565c6b;border-radius:4px;background:#1d212a;color:#edf2fb}.ide-hints textarea{resize:vertical;line-height:1.35;min-height:3.05em}.ide-hints form button{align-self:end}.ide-hint-output{color:#e1e7f3;margin-top:8px}.ide-hint-output small{display:block;color:#b4bed1}.ide-hint-output p{margin:3px 0}.hint-refine{display:flex;gap:5px;flex-wrap:wrap;margin-top:7px}.ide-hints #hint-more{margin-top:7px}
 @media(max-width:720px){.ide-hints form{grid-template-columns:1fr}.ide-hints form button{justify-self:start}}
 .top-actions .search-trigger{width:auto;padding-inline:10px;gap:7px}.search-trigger kbd{font:.69rem var(--mono);border:1px solid var(--line);border-radius:4px;padding:2px 4px}.nnlab-search{width:min(550px,calc(100% - 28px));padding:0;border:1px solid var(--line);border-radius:16px;background:var(--surface);color:var(--ink);box-shadow:0 20px 70px #10101033}.nnlab-search::backdrop{background:#1b23336b}.search-head{display:flex;align-items:center;gap:7px;padding:10px 13px}.search-head label{flex:1;min-width:0}.search-head input{display:block;width:100%;font:inherit;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:9px;padding:7px}.search-list{margin:0;padding:0 10px 10px;list-style:none;display:grid;gap:4px;max-height:55vh;overflow:auto}.search-list li{display:flex;align-items:center;gap:8px;padding:6px 10px;border:1px solid transparent;border-radius:8px}.search-list li[aria-selected=true]{background:var(--wash);border-color:var(--line)}.search-list a{flex:1;text-decoration:none;font-weight:700}.search-list small{color:var(--muted)}.search-help{border-top:1px solid var(--line);padding:7px 13px;color:var(--muted);font-size:.81rem}.search-empty{margin:8px 13px}.lesson-head h1:focus{outline:none}
 @media(max-width:720px){.top-actions .search-trigger{width:35px;padding:0}.search-trigger span,.search-trigger kbd{display:none}}
@@ -287,8 +287,8 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .ide[data-workbench] .ide-hints summary{color:var(--ink);font-size:.83rem}
 .ide[data-workbench] .ide-hints form{grid-template-columns:minmax(0,1fr);gap:8px}
 .ide[data-workbench] .ide-hints label,.ide[data-workbench] .ide-hint-output small{color:var(--bench-muted)}
-.ide[data-workbench] .ide-hints :is(input,select,button){background:var(--paper);color:var(--ink);border-color:var(--bench-edge);min-height:34px}
-.ide[data-workbench] .ide-hints :is(input,select,button):focus-visible,.ide[data-workbench] .ide-title button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.ide[data-workbench] .ide-hints :is(input,textarea,select,button){background:var(--paper);color:var(--ink);border-color:var(--bench-edge);min-height:34px}
+.ide[data-workbench] .ide-hints :is(input,textarea,select,button):focus-visible,.ide[data-workbench] .ide-title button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .ide[data-workbench] .ide-hint-output{color:var(--ink)}
 /* BiRNN notebook: one meaningful diagram, dark only where code is edited/run. */
 .ide[data-lesson=rnn] .ide-grid{grid-template-columns:minmax(0,2fr) minmax(250px,1fr);gap:24px}
@@ -3117,6 +3117,28 @@ function hintPastedDiagnostic(raw){
   const matrix=hintMatmulDiagnostic(raw);
   return matrix?{...matrix,kind:"matrix",title:"矩阵乘法报错"}:null;
 }
+// Examine only a plain CPython traceback's final, single-line exception.
+// A file/line from pasted output is not verified against today's editor.
+function hintTraceback(raw){
+  const text=String(raw??"").trim().replace(/\r\n/g,"\n");
+  if(text.length>12000||!text.startsWith("Traceback (most recent call last):\n"))return null;
+  const lines=text.split("\n"),header="Traceback (most recent call last):";
+  const start=lines.lastIndexOf(header),part=lines.slice(start+1);
+  // Reject extra top-level text (including exception notes) instead of
+  // mistaking it for an error or silently jumping to an earlier cause.
+  const last=part.at(-1)??"",frames=part.slice(0,-1);
+  const hasFrame=frames.some(s=>/^ {2}File ".+", line [1-9]\d{0,8}(?:, in .+)?$/.test(s));
+  const match=/^((?:[A-Za-z_][\w.]*\.)?[A-Za-z_]\w*)(?:: +.{1,250})?$/.exec(last);
+  if(!hasFrame||!frames.every(s=>!s.trim()||/^ +\S/.test(s))||!match||!/(?:Error|Exception)$/.test(match[1]))
+    return {ambiguous:true};
+  const p=hintPastedDiagnostic(last);
+  const disclosure="只看粘贴堆栈的最后一条异常，不采用里面的文件路径或行号。";
+  if(p)return {pasted:{...p,next:p.next+" "+disclosure}};
+  // The exact exception type is useful; the body can contain paths, values
+  // or arbitrary user text, and is not needed for a grounded clarification.
+  return {exType:match[1],reshapeEvidence:/^RuntimeError: +(?:view size is not compatible|shape '\[|cannot reshape tensor of)/.test(last)};
+}
+
 function hintConcatClue(a,b,diagnostic){
   const x=hintShape(a),y=hintShape(b),{axis,want,got}=diagnostic;
   if(!x||!y)return "只填 torch.cat 前的两个张量形状，例如 (1, 64, 28, 28)。";
@@ -3371,15 +3393,25 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
   }
   E("hint-form").onsubmit=e=>{
     e.preventDefault();
-    const pasted=choice.value?null:hintPastedDiagnostic(question.value);
+    const trace=choice.value?null:hintTraceback(question.value);
+    const pasted=choice.value?null:trace?.pasted??hintPastedDiagnostic(question.value);
     const reshapeLike=!choice.value&&/^(?:RuntimeError:[ \t]*)?(?:view size is not compatible|shape '\[|cannot reshape tensor of)/.test(question.value.trim());
-    decision=pasted?{pasted}:reshapeLike?{
+    decision=pasted?{pasted}:trace?{
+      unresolved:true,options:[],reshapeEvidence:trace.reshapeEvidence,
+      why:trace.exType?"堆栈的最后一条异常是 "+trace.exType+"，目前没有可靠的专项解释。先指出失败的是哪一步，以及这一步实际收到了什么；我不会从旧堆栈猜当前代码的行号。":
+        "这段堆栈没有可确认的单行异常。请只贴最后一条异常的类型和消息，或检查当前草稿。"
+    }:reshapeLike?{
       unresolved:true,options:[],reshapeEvidence:true,
       why:"暂时不能从这段报错区分元素数和存储布局。请贴终端最后一行完整报错，或检查当前草稿；如果能补充失败前的输入形状和目标形状，更容易定位。"
     }:resolve(question.value,choice.value,editor.value,context());
     level=0;show();
   };
   follow.onclick=()=>{if(decision?.key&&level<rules[decision.key].steps.length-1){level++;show()}};
+  question.onkeydown=e=>{
+    if(e.key==="Enter"&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.isComposing&&e.keyCode!==229){
+      e.preventDefault();E("hint-form").requestSubmit();
+    }
+  };
   question.oninput=reset;choice.onchange=reset;
   return reset;
 }
@@ -3666,7 +3698,7 @@ function setupCoding(lesson){
   </svg>
   <p>每个时间位都这样接。特征变宽，<b>时间步不变</b>。</p>
 </figure>`:dense?'<div class="ide-mini"><svg viewBox="0 0 234 66" role="img" aria-label="输入 2 通道，第一层追加到 3，第二层追加到 4"><g fill="none" stroke="currentColor" stroke-width="1.4"><rect x="8" y="14" width="48" height="28" rx="4"/><rect x="93" y="14" width="48" height="28" rx="4"/><rect x="178" y="14" width="48" height="28" rx="4"/><path d="M61 28H87m-5-4 5 4-5 4M146 28H172m-5-4 5 4-5 4"/></g><g fill="currentColor" font-family="system-ui" font-size="12" text-anchor="middle"><text x="32" y="33">2</text><text x="117" y="33">3</text><text x="202" y="33">4</text><text x="117" y="60">逐次沿通道追加，不改变 H、W</text></g></svg></div>':resnet?'<div class="ide-mini"><svg viewBox="0 0 234 66" role="img" aria-label="主路 F(x) 与捷径 x 在加号汇合"><g fill="none" stroke="currentColor" stroke-width="1.4"><path d="M18 34H58M132 34H157M181 34H216M37 34V9H169V22"/><rect x="58" y="22" width="74" height="24" rx="4"/><circle cx="169" cy="34" r="12"/></g><g fill="currentColor" font-family="system-ui" font-size="12" text-anchor="middle"><text x="11" y="38">x</text><text x="95" y="38">F(x)</text><text x="169" y="38">+</text><text x="224" y="38">y</text><text x="102" y="61">主路计算变化，捷径传原值</text></g></svg></div>':"";
-  const hints='<details id="ide-hints" class="ide-hints"><summary>离线提示 · 只帮你迈下一步</summary><form id="hint-form"><label>我卡在哪里？<input id="hint-question" maxlength="250" placeholder="例如：应该继承哪个类？"></label><label>或者选一个卡点<select id="hint-topic"></select></label><button type="submit">给我一点提示</button></form><div id="hint-result" class="ide-hint-output" role="status"></div><div id="hint-refine" class="hint-refine"></div><button type="button" id="hint-more" hidden>我试过了，再具体一点</button></details>';
+  const hints='<details id="ide-hints" class="ide-hints"><summary>离线提示 · 只帮你迈下一步</summary><form id="hint-form"><label>我卡在哪里？<textarea id="hint-question" rows="2" maxlength="12000" aria-describedby="hint-question-note" placeholder="例如：应该继承哪个类？"></textarea><small id="hint-question-note">也可粘贴完整 Python 报错；只在本页解析。</small></label><label>或者选一个卡点<select id="hint-topic"></select></label><button type="submit">给我一点提示</button></form><div id="hint-result" class="ide-hint-output" role="status"></div><div id="hint-refine" class="hint-refine"></div><button type="button" id="hint-more" hidden>我试过了，再具体一点</button></details>';
   E("coding").innerHTML=
     '<div class="ide" data-workbench data-lesson="'+lesson+'"><div class="ide-title"><div class="ide-mast"><p class="ide-mast-label">'+names[lesson]+' · PyTorch 实验</p><h2>手写 <code>'+name+'</code></h2></div><div class="ide-actions"><button type="button" id="open-hints" aria-controls="'+(rnn?"ide-guide":"ide-hints")+'">提示</button><button type="button" id="export-cell">导出</button><button type="button" id="grade-cell">检查</button><button type="button" id="run-cell" class="ide-run">▶ 运行单元</button></div></div>'+
     '<div class="ide-grid"><div class="ide-editor-shell"><nav class="ide-files" aria-label="练习文件"><button type="button" id="show-source" aria-current="true"><span>PY</span>'+file+'</button><button type="button" id="show-guide"><span>MD</span>练习说明</button><button type="button" id="show-examples"><span>PY</span>结构示例</button></nav>'+
