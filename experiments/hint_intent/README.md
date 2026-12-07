@@ -38,3 +38,27 @@ The 68-case model test remains frozen and is not used to deploy a model.
 Inspired by [Price, Zhi & Barnes (ICER 2017)](https://pslcdatashop.web.cmu.edu/DownloadPaper?datasetId=2724&fileId=22481):
 retain the one next idea the learner is asking about; do not port SourceCheck's
 solution edits or use student traffic. The cue-matching implementation is original.
+
+### Selective fallback comparison (no model enabled)
+
+Run `OPENBLAS_NUM_THREADS=1 python experiments/hint_intent/selective_eval.py`.
+This applies a risk/coverage comparison inspired by [Geifman and El-Yaniv
+(NeurIPS 2017)](https://papers.neurips.cc/paper_files/paper/2017/hash/4a8423d5e91fda00bb7e46540e2b0cf1-Abstract.html).
+It does not reproduce their statistical guarantee. The same trained MLP is
+applied only where the existing rules clarify. Check the confidence and
+margin alone, or require agreement among nearby training examples. Pick
+those cutoffs on the existing validation split without permitting extra
+wrong routes there, then evaluate without adjustment on both test sets.
+The 50-case second probe is author-written and has no exact overlap with
+the earlier sets; it is not a user study or an estimate of real-world risk.
+
+| Policy | Validation correct / wrong | Frozen original test | New stress probe |
+| --- | ---: | ---: | ---: |
+| Current offline rules | 23 / 3 | 9 / 3 | 28 / 3 |
+| Margin-only fallback | 26 / 3 | 10 / 3 | 28 / 3 |
+| Fallback with lexical support | 27 / 3 | 10 / 5 | 29 / 4 |
+
+Neither fallback showed a portable benefit at the existing error rate:
+the first gained nothing on the new probe, and the second added errors.
+Keep the web lesson's existing clarification path. Do not retune against
+these test scores and report the same sets as fresh evidence.
