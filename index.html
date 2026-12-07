@@ -1510,6 +1510,46 @@ function decideResHint(question,choice,_source,recent=null){
   if(options.length>1)return {options,why:"这涉及几个步骤，先挑你想检查的那个。"};
   return hintFromRun(q,recent,resHints)??{options:["imports","inherit","setup","conv","skip","merge"],why:"我还没定位到卡点。先选一个步骤，或用下拉菜单查看所有卡点。"};
 }
+const denseHints={
+  concat:{label:"拼接方式和轴",signal:/拼接轴|拼接维度|沿哪(?:一个|个)?(?:轴|维|方向)|通道轴|(?:怎么|怎样|如何).{0,5}(?:拼接|cat)|cat.*(?:axis|dim|轴)|\bdim\s*=|\bconcatenat(?:e|ion)\b|\bconcat\b.*\b(?:add|axis)\b|(?:拼接|cat).{0,12}(?:相加|加法|stack)/i,steps:[
+    "拼接把通道并排放好，不像相加那样把对应位置的数合成一个。先确定想扩展的那一维。",
+    "把两个输入的 N、C、H、W 分别写出来。N、H、W 应相同，只把两组 C 加在一起。",
+    "NCHW 从 0 开始数轴。先在结构示例找到通道轴，再只检查你自己代码的轴参数。"]},
+  channels:{label:"卷积读几个通道",signal:/输入通道|通道数|几个通道|多宽|增长率|第[二2]层.{0,7}读|\bin_channels\b|\bout_channels\b|\bchannels?\b.*\b(?:expected|count|read|need)\b|\b(?:expected|how many|growth rate).*\bchannels?\b/i,steps:[
+    "把卷积的输入和输出分开记。每层新增的通道数，不等于下一层读到的通道总数。",
+    "数一数第二个卷积收到哪些组：最初输入和第一个卷积新算出的特征都在里面。",
+    "沿第二个卷积的入线数通道，再和该卷积声明的第一个参数核对。只改这一处再运行。"]},
+  preserve:{label:"保留旧特征和顺序",signal:/旧特征|保留输入|原输入|原始通道|原始特征|顺序.{0,6}(?:错|乱|颠倒)|(?:通道|输出).{0,5}顺序|\b(?:channel order|original input|feature order|retain|preserve)\b/i,steps:[
+    "从块输出往回看：哪一组特征应该原样出现在最前面，而不是被新结果替换？",
+    "给原始输入和两次新增特征各标一个颜色，对照数值实验最后一行的排列。",
+    "如果你返回的是最后一次卷积的结果，先查它包含几组颜色。最后一次卷积只创造自己的特征，不会自动带上前两组。"]},
+  activation:{label:"ReLU 作用在哪",signal:/激活|relu|负数.{0,8}(?:为零|截断)|\bactivation\b/i,steps:[
+    "区分新算出来和已经存在的特征。这个练习只对每次新算出来的那个通道做激活。",
+    "试想原输入里有个负数。如果激活整份拼接结果，那个数还会保持原值吗？",
+    "沿每个卷积的出线找 ReLU。检查它发生在新通道被追加之前，而不是整个块的输出端。"]},
+  gradients:{label:"梯度如何回到旧特征",signal:/梯度|反向|反传|backward|gradients?|autograd/i,steps:[
+    "给原始输入画出它出现的所有地方。它既直接保留到输出，也参与后面层的计算。",
+    "从最后一次拼接倒着走：上游梯度按原来的通道范围分给各组，不是平均分。",
+    "从数值实验找出直接路径和经卷积的路径。它们回到同一组旧通道时，贡献要相加。"]},
+  imports:{label:"PyTorch 导入",signal:/引入|导入|哪个库|\bimport\b|nn.*not defined/i,steps:[
+    "区分 PyTorch 的张量操作和用来声明网络层的子模块。",
+    "拼接是张量操作，而卷积层和模型基类在同一个子模块下。",
+    "对照结构示例第一块，检查你用到的两个名字是否都在文件开头建立了。"]},
+  inherit:{label:"类、继承与方法分工",signal:/继承|父类|基类|定义类|类还是|初始化|构造|__init__|\b(?:inherit|base class|constructor|subclass)\b/i,steps:[
+    "把 DenseBlock 当成一个可组合的网络模块，不要让它继承某个具体的卷积层。",
+    "分开只在建模型时注册的卷积层，以及每次有输入都重新计算的中间张量。",
+    "检查两个层名是否在构造方法里绑定到模型对象，再看前向方法使用的名字是否一致。"]},
+  syntax:{label:"语法、括号和缩进",signal:/语法|缩进|括号|冒号|\b(?:syntax|indentation)\b/i,steps:hintRules.syntax.steps}
+};
+function decideDenseHint(question,choice,_source,recent=null){
+  if(Object.hasOwn(denseHints,choice))return {key:choice,why:"按你选的卡点"};
+  const q=String(question??"").trim().slice(0,250),corrected=correctedHintTopic(q);
+  const options=Object.keys(denseHints).filter(key=>denseHints[key].signal.test(corrected??q));
+  if(options.length===1)return {key:options[0],why:corrected===null?"根据你描述的卡点":"按你更正后的卡点"};
+  if(options.length>1)return {options,why:"这涉及几个步骤，先挑你想检查的那个。"};
+  return hintFromRun(q,recent,denseHints)??{options:["concat","channels","preserve","activation","gradients","inherit"],
+    why:"我还没定位到卡点。先选一类，或者说清楚哪次计算得到了什么形状。"};
+}
 // Ordered original micro-examples. Each line group maps to one architecture
 // block; no snippet is inserted into the student's workbench.
 const examples={
@@ -1606,7 +1646,7 @@ class DenseBlock(nn.Module):
 function setupCoding(lesson){
   workbenchModel=lesson;
   const cnn=lesson==="cnn",resnet=lesson==="resnet",dense=lesson==="densenet",file=lesson+".py",draft="nnlab-"+lesson+"-code";
-  const [rules,resolve]=dense?[{},null]:resnet?[resHints,decideResHint]:cnn?[cnnHints,decideCnnHint]:[hintRules,decideHint];
+  const [rules,resolve]=dense?[denseHints,decideDenseHint]:resnet?[resHints,decideResHint]:cnn?[cnnHints,decideCnnHint]:[hintRules,decideHint];
   const intro=dense?"每层只生成一个通道。旧特征留在原位，后面的卷积可以同时读取它们。这个小实验省去 BN、瓶颈层和池化，专注拼接。":resnet?"主路计算完再加上原输入。这个练习固定 BN 的运行统计量，只训练参数。":cnn?"写完整的 <code>TinyCNN</code>。输入是 [N, 1, H, W]，输出是三类分数 [N, 3]。先看结构示例，再手写复现。":"写完整的 <code>TinyMLP</code>。像 Notebook 一样运行一个代码单元，下面直接显示 PyTorch 输出。每次运行重建模型，互不污染。";
   const guide=dense?'<h3>手写两层 DenseBlock</h3><p>输入为 <code>[N, 2, H, W]</code>。两次卷积都用 1×1 核且 <code>bias=False</code>，然后分别对各自新特征做 ReLU。第一个核读 2 个通道，第二个读 3 个。输出顺序是原始通道、第一层新通道、第二层新通道。</p><p>运行公开样例会重建模型、打印左上像素并演示一次 SGD。「检查」另测两种空间大小，以及输入和两个卷积核的梯度。</p><details><summary>提示：怎么保护已有通道？</summary><p>在结构图里给原始输入和两次新增各画一种颜色。合并后总共有 4 个通道，而不是把旧数值改掉。</p></details><details><summary>提示：怎么选拼接轴？</summary><p>把 N、C、H、W 标在纸上。检查每次拼接是否只改变 C；别让批次数或图片大小变了。</p></details>':resnet?'<h3>实现目标 · 恒等捷径</h3><p>两组卷积和 BatchNorm2d。卷积保持 2 个通道和原空间尺寸，使用 3×3 核、padding=1、bias=False。同一种层的两个实例按执行顺序声明。</p><p>保留原始输入作为捷径。采用相同形状的逐元素加法，不做广播。公开样例 4×4；检查还会用 5×7。</p><details><summary>提示：什么时候合并？</summary><p>比较哪一步保持了完整的残差支路输出。加号前不能把主路最后一次归一化的负值提前截断。</p></details><details><summary>提示：两处 ReLU</summary><p>先在结构图找出分别处于主路内部和合并节点之后的激活，标记它们各自读的是谁。</p></details>':cnn?'<h3>实现目标</h3><p>注册一层卷积和一个分类头。卷积用 3×3 核，不填充，输入 1 通道、输出 2 通道。分类头要输出三类分数，不先做 softmax。</p><p>公开样例是 [1, 1, 5, 5]；检查会再试另一种空间尺寸和两组梯度。每次运行从固定参数重建。</p><details><summary>提示：滑窗之后还剩什么？</summary><p>特征图有 2 个通道。保留 N、C，只聚合空间轴。</p></details><details><summary>提示：如何读出每个通道？</summary><p>用张量的 mean，指定末尾两个轴。检查分类头接收的特征维。</p></details>':'';
 
@@ -1616,7 +1656,7 @@ function setupCoding(lesson){
   const diagram=dense?'<div class="ide-mini"><svg viewBox="0 0 234 66" role="img" aria-label="输入 2 通道，第一层追加到 3，第二层追加到 4"><g fill="none" stroke="currentColor" stroke-width="1.4"><rect x="8" y="14" width="48" height="28" rx="4"/><rect x="93" y="14" width="48" height="28" rx="4"/><rect x="178" y="14" width="48" height="28" rx="4"/><path d="M61 28H87m-5-4 5 4-5 4M146 28H172m-5-4 5 4-5 4"/></g><g fill="currentColor" font-family="system-ui" font-size="12" text-anchor="middle"><text x="32" y="33">2</text><text x="117" y="33">3</text><text x="202" y="33">4</text><text x="117" y="60">逐次沿通道追加，不改变 H、W</text></g></svg></div>':resnet?'<div class="ide-mini"><svg viewBox="0 0 234 66" role="img" aria-label="主路 F(x) 与捷径 x 在加号汇合"><g fill="none" stroke="currentColor" stroke-width="1.4"><path d="M18 34H58M132 34H157M181 34H216M37 34V9H169V22"/><rect x="58" y="22" width="74" height="24" rx="4"/><circle cx="169" cy="34" r="12"/></g><g fill="currentColor" font-family="system-ui" font-size="12" text-anchor="middle"><text x="11" y="38">x</text><text x="95" y="38">F(x)</text><text x="169" y="38">+</text><text x="224" y="38">y</text><text x="102" y="61">主路计算变化，捷径传原值</text></g></svg></div>':"";
   const hints='<details id="ide-hints" class="ide-hints"><summary>离线提示 · 只帮你迈下一步</summary><form id="hint-form"><label>我卡在哪里？<input id="hint-question" maxlength="250" placeholder="例如：应该继承哪个类？"></label><label>或者选一个卡点<select id="hint-topic"></select></label><button type="submit">给我一点提示</button></form><div id="hint-result" class="ide-hint-output" role="status"></div><div id="hint-refine" class="hint-refine"></div><button type="button" id="hint-more" hidden>我试过了，再具体一点</button></details>';
   E("coding").innerHTML=
-    '<div class="ide" data-workbench><div class="ide-title"><div class="ide-mast"><p class="ide-mast-label">'+names[lesson]+' · PyTorch 实验</p><h2>手写 <code>'+name+'</code></h2></div><div class="ide-actions"><button type="button" id="open-hints" aria-controls="'+(dense?"ide-guide":"ide-hints")+'">提示</button><button type="button" id="export-cell">导出</button><button type="button" id="grade-cell">检查</button><button type="button" id="run-cell" class="ide-run">▶ 运行单元</button></div></div>'+
+    '<div class="ide" data-workbench><div class="ide-title"><div class="ide-mast"><p class="ide-mast-label">'+names[lesson]+' · PyTorch 实验</p><h2>手写 <code>'+name+'</code></h2></div><div class="ide-actions"><button type="button" id="open-hints" aria-controls="ide-hints">提示</button><button type="button" id="export-cell">导出</button><button type="button" id="grade-cell">检查</button><button type="button" id="run-cell" class="ide-run">▶ 运行单元</button></div></div>'+
     '<div class="ide-grid"><div class="ide-editor-shell"><nav class="ide-files" aria-label="练习文件"><button type="button" id="show-source" aria-current="true"><span>PY</span>'+file+'</button><button type="button" id="show-guide"><span>MD</span>练习说明</button><button type="button" id="show-examples"><span>PY</span>结构示例</button></nav>'+
     '<div class="ide-editor-tab" id="ide-tab">编辑代码 <small><kbd>Shift</kbd> + <kbd>Enter</kbd> 运行</small></div><div id="ide-workarea" class="ide-editing"><pre class="lines" id="ide-lines" aria-hidden="true"></pre>'+
     '<div class="editor-layers"><div id="ide-current-line" class="ide-current-line" aria-hidden="true"></div><pre id="ide-colors" class="code-colors" aria-hidden="true"></pre><textarea id="code-cell" aria-label="'+file+' Python 代码编辑器" wrap="off" spellcheck="false" autocapitalize="off"></textarea></div></div>'+
@@ -1674,7 +1714,7 @@ function setupCoding(lesson){
     const source=tab==="source",prior=document.querySelector(".ide-files [aria-current]")?.id;
     E("ide-workarea").hidden=!source;E("ide-guide").hidden=tab!=="guide";
     E("ide-tab").hidden=!source;E("ide-examples").hidden=tab!=="examples";
-    E("ide-hints").hidden=dense||tab!=="source";
+    E("ide-hints").hidden=tab!=="source";
     for(const name of ["source","guide","examples"]){
       if(name===tab)E("show-"+name).setAttribute("aria-current","true");else E("show-"+name).removeAttribute("aria-current");
     }
@@ -1758,13 +1798,11 @@ function setupCoding(lesson){
     }
     leaveTab=false;
   });
-  if(resnet)E("hint-question").placeholder="例如：恒等捷径应该传哪个张量？";
+  if(dense)E("hint-question").placeholder="例如：第二层应该读几个通道？";
+  else if(resnet)E("hint-question").placeholder="例如：恒等捷径应该传哪个张量？";
   else if(cnn)E("hint-question").placeholder="例如：怎么只平均空间维度？";
-  if(!dense)resetHints=initHints(input,rules,resolve,()=>recent,jumpToLine);
-  E("open-hints").onclick=()=>{
-    if(dense){show("guide");E("ide-guide").querySelector("summary").focus();return;}
-    show("source");E("ide-hints").open=true;E("hint-question").focus();
-  };
+  resetHints=initHints(input,rules,resolve,()=>recent,jumpToLine);
+  E("open-hints").onclick=()=>{show("source");E("ide-hints").open=true;E("hint-question").focus()};
   show("source");
   paintEditor();probe();
 }

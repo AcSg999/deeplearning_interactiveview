@@ -488,7 +488,7 @@ def run_dense(source, grade):
         actual = model(x)
         shape = (x.shape[0], 4, *x.shape[2:])
         if actual.shape != shape:
-            raise LessonError(f"输出应为 {shape}，目前是 {tuple(actual.shape)}。保留原始通道，再追加每层新增通道。", hint="concat")
+            raise LessonError(f"输出应为 {shape}，目前是 {tuple(actual.shape)}。保留原始通道，再追加每层新增通道。", hint="preserve")
         return actual
 
     def objective(y):
