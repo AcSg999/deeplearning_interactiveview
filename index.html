@@ -32,6 +32,12 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 @media(max-width:720px){.ide-hints form{grid-template-columns:1fr}.ide-hints form button{justify-self:start}}
 .top-actions .search-trigger{width:auto;padding-inline:10px;gap:7px}.search-trigger kbd{font:.69rem var(--mono);border:1px solid var(--line);border-radius:4px;padding:2px 4px}.atlas-search{width:min(550px,calc(100% - 28px));padding:0;border:1px solid var(--line);border-radius:16px;background:var(--surface);color:var(--ink);box-shadow:0 20px 70px #10101033}.atlas-search::backdrop{background:#1b23336b}.search-head{display:flex;align-items:center;gap:7px;padding:10px 13px}.search-head label{flex:1;min-width:0}.search-head input{display:block;width:100%;font:inherit;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:9px;padding:7px}.search-list{margin:0;padding:0 10px 10px;list-style:none;display:grid;gap:4px;max-height:55vh;overflow:auto}.search-list li{display:flex;align-items:center;gap:8px;padding:6px 10px;border:1px solid transparent;border-radius:8px}.search-list li[aria-selected=true]{background:var(--wash);border-color:var(--line)}.search-list a{flex:1;text-decoration:none;font-weight:700}.search-list small{color:var(--muted)}.search-help{border-top:1px solid var(--line);padding:7px 13px;color:var(--muted);font-size:.81rem}.search-empty{margin:8px 13px}.lesson-head h1:focus{outline:none}
 @media(max-width:720px){.top-actions .search-trigger{width:35px;padding:0}.search-trigger span,.search-trigger kbd{display:none}}
+:root{--motion-beat:620ms;--motion-reveal:240ms;--motion-out:cubic-bezier(.22,1,.36,1)}
+#lab{border:0;padding:0;background:transparent;box-shadow:none}#lab>.lab-lead{padding:0 2px;margin:2px 0 13px}#lab .lab{grid-template-columns:minmax(0,1.75fr) minmax(270px,1fr);gap:13px}.sim-card{background:var(--surface);border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow);min-width:0}.sim-diagram{padding:13px 14px 7px}.sim-heading{display:flex;justify-content:space-between;gap:8px;align-items:center}.sim-heading h3{font-size:1rem}.sim-heading .micro{margin:0}.sim-diagram .graph{background:none;border:0;border-radius:0}.sim-diagram svg{font:15px var(--mono)}.sim-diagram .wire{stroke:var(--line);stroke-width:2.1;opacity:1}.sim-diagram .signal{stroke-width:2.6;stroke-linecap:round;stroke-dasharray:none;animation:none}.node rect{fill:var(--surface);stroke:var(--line);stroke-width:1.3}.node .chip-title{font:700 14px system-ui;fill:var(--muted)}.node .chip-value{font-weight:800;font-size:18px}.node .chip-state{font:650 12px system-ui;fill:var(--fine)}.node.hot rect{stroke:var(--forward);fill:var(--mint)}.node.blocked rect{stroke:var(--fine);stroke-dasharray:4 3}.graph[data-phase="反向"] .node.hot rect{fill:var(--rose);stroke:var(--backward)}.sig-token{fill:var(--forward)}.graph[data-phase="反向"] .sig-token{fill:var(--backward)}.diagram-label{font:650 13px system-ui;fill:var(--fine);text-anchor:middle}.diagram-bin{fill:var(--wash)}
+.sim-foot{display:flex;flex-wrap:wrap;gap:10px 22px;border-top:1px solid var(--line);padding:8px 3px;font-size:.8rem;color:var(--muted)}.sim-foot output{font:750 .83rem var(--mono);color:var(--ink)}.sim-controls{margin:10px 0;padding:7px 10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}.sim-controls b{font:700 .77rem var(--mono);color:var(--muted);margin-left:auto}.sim-controls button{min-height:38px}.sim-film{padding:11px 13px}.sim-film .micro{margin:0 0 6px}.sim-film .meter{margin:0;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}.sim-film .meter button{display:grid;text-align:left;justify-content:start;padding:6px 5px;min-height:42px;border-radius:6px;font:700 .74rem/1.25 system-ui;gap:1px;white-space:normal}.sim-film .meter button b{color:var(--fine);font:700 .66rem var(--mono)}.sim-film .meter button[aria-current]{border-color:var(--forward);box-shadow:inset 0 -2px var(--forward)}.sim-caption{padding:12px 13px;margin-bottom:10px}.sim-caption .micro{margin:0 0 6px}.sim-caption .step{border:0;padding:0}.sim-caption .formula{background:var(--paper);font-size:.83rem}.sim-code{list-style:none;counter-reset:lineno;margin:0;padding:4px 0;background:var(--paper);border-radius:10px}.sim-code li{counter-increment:lineno;padding:1px 6px;font: .78rem/1.8 var(--mono);color:var(--muted);border-left:3px solid transparent}.sim-code li::before{content:counter(lineno,decimal-leading-zero);padding-right:7px;color:var(--fine)}.sim-code li[aria-current]{border-color:var(--forward);background:var(--mint);color:var(--ink);font-weight:750}.sim-code[data-back] li[aria-current]{border-color:var(--backward);background:var(--rose)}.sim-caption .dials{margin:0}.sim-forward{color:var(--forward)}.sim-back{color:var(--backward)}.sim-note{margin:11px 0 0}.sim-current{animation:sim-appear var(--motion-reveal) var(--motion-out) both}@keyframes sim-appear{from{opacity:.55;transform:translateY(3px)}to{opacity:1;transform:none}}
+@media(max-width:900px){#lab .lab{grid-template-columns:minmax(0,1fr)}.sim-code li{font-size:.81rem}}
+@media(max-width:500px){.sim-film .meter{grid-template-columns:repeat(4,minmax(0,1fr))}.sim-film .meter button{min-height:44px}.sim-controls button{min-height:44px}.sim-controls b{width:100%;margin-left:4px}.sim-diagram{padding:11px}.sim-diagram svg{min-height:0}}
+@media(prefers-reduced-motion:reduce){.sim-current{animation:none}}
 </style>
 </head>
 <body>
@@ -90,36 +96,70 @@ const stages=["输入","线性层","ReLU","预测","损失","反向","更新"];
 const chapters=[["start","01 结构"],["lab","02 数值实验"],["coding","03 手写 PyTorch"]];
 let p=copy(initial), x=[.7,-.2],target=.8,lr=.12,step=0,updates=0,timer=null,last="",routeModel="mlp",routePage="start";
 const nodes=[
-  [65,87,"输入 x₁","input"],[65,169,"输入 x₂","input"],
-  [230,87,"隐藏 h₁","hidden"],[230,169,"隐藏 h₂","hidden"],[398,128,"预测 ŷ","result"]
+  [64,104,"输入","x₁"],[64,186,"输入","x₂"],
+  [246,104,"隐藏单元 1","h₁"],[246,186,"隐藏单元 2","h₂"],
+  [435,144,"预测","ŷ"]
 ];
-const connections=[
-  [0,2],[0,3],[1,2],[1,3],[2,4],[3,4]
-];
-function graph(a){
-  const key=stages[step];
+const connections=[[0,2],[0,3],[1,2],[1,3],[2,4],[3,4]];
+const blocked=(a,i)=>i<2?false:i===4?false:a.z[i-2]<=0;
+const reducedMotion=matchMedia("(prefers-reduced-motion: reduce)");
+let shownGraphStep=-1;
+function graph(a,force=false){
+  const key=stages[step],animate=(force||shownGraphStep!==step)&&!reducedMotion.matches;
+  shownGraphStep=step;
+  const layer=step===1?1:step===3?2:step===5?3:0;
+  const curve=(x1,y1,x2,y2)=>{
+    const dx=(x2-x1)*.46;
+    return "M "+x1+" "+y1+" C "+(x1+dx)+" "+y1+" "+(x2-dx)+" "+y2+" "+x2+" "+y2;
+  };
   const lines=connections.map(([i,j],k)=>{
-    const [x1,y1]=nodes[i],[x2,y2]=nodes[j];
-    const channel=j===4?i-2:j-2;
+    const [x1,y1]=nodes[i],[x2,y2]=nodes[j],channel=j===4?i-2:j-2;
     const gradient=k<4?a.grad.w[channel][i]:a.grad.v[channel];
-    const on=(step===1&&k<4)||(step===3&&k>=4)||(step===5&&Math.abs(gradient)>1e-12);
-    const d="M "+(x1+33)+" "+y1+" C "+(x1+85)+" "+y1+" "+(x2-85)+" "+y2+" "+(x2-33)+" "+y2;
-    return '<path class="wire" d="'+d+'"/>'+(on?'<path class="signal" d="'+d+'"/>':"");
+    const on=(layer===1&&k<4)||(layer===2&&k>=4&&Math.abs(a.h[channel])>1e-12)||(layer===3&&Math.abs(gradient)>1e-12);
+    const fwd=curve(x1+50,y1,x2-50,y2),reverse=curve(x2-50,y2,x1+50,y1);
+    const token=on&&animate?'<circle r="4" class="sig-token"><animateMotion dur="620ms" begin="0s" fill="freeze" path="'+(layer===3?reverse:fwd)+'"/></circle>':"";
+    return '<path class="wire" d="'+fwd+'"/>'+(on?'<path class="signal" d="'+fwd+'"/>':"")+token;
   }).join("");
-  const values=[...x,...(step===1?a.z:step>=2?a.h:["·","·"]),step>=3?a.pred:"·"];
-  E("mlp-graph").dataset.phase=key;
-  E("mlp-graph").innerHTML='<svg viewBox="0 0 460 240" role="img" aria-label="'+key+'：各节点显示当前数值"><title>两输入、两隐藏单元、一输出</title>'+
-    lines+nodes.map(([xx,yy,label,cls],i)=>'<g class="node '+cls+(i===2&&Math.abs(a.grad.b[0])>1e-12||i===3&&Math.abs(a.grad.b[1])>1e-12?' active':'')+'" transform="translate('+xx+' '+yy+')"><circle r="33"/><text y="-7">'+label+'</text><text class="value" y="15">'+(typeof values[i]==="number"?fmt(values[i]):values[i])+'</text></g>').join("")+
-    '<text x="230" y="222" text-anchor="middle">'+(step===5?"← 仅高亮非零权重梯度":step===6?"参数还未改动 · 应用后才更新":"数据从左到右 →")+'</text></svg>';
+  const vals=[...x,...(step===1?a.z:step>=2?a.h:["·","·"]),step>=3?a.pred:"·"];
+  const foot=[
+    "两个输入值是本次实验的数据","x 和权重相乘，两个隐藏单元分别求和",
+    "ReLU 关掉非正的单元，输出保留为 0","隐藏值传给输出层，得到一个预测",
+    "用预测和目标的差计算损失","只亮起非零梯度的路径；虚框表示被 ReLU 截断",
+    "预览下一组权重，应用后才会写入"
+  ];
+  const graph=E("mlp-graph");graph.dataset.phase=key;
+  graph.innerHTML='<svg viewBox="0 0 500 265" role="img" aria-label="'+key+'：'+foot[step]+'"><title>两输入、两个隐藏单元、一个输出</title>'+
+    '<rect class="diagram-bin" x="178" y="43" width="136" height="188" rx="15"/>'+
+    '<text class="diagram-label" x="64" y="36">输入</text><text class="diagram-label" x="246" y="36">隐藏层</text><text class="diagram-label" x="435" y="36">输出</text>'+lines+
+    nodes.map(([xx,yy,label,symbol],i)=>{
+      const off=(step>=2)&&blocked(a,i);
+      const hot=!off&&(step===0&&i<2||step===1&&i>=2&&i<=3||step===2&&i>=2&&i<=3||step>=3&&step<=4&&i===4||step===5&&(i===4||i>=2));
+      return '<g class="node'+(hot?' hot':'')+(off?' blocked':'')+'" transform="translate('+xx+' '+yy+')"><rect x="-50" y="-27" width="100" height="54" rx="9"/>'+
+        '<text class="chip-title" y="-8">'+(off?"截断 · "+symbol:label+" "+(step===1&&i>=2&&i<=3?"z"+(i-1):symbol))+'</text>'+
+        '<text class="chip-value" y="15">'+(typeof vals[i]==="number"?fmt(vals[i]):vals[i])+'</text></g>';
+    }).join("")+'<text class="diagram-label" x="250" y="251">'+foot[step]+'</text></svg>';
 }
 function paint(){
   const a=differentiate(p,x,target),next=update(p,a.grad,lr),after=differentiate(next,x,target);
   E("dial-x1").textContent=fmt(x[0]);E("dial-x2").textContent=fmt(x[1]);
   E("dial-target").textContent=fmt(target);E("dial-lr").textContent=fmt(lr);
+  const change=shownGraphStep!==step;
   graph(a);
+  E("motion-phase").textContent="0"+(step+1)+" / 07";
+  E("sim-pred").textContent=step>=3?fmt(a.pred):"—";
+  E("sim-loss").textContent=step>=4?fmt(a.loss):"—";
+  E("sim-code").toggleAttribute("data-back",step===5);
+  Array.from(E("sim-code").children).forEach((li,i)=>{
+    if(i===step)li.setAttribute("aria-current","step");else li.removeAttribute("aria-current");
+  });
+  const caption=E("sim-caption");
+  if(change&&!reducedMotion.matches){
+    caption.classList.remove("sim-current");
+    requestAnimationFrame(()=>caption.classList.add("sim-current"));
+  }
   const rows=[
     ["设定输入与目标","调一调 x₁ 或 x₂。观察隐藏层中的某个单元何时会被 ReLU 关掉。","x = "+vec(x)+"；y = "+fmt(target)],
-    ["加权求和：z = Wx + b","两行权重分别读同一组输入，因此有两个 z。","z₁ = "+vec(p.w[0])+" · "+vec(x)+" + "+fmt(p.b[0])+" = "+fmt(a.z[0])+"\nz₂ = "+fmt(a.z[1])],
+    ["加权求和：z = Wx + b","两行权重分别读同一组输入，因此有两个 z。","z₁ = "+fmt(p.w[0][0])+" × "+fmt(x[0])+" + "+fmt(p.w[0][1])+" × "+fmt(x[1])+" + "+fmt(p.b[0])+" = "+fmt(a.z[0])+"\nz₂ = "+fmt(a.z[1])],
     ["激活：h = max(0, z)","负输入输出 0。ReLU 在这里给后续梯度一扇门：z ≤ 0 时采用 0 梯度。","z = "+vec(a.z)+"\nh = "+vec(a.h)],
     ["输出：ŷ = v·h + c","这里用回归输出，最后一层不加激活。","ŷ = "+vec(p.v)+" · "+vec(a.h)+" + "+fmt(p.c)+" = "+fmt(a.pred)],
     ["损失：½(ŷ − y)²","这个损失衡量单个样本的预测误差。½ 会把求导时的 2 抵消。","ŷ − y = "+fmt(a.error)+"\nL = "+fmt(a.loss)],
@@ -136,7 +176,7 @@ function paint(){
   E("run-status").textContent=last||"已更新 "+updates+" 次 · 损失 "+fmt(a.loss);
 }
 function stop(){if(timer!==null){clearInterval(timer);timer=null}}
-function go(n){stop();step=n;paint()}
+function go(n){stop();if(n===step)shownGraphStep=-1;step=n;paint()}
 function play(){
   if(timer!==null){stop();paint();return}
   if(step===6)return;
@@ -180,16 +220,20 @@ function denseDemo(){
   wrap.querySelectorAll("[data-read]").forEach(b=>b.onclick=()=>{mode=Number(b.dataset.read);read()});read();
 }
 function setupLab(){
-  E("lab").innerHTML='<p>一个样本，两层 Linear。用同一个算例对照结构、ReLU、梯度和参数更新。更新前可以来回看，参数只会在点「应用这一步」时改变。</p>'+
-    '<div class="lab"><div><div id="mlp-graph" class="graph"></div><div class="controls"><button id="prev">上一步</button><button id="play">播放</button><button id="next" class="primary">下一步</button><button id="reset">复位</button></div>'+
-    '<p class="notice" id="run-status" role="status"></p></div><div><div class="dials">'+
+  E("lab").innerHTML='<p class="lab-lead">把一轮训练拆成七拍。图里的节点、亮起的伪代码行和右侧的实数都对应同一步。</p>'+
+    '<div class="lab"><section aria-label="可视化图解"><div class="sim-card sim-diagram"><div class="sim-heading"><div><span class="micro">图解 / MLP</span><h3>一条样本的计算路径</h3></div><span class="phase-tag" id="motion-phase">01 / 07</span></div>'+
+    '<div id="mlp-graph" class="graph"></div><div class="sim-foot"><span class="sim-forward">→ 前向</span><span class="sim-back">← 反向</span><span><b>ŷ</b> <output id="sim-pred">—</output></span><span><b>损失</b> <output id="sim-loss">—</output></span></div></div>'+
+    '<div class="sim-card sim-controls" aria-label="播放控制"><button id="prev">上一步</button><button id="play" class="primary">播放</button><button id="next">下一步</button><button id="reset">复位</button><b id="run-status" role="status"></b></div>'+
+    '<div class="sim-card sim-film"><span class="micro">逐帧回看 / FILMSTRIP</span><div class="meter" id="meter" aria-label="跳转步骤">'+stages.map((s,i)=>'<button type="button" data-step="'+i+'"><b>0'+(i+1)+'</b>'+s+'</button>').join("")+'</div></div></section>'+
+    '<aside aria-label="当前步骤和参数"><div class="sim-card sim-caption"><span class="micro">伪代码 / PSEUDOCODE</span><ol class="sim-code" id="sim-code">'+
+    ["x, y ← 当前样本","z ← Wx + b","h ← ReLU(z)","ŷ ← v·h + c","L ← ½(ŷ − y)²","g ← ∇θ L","θ ← θ − ηg"].map(s=>'<li>'+s+'</li>').join("")+'</ol></div>'+
+    '<div class="sim-card sim-caption" id="sim-caption"><span class="micro">这一拍 / THIS STEP</span><div class="step" aria-live="polite"><h3 id="step-name"></h3><p id="step-text"></p><code id="formula" class="formula"></code></div><button class="primary" id="apply" hidden>应用这一步</button></div>'+
+    '<div class="sim-card sim-caption"><span class="micro">实验参数</span><div class="dials">'+
     dial("x1","x₁",-1,1,.05,.7)+dial("x2","x₂",-1,1,.05,-.2)+dial("target","目标 y",-1,1,.05,.8)+dial("lr","步长 η",.01,.6,.01,.12)+
-    '</div><div class="meter" id="meter" aria-label="跳转步骤">'+stages.map((s,i)=>'<button type="button" data-step="'+i+'">'+(i+1)+'. '+s+'</button>').join("")+
-    '</div><div class="step" aria-live="polite"><h3 id="step-name"></h3><p id="step-text"></p><code id="formula" class="formula"></code></div><button class="primary" id="apply" hidden>应用这一步</button></div></div>'+
-    '<p style="margin-top:17px"><a href="#mlp/coding">去 PyTorch 写下同一个网络 →</a></p>';
+    '</div></div></aside></div><p class="sim-note"><a href="#mlp/coding">去 PyTorch 写下同一个网络 →</a></p>';
   E("prev").onclick=()=>go(step-1);E("next").onclick=()=>go(step+1);E("play").onclick=play;
   E("reset").onclick=()=>{
-    p=copy(initial); x=[.7,-.2];target=.8;lr=.12;updates=0;last="";
+    p=copy(initial);x=[.7,-.2];target=.8;lr=.12;updates=0;last="";
     for(const [id,value] of Object.entries({x1:x[0],x2:x[1],target,lr}))E("input-"+id).value=value;
     go(0);
   };
