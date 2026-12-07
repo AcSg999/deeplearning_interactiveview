@@ -118,13 +118,13 @@ def parse_model(source, lesson="mlp"):
             need(len(args) == 3 and all(isinstance(v, ast.Constant) and type(v.value) is int for v in args)
                 and tuple(v.value for v in args) == (2, 2, 3)
                 and set(opts) == {"padding", "bias"} and type(pad.value) is int and pad.value == 1
-                and bias.value is False, value, "请保留 2 个通道、3×3 核、padding=1 且不设偏置。")
+                and bias.value is False, value, "请保留 2 个通道、3×3 核、padding=1 且不设偏置。", "conv")
             layers[where[1]] = ("resconv",)
             continue
         if resnet and fn == ("nn", "BatchNorm2d"):
             need(not value.keywords and len(value.args) == 1 and isinstance(value.args[0], ast.Constant)
                 and type(value.args[0].value) is int and value.args[0].value == 2, value,
-                "这两层 BatchNorm2d 要和卷积输出的 2 个通道一致。")
+                "这两层 BatchNorm2d 要和卷积输出的 2 个通道一致。", "bn")
             layers[where[1]] = ("bn2d",)
             continue
         if cnn and fn == ("nn", "Conv2d"):
@@ -237,7 +237,7 @@ class ParsedNetwork(nn.Module):
             if expr[0] == "add" and len(expr) == 4:
                 a, b = visit(expr[1]), visit(expr[2])
                 if a.shape != b.shape:
-                    raise LessonError("残差相加要求两个张量形状完全相同，不做广播。", expr[3])
+                    raise LessonError("残差相加要求两个张量形状完全相同，不做广播。", expr[3], "merge")
                 return a + b
             name, child, op = expr
             arg = visit(child)
@@ -382,7 +382,7 @@ def run_resnet(source, grade):
     def forward_checked(x):
         y = model(x)
         if y.shape != x.shape:
-            raise LessonError(f"恒等 BasicBlock 输出应保持 {tuple(x.shape)}，目前是 {tuple(y.shape)}。")
+            raise LessonError(f"恒等 BasicBlock 输出应保持 {tuple(x.shape)}，目前是 {tuple(y.shape)}。", hint="merge")
         return y
 
     try:

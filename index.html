@@ -1110,6 +1110,40 @@ function decideCnnHint(question,choice,_source,recent=null){
   return {options:Object.keys(cnnHints),why:"我还没定位到当前卡点。选一个结构，或描述你看到的输入、输出和错误。"};
 }
 globalThis.DLCnnHint=Object.freeze({decide:decideCnnHint});
+const resHints={
+  conv:{label:"卷积后尺寸",signal:/padding|stride|卷积核|步幅|填充|空间尺寸|3×3/i,steps:[
+    "先在输入和输出框各写一次 N、C、H、W，看看题目要求哪些维度保持不变。",
+    "没有步幅放缩时，3 格宽的窗口会从每边少读一格。先想边界各要补几格。",
+    "用长度 4 和长度 7 分别数一遍滑窗位置。只改使尺寸不变的设置，不需要另外加缩放层。"]},
+  bn:{label:"BN 放在哪、接几个通道",signal:/batchnorm|归一化|\bbn\b/i,steps:[
+    "先找出每个 BN 读的是卷积结果还是原始输入。它处理的是特征通道，不是图像宽度。",
+    "BN 不改变 N、C、H、W。每个通道有自己的缩放和偏移，所以设置要与前一个卷积输出的 C 一致。",
+    "分别给两份卷积结果标上各自的归一化；第二份归一化完成后先保留正负值，供后面合并。"]},
+  skip:{label:"捷径传什么",signal:/捷径|直连|恒等|投影|identity|projection|shortcut|skip/i,steps:[
+    "从结构图的分叉回看，旁路读的是进入整个块之前的值，还是主路已经改变过的值？",
+    "恒等捷径只保留原输入。投影是两路宽度或分辨率不同时才考虑的另一种块，这里先不需要它。",
+    "在第一处卷积前把捷径输入单独画出来，沿着这条线一直连到合并点；不要把变换后的主路结果当作捷径。"]},
+  merge:{label:"逐元素相加与形状",signal:/广播|broadcast|加法|相加|对齐|(?:elementwise|element-wise)|shape mismatch/i,steps:[
+    "在合并节点先暂停，对照左右输入的四个轴，而不是先试拼接或广播。",
+    "两路在同一批次、同一通道和同一像素位置逐项相加。任何轴不一致都先找形状变化在哪一层发生。",
+    "拿公开 4×4 和另一尺寸做纸上对照：如果你需要改其中一边的形状才能加，先回去检查主路哪一步没有保持输入尺寸。"]},
+  act:{label:"ReLU 放在哪里",signal:/relu|激活|截断|activation/i,steps:[
+    "先找出两次截断分别读什么：一次读主路中间结果，一次读合并之后的结果。",
+    "试想主路末端是 −2，捷径是 +1。先截断再加，与先加再截断，答案一样吗？",
+    "不要提前截断主路最后一组归一化的输出。把最终 ReLU 的输入连回加号。"]},
+  grad:{label:"梯度怎样经过两路",signal:/梯度|gradients?|反传|反向|backward/i,steps:[
+    "先看合并节点上游的梯度，再想加号自身如何分给它的两个输入。",
+    "逐元素加法给两路各一份相同的入站梯度。恒等捷径没有权重，它把这份梯度直接传向输入。",
+    "同一个输入会收到主路和捷径两份贡献。对照实验里的分路数值，检查手写模型是否真的在使用这两条路径。"]}
+};
+function decideResHint(question,choice,_source,recent=null){
+  if(Object.hasOwn(resHints,choice))return {key:choice,why:"按你选的卡点"};
+  const q=String(question??"").trim().slice(0,250),corrected=correctedHintTopic(q);
+  const options=Object.keys(resHints).filter(key=>resHints[key].signal.test(corrected??q));
+  if(options.length===1)return {key:options[0],why:corrected===null?"根据你描述的卡点":"按你更正后的卡点"};
+  if(options.length>1)return {options,why:"这涉及几个步骤，先挑你想检查的那个。"};
+  return hintFromRun(q,recent,resHints)??{options:Object.keys(resHints),why:"我还没定位到卡点。先选一个步骤，或告诉我实际看到的形状或错误。"};
+}
 // Ordered original micro-examples. Each line group maps to one architecture
 // block; no snippet is inserted into the student's workbench.
 const examples={
@@ -1194,6 +1228,7 @@ class BasicBlock(nn.Module):
 function setupCoding(lesson){
   workbenchModel=lesson;
   const cnn=lesson==="cnn",resnet=lesson==="resnet",file=lesson+".py",draft="nnlab-"+lesson+"-code";
+  const [rules,resolve]=resnet?[resHints,decideResHint]:cnn?[cnnHints,decideCnnHint]:[hintRules,decideHint];
   const intro=resnet?"手写恒等捷径版 <code>BasicBlock</code>。输入和输出形状都是 [N, 2, H, W]。此练习固定 BN 的运行统计量，只训练参数。":cnn?"写完整的 <code>TinyCNN</code>。输入是 [N, 1, H, W]，输出是三类分数 [N, 3]。先看结构示例，再手写复现。":"写完整的 <code>TinyMLP</code>。像 Notebook 一样运行一个代码单元，下面直接显示 PyTorch 输出。每次运行重建模型，互不污染。";
   const guide=resnet?'<h3>实现目标 · 恒等捷径</h3><p>两组卷积和 BatchNorm2d。卷积保持 2 个通道和原空间尺寸，使用 3×3 核、padding=1、bias=False。同一种层的两个实例按执行顺序声明。</p><p>保留原始输入作为捷径。采用相同形状的逐元素加法，不做广播。公开样例 4×4；检查还会用 5×7。</p><details><summary>提示：什么时候合并？</summary><p>比较哪一步保持了完整的残差支路输出。加号前不能把主路最后一次归一化的负值提前截断。</p></details><details><summary>提示：两处 ReLU</summary><p>先在结构图找出分别处于主路内部和合并节点之后的激活，标记它们各自读的是谁。</p></details>':cnn?'<h3>实现目标</h3><p>注册一层卷积和一个分类头。卷积用 3×3 核，不填充，输入 1 通道、输出 2 通道。分类头要输出三类分数，不先做 softmax。</p><p>公开样例是 [1, 1, 5, 5]；检查会再试另一种空间尺寸和两组梯度。每次运行从固定参数重建。</p><details><summary>提示：滑窗之后还剩什么？</summary><p>特征图有 2 个通道。保留 N、C，只聚合空间轴。</p></details><details><summary>提示：如何读出每个通道？</summary><p>用张量的 mean，指定末尾两个轴。检查分类头接收的特征维。</p></details>':'';
 
@@ -1247,7 +1282,7 @@ function setupCoding(lesson){
     const source=tab==="source";
     E("ide-workarea").hidden=!source;E("ide-guide").hidden=tab!=="guide";
     E("ide-tab").hidden=!source;E("ide-examples").hidden=tab!=="examples";
-    E("ide-hints").hidden=resnet||tab==="examples";
+    E("ide-hints").hidden=tab!=="source";
     for(const name of ["source","guide","examples"]){
       if(name===tab)E("show-"+name).setAttribute("aria-current","true");else E("show-"+name).removeAttribute("aria-current");
     }
@@ -1282,7 +1317,7 @@ function setupCoding(lesson){
       if(!current())return;
       write(["Out ["+n+"]",...(Number.isInteger(data.line)?["第 "+data.line+" 行"]:[]),...(Array.isArray(data.lines)?data.lines:["无输出。"])],data.ok?"pass":"fail");
       if(Number.isInteger(data.line)){errorLine=data.line;E("go-line").hidden=false}
-      if(!resnet&&!data.ok&&input.value===submitted&&Object.hasOwn(cnn?cnnHints:hintRules,data.hint)){
+      if(!data.ok&&input.value===submitted&&Object.hasOwn(rules,data.hint)){
         recent={key:data.hint,line:errorLine};
       }
     }catch{
@@ -1324,14 +1359,10 @@ function setupCoding(lesson){
     }
     leaveTab=false;
   });
-  if(resnet){
-    E("ide-hints").hidden=true;
-    E("open-hints").onclick=()=>{show("guide");E("ide-guide").querySelector("summary").focus()};
-  }else{
-    if(cnn)E("hint-question").placeholder="例如：怎么只平均空间维度？";
-    resetHints=cnn?initHints(input,cnnHints,decideCnnHint,()=>recent):initHints(input,hintRules,decideHint,()=>recent);
-    E("open-hints").onclick=()=>{show("source");E("ide-hints").open=true;E("hint-question").focus()};
-  }
+  if(resnet)E("hint-question").placeholder="例如：恒等捷径应该传哪个张量？";
+  else if(cnn)E("hint-question").placeholder="例如：怎么只平均空间维度？";
+  resetHints=initHints(input,rules,resolve,()=>recent);
+  E("open-hints").onclick=()=>{show("source");E("ide-hints").open=true;E("hint-question").focus()};
   paintEditor();probe();
 }
 const names={mlp:"MLP",cnn:"CNN",resnet:"ResNet",densenet:"DenseNet",rnn:"RNN"};
