@@ -549,6 +549,19 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 #rnn-epoch-panel .res-epoch-chart circle{fill:var(--accent)}
 .rnn-epoch-values>div{display:grid;grid-template-columns:minmax(71px,.75fr) repeat(3,minmax(0,1fr));gap:.18rem;border-top:1px solid var(--line);font-size:.76rem}
 .rnn-epoch-values code{text-align:right;padding-inline:.2rem;font:600 .75rem var(--mono)}
+#rnn-future-panel .epoch-intro{margin:.28rem 0}
+.future-controls{display:flex;align-items:center;justify-content:space-between;gap:.55rem;flex-wrap:wrap}
+.future-controls label{display:flex;align-items:center;gap:.52rem;font-size:.83rem}
+.future-controls input{width:min(160px,35vw)}
+.future-controls output{min-width:4.6em;font-family:var(--mono)}
+.future-freeze{display:block;font-size:.79rem;margin:.32rem 0;color:var(--muted)}
+.future-row{display:grid;grid-template-columns:minmax(75px,.70fr) repeat(3,minmax(0,1fr));gap:.35rem;padding:.22rem 0;border-bottom:1px solid var(--line);font-size:.81rem}
+.future-row>span{padding:.1rem .22rem;text-align:center;border-radius:.22rem;min-width:0;overflow-wrap:anywhere}
+.future-row code{font:600 .76rem var(--mono)}
+.future-row [data-different]{color:var(--forward);background:var(--mint)}
+.future-axis{font-size:.72rem;color:var(--muted)}
+.future-copy{padding:.5rem 0;min-height:70px}
+.future-copy p{font-size:.83rem;margin:.2rem 0 0;color:var(--muted)}
 </style>
 </head>
 <body>
@@ -1041,7 +1054,7 @@ const recurrentLayers=[
 ];
 const sequence=[[.8],[-.4],[1]];
 const labels=[.2,-.1,.5], readout=[.7,-.5], rnnLR=.1;
-function rnnSample(layers,head=readout,example=sequence,target=labels){
+function rnnForward(layers,example){
   let input=example;
   const states=layers.map(layer=>{
     const rows=layer.map(({u,w},d)=>{
@@ -1054,6 +1067,10 @@ function rnnSample(layers,head=readout,example=sequence,target=labels){
     const joined=example.map((_,t)=>[rows[0][t],rows[1][t]]);
     const trace={input,rows,joined};input=joined;return trace;
   });
+  return states;
+}
+function rnnSample(layers,head=readout,example=sequence,target=labels){
+  const states=rnnForward(layers,example),input=states.at(-1).joined;
   const pred=input.map(v=>dot(v,head)), error=pred.map((y,t)=>y-target[t]);
   const loss=dot(error,error)/6;
   const headGrad=head.map((_,d)=>input.reduce((sum,v,t)=>sum+v[d]*error[t]/3,0));
@@ -1273,10 +1290,78 @@ function rnnEpochTrace(depth=1){
   return frames;
 }
 globalThis.NNlabBiRNNEpochTrace=rnnEpochTrace;
+// A fixed-weight intervention, not a training update. The top forward
+// chain can receive future information through the lower reverse channel.
+function rnnFutureTrace(value,depth=2,freeze=false){
+  const layers=recurrentLayers.slice(0,depth);
+  const a=rnnForward(layers,sequence);
+  const changed=[[sequence[0][0]],[sequence[1][0]],[value]];
+  const lower=rnnForward([layers[0]],changed)[0];
+  const states=[lower];
+  if(depth===2){
+    const input=lower.joined.map(([f,b],i)=>[f,freeze?a[0].joined[i][1]:b]);
+    states.push(rnnForward([layers[1]],input)[0]);
+  }
+  return {a,states,changed,basePred:a.at(-1).joined.map(v=>dot(v,readout)),
+    pred:states.at(-1).joined.map(v=>dot(v,readout))};
+}
+globalThis.NNlabBiRNNFuture=rnnFutureTrace;
+function setupRnnFuture(host){
+  host.innerHTML='<div class="epoch-title"><div><span class="micro">前向对照 / FUTURE INPUT</span><h3>只改未来一个输入，前面的状态会变吗？</h3></div><span class="phase-tag" id="future-badge"></span></div>'+
+    '<p class="epoch-intro">固定权重和前两个输入，只改 x³。看浅层与深层分别在哪一条路径上收到这次改动。</p>'+
+    '<div class="future-controls"><div class="controls res-mode" role="group" aria-label="对照的循环层数"><button id="future-one" aria-pressed="false">单层双向</button><button id="future-two" aria-pressed="true">双层双向</button></div>'+
+    '<label for="future-x">未来输入 x³ <input type="range" id="future-x" min="-1.2" max="1.2" step=".05" value="-1"><output id="future-value" for="future-x"></output></label></div>'+
+    '<label class="future-freeze"><input id="future-freeze" type="checkbox"> 上层暂时只接收未改动的下层 ← 通道（用于验证路径）</label>'+
+    '<div id="future-grid" aria-label="改动前后的时间位置"></div>'+
+    '<div class="future-copy"><strong id="future-title"></strong><p id="future-note"></p></div>'+
+    '<div class="epoch-control"><button id="future-prev">上一步</button><button id="future-play" class="primary">播放路径</button>'+
+    '<button id="future-next">下一步</button><button id="future-reset">恢复输入</button>'+timelineMarkup("future")+'</div>'+
+    '<p class="epoch-note">本页只测一个受控的输入改动，不改变权重。差值为 0 不总说明没有连接；也可能是权重、数值抵消等原因。</p>';
+  let depth=2,beat=0,value=-1,freeze=false,timeline;
+  const bars=["输入","第一层","第二层","预测"];
+  const fmt=n=>n.toFixed(4);
+  function paint(){
+    const t=rnnFutureTrace(value,depth,freeze);
+    const step=depth===1&&beat===2?3:beat;
+    function row(label,x,y,from){
+      const shown=step>=from;
+      return '<div class="future-row"><b>'+label+'</b>'+x.map((v,i)=>{
+        const changed=shown&&Math.abs(v-y[i])>1e-9;
+        return '<span'+(changed?' data-different="true"':'')+'><code>'+
+          (shown?(changed?fmt(v)+' → '+fmt(y[i]):fmt(v)):'·')+'</code></span>';
+      }).join("")+'</div>';
+    }
+    E("future-grid").innerHTML='<div class="future-row future-axis"><b>时间位</b><span>t = 1</span><span>t = 2</span><span>t = 3</span></div>'+
+      row("原始输入",sequence.map(v=>v[0]),t.changed.map(v=>v[0]),0)+
+      t.states.map((s,l)=>row("第 "+(l+1)+" 层 →",t.a[l].rows[0],s.rows[0],l+1)+row("第 "+(l+1)+" 层 ←",t.a[l].rows[1],s.rows[1],l+1)).join("")+
+      row("读出 p",t.basePred,t.pred,3);
+    const notes=[
+      ["先只改变 t = 3","前两个位置的原始输入和所有权重都保持不变。"],
+      ["第一层：→ 在前两个位置不变","它还没读到第三个数；← 从第三个位置开始读，所以改动可传回前两个位置。"],
+      [freeze?"冻结通道后，顶层 → 的早期状态不变":"第二层：→ 也可能看到未来",
+       freeze?"只把送入上层的下层 ← 特征换回原值。下层 ← 的实测值仍显示为已改变；上层 → 在 t=1、t=2 的改动消失，说明那个通道是信息来源。":
+       "上层在 t=1、t=2 读取的是下层同位置的两路拼接，不只是原始输入。下层 ← 已经把未来信息带回来了。"],
+      ["读出用同一时刻的两路","前向方向不等于实时可用。不能提前读到未来输入时，只用单向 →，或选择明确保证因果性的结构。"]
+    ];
+    E("future-title").textContent=notes[step][0];
+    E("future-note").textContent=notes[step][1];
+    E("future-badge").textContent=bars[step];E("future-value").textContent=fmt(value);
+    E("future-one").setAttribute("aria-pressed",String(depth===1));E("future-two").setAttribute("aria-pressed",String(depth===2));
+    E("future-freeze").disabled=depth===1;E("future-freeze").checked=freeze;
+  }
+  timeline=connectTimeline({prefix:"future",playId:"future-play",prevId:"future-prev",nextId:"future-next",position:()=>beat,
+     end:()=>depth===2?3:2,render:i=>{beat=i;paint()},interval:900,label:i=>bars[depth===1&&i===2?3:i]});
+  function depthOf(d){depth=d;freeze=false;timeline.seek(0)}
+  E("future-one").onclick=()=>depthOf(1);E("future-two").onclick=()=>depthOf(2);
+  E("future-x").oninput=e=>{value=+e.currentTarget.value;timeline.pause();paint()};
+  E("future-freeze").onchange=e=>{freeze=e.currentTarget.checked;timeline.seek(2)};
+  E("future-reset").onclick=()=>{value=1;freeze=false;E("future-x").value=value;timeline.seek(0)};
+  paint();
+}
 function setupRecurrentEpochs(el){
   const manual=E("rnn-player");
   manual.insertAdjacentHTML("beforebegin",'<div class="mlp-lenses" role="group" aria-label="循环实验模式">'+
-    '<button id="rnn-lens-step" aria-pressed="true">拆解一步 · 双向时间图</button><button id="rnn-lens-epochs" aria-pressed="false">连续训练 · 5 个 epoch</button></div>'+
+    '<button id="rnn-lens-step" aria-pressed="true">拆解一步 · 双向时间图</button><button id="rnn-lens-epochs" aria-pressed="false">连续训练 · 5 个 epoch</button><button id="rnn-lens-future" aria-pressed="false">对照 · 未来输入</button></div>'+
     '<section id="rnn-epoch-panel" class="sim-card epoch-panel" hidden aria-label="双向 RNN 五轮训练">'+
     '<div class="epoch-title"><div><span class="micro">训练实验 / BiRNN</span><h3>同一个 w，汇总三个时间位的梯度</h3></div><span class="phase-tag" id="rnn-epoch-badge"></span></div>'+
     '<div class="controls res-mode" role="group" aria-label="循环网络层数"><button id="rnn-epoch-one" aria-pressed="true">单层双向</button><button id="rnn-epoch-two" aria-pressed="false">双层双向</button></div>'+
@@ -1288,6 +1373,8 @@ function setupRecurrentEpochs(el){
     '<div class="res-summary" id="rnn-epoch-detail"></div><p id="rnn-epoch-note"></p></div></div>'+
     '<div class="epoch-control"><button id="rnn-epoch-prev">上一步</button><button id="rnn-epoch-play" class="primary">连续播放</button><button id="rnn-epoch-next">下一步</button><button id="rnn-epoch-reset">回到初始</button>'+timelineMarkup("rnn-epoch")+'</div>'+
     '<p class="epoch-note">固定学习率 0.10，无动量。两次前向扫描都属于前向；反传才沿各自的依赖倒序走。每条序列完整可见，不是实时预测。</p></section>');
+  E("rnn-epoch-panel").insertAdjacentHTML("afterend",'<section id="rnn-future-panel" class="sim-card epoch-panel" hidden aria-label="未来输入对照"></section>');
+  setupRnnFuture(E("rnn-future-panel"));
   let depth=1,dir=0,at=0,trace=rnnEpochTrace(),timeline;
   const dec=n=>n.toFixed(5),row=(label,value)=>'<div><b>'+label+'</b><code>'+value+'</code></div>';
   function paint(i){
@@ -1325,17 +1412,19 @@ function setupRecurrentEpochs(el){
     position:()=>at,end:()=>trace.length-1,render:paint,interval:620,label:i=>{
       const f=trace[i];return i?"第 "+f.epoch+" 轮，"+(f.phase==="eval"?"轮末评估":f.q.id+" "+{forward:"前向",gradient:"反传",step:"更新"}[f.phase]):"训练前";
     },onStart:()=>framePlayback(E("rnn-epoch-panel"))});
-  function view(show){
-    activeTimeline?.();E("rnn-epoch-panel").hidden=!show;manual.hidden=show;
-    E("rnn-film").hidden=show;el.querySelector(".rnn-details").hidden=show;
-    E("rnn-lens-step").setAttribute("aria-pressed",String(!show));E("rnn-lens-epochs").setAttribute("aria-pressed",String(show));
+  function view(mode){
+    activeTimeline?.();manual.hidden=mode!=="step";
+    E("rnn-epoch-panel").hidden=mode!=="epochs";E("rnn-future-panel").hidden=mode!=="future";
+    E("rnn-film").hidden=manual.hidden;el.querySelector(".rnn-details").hidden=manual.hidden;
+    for(const key of ["step","epochs","future"])E("rnn-lens-"+key).setAttribute("aria-pressed",String(key===mode));
   }
   function changeDepth(value){
     depth=value;trace=rnnEpochTrace(depth);
     E("rnn-epoch-one").setAttribute("aria-pressed",String(depth===1));E("rnn-epoch-two").setAttribute("aria-pressed",String(depth===2));
     timeline.seek(0);
   }
-  E("rnn-lens-step").onclick=()=>view(false);E("rnn-lens-epochs").onclick=()=>view(true);
+  E("rnn-lens-step").onclick=()=>view("step");E("rnn-lens-epochs").onclick=()=>view("epochs");
+  E("rnn-lens-future").onclick=()=>view("future");
   E("rnn-epoch-one").onclick=()=>changeDepth(1);E("rnn-epoch-two").onclick=()=>changeDepth(2);
   for(const [i,key] of ["rnn-epoch-arrow-forward","rnn-epoch-arrow-back"].entries())E(key).onclick=()=>{timeline.pause();dir=i;paint(at)};
   E("rnn-epoch-reset").onclick=()=>timeline.seek(0);
