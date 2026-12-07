@@ -672,6 +672,30 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .in-network-rail>span,.in-network-rail>b{padding:2px 8px;border:1px solid var(--line);border-radius:3px;font:12px var(--mono)}
 .in-network-rail small{color:var(--accent);font:11px system-ui}
 #in-aux-note{margin:2px 0}
+#in-back-detail{margin-top:10px}
+#in-back{padding:13px 3px 0;scroll-margin-top:74px}
+#in-back>header{display:flex;justify-content:space-between;align-items:center;gap:6px 16px;flex-wrap:wrap}
+#in-back h2{font-size:1.18rem;margin:2px 0}
+#in-back label{font-size:.8rem}
+#in-back input{accent-color:var(--accent)}
+.in-grad-forward{font:12px var(--mono);padding:7px 9px;border-bottom:1px solid var(--line);color:var(--muted);margin-bottom:9px}
+.in-grad-board{display:grid;grid-template-columns:1fr 3.6fr 1.24fr;gap:10px;align-items:stretch}
+.in-grad-edge{border:1px solid var(--line);display:grid;text-align:center;place-content:center;gap:3px;padding:7px;border-radius:4px}
+.in-grad-edge{position:relative}
+.in-grad-edge[data-phase="0"]::before,.in-grad-edge[data-phase="3"]::after{position:absolute;top:calc(50% - 8px);font:12px var(--mono);color:var(--accent);content:"←"}
+.in-grad-edge[data-phase="0"]::before{left:-10px;display:none}
+.in-grad-edge[data-phase="3"]::after{right:-10px;display:none}
+#in-back[data-phase="1"] .in-grad-edge[data-phase="0"]::before,#in-back[data-phase="3"] .in-grad-edge[data-phase="3"]::after{display:block}
+.in-grad-edge small,.in-grad-head{color:var(--muted);font-size:.72rem}
+.in-grad-row{display:grid;grid-template-columns:.96fr 1.38fr .86fr;gap:5px;align-items:center;text-align:center;padding:4px 0;border-bottom:1px solid var(--line)}
+.in-grad-row:not(.in-grad-head){min-height:28px}
+.in-grad-board code{font:700 12px var(--mono)}
+.in-grad-row>code{justify-self:stretch;padding:2px 4px}
+#in-back[data-phase="1"] .in-grad-row [data-phase="1"],
+#in-back[data-phase="2"] .in-grad-row [data-phase="2"]{background:var(--wash);color:var(--accent)}
+#in-back[data-phase="0"] .in-grad-edge[data-phase="0"],
+#in-back[data-phase="3"] .in-grad-edge[data-phase="3"]{border-color:var(--accent);color:var(--accent)}
+@media(max-width:690px){.in-grad-board{grid-template-columns:1fr}.in-grad-edge{min-height:56px}.in-grad-edge[data-phase="0"]{grid-row:1}#in-back .in-grad-edge::before,#in-back .in-grad-edge::after{content:none}}
 @media(max-width:690px){.in-board{grid-template-columns:1fr}.in-input,.in-out{padding:8px}}
 .hint-compare{flex:1 0 100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) auto;gap:6px;align-items:end;margin:3px 0}
 .hint-compare label{display:grid;gap:3px;min-width:0}
@@ -2521,7 +2545,62 @@ function traceInception(inputWidth,moduleId="3a",reduce=true){
     start=end;return row;
   });
 }
-globalThis.NNlabInception=Object.freeze({trace:traceInception});
+const inceptionToyWeights=[[[1,2]],[[2,-1],[-1,3]],[[0,2]],[[-2,1]]];
+function traceInceptionBackward(upstream=[3,2,-1,4,1]){
+  if(!Array.isArray(upstream)||upstream.length!==5||!upstream.every(Number.isFinite))throw RangeError("Expected five finite channel gradients");
+  const input=[2,-1],total=[0,0];
+  let offset=0;
+  const lanes=inceptionToyWeights.map(weights=>{
+    const grad=upstream.slice(offset,offset+weights.length);
+    const start=offset;offset+=weights.length;
+    const output=weights.map(row=>row.reduce((s,w,k)=>s+w*input[k],0));
+    const inputGrad=input.map((_,k)=>weights.reduce((s,row,j)=>s+row[k]*grad[j],0));
+    inputGrad.forEach((d,k)=>total[k]+=d);
+    return {start,end:offset,grad,output,inputGrad,weights:weights.map(row=>row.slice())};
+  });
+  return {input,lanes,joined:lanes.flatMap(lane=>lane.output),total};
+}
+globalThis.NNlabInception=Object.freeze({trace:traceInception,backward:traceInceptionBackward});
+function setupInceptionBackward(){
+  const sheet=E("in-back"),ids=["A","B","C","D"],
+    steps=["收到拼接梯度","沿通道切四份","各路回传","汇总到同一输入"],
+    notes=[
+      "右侧是 ∂L/∂y。梯度共 5 个通道，顺序与前向拼接完全一致。",
+      "cat 不相加。沿原边界切开：A 的 1 个、B 的 2 个、C 和 D 各 1 个。",
+      "各路用自己的权重转置乘以切片。即使输出通道数不同，每路也对同一个两通道 x 给出贡献。",
+      "现在才做逐元素求和：四条路读过同一个 x。取消 B 的上游梯度，看片段和总和哪里变。"
+    ],vec=v=>"["+v.join(", ")+"]";
+  let at=0,end=3;
+  sheet.innerHTML='<header><div><span class="micro">INCEPTION / BACKWARD</span><h2>先按通道拆，再向同一输入求和</h2></div>'+
+    '<label><input id="ig-mask" type="checkbox"> 将 B 路上游梯度置零</label></header>'+
+    '<p class="stack-note">缩小为同一像素的两个输入通道和四个线性分支。不是 GoogLeNet 训练，也未模拟池化或 ReLU；此处只看拼接与共享输入的反传。</p>'+
+    '<div class="in-grad-forward" id="ig-forward"></div>'+
+    '<div class="in-grad-board" aria-label="梯度从右往左传播">'+
+      '<div class="in-grad-edge" data-phase="3"><b>共享输入</b><small>∂L/∂x</small><code id="ig-total"></code></div>'+
+      '<div class="in-grad-table"><div class="in-grad-row in-grad-head"><span>本路贡献到 x</span><span>支路权重 W</span><span>从 y 切出</span></div><div id="ig-lanes"></div></div>'+
+      '<div class="in-grad-edge" data-phase="0"><b>拼接输出</b><small>∂L/∂y</small><code id="ig-upstream"></code></div>'+
+    '</div>'+
+    '<p class="in-caption" id="ig-caption"></p>'+
+    '<div class="in-transport"><button id="ig-prev">上一步</button><button id="ig-play" class="primary">连续播放</button><button id="ig-next">下一步</button>'+timelineMarkup("ig")+'</div>'+
+    '<p class="stack-note">这是同一次反传中多个路径对 x 的梯度求和，不是多次 backward() 往 .grad 累加。<a href="https://docs.pytorch.org/docs/main/notes/autograd.html">PyTorch Autograd</a></p>';
+  const lanes=E("ig-lanes");
+  function paint(i){
+    at=i;sheet.dataset.phase=String(i);
+    const g=E("ig-mask").checked?[3,0,0,4,1]:[3,2,-1,4,1],v=traceInceptionBackward(g);
+    E("ig-forward").textContent="前向 → x "+vec(v.input)+" ｜ cat(y_A, y_B, y_C, y_D) = "+vec(v.joined);
+    E("ig-upstream").textContent=vec(g);E("ig-total").textContent=i===3?vec(v.total):"—";
+    lanes.innerHTML=v.lanes.map((lane,n)=>'<div class="in-grad-row" data-ig-lane="'+ids[n]+'">'+
+      '<code data-phase="2">'+(i>=2?vec(lane.inputGrad):"—")+'</code>'+
+      '<span><b>'+ids[n]+'</b> <code>'+lane.weights.map(vec).join(" ; ")+'</code></span>'+
+      '<code data-phase="1" title="输出通道 '+(lane.start+1)+'–'+lane.end+'">'+(i>=1?vec(lane.grad):"—")+'</code></div>').join("");
+    E("ig-caption").textContent=notes[i];
+  }
+  const timeline=connectTimeline({prefix:"ig",playId:"ig-play",prevId:"ig-prev",nextId:"ig-next",
+    position:()=>at,end:()=>end,render:paint,label:i=>steps[i],interval:1600,onStart:()=>framePlayback(sheet)});
+  E("ig-mask").onchange=()=>timeline.seek(at);
+  E("in-back-detail").ontoggle=e=>{if(!e.target.open)timeline.pause()};
+  paint(0);
+}
 function setupInception(){
   const host=E("cnn-inception");
   host.innerHTML='<section id="in-player" class="inception-sheet" aria-labelledby="in-title"><header class="in-head">'+
@@ -2539,6 +2618,7 @@ function setupInception(){
     '<div class="in-network-rail"><span>3a → 3b</span><span>4a <small data-aux>辅助头</small></span><span>4b → 4c</span><span>4d <small data-aux>辅助头</small></span><span>4e → 5a → 5b</span><b>主分类头</b></div>'+
     '<p id="in-aux-note"></p></div><p class="stack-note">步幅均为 1，3×3 / 5×5 分别填充 1 / 2，池化填充 1。去掉降维只是成本对照：高宽与输出通道数相同，不代表两种网络的输出值或精度相同。'+
     '<a href="https://openaccess.thecvf.com/content_cvpr_2015/papers/Szegedy_Going_Deeper_With_2015_CVPR_paper.pdf#page=5">原论文表 1</a></p></section>'+
+    '<details class="stack-code" id="in-back-detail"><summary>反向实验 · 拼接怎么把梯度传回四路？</summary><section id="in-back"></section></details>'+
     '<details class="stack-code"><summary id="in-torch-label"></summary><pre id="in-torch"><code></code></pre>'+
     '<p>可复制到独立 Python 环境验证形状与权重数；不是整网或预训练权重。<a href="#cnn/coding">先手写一个 CNN →</a></p></details>';
   const lanes=E("in-lanes"),slices=E("in-slices"),nums=v=>v.toLocaleString("en-US");
@@ -2607,7 +2687,7 @@ function setupInception(){
   E("in-reduce").onchange=update;
   lanes.onclick=e=>{const node=e.target.closest("button[data-lane]");if(node){branch=+node.dataset.lane;timeline.seek(2)}};
   E("in-train").onchange=trainView;
-  paint(0);trainView();
+  paint(0);trainView();setupInceptionBackward();
 }
 
 // This small regression task shares the real single-kernel derivative used
