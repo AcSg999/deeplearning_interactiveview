@@ -71,7 +71,7 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .seq-graph{width:100%;max-width:100%;overflow-x:auto;padding:10px 8px 4px;border:1px solid var(--line);border-radius:12px;background:var(--paper);margin:10px 0}
 .seq-svg{width:100%;display:block;min-width:350px;max-height:470px;font:13px var(--mono);overflow:visible}
 .seq-wide{min-width:690px}
-.seq-row-label{font-weight:800;fill:var(--muted)}
+.seq-row-label{font-weight:800;fill:var(--muted)}.seq-direction{font-size:9px;font-weight:600}
 .seq-wire{fill:none;stroke:var(--fine);stroke-width:1.25;opacity:.33}
 .seq-wire.now{stroke:var(--accent);stroke-width:2.1;opacity:1}
 .seq-wire.right.now{stroke:var(--violet)}
@@ -823,6 +823,7 @@ function sequenceBeats(widths,beat){
     return {n,scans,stepping,ready,fresh};
   });
 }
+const timeSub=n=>String(n).replace(/\d/g,d=>"₀₁₂₃₄₅₆₇₈₉"[d]);
 function sequenceSchematic(widths,beat,phase="forward",id="seq"){
   const trace=sequenceBeats(widths,beat),wide=widths[0]>4,W=wide?860:555;
   const topToBottom=(widths.length-1)*124, height=topToBottom+152, bottom=topToBottom+120;
@@ -830,12 +831,14 @@ function sequenceSchematic(widths,beat,phase="forward",id="seq"){
   const panels=[],wires=[];
   const link=(a,b,c,d,type="join",now=false,reverse=false)=>
     '<path class="seq-wire '+type+(now?' now':'')+'" d="M'+a+' '+b+' L'+c+' '+d+'" '+(reverse?'marker-start':'marker-end')+'="url(#'+id+'-tip)"/>';
-  const box=(px,py,txt,kind,ready,fresh,layer,t)=>
-    '<g class="seq-node '+kind+(ready?' ready':'')+(fresh?' now':'')+'" data-layer="'+layer+'" data-t="'+(t+1)+'" data-kind="'+kind+'" data-ready="'+ready+'"><rect x="'+(px-26)+'" y="'+(py-10)+'" width="52" height="20" rx="5"/><text x="'+px+'" y="'+(py+4)+'">'+txt+'</text></g>';
+  const box=(px,py,symbol,kind,ready,fresh,layer,t)=>
+    '<g class="seq-node '+kind+(ready?' ready':'')+(fresh?' now':'')+'" data-layer="'+layer+'" data-t="'+(t+1)+'" data-kind="'+kind+'" data-ready="'+ready+'"><rect x="'+(px-26)+'" y="'+(py-10)+'" width="52" height="20" rx="5"/><text x="'+px+'" y="'+(py+4)+'">'+symbol+'<tspan baseline-shift="sub" font-size="72%">'+(t+1)+'</tspan></text></g>';
   const backward=phase==="back";
   trace.forEach(({n,scans,stepping,ready,fresh},l)=>{
     const y=topToBottom-124*l;
     panels.push('<text class="seq-row-label" x="10" y="'+(y+23)+'">L'+(l+1)+' · '+n+' 步</text>');
+    panels.push('<text class="seq-row-label seq-direction" x="10" y="'+(y+55)+'">反向 ←</text>',
+      '<text class="seq-row-label seq-direction" x="10" y="'+(y+82)+'">正向 →</text>');
     for(let t=0;t<n;t++){
       const px=x(n,t),left=t<scans,right=n-1-t<scans;
       const f=stepping&&t===scans-1,g=stepping&&t===n-scans;
@@ -857,11 +860,11 @@ function sequenceSchematic(widths,beat,phase="forward",id="seq"){
       // Take the lower direction's branch around (not through) the other cell.
       wires.push(path("M"+(px-16)+" "+(y+68)+" v-4 h-20 V"+(y+2)+" h9","left",fresh(t)));
       wires.push(link(px+16,y+40,px+16,y+13,"right",fresh(t),backward));
-      panels.push(box(px,y+78,"h→"+(t+1),"left",left,f,l,t),box(px,y+51,"h←"+(t+1),"right",right,g,l,t),
-        box(px,y+2,"c"+(t+1),"join",ready(t),fresh(t),l,t));
+      panels.push(box(px,y+78,"h","left",left,f,l,t),box(px,y+51,"h","right",right,g,l,t),
+        box(px,y+2,"c","join",ready(t),fresh(t),l,t));
     }
   });
-  for(let t=0;t<widths[0];t++)panels.push(box(x(widths[0],t),bottom,"x"+(t+1),"input",true,beat===0,-1,t));
+  for(let t=0;t<widths[0];t++)panels.push(box(x(widths[0],t),bottom,"x","input",true,beat===0,-1,t));
   return '<svg class="seq-svg'+(wide?' seq-wide':'')+(backward?' seq-back':'')+'" viewBox="0 -17 '+W+' '+(height+17)+'" role="img" aria-label="展开的双向递推、同位置拼接以及跨层连接">'+
     '<defs><marker id="'+id+'-tip" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto-start-reverse"><path d="M0 0L6 3L0 6Z" fill="context-stroke"/></marker></defs>'+
     wires.join("")+panels.join("")+'</svg>';
@@ -934,7 +937,7 @@ function pyramidDemo(){
   const widths=[8,4,2],end=14;
   let beat=0;
   el.innerHTML='<div class="sim-heading"><div><span class="micro">ARCHITECTURE / PYRAMID RNN</span><h2>层越高，时间轴越短</h2></div><span id="pyr-count" class="phase-tag"></span></div>'+
-    '<p>普通深层 BiRNN 对同一个时间位叠层；金字塔网络把下层相邻两个位置的输出拼接，作为上层的一个位置。这里模拟 8 帧，三层分别有 8、4、2 个位置。原论文用的是双向 LSTM。<a href="https://research.google.com/pubs/archive/44926.pdf#page=4">查看 LAS 论文 §3.1</a>。</p>'+
+    '<p>普通深层 BiRNN 对同一个时间位叠层；金字塔网络把下层相邻两个位置的输出拼接，作为上层的一个位置。这里模拟 8 帧，三层分别有 8、4、2 个位置。原论文用的是双向 LSTM。框里的 h₁ 表示位置 1 的状态；上排从右向左，下排从左向右。<a href="https://research.google.com/pubs/archive/44926.pdf#page=4">查看 LAS 论文 §3.1</a>。</p>'+
     '<div id="pyr-player" class="seq-player"><div class="controls seq-transport" aria-label="金字塔播放控制"><button id="pyr-prev">上一步</button><button id="pyr-play" class="primary">播放</button><button id="pyr-next">下一步</button><button id="pyr-reset">回到输入</button>'+timelineMarkup("pyr")+'</div>'+
     '<div id="pyr-graph" class="seq-graph" tabindex="0" aria-label="完整金字塔框图"></div>'+
     '<div id="pyr-step" class="step" aria-live="polite"></div></div>'+
@@ -948,10 +951,10 @@ function pyramidDemo(){
     let title="输入就绪",msg="x₁ 至 x₈ 已读入；三层的方向状态都还没计算。",f="x₁ … x₈";
     if(s){
       const {l,i,j,joined}=s, count=widths[l], span=2**l;
-      const inputText=t=>l===0?"x"+t:"[c"+(2*t-1)+" ｜ c"+(2*t)+"]";
+      const inputText=t=>l===0?"x"+timeSub(t):"[c"+timeSub(2*t-1)+" ｜ c"+timeSub(2*t)+"]";
       title="第 "+(l+1)+" 层 · 两条方向依赖";
-      msg="左路读位置 "+i+"；右路读位置 "+j+"。"+(l>0?" 两路分别取下层相邻位置的拼接。":" 从原始序列取输入。");
-      f="本拍读入："+inputText(i)+" 和 "+inputText(j)+"；"+(joined.length?"新拼接："+joined.map(t=>"c"+t+" (x"+((t-1)*span+1)+"–x"+(t*span)+")").join("、"):"还没有两路都到齐的位置。");
+      msg="正向读位置 "+i+"；反向读位置 "+j+"。"+(l>0?" 两路分别取下层相邻位置的拼接。":" 从原始序列取输入。");
+      f="本拍读入："+inputText(i)+" 和 "+inputText(j)+"；"+(joined.length?"新拼接："+joined.map(t=>"c"+timeSub(t)+" (x"+timeSub((t-1)*span+1)+"–x"+timeSub(t*span)+")").join("、"):"还没有两路都到齐的位置。");
       if(beat===end){title="编码完成 · 8 → 4 → 2";msg="顶层两个位置都已得到双向输出，可以交给后续注意力或预测头。"}
       else if(trace[l].scans===count)msg+=" 本层结束，下一拍可以进入上层。";
     }
