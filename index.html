@@ -3102,6 +3102,31 @@ function pauseHintRequest(q){
   }
   return {options:[],paused:true,why:"好，先不提示。想继续时，选一个卡点，或再提交你的问题。"};
 }
+// A clear request to do A now and leave B for later is not an ambiguous
+// two-topic prediction. Only use the affirmative, explicitly requested clause.
+function orderedHintRequest(raw,rules){
+  const q=String(raw??"").trim();
+  if(!q||q.length>210||/[\r\n\x60"“”‘’「」『』]/u.test(q)||/(?:^|\s)'[^']+'(?:\s|[.,;!?]|$)/u.test(q))return null;
+  const parts=q.replace(/[.。！!？?]+$/u,"").split(/[,，;；。]|[.!?]\s+/u).map(s=>s.trim());
+  if(parts.length!==2||parts.some(p=>!p||p.length>100))return null;
+  function now(p){
+    return /^(?:请\s*|帮我\s*)?先\s*(?:帮我\s*)?(?:看看|看|查一下|检查|查|讲讲|讲|解释|弄清|确认)\s*(.{2,})$/u.exec(p)?.[1]??
+      /^(?:please\s+|could you\s+|can you\s+)?(?:first[ :]+\s*(?:(?:help me\s+)?(?:check|explain|look at|understand))|(?:help me\s+)?(?:check|explain|look at|understand))\s+(.+)$/i.exec(p)?.[1];
+  }
+  function later(p){
+    return /^(.+?)(?:先放一放|先跳过|晚点再(?:看|说|聊|查|处理)|(?:稍后|回头|待会儿?)再?(?:看|说|聊|查|处理)|(?:之后|等下|等会儿?)再(?:看|说|聊|查|处理)|再说)$/u.exec(p)?.[1]??
+      /^(?:(?:we can|we'll|we will)\s+)?(?:leave|save|set aside|come back to|revisit)\s+(.+?)\s+(?:for later|for now|later|until later)$/i.exec(p)?.[1]??
+      /^(.+?)\s+can\s+(?:wait(?: until later)?|be left for later)$/i.exec(p)?.[1];
+  }
+  const active=parts.map(now),isFirst=active[0]!==undefined,chosen=active[isFirst?0:1];
+  const deferred=active[isFirst?1:0]?null:later(parts[isFirst?1:0]);
+  if(!chosen||!deferred||/^(?:如果|假如|即使|不|别|if |unless |not )/iu.test(deferred))return null;
+  if(/(?:不(?:是|要|用|想|必)|别|而是|或者|还是)|\b(?:not|no|don't|never|or|instead|rather|maybe)\b/iu.test(chosen))return null;
+  const keys=Object.keys(rules).filter(k=>(rules[k].signals??[rules[k].signal]).some(re=>re.test(chosen)));
+  if(keys.length===1)return {key:keys[0],why:"按你指定的第一步"};
+  if(keys.length>1)return {options:keys,why:"你想先看的这部分还涉及几个卡点。只选一个，暂不处理后面的部分。"};
+  return {options:[],why:"你想先看的这部分还定位不了。可以指出具体哪一步、看到什么，或检查当前草稿；不会先跳到你留到后面的问题。",unresolved:true};
+}
 function correctedHintTopic(q){
   // Only explicit paired correction, not ordinary confusion ("不是很懂"/"not sure")
   // or additive statements ("不只…"/"not only… but also").
@@ -3128,6 +3153,7 @@ function decideHint(question,choice,source,recent=null){
   if(Object.hasOwn(hintRules,choice))return {key:choice,why:"按你选的卡点"};
   const q=String(question??"").trim().slice(0,250);
   const paused=pauseHintRequest(String(question??"").trim());if(paused)return paused;
+  const ordered=orderedHintRequest(question,hintRules);if(ordered)return ordered;
   const corrected=correctedHintTopic(q),focus=corrected??q;
   // Signals overlap within a topic. Multiple matches are not extra votes.
   const matched=Object.keys(hintRules).filter(key=>hintRules[key].signals.some(rx=>rx.test(focus)));
@@ -3714,6 +3740,7 @@ function decideCnnHint(question,choice,_source,recent=null){
   if(Object.hasOwn(cnnHints,choice))return {key:choice,why:"按你选的卡点"};
   const q=String(question??"").trim().slice(0,250);
   const paused=pauseHintRequest(String(question??"").trim());if(paused)return paused;
+  const ordered=orderedHintRequest(question,cnnHints);if(ordered)return ordered;
   const corrected=correctedHintTopic(q);
   const focus=corrected??q;
   const options=Object.keys(cnnHints).filter(key=>cnnHints[key].signal.test(focus));
@@ -3770,6 +3797,7 @@ function decideResHint(question,choice,_source,recent=null){
   if(Object.hasOwn(resHints,choice))return {key:choice,why:"按你选的卡点"};
   const q=String(question??"").trim().slice(0,250);
   const paused=pauseHintRequest(String(question??"").trim());if(paused)return paused;
+  const ordered=orderedHintRequest(question,resHints);if(ordered)return ordered;
   const corrected=correctedHintTopic(q);
   const options=Object.keys(resHints).filter(key=>resHints[key].signal.test(corrected??q));
   if(options.length===1)return {key:options[0],why:corrected===null?"根据你描述的卡点":"按你更正后的卡点"};
@@ -3811,6 +3839,7 @@ function decideDenseHint(question,choice,_source,recent=null){
   if(Object.hasOwn(denseHints,choice))return {key:choice,why:"按你选的卡点"};
   const q=String(question??"").trim().slice(0,250);
   const paused=pauseHintRequest(String(question??"").trim());if(paused)return paused;
+  const ordered=orderedHintRequest(question,denseHints);if(ordered)return ordered;
   const corrected=correctedHintTopic(q);
   const options=Object.keys(denseHints).filter(key=>denseHints[key].signal.test(corrected??q));
   if(options.length===1)return {key:options[0],why:corrected===null?"根据你描述的卡点":"按你更正后的卡点"};
