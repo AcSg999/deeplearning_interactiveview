@@ -208,6 +208,18 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 @media(prefers-reduced-motion:reduce){
   .station[href],.tabs a,.examples-nav button,#search-list li,.station::before{transition:none}
 }
+/* Dense Block channels keep their position and source colour at every depth. */
+.dense-block-lanes{display:grid;gap:5px;margin-top:9px}
+.dense-block-row{display:grid;grid-template-columns:minmax(76px,1.15fr) repeat(4,minmax(0,1fr));align-items:stretch;gap:4px;font-size:.82rem}
+.dense-block-row strong{align-self:center}
+.dense-block-row>span{display:grid;place-content:center;justify-items:center;line-height:1.2;min-height:47px;padding:3px 1px;border:1px solid var(--line);border-radius:6px}
+.dense-block-row small{color:var(--muted);font-size:.67rem}
+.dense-block-row [data-source=input]:has(code){background:var(--mint)}
+.dense-block-row [data-source=first]:has(code){background:var(--wash)}
+.dense-block-row [data-source=second]:has(code){background:var(--rose)}
+.dense-block-row [data-new]{border-color:var(--accent);box-shadow:inset 0 -2px var(--accent)}
+#dense-gate[aria-pressed=true]{border-color:var(--accent);background:var(--rose)}
+@media(max-width:450px){.dense-block-row{font-size:.72rem;grid-template-columns:minmax(61px,1.15fr) repeat(4,minmax(0,1fr))}}
 </style>
 </head>
 <body>
@@ -223,6 +235,7 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 <div class="page" id="lab" hidden></div>
 <div class="page" id="cnn-lab" hidden></div>
 <div class="page" id="resnet-lab" hidden></div>
+<div class="page" id="densenet-lab" hidden></div>
 <div class="page" id="coding" hidden></div>
 </section>
 <footer>参考：<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Linear.html">PyTorch Linear</a> · <a href="https://docs.pytorch.org/tutorials/beginner/basics/autogradqs_tutorial.html">Autograd</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Conv2d.html">Conv2d</a> · <a href="https://arxiv.org/abs/1512.03385">ResNet 论文</a> · <a href="https://arxiv.org/abs/1608.06993">DenseNet 论文</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.RNN.html">PyTorch RNN</a>。网页可离线打开。</footer>
@@ -262,7 +275,7 @@ const model={
     flow:[["块输入 x₀","[N, 64, H, W]"],["第 1 层读 x₀","生成 16 通道"],["第 2 层读 [x₀, x₁]","80 → 新 16 通道"],["块输出","[N, 96, H, W]"]],
     insight:"Concat 像把两叠纸上下叠放：编号变成一个长序列，但每一页的内容没变。只要 H、W 对齐，torch.cat(..., dim=1) 就在 NCHW 的通道轴保留各组各自的数值。下一层卷积可以分开读，也可以把它们混合。",
     limit:"块内每层添加 k 个通道，k 是增长率。拼接的输入越来越宽；过渡层通常用 1×1 卷积压通道，并用池化降空间分辨率。保留各组不是强制后续各组一直独立。",
-    chapters:"先做拼接对照实验；多层反向与 PyTorch 手写章节待开放。"},
+    chapters:"拼接对照和两层梯度实验已开放；PyTorch 手写运行待开放。"},
   rnn:{n:"05 / 序列模型",title:"RNN：两个方向，怎样按顺序算？",
     lead:"横向是序列的位置，纵向才是网络层数。用三步序列对照单层和双层 BiRNN，走完一次真实算数的 SGD。",
     flow:[["输入序列","[B, T, D]"],["双向递推","每个方向 H 维"],["同刻拼接","[B, T, 2H]"],["两种用法","接预测头 / 再叠一层"]],
@@ -433,7 +446,7 @@ function outline(key){
     '<section class="reader-card"><span class="micro">边界 / TRADE-OFF</span><h2>什么时候不够用？</h2><p>'+m.limit+'</p></section></div>'+
     (key==="rnn"?'<section class="reader-card" id="rnn-demo"></section>':"")+
     (key==="densenet"?'<section class="reader-card dense-lesson" id="dense-demo"></section>':"")+
-    '<div class="reader-finish"><p>'+m.chapters+'</p>'+((key==="mlp"||key==="cnn"||key==="resnet")?'<a class="button primary" href="#'+key+'/lab">进入数值实验 →</a>' :'<a class="button" href="#map">返回线路图</a>')+'</div>';
+    '<div class="reader-finish"><p>'+m.chapters+'</p>'+((key==="mlp"||key==="cnn"||key==="resnet"||key==="densenet")?'<a class="button primary" href="#'+key+'/lab">进入数值实验 →</a>' :'<a class="button" href="#map">返回线路图</a>')+'</div>';
 }
 function denseDemo(){
   const same=[["A",[2,5]],["B",[7,1]]];
@@ -457,6 +470,86 @@ function denseDemo(){
     wrap.querySelectorAll("[data-read]").forEach(b=>b.setAttribute("aria-pressed",String(Number(b.dataset.read)===mode)));
   }
   wrap.querySelectorAll("[data-read]").forEach(b=>b.onclick=()=>{mode=Number(b.dataset.read);read()});read();
+}
+// A single spatial position: each new feature is produced by a 1×1 cross-correlation.
+const denseX=[.8,-.3],denseY=.4,denseRate=.12;
+const denseInitial={w1:[.6,-.4],b1:.1,w2:[.3,.7,.5],b2:.04,head:[.7,-.2,.55,-.35]};
+function denseTrace(x,p,y=denseY){
+  const z1=dot(x,p.w1)+p.b1,h1=Math.max(0,z1),in2=[...x,h1];
+  const z2=dot(in2,p.w2)+p.b2,h2=Math.max(0,z2),block=[...in2,h2];
+  const pred=dot(block,p.head),error=pred-y,loss=.5*error*error;
+  const dBlock=p.head.map(w=>w*error);
+  const d2=dBlock[3]*(z2>0?1:0);
+  const from2=p.w2.map(w=>w*d2);
+  const dh1=dBlock[2]+from2[2],d1=dh1*(z1>0?1:0);
+  const dx1=p.w1.map(w=>w*d1);
+  const dx=x.map((_,i)=>dBlock[i]+from2[i]+dx1[i]);
+  const grad={w1:x.map(v=>v*d1),b1:d1,w2:in2.map(v=>v*d2),b2:d2,head:block.map(v=>v*error)};
+  return {z1,h1,in2,z2,h2,block,pred,loss,dBlock,from2,dh1,dx1,dx,grad};
+}
+function denseUpdate(p,g){
+  return Object.fromEntries(Object.entries(p).map(([k,v])=>[k,Array.isArray(v)?v.map((w,i)=>w-denseRate*g[k][i]):v-denseRate*g[k]]));
+}
+globalThis.NNlabDense=Object.freeze({trace:denseTrace,update:denseUpdate,example:()=>({x:[...denseX],p:structuredClone(denseInitial),target:denseY,rate:denseRate})});
+function setupDenseLab(){
+  const el=E("densenet-lab"),labels=["输入","追加 x₁","追加 x₂","读出与损失","拼接拆梯度","合并到 x₀","预览更新"];
+  let step=0,p=structuredClone(denseInitial),updates=0,last=null,muted=false;
+  el.innerHTML='<p class="lab-lead">只看一张特征图上的同一个空间位置。初始有 2 个通道，每层生成 1 个（k = 1）。这里用 1×1 卷积与 ReLU 把通道间计算单独显示，不是完整的 DenseNet 层。'+
+    ' <a href="#densenet/start">看 Concat 与 Add 的结构对照</a></p>'+
+    '<div class="lab"><section><div class="sim-card"><div class="sim-heading"><div><span class="micro">LIVE TRACE / DENSE BLOCK</span><h3>2 → 3 → 4：新通道放在末尾</h3></div></div>'+
+    '<div id="dense-block-lanes" class="dense-block-lanes" aria-label="逐层保留通道"></div>'+
+    '<p class="sim-note">横向的位置就是拼接后通道的顺序。空白的槽位还没有算出。</p></div>'+
+    '<div class="sim-card sim-controls"><button id="dense-prev">上一步</button><button id="dense-play" class="primary">连续播放</button><button id="dense-next">下一步</button><button id="dense-reset">复位</button>'+timelineMarkup("dense")+'</div>'+
+    '<div class="sim-card sim-film"><span class="micro">逐帧回看 / FILMSTRIP</span><div class="meter">'+labels.map((v,i)=>'<button data-dense-beat="'+i+'">'+v+'</button>').join("")+'</div></div></section>'+
+    '<aside><div class="sim-card sim-caption"><span class="micro">这一拍 / THIS STEP</span><div id="dense-current" class="step" aria-live="polite"></div>'+
+    '<button id="dense-apply" class="primary" hidden>应用一次 SGD</button></div>'+
+    '<div class="sim-card sim-caption"><span class="micro">对照 / ReLU GATE</span><button id="dense-gate" type="button" aria-pressed="false">关闭第 2 层的 ReLU 通道</button>'+
+    '<p class="sim-note">切换例子时改用一组初始偏置，保留直接路径，观察经第 2 层的梯度是否归零。</p></div></aside></div>'+
+    '<p class="sim-note">参见 <a href="https://arxiv.org/abs/1608.06993">DenseNet 原论文 §3</a>。这个读出头不是过渡层，实际过渡层还可以压缩通道和降采样。</p>';
+  function paint(){
+    const s=denseTrace(denseX,p),after=denseTrace(denseX,denseUpdate(p,s.grad));
+    const row=(label,count,on,focus)=>'<div class="dense-block-row"><strong>'+label+'</strong>'+s.block.map((v,i)=>{
+      const source=i<2?"原 "+(i+1):"x"+(i-1);
+      return '<span data-source="'+(i<2?"input":i===2?"first":"second")+'"'+(on&&i===focus?' data-new':'')+'>'+
+        (on&&i<count?'<small>'+source+'</small><code>'+fmt(v)+'</code>':'<span aria-hidden="true">·</span>')+'</span>';
+    }).join("")+'</div>';
+    E("dense-block-lanes").innerHTML=row("输入 · 2",2,true,-1)+row("追加 x₁ · 3",3,step>=1,1<step?-1:2)+row("追加 x₂ · 4",4,step>=2,2<step?-1:3);
+    const detail=[
+      ["开头只有两组原始通道","后面的层不会用新特征替换它们。","x₀ = "+vec(denseX)],
+      ["第一层读取 2 个通道","卷积先混合两个输入，ReLU 决定是否保留新值；再把新值追加到末尾。","x₁ = ReLU("+fmt(s.z1)+") = "+fmt(s.h1)+"；[x₀, x₁] = "+vec(s.in2)],
+      ["第二层同时读取旧与新","它能给所有 3 个通道不同的权重。算完后只增加自己的那个通道。","x₂ = ReLU("+fmt(s.z2)+") = "+fmt(s.h2)+"；[x₀, x₁, x₂] = "+vec(s.block)],
+      ["读出使用全部四组数值","用一个线性读出预测目标。它不会改变拼接中各个数的来源。","ŷ = "+fmt(s.pred)+"；目标 = "+fmt(denseY)+"；L = "+s.loss.toFixed(5)],
+      ["Concat 反向只按位置拆开","输出轴的前两个梯度给 x₀，第三个给 x₁，第四个给 x₂。x₁ 还收到第 2 层返回的那一份。","∂L/∂块输出 = "+vec(s.dBlock)+"\n∂L/∂x₁ = "+fmt(s.dBlock[2])+"（读出直达）+ "+fmt(s.from2[2])+"（经第 2 层）= "+fmt(s.dh1)],
+      ["x₀ 的梯度来自三处","直接拿前两格，再加第 2 层对 x₀ 的直接贡献，以及先回到 x₁ 再经第 1 层返回的贡献。","∂L/∂x₀ = "+vec(s.dBlock.slice(0,2))+"（直达）\n  + "+vec(s.from2.slice(0,2))+"（经第 2 层）\n  + "+vec(s.dx1)+"（经第 1 层）\n  = "+vec(s.dx)],
+      ["预览一次 SGD","只更新权重和偏置。回放或拖进度不会改参数；点下面的按钮才应用。","同一样本损失 "+s.loss.toFixed(5)+" → "+after.loss.toFixed(5)]
+    ][step];
+    const target=E("dense-current");
+    target.replaceChildren();
+    for(const [tag,msg] of [["h3",detail[0]],["p",detail[1]],["code",detail[2]]]){
+      const node=document.createElement(tag);node.textContent=msg;if(tag==="code")node.className="formula";target.append(node);
+    }
+    if(last){const info=document.createElement("p");info.textContent="已应用 "+updates+" 次。上次损失："+last[0].toFixed(5)+" → "+last[1].toFixed(5);target.append(info);}
+    E("dense-apply").hidden=step!==labels.length-1;
+    E("dense-gate").setAttribute("aria-pressed",String(muted));
+    E("dense-gate").textContent=muted?"恢复第 2 层的初始 ReLU 通道":"关闭第 2 层的 ReLU 通道";
+    el.querySelectorAll("[data-dense-beat]").forEach((n,i)=>{if(i===step)n.setAttribute("aria-current","step");else n.removeAttribute("aria-current")});
+  }
+  const timeline=connectTimeline({prefix:"dense",playId:"dense-play",prevId:"dense-prev",nextId:"dense-next",
+    position:()=>step,end:()=>labels.length-1,render:i=>{step=i;paint()},interval:1100,label:i=>labels[i]});
+  function reset(gate,beat=0){
+    p=structuredClone(denseInitial);muted=gate;updates=0;last=null;
+    if(muted)p.b2=-.65;
+    timeline.seek(beat);
+  }
+  E("dense-reset").onclick=()=>reset(false);
+  E("dense-gate").onclick=()=>reset(!muted,step);
+  E("dense-apply").onclick=()=>{
+    const before=denseTrace(denseX,p);
+    p=denseUpdate(p,before.grad);updates++;
+    last=[before.loss,denseTrace(denseX,p).loss];timeline.seek(0);E("dense-next").focus();
+  };
+  el.querySelectorAll("[data-dense-beat]").forEach((n,i)=>n.onclick=()=>timeline.seek(i));
+  paint();
 }
 // Each row is [left → right, right → left] with independent parameters.
 // Within a direction, the same recurrent weight is used at all three positions.
@@ -1415,7 +1508,7 @@ const tracks=[
   ["mlp","01","全连接",[["start","结构 · 线性层与 ReLU"],["lab","实验 · 前向、反向与 SGD"],["coding","代码 · 手写 nn.Module"]]],
   ["cnn","02","空间",[["start","结构 · 局部连接与权重共享"],["lab","实验 · 滑窗与梯度累加"],["coding","代码 · 手写 TinyCNN"]]],
   ["resnet","03","残差",[["start","结构 · 恒等与投影"],["lab","实验 · 捷径上的梯度"],["coding","代码 · 手写 BasicBlock"]]],
-  ["densenet","04","密集连接",[["start","结构 · Concat 与通道来源"],[null,"实验 · 多层特征流和反向"],["examples","代码 · 结构示例"]]],
+  ["densenet","04","密集连接",[["start","结构 · Concat 与通道来源"],["lab","实验 · 多层特征流和反向"],["examples","代码 · 结构示例"]]],
   ["rnn","05","序列",[["start","结构与实验 · 双向及深层 RNN"],["pyramid","实验 · 金字塔 RNN"],["examples","代码 · 结构示例"]]]
 ];
 function saved(key,fallback){
@@ -1482,7 +1575,7 @@ function route(){
     return;
   }
   const exampleTab=["examples","结构示例"];
-  const available=routeModel==="mlp"?chapters:routeModel==="rnn"?[chapters[0],["pyramid","02 金字塔 RNN"],exampleTab]:routeModel==="cnn"?[...chapters,exampleTab]:routeModel==="resnet"?[...chapters,exampleTab]:[chapters[0],exampleTab];
+  const available=routeModel==="mlp"?chapters:routeModel==="rnn"?[chapters[0],["pyramid","02 金字塔 RNN"],exampleTab]:routeModel==="cnn"?[...chapters,exampleTab]:routeModel==="resnet"?[...chapters,exampleTab]:[chapters[0],chapters[1],exampleTab];
   routePage=available.some(([v])=>v===requestedPage)?requestedPage:"start";
   visited.add(routeModel+"/"+routePage);save("nnlab-visited",[...visited].join("|"));
   const chap=available.find(([k])=>k===routePage)[1];
@@ -1516,15 +1609,17 @@ function route(){
   if(!E("cnn-lab").hidden)setupConvLab();
   E("resnet-lab").hidden=routePage!=="lab"||routeModel!=="resnet";
   if(!E("resnet-lab").hidden)setupResidualLab();
+  E("densenet-lab").hidden=routePage!=="lab"||routeModel!=="densenet";
+  if(!E("densenet-lab").hidden)setupDenseLab();
   lastRoute=routeModel+"/"+routePage;
   if(previous&&previous!==lastRoute){
-    const lessonMotionPanel=["overview","lab","cnn-lab","resnet-lab","coding"].map(E).find(panel=>!panel.hidden);
+    const lessonMotionPanel=["overview","lab","cnn-lab","resnet-lab","densenet-lab","coding"].map(E).find(panel=>!panel.hidden);
     appearUi("lesson-content",lessonMotionPanel);
   }
 }
 function installChapterSearch(){
   const sheet=E("nnlab-search"),button=E("search-open"),input=E("search-input"),list=E("search-list");
-  const extra={"mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","cnn/lab":"互相关 卷积核 共享 梯度 cnn convolution backward","cnn/coding":"cnn conv2d notebook 编辑器 torch pytorch 手写分类器","resnet/start":"捷径 残差 加法 shortcut","resnet/lab":"残差 恒等 投影 梯度 加法 projection shortcut","resnet/coding":"手写 basicblock 残差 工作台 conv2d batchnorm2d","densenet/start":"concat 拼接 通道 growth","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度","rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell"};
+  const extra={"mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","cnn/lab":"互相关 卷积核 共享 梯度 cnn convolution backward","cnn/coding":"cnn conv2d notebook 编辑器 torch pytorch 手写分类器","resnet/start":"捷径 残差 加法 shortcut","resnet/lab":"残差 恒等 投影 梯度 加法 projection shortcut","resnet/coding":"手写 basicblock 残差 工作台 conv2d batchnorm2d","densenet/start":"concat 拼接 通道 growth","densenet/lab":"梯度 汇总 增长率 denseblock concat","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度","rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell"};
   const index=tracks.flatMap(([model,,info,stops])=>stops.filter(([slug])=>slug).map(([slug,title])=>{
     const key=model+"/"+slug;
     return {path:"#"+key,name:names[model],title,terms:(title+" "+names[model]+" "+info+" "+(extra[key]??"")).toLowerCase()};
