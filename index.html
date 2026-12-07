@@ -3585,6 +3585,45 @@ function orderedHintRequest(raw,rules){
   if(keys.length>1)return {options:keys,why:"你想先看的这部分还涉及几个卡点。只选一个，暂不处理后面的部分。"};
   return {options:[],why:"你想先看的这部分还定位不了。可以指出具体哪一步、看到什么，或检查当前草稿；不会先跳到你留到后面的问题。",unresolved:true};
 }
+// Limited, clause-scoped evidence from explicit requests. Quoted text, logs,
+// ordinary uncertainty and ambiguous coordination keep the existing path.
+function hintScopedContext(raw,rules){
+  const q=String(raw??"").trim();
+  if(!q||q.length>240||/[\r\n"`“”「」『』]/u.test(q))return null;
+  const parts=q.split(/[。；;]|\.(?=\s|$)|[，,](?=\s*(?:现在|我现在|我想|接下来|下一个|为什么|怎样|怎么|now\b|i\s+(?:want|need|would|will)\b|how\b|why\b))/iu)
+    .map(p=>p.trim()).filter(Boolean);
+  if(parts.length>3)return null;
+  const keys=s=>Object.keys(rules).filter(k=>(rules[k].signals??[rules[k].signal]).some(re=>re.test(s)));
+  const noNow=(p)=>{
+    const zh=/^(?:(?:请)?\s*(?:暂时|现在)?(?:先)?\s*(?:别|不要|不用|不必|不)\s*(?:发(?:给我)?|给(?:我)?|展示)\s*([^。！？?]{0,30}?)(?:的)?(?:提示|线索)(?:了|先)?)[！!]?$/u.exec(p);
+    const en=/^(?:please\s+)?hold off on\s+(?:(?:the|a|an|any)\s+)?([A-Za-z][A-Za-z0-9_ .'-]{0,45}?)\s+(?:hints?|clues?)(?:\s+until I (?:ask(?: for it)?|say I['’]ve tried it myself|try it myself))?[！!]?$/i.exec(p);
+    return (zh??en)?.[1]?.trim()??null;
+  };
+  const done=(p)=>{
+    if(/(?:可能|好像|不确定|不太确定|我猜|如果|假如|听说|怀疑)|\b(?:maybe|probably|might|possibly|if|wonder|think|seems?)\b/iu.test(p))return null;
+    const zh=/^([^！？?]{1,50}?)\s*(?:我)?(?:已经|都)(?:解决了|搞定了|写完了|没问题了?|是对的|能正常运行了?)$/u.exec(p);
+    const en=/^(?:(?:my|the)\s+)?([A-Za-z][A-Za-z0-9_ .'-]{1,50}?)\s+(?:is already correct|are already correct|(?:already )?works|works now|is fixed)$/i.exec(p);
+    return (zh??en)?.[1]?.trim()??null;
+  };
+  const intent=p=>!(/^(?:我(?:现在)?(?:想|要)\s*(?:先)?自己|I (?:want to|would like to) (?:try|work) (?:it )?(?:by myself|on my own))/iu.test(p))&&(
+    /[?？]$/.test(p)||/^(?:(?:我)?现在(?:想|要)|我想|接下来|请(?:解释|帮))/u.test(p)||
+    /^(?:(?:please\s+)?(?:explain|tell me|help me)|can you|could you|now I (?:need|want))\b/i.test(p));
+  const blocked=parts.map(noNow),finished=parts.map(done),stops=blocked.filter(p=>p!==null);
+  const affirmed=parts.filter((p,i)=>blocked[i]===null&&finished[i]===null&&intent(p));
+  if(stops.length){
+    if(!affirmed.length)return {options:[],paused:true,why:"好，先不提示。你想继续时，再选一个卡点或提交问题。"};
+    // An explicit different question is not canceled by a scoped pause.
+    if(stops.some(p=>!p))return null;
+  }
+  if(!affirmed.length||(!stops.length&&!finished.some(p=>p!==null&&keys(p).length)))return null;
+  const excluded=new Set([...stops,...finished.filter(x=>x!==null)].flatMap(keys));
+  if(stops.some(s=>!keys(s).length))return {options:[],why:"先不提示你暂时跳过的部分。请单独写出现在要查的那一步。"};
+  const focus=affirmed.join("；"),hits=keys(focus);
+  if(hits.length===1&&!excluded.has(hits[0]))return {key:hits[0],why:"按你现在要查的卡点"};
+  const options=hits.filter(k=>!excluded.has(k));
+  if(options.length>1)return {options,why:"只看你现在的问题。它还有几个可能的卡点，先选一个。"};
+  return {options:[],why:"你已经说明哪部分不用再提示。现在的问题还需要一条证据：说一下失败的那行、实际输入或报错最后一行，也可以检查当前草稿。",unresolved:true};
+}
 function correctedHintTopic(q){
   // Only explicit paired correction, not ordinary confusion ("不是很懂"/"not sure")
   // or additive statements ("不只…"/"not only… but also").
@@ -3612,6 +3651,7 @@ function decideHint(question,choice,source,recent=null){
   const q=String(question??"").trim().slice(0,250);
   const paused=pauseHintRequest(String(question??"").trim());if(paused)return paused;
   const ordered=orderedHintRequest(question,hintRules);if(ordered)return ordered;
+  const contextual=hintScopedContext(question,hintRules);if(contextual)return contextual;
   const corrected=correctedHintTopic(q),focus=corrected??q;
   // Signals overlap within a topic. Multiple matches are not extra votes.
   const matched=Object.keys(hintRules).filter(key=>hintRules[key].signals.some(rx=>rx.test(focus)));
@@ -4343,6 +4383,7 @@ function decideCnnHint(question,choice,_source,recent=null){
   const q=String(question??"").trim().slice(0,250);
   const paused=pauseHintRequest(String(question??"").trim());if(paused)return paused;
   const ordered=orderedHintRequest(question,cnnHints);if(ordered)return ordered;
+  const contextual=hintScopedContext(question,cnnHints);if(contextual)return contextual;
   const corrected=correctedHintTopic(q);
   const focus=corrected??q;
   const options=Object.keys(cnnHints).filter(key=>cnnHints[key].signal.test(focus));
@@ -4400,6 +4441,7 @@ function decideResHint(question,choice,_source,recent=null){
   const q=String(question??"").trim().slice(0,250);
   const paused=pauseHintRequest(String(question??"").trim());if(paused)return paused;
   const ordered=orderedHintRequest(question,resHints);if(ordered)return ordered;
+  const contextual=hintScopedContext(question,resHints);if(contextual)return contextual;
   const corrected=correctedHintTopic(q);
   const options=Object.keys(resHints).filter(key=>resHints[key].signal.test(corrected??q));
   if(options.length===1)return {key:options[0],why:corrected===null?"根据你描述的卡点":"按你更正后的卡点"};
@@ -4442,6 +4484,7 @@ function decideDenseHint(question,choice,_source,recent=null){
   const q=String(question??"").trim().slice(0,250);
   const paused=pauseHintRequest(String(question??"").trim());if(paused)return paused;
   const ordered=orderedHintRequest(question,denseHints);if(ordered)return ordered;
+  const contextual=hintScopedContext(question,denseHints);if(contextual)return contextual;
   const corrected=correctedHintTopic(q);
   const options=Object.keys(denseHints).filter(key=>denseHints[key].signal.test(corrected??q));
   if(options.length===1)return {key:options[0],why:corrected===null?"根据你描述的卡点":"按你更正后的卡点"};
