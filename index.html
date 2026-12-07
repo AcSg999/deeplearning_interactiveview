@@ -1409,18 +1409,72 @@ function decideHint(question,choice,source,recent=null){
   if(!c.hasClass||!c.hasInit||!c.hasForward)options.push("structure");
   if(!c.hasLayers)options.push("setup","shapes");
   if(c.hasLayers&&c.hasForward)options.push("forward","gradients");
-  return {options:[...new Set(options.concat(["inherit","syntax"]))].slice(0,6),why:"我还没定位到你卡在哪。先选一类，或说得更具体一点。"};
+  return {options:[...new Set(options.concat(["inherit","syntax"]))].slice(0,6),why:"我还没定位到你卡在哪。你可以检查当前草稿，或说得更具体一点。",unresolved:true};
 }
 globalThis.DLHint=Object.freeze({decide:decideHint,topics:Object.freeze(Object.keys(hintRules))});
+// Read only narrow facts in the standard starter shape. This is not a parser
+// or a guess about the meaning of an unsupported learner question.
+function observeHintDraft(source){
+  const code=String(source??"");
+  if(!code.length||code.length>12000)return null;
+  const lines=code.split("\n");
+  const start=lines.findIndex(line=>/^class (?:TinyMLP|TinyCNN|BasicBlock|DenseBlock)\(nn\.Module\):\s*$/.test(line));
+  if(start<0)return null;
+  let end=start+1;
+  while(end<lines.length&&(!lines[end].trim()||/^\s/.test(lines[end])||lines[end].startsWith("#")))end++;
+  const headers=[["forward",/^ {4}def forward\(self,\s*x\):\s*$/],["__init__",/^ {4}def __init__\(self\):\s*$/]];
+  for(const [method,header] of headers){
+    const at=lines.findIndex((line,i)=>i>start&&i<end&&header.test(line));
+    if(at<0)continue;
+    const content=[];
+    for(let i=at+1;i<end;i++){
+      const line=lines[i];
+      if(!line.trim()||/^ {8} *#/.test(line))continue;
+      if(!line.startsWith("        "))break;
+      content.push({text:line.trim(),line:i+1});
+    }
+    if(content.length===1&&(content[0].text==="pass"||method==="forward"&&content[0].text==="return x")){
+      const isReturn=content[0].text==="return x";
+      return {line:content[0].line,message:isReturn?
+        "forward 目前只把输入原样交出去，没调用任何层。先对照结构图，找出应该第一个读取输入的层。":
+        method==="forward"?"forward 目前只有 pass，还没有数据流。先对照第一块结构图，标出输入先交给谁。":
+        "__init__ 目前只有 pass，还没有注册层。先从结构图找出第一个需要保存的网络层。"};
+    }
+  }
+  return null;
+}
 function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,jump=()=>{}){
   let decision=null,level=0;
   const question=E("hint-question"),choice=E("hint-topic"),output=E("hint-result"),follow=E("hint-more"),refine=E("hint-refine");
   choice.innerHTML='<option value="">我用自己的话描述</option>'+Object.entries(rules).map(([key,item])=>'<option value="'+key+'">'+item.label+'</option>').join("");
+  function addJump(id,line,isCurrent){
+    if(!Number.isInteger(line)||line<1)return;
+    const anchor=document.createElement("button");
+    anchor.type="button";anchor.id=id;anchor.textContent="查看第 "+line+" 行";
+    anchor.onclick=()=>{if(isCurrent())jump(line)};
+    refine.append(anchor);
+  }
+  function offerEvidence(){
+    const action=document.createElement("button");
+    action.type="button";action.id="hint-inspect-draft";action.textContent="检查当前草稿";
+    action.onclick=()=>{
+      const source=editor.value,run=context(),observation=observeHintDraft(source);
+      const line=run?.line??observation?.line;
+      const heading=document.createElement("small"),p=document.createElement("p");
+      heading.textContent=run?.line?"这份代码刚才的本地报错":observation?"当前草稿观察":"还缺一条信息";
+      p.textContent=run?.line?run.message:observation?.message??
+        "是运行时报错误，还是能运行但结果不对？告诉我出问题的那一行，或你预期看到的输出。";
+      refine.replaceChildren();output.replaceChildren(heading,p);output.setAttribute("tabindex","-1");output.focus({preventScroll:true});
+      addJump("hint-draft-line",line,()=>source===editor.value&&(!run||run===context()));
+    };
+    refine.append(action);
+  }
   function show(){
     output.replaceChildren();refine.replaceChildren();follow.hidden=true;
     if(!decision)return;
     if(!decision.key){
       output.textContent=decision.why;
+      if(decision.unresolved)offerEvidence();
       for(const key of decision.options){
         const b=document.createElement("button");b.type="button";b.textContent=rules[key].label;
         b.onclick=()=>{choice.value=key;decision=resolve(question.value,key,editor.value,context());level=0;show()};
@@ -1489,7 +1543,7 @@ function decideCnnHint(question,choice,_source,recent=null){
   if(options.length>1)return {options,why:"这句话可以指几个不同的卡点。先挑你要解决的那个。"};
   const tied=hintFromRun(q,recent,cnnHints);
   if(tied)return tied;
-  return {options:Object.keys(cnnHints),why:"我还没定位到当前卡点。选一个结构，或描述你看到的输入、输出和错误。"};
+  return {options:Object.keys(cnnHints),why:"我还没定位到当前卡点。可以检查当前草稿，或描述你看到的输入、输出和错误。",unresolved:true};
 }
 globalThis.DLCnnHint=Object.freeze({decide:decideCnnHint});
 const resHints={
@@ -1540,7 +1594,7 @@ function decideResHint(question,choice,_source,recent=null){
   const options=Object.keys(resHints).filter(key=>resHints[key].signal.test(corrected??q));
   if(options.length===1)return {key:options[0],why:corrected===null?"根据你描述的卡点":"按你更正后的卡点"};
   if(options.length>1)return {options,why:"这涉及几个步骤，先挑你想检查的那个。"};
-  return hintFromRun(q,recent,resHints)??{options:["imports","inherit","setup","conv","skip","merge"],why:"我还没定位到卡点。先选一个步骤，或用下拉菜单查看所有卡点。"};
+  return hintFromRun(q,recent,resHints)??{options:["imports","inherit","setup","conv","skip","merge"],why:"我还没定位到卡点。可以检查当前草稿，或从下拉菜单选一步。",unresolved:true};
 }
 const denseHints={
   concat:{label:"拼接方式和轴",signal:/拼接轴|拼接维度|沿哪(?:一个|个)?(?:轴|维|方向)|通道轴|(?:怎么|怎样|如何).{0,5}(?:拼接|cat)|cat.*(?:axis|dim|轴)|\bdim\s*=|\bconcatenat(?:e|ion)\b|\bconcat\b.*\b(?:add|axis)\b|(?:拼接|cat).{0,12}(?:相加|加法|stack)/i,steps:[
@@ -1580,7 +1634,7 @@ function decideDenseHint(question,choice,_source,recent=null){
   if(options.length===1)return {key:options[0],why:corrected===null?"根据你描述的卡点":"按你更正后的卡点"};
   if(options.length>1)return {options,why:"这涉及几个步骤，先挑你想检查的那个。"};
   return hintFromRun(q,recent,denseHints)??{options:["concat","channels","preserve","activation","gradients","inherit"],
-    why:"我还没定位到卡点。先选一类，或者说清楚哪次计算得到了什么形状。"};
+    why:"我还没定位到卡点。可以检查当前草稿，或说清楚哪次计算得到了什么形状。",unresolved:true};
 }
 // Ordered original micro-examples. Each line group maps to one architecture
 // block; no snippet is inserted into the student's workbench.
@@ -1831,8 +1885,9 @@ function setupCoding(lesson){
       if(input.value===submitted&&Number.isInteger(data.line)&&data.line>0&&data.line<=submitted.split("\n").length){
         errorLine=data.line;E("go-line").hidden=false;
       }
-      if(!data.ok&&input.value===submitted&&Object.hasOwn(rules,data.hint)){
-        recent={key:data.hint,line:errorLine};
+      if(!data.ok&&input.value===submitted&&(Object.hasOwn(rules,data.hint)||errorLine)){
+        const message=Array.isArray(data.lines)?String(data.lines.at(-1)??"").slice(0,260):"";
+        recent={key:data.hint,line:errorLine,message};
       }
     }catch{
       ready=false;if(current())write(["运行未完成。请确认 localhost 后端仍在运行，再试一次。"],"fail");

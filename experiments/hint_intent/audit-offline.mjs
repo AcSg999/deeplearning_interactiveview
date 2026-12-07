@@ -73,3 +73,18 @@ for(const [model,[decide,rules]] of Object.entries(context.audit)){
 }
 console.log(JSON.stringify({report,errors},null,2));
 assert.equal(errors.length,0,'Do not silently auto-route mixed or unsupported cases.');
+
+const observed=vm.runInNewContext('observeHintDraft',context);
+const starter=[
+  'class DenseBlock(nn.Module):','    def __init__(self):','        # placeholder',
+  '        pass','    def forward(self, x):','        # trace the first step','        pass'
+].join('\n');
+assert.equal(observed(starter).line,7);
+assert.match(observed(starter).message,/forward.*只有 pass/);
+assert.match(observed(starter.replace(/        pass$/,'        return x')).message,/原样/);
+assert.equal(observed(starter.replace('DenseBlock','Unrelated')),null);
+const nonStarter=starter.replace(/        pass(?=$|\n)/g,'        return x.relu()');
+assert.equal(observed(nonStarter),null,'Do not claim the model is correct without evidence.');
+const shadow='def forward(self, x):\n    pass\n'+nonStarter+'\nclass Dummy:\n    def forward(self, x):\n        pass\n';
+assert.equal(observed(shadow),null,'Ignore identically named methods outside the expected class.');
+console.log('Unmatched fallback recognizes narrow starter facts only.');
