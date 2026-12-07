@@ -1,5 +1,5 @@
 import unittest
-from serve import LessonError, parse_model, run, run_cnn, run_resnet
+from serve import LessonError, parse_model, run, run_cnn, run_dense, run_resnet
 
 MODEL = """import torch
 from torch import nn
@@ -48,6 +48,61 @@ class BasicBlock(nn.Module):
         r = self.norm_b(self.second(h))
         return torch.relu(r + x)
 """
+
+
+DENSE_BLOCK = """import torch
+from torch import nn
+
+class DenseBlock(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.a = nn.Conv2d(2, 1, kernel_size=1, bias=False)
+        self.b = nn.Conv2d(3, 1, 1, bias=False)
+
+    def forward(self, x):
+        one = self.a(x).relu()
+        merged = torch.cat((x, one), 1)
+        two = torch.relu(self.b(merged))
+        return torch.cat([merged, two], dim=1)
+"""
+
+
+class DenseRunnerTest(unittest.TestCase):
+    def test_preserves_channels_and_checks_gradients(self):
+        result = run_dense(DENSE_BLOCK, True)
+        self.assertTrue(result["ok"], result)
+        self.assertIn("(1, 2, 3, 4) → (1, 4, 3, 4)", result["lines"][1])
+        self.assertIn("输入和两个卷积核的梯度一致", result["lines"][-1])
+
+    def test_accepts_renaming_and_reordered_registrations(self):
+        alt = DENSE_BLOCK.replace("self.a = nn.Conv2d(2, 1, kernel_size=1, bias=False)\n        self.b = nn.Conv2d(3, 1, 1, bias=False)",
+            "self.second = nn.Conv2d(3, 1, 1, bias=False)\n        self.a = nn.Conv2d(2, 1, 1, bias=False)")
+        alt = alt.replace("self.b(merged)", "self.second(merged)").replace("[merged, two]", "[x, one, two]")
+        self.assertTrue(run_dense(alt, True)["ok"])
+
+    def test_shape_is_not_enough_when_values_or_order_change(self):
+        for code in (DENSE_BLOCK.replace("[merged, two]", "[two, merged]"),
+                     DENSE_BLOCK.replace("self.a(x).relu()", "self.a(x)"),
+                     DENSE_BLOCK.replace("(x, one), 1", "(one, x), 1")):
+            with self.subTest(code=code):
+                result = run_dense(code, True)
+                self.assertFalse(result["ok"])
+                self.assertIn("输出不符", result["lines"][-1])
+        with self.assertRaisesRegex(LessonError, "保留原始通道"):
+            run_dense(DENSE_BLOCK.replace("return torch.cat([merged, two], dim=1)", "return two"), False)
+
+    def test_rejects_wrong_axis_and_out_of_lesson_ops(self):
+        for bad in ("0", "2", "True", "1+0"):
+            with self.subTest(axis=bad), self.assertRaises(LessonError) as cm:
+                parse_model(DENSE_BLOCK.replace("dim=1", "dim="+bad), "densenet")
+            self.assertEqual(cm.exception.hint, "concat")
+            self.assertEqual(cm.exception.line, 14)
+        with self.assertRaisesRegex(LessonError, "最多 4 通道"):
+            run_dense(DENSE_BLOCK.replace("[merged, two]", "[x, merged, two]"), False)
+        with self.assertRaises(LessonError):
+            parse_model(DENSE_BLOCK.replace("self.a(x).relu()", "x.view(1, 2, 3, 4)"), "densenet")
+        with self.assertRaises(LessonError):
+            parse_model(DENSE_BLOCK.replace("(3, 1, 1,", "(4, 1, 1,"), "densenet")
 
 
 class RunnerTest(unittest.TestCase):
