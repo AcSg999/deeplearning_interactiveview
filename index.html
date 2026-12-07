@@ -535,6 +535,13 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .dense-epoch-strip .channel-view small,.dense-epoch-strip .channel-view b{display:block}
 .dense-epoch-strip .channel-view b{font:600 .80rem var(--mono)}
 .dense-epoch-strip .channel-view small{font-size:.68rem}
+#hint-broadcast-details{flex:1 0 100%;font-size:.84rem}
+#hint-broadcast-details summary{cursor:pointer;color:#b8d5f4}
+#hint-broadcast-grid>div{display:grid;grid-template-columns:3.8rem repeat(var(--axis-count),minmax(0,1fr));align-items:center;gap:.25rem;margin:.14rem 0}
+#hint-broadcast-grid b{min-width:3.8rem}
+#hint-broadcast-grid code{padding:.13rem .26rem;min-width:2.15em;text-align:center;overflow-wrap:anywhere;border:1px solid #8296b86b;border-radius:.24rem}
+#hint-broadcast-grid .hint-axis-conflict{border-color:#ffc5b2;color:#ffc5b2}
+#hint-broadcast-grid .hint-axis-expanded{border-color:#b8d5f4;color:#b8d5f4}
 </style>
 </head>
 <body>
@@ -2201,6 +2208,28 @@ function hintShapeClue(a,b){
   if(i<0)return "形状相同。用同一条输入，只挑一个输出位置比较数值，先确认第一个相差的值出现在哪里。";
   return "第 "+(i+1)+" 个轴最先不同：预期 "+a[i]+"，实际 "+b[i]+"。沿结构图找这个轴第一次变成实际值的那一层；先别改其它轴。";
 }
+// Compare only explicit operand shapes, not the code or operator. Missing
+// leading dimensions are treated as singleton dimensions.
+function hintBroadcast(left,right){
+  const a=hintShape(left),b=hintShape(right);
+  if(!a||!b)return {message:"填两个运算输入的形状，例如 (4, 1) 和 (4,)。不能填代码或变量名。"};
+  const rank=Math.max(a.length,b.length),aligned=[a,b].map(q=>Array(rank-q.length).fill(null).concat(q));
+  const [u,v]=aligned,out=Array(rank),expanded=[];
+  for(let i=rank-1;i>=0;i--){
+    const x=u[i]??1,y=v[i]??1;
+    if(x!==y&&x!==1&&y!==1){
+      return {aligned,focus:i,message:"从右往左，第 "+(rank-i)+" 个轴不匹配："+x+" 对 "+y+"。沿着这两个输入回查该轴代表什么，别先改其它轴。"};
+    }
+    out[i]=x===1?y:x;
+    if(x!==y||u[i]===null||v[i]===null)expanded.push(i);
+  }
+  const tuple="("+out.join(", ")+(rank===1?",":"")+")";
+  const unexpectedOuter=rank>=2&&u.some((n,i)=>(n??1)===1&&(v[i]??1)>1)&&v.some((n,i)=>(n??1)===1&&(u[i]??1)>1);
+  const next=unexpectedOuter?
+    "两边各自扩展了不同的轴。核对你想做的是一一对应，还是两组数据两两组合。":
+    expanded.length?"先核对被扩展的轴是不是你有意共享的（例如所有样本共用一个通道偏置）。":"没有轴被扩展；如果数值仍不对，挑同一位置检查操作数。";
+  return {aligned,out,expanded,message:"若运算支持逐元素广播，输出形状是 "+tuple+"。"+next};
+}
 // Compare one explicitly reported scalar from the same input and output index.
 function hintScalar(raw){
   const s=String(raw??"").trim().normalize("NFKC");
@@ -2284,6 +2313,39 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
       return clue;
     },refine);
   }
+  function offerBroadcastCheck(){
+    const details=document.createElement("details"),summary=document.createElement("summary"),fields=document.createElement("section");
+    details.id="hint-broadcast-details";details.className="hint-helper";
+    summary.textContent="排查两个输入的逐元素广播";
+    details.append(summary,fields);refine.append(details);
+    offerComparison("broadcast","判断广播",["左输入形状","右输入形状"],"(4, 1)",(left,right)=>{
+      const state=hintBroadcast(left,right),grid=E("hint-broadcast-grid");
+      grid.replaceChildren();
+      if(state.aligned?.[0].length){
+        const rows=state.aligned.map((q,i)=>[i?"右输入":"左输入",q]);
+        if(state.out)rows.push(["输出",state.out]);
+        grid.style.setProperty("--axis-count",state.aligned[0].length);
+        for(const [name,axes] of rows){
+          const row=document.createElement("div"),label=document.createElement("b");
+          label.textContent=name;row.append(label);
+          for(const [i,n] of axes.entries()){
+            const code=document.createElement("code");
+            code.textContent=n===null?"—":String(n);
+            if(n===null)code.setAttribute("aria-label","没有这个前导轴，按 1 看");
+            if(i===state.focus)code.className="hint-axis-conflict";
+            else if(state.expanded?.includes(i))code.className="hint-axis-expanded";
+            row.append(code);
+          }
+          grid.append(row);
+        }
+      }
+      return state.message+" 这不适用于矩阵乘法、拼接或原地更新的形状约束。";
+    },fields);
+    const grid=document.createElement("div");
+    grid.id="hint-broadcast-grid";grid.setAttribute("aria-label","从右对齐的轴");
+    fields.append(grid);
+    E("hint-broadcast-check").addEventListener("input",()=>grid.replaceChildren());
+  }
   function offerAssertCloseCheck(){
     const details=document.createElement("details"),summary=document.createElement("summary"),form=document.createElement("form");
     const field=document.createElement("textarea"),label=document.createElement("label"),button=document.createElement("button"),result=document.createElement("p");
@@ -2313,7 +2375,7 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
         const back=document.createElement("button");
         back.type="button";back.id="hint-return-observations";back.textContent="换一个情况";
         back.onclick=offerObservationChoice;refine.append(back);
-        if(id==="output")offerShapeCheck();
+        if(id==="output"){offerShapeCheck();offerBroadcastCheck()}
         if(id==="error")offerAssertCloseCheck();
       };
       refine.append(b);
