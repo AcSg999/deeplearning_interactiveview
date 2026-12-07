@@ -717,9 +717,13 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 #hint-class-index>small{display:block;margin:.24rem 0;color:var(--muted)}
 #hint-class-index-clue{color:var(--ink);border-inline-start:2px solid var(--accent);padding-inline-start:.42rem}
 #hint-compare-error summary{color:var(--ink)}
+#hint-broadcast-check{grid-template-columns:repeat(2,minmax(0,1fr));gap:.35rem .5rem}
+#hint-broadcast-check button{grid-column:1/-1;justify-self:start}
+.hint-broadcast-mode{grid-column:1/-1}
+.hint-broadcast-mode select{max-width:100%;min-width:0;color:inherit;background:var(--surface);border:1px solid var(--line);font:inherit;padding:.2rem;border-radius:.25rem}
 #hint-broadcast-grid>div{display:grid;grid-template-columns:3.8rem repeat(var(--axis-count),minmax(0,1fr));align-items:center;gap:.25rem;margin:.14rem 0}
 #hint-broadcast-grid b{min-width:3.8rem}
-#hint-broadcast-grid code{padding:.13rem .26rem;min-width:2.15em;text-align:center;overflow-wrap:anywhere;border:1px solid #8296b86b;border-radius:.24rem}
+#hint-broadcast-grid code{padding:.13rem .13rem;min-width:0;text-align:center;overflow-wrap:anywhere;border:1px solid #8296b86b;border-radius:.24rem}
 #hint-broadcast-grid .hint-axis-conflict{border-color:#ffc5b2;color:#ffc5b2}
 #hint-broadcast-grid .hint-axis-expanded{border-color:#b8d5f4;color:#b8d5f4}
 #rnn-epoch-panel .res-mode{margin:.25rem 0}
@@ -3317,17 +3321,42 @@ function hintAlignAxes(a,b){
   return {aligned,out,expanded};
 }
 const hintTuple=d=>"("+d.join(", ")+(d.length===1?",":"")+")";
-function hintBroadcast(left,right){
+function hintBroadcast(left,right,mode="new"){
   const a=hintShape(left),b=hintShape(right);
-  if(!a||!b)return {message:"填两个运算输入的形状，例如 (4, 1) 和 (4,)。不能填代码或变量名。"};
+  if(!a||!b)return {kind:"format",message:"填两个运算输入的形状，例如 (4, 1) 和 (4,)。不能填代码或变量名。"};
+  if(!["new","inplace"].includes(mode))return {kind:"format",message:"请先选普通结果，或明确写回左边的原地加法。"};
   const axes=hintAlignAxes(a,b);
-  if(!axes.out)return {...axes,message:"从右往左，第 "+axes.fromRight+" 个轴不匹配："+axes.x+" 对 "+axes.y+"。沿着这两个输入回查该轴代表什么，别先改其它轴。"};
+  if(!axes.out)return {...axes,kind:"conflict",message:"从右往左，第 "+axes.fromRight+" 个轴不匹配："+axes.x+" 对 "+axes.y+"。沿着这两个输入回查该轴代表什么，别先改其它轴。"};
   const [u,v]=axes.aligned;
+  if(mode==="inplace"){
+    const blocked=u.findIndex((n,i)=>n===null||n!==axes.out[i]),candidate=hintTuple(axes.out),left=hintTuple(a);
+    if(blocked>=0){
+      const why=u[blocked]===null?"结果要增加前导轴，哪怕它的长度只有 1":
+        "从右数第 "+(axes.out.length-blocked)+" 个轴，左边要从 "+u[blocked]+" 变为 "+axes.out[blocked];
+      return {...axes,kind:"write-back",focus:blocked,message:"普通相加的候选形状是 "+candidate+"，但原地加法必须保留左边 "+left+"。"+
+        why+"。先确认你是要写回左边，还是本来就需要一个新形状。"};
+    }
+    return {...axes,kind:"same-shape",message:"形状上可写回左边 "+left+"。右边可以广播，左边的轴不变。仍需考虑 dtype、梯度或 expand 视图的共享存储；这里只核对形状。"};
+  }
   const unexpectedOuter=u.length>=2&&u.some((n,i)=>(n??1)===1&&(v[i]??1)>1)&&v.some((n,i)=>(n??1)===1&&(u[i]??1)>1);
   const next=unexpectedOuter?
     "两边各自扩展了不同的轴。核对你想做的是一一对应，还是两组数据两两组合。":
     axes.expanded.length?"先核对被扩展的轴是不是你有意共享的（例如所有样本共用一个通道偏置）。":"没有轴被扩展；如果数值仍不对，挑同一位置检查操作数。";
-  return {...axes,message:"若运算支持逐元素广播，输出形状是 "+hintTuple(axes.out)+"。"+next};
+  return {...axes,kind:"new",message:"若运算支持逐元素广播，输出形状是 "+hintTuple(axes.out)+"。"+next};
+}
+globalThis.NNlabBroadcastEvidence=Object.freeze({inspect:hintBroadcast});
+function hintWriteBackDiagnostic(raw){
+  const s=String(raw??"").trim();
+  if(s.length>240)return null;
+  const m=/^(?:RuntimeError:[ \t]*)?output with shape (\[[0-9, ]{0,85}\]) doesn't match the broadcast shape (\[[0-9, ]{0,85}\])\.?$/.exec(s);
+  if(!m)return null;
+  const a=hintShape(m[1]),b=hintShape(m[2]);
+  if(!a||!b||b.length<a.length||a.length===b.length&&a.every((d,i)=>d===b[i]))return null;
+  const axes=hintAlignAxes(a,b);
+  if(!axes.out?.every((d,i)=>d===b[i]))return null;
+  return {kind:"broadcast-write",title:"写回与广播形状冲突",
+    text:"当前要写入的形状是 "+hintTuple(a)+"，广播得到的候选形状却是 "+hintTuple(b)+"，两者不同。",
+    next:"先看出错处是不是 x.add_(y) 之类的原地操作，或者在写入固定形状。报错只报告目标和候选形状，不能倒推出右输入是什么。"};
 }
 function hintMatmul(left,right){
   const a=hintShape(left),b=hintShape(right);
@@ -3428,7 +3457,7 @@ function hintReshapeDiagnostic(raw){
     next:"先对照失败那一行实际收到的形状，确认目标应该保留哪些轴。尝试把每个目标维度对应回原来的数据，而不是靠复制、转轴或更换 API 消除报错。"};
 }
 function hintPastedDiagnostic(raw){
-  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintReshapeDiagnostic(raw);
+  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw);
   if(evidence)return evidence;
   const matrix=hintMatmulDiagnostic(raw);
   return matrix?{...matrix,kind:"matrix",title:"矩阵乘法报错"}:null;
@@ -3563,6 +3592,7 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
     presentEvidence((fromDraft?"当前运行的":"你贴出的")+q.title,q.text,q.next);
     if(q.kind==="cat")offerConcatCheck(q);
     if(q.kind==="view"||q.kind==="element-count")offerReshapeCheck();
+    if(q.kind==="broadcast-write")offerBroadcastCheck("inplace");
   }
   function offerShapeCheck(){
     offerComparison("shape","对照形状",["预期形状","实际形状"],"(1, 3, 8, 8)",(expected,actual)=>{
@@ -3573,17 +3603,24 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
       return clue;
     },refine);
   }
-  function offerBroadcastCheck(){
+  function offerBroadcastCheck(initial="new"){
     const details=document.createElement("details"),summary=document.createElement("summary"),fields=document.createElement("section");
     details.id="hint-broadcast-details";details.className="hint-helper";
     summary.textContent="排查两个输入的逐元素广播";
     details.append(summary,fields);refine.append(details);
+    const mode=document.createElement("select"),modeLabel=document.createElement("label");
+    mode.id="hint-broadcast-mode";modeLabel.className="hint-broadcast-mode";
+    for(const [id,title] of [["new","普通相加 x + y"],["inplace","原地写回 x.add_(y)"]]){
+      const option=document.createElement("option");
+      option.value=id;option.textContent=title;mode.append(option);
+    }
+    mode.value=initial;modeLabel.append("你做的是",mode);
     offerComparison("broadcast","判断广播",["左输入形状","右输入形状"],"(4, 1)",(left,right)=>{
-      const state=hintBroadcast(left,right),grid=E("hint-broadcast-grid");
+      const state=hintBroadcast(left,right,mode.value),grid=E("hint-broadcast-grid");
       grid.replaceChildren();
       if(state.aligned?.[0].length){
         const rows=state.aligned.map((q,i)=>[i?"右输入":"左输入",q]);
-        if(state.out)rows.push(["输出",state.out]);
+        if(state.out)rows.push([state.kind==="write-back"?"候选形状":"输出",state.out]);
         grid.style.setProperty("--axis-count",state.aligned[0].length);
         for(const [name,axes] of rows){
           const row=document.createElement("div"),label=document.createElement("b");
@@ -3599,12 +3636,15 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
           grid.append(row);
         }
       }
-      return state.message+" 这不适用于矩阵乘法、拼接或原地更新的形状约束。";
+      return state.message;
     },fields);
     const grid=document.createElement("div");
     grid.id="hint-broadcast-grid";grid.setAttribute("aria-label","从右对齐的轴");
     fields.append(grid);
-    E("hint-broadcast-check").addEventListener("input",()=>grid.replaceChildren());
+    const form=E("hint-broadcast-check");
+    form.prepend(modeLabel);
+    form.addEventListener("input",()=>grid.replaceChildren());
+    mode.onchange=()=>{E("hint-broadcast-clue").textContent="";grid.replaceChildren()};
   }
   function offerMatmulCheck(){
     const details=document.createElement("details"),summary=document.createElement("summary");
@@ -3670,7 +3710,7 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
         back.type="button";back.id="hint-return-observations";back.textContent="换一个情况";
         back.onclick=offerObservationChoice;refine.append(back);
         if(id==="output"){offerShapeCheck();offerBroadcastCheck();offerMatmulCheck()}
-        if(id==="error"){offerAssertCloseCheck();offerReshapeCheck();offerClassIndexCheck()}
+        if(id==="error"){offerAssertCloseCheck();offerReshapeCheck();offerClassIndexCheck();offerBroadcastCheck("inplace")}
       };
       refine.append(b);
     }
