@@ -84,6 +84,18 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 #rnn-pyramid .sim-heading{margin-bottom:8px}
 @keyframes seq-ping{from{opacity:.35}to{opacity:1}}
 @media(prefers-reduced-motion:reduce){.seq-node.now rect{animation:none}}
+
+.seq-reference{min-width:610px;max-height:460px;font-size:19px}
+.seq-reference .seq-wire.available{opacity:.65}
+.seq-reference .seq-wire.now,.seq-reference.seq-back .seq-wire{opacity:1}
+.seq-reference .state-h.ready rect{fill:var(--mint);stroke:var(--teal)}
+.seq-reference .state-g.ready rect{fill:var(--rose);stroke:var(--backward)}
+.seq-reference .right.ready rect{stroke:var(--violet)}
+.seq-reference .join.ready rect,.seq-reference .prediction.ready rect{stroke:var(--accent)}
+.seq-notation{display:flex;gap:5px 22px;flex-wrap:wrap;font:1rem/1.65 var(--mono);color:var(--ink)}
+.seq-notation span{white-space:nowrap}
+.seq-note,.seq-layer-head{color:var(--muted);font-size:.85rem}
+.seq-layer-head{padding-inline:10px}
 </style>
 </head>
 <body>
@@ -386,6 +398,58 @@ function sequenceSchematic(widths,beat,phase="forward",id="seq"){
     '<defs><marker id="'+id+'-tip" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto-start-reverse"><path d="M0 0L6 3L0 6Z" fill="context-stroke"/></marker></defs>'+
     wires.join("")+panels.join("")+'</svg>';
 }
+// BiRNN reference notation: the left-running chain enters from g^3,
+// and g^t is the state entering cell t, not its per-position output z^t.
+function referenceBiRNN(depth,frame,phase){
+  const trace=sequenceBeats(Array(depth).fill(3),Math.min(3*depth,frame));
+  const backward=phase==="back", predicted=frame>3*depth;
+  const label=(name,t,sub=false)=>name+'<tspan baseline-shift="'+(sub?"sub":"super")+'" font-size="65%">'+t+'</tspan>';
+  return trace.map(({scans,stepping,ready,fresh},l)=>{
+    const id="birnn-tip-"+l,top=l===depth-1;
+    const wires=[],nodes=[];
+    const cell=(x,y,text,kind,on,now,t,wide=false)=>{
+      const half=wide?34:27;
+      nodes.push('<g class="seq-node '+kind+(on?' ready':'')+(now?' now':'')+'" data-layer="'+l+'" data-t="'+t+'" data-kind="'+kind+'" data-ready="'+on+'"><rect x="'+(x-half)+'" y="'+(y-16)+'" width="'+2*half+'" height="32" rx="5"/><text x="'+x+'" y="'+(y+6)+'">'+text+'</text></g>');
+    };
+    const arrow=(x,y,x2,y2,kind,on,now)=>{
+      wires.push('<path class="seq-wire '+kind+(on?' available':'')+(now?' now':'')+'" data-lane="'+kind+'" data-from="'+x+','+y+'" data-to="'+x2+','+y2+'" d="M'+x+' '+y+' L'+x2+' '+y2+'" '+(backward?'marker-start':'marker-end')+'="url(#'+id+')"/>');
+    };
+    const inputs=l===0||3*l<=frame;
+    for(let t=0;t<=3;t++){
+      const x=69+204*t, h=t<=scans, g=t>=3-scans;
+      cell(x,292,label("h",t),"state-h",h,stepping&&t===scans,t);
+      cell(x,81,label("g",t),"state-g",g,stepping&&t===3-scans,t);
+    }
+    for(let t=1;t<=3;t++){
+      const x=171+204*(t-1), k=t-1;
+      const f=t<=scans,g=4-t<=scans;
+      const fNow=stepping&&t===scans, gNow=stepping&&t===4-scans;
+      const xLabel=label(l===0?"x":"c",t);
+      cell(x,28,xLabel,"input",inputs,fNow||gNow,t);
+      cell(x,345,xLabel,"input",inputs,fNow||gNow,t);
+      cell(x,81,label("f",2,true),"right",g,gNow,t,true);
+      cell(x,135,label("z",t),"lane-z",g,gNow,t);
+      cell(x,187,top?label("f",3,true):"Concat","join",ready(k),fresh(k),t,true);
+      cell(x+79,187,label(top?"p":"c",t),top?"prediction":"merge",top?predicted:ready(k),top?frame===depth*3+1:fresh(k),t);
+      cell(x,238,label("y",t),"lane-y",f,fNow,t);
+      cell(x,292,label("f",1,true),"left",f,fNow,t,true);
+      arrow(x+75,81,x+35,81,"right",g,gNow);
+      arrow(x-35,81,x-75,81,"right",g,gNow);
+      arrow(x-75,292,x-35,292,"left",f,fNow);
+      arrow(x+35,292,x+75,292,"left",f,fNow);
+      arrow(x,45,x,64,"right",g,gNow);
+      arrow(x,328,x,309,"left",f,fNow);
+      arrow(x,98,x,118,"right",g,gNow);
+      arrow(x,275,x,255,"left",f,fNow);
+      arrow(x,152,x,170,"right",g,fresh(k));
+      arrow(x,221,x,204,"left",f,fresh(k));
+      arrow(x+35,187,x+51,187,"readout",top?predicted:ready(k),top?frame===depth*3+1:fresh(k));
+    }
+    const heading=depth>1?'<p class="seq-layer-head"><b>第 '+(l+1)+' 层</b> · '+(l?"输入为下层同位置的 c；f₁、f₂ 使用本层参数。":"读入 x；拼接后的 c 送到下一层，不在这里做预测。")+'</p>':"";
+    return heading+'<svg class="seq-svg seq-reference'+(backward?' seq-back':'')+'" viewBox="0 0 752 370" role="img" aria-label="第 '+(l+1)+' 层：f₂ 在上从右向左，f₁ 在下从左向右，中间合并 y 和 z">'+
+      '<defs><marker id="'+id+'" markerWidth="5" markerHeight="5" refX="4" refY="2.5" orient="auto-start-reverse"><path d="M0 0L5 2.5L0 5Z" fill="context-stroke"/></marker></defs>'+wires.join("")+nodes.join("")+'</svg>';
+  }).join("");
+}
 function symbolicNew(trace){
   const l=trace.findIndex(v=>v.stepping);
   if(l<0)return null;
@@ -449,7 +513,9 @@ function recurrentDemo(){
   el.innerHTML='<div class="sim-heading"><div><span class="micro">TRAINING TRACE / 训练时间线</span><h2>同一条序列，两种深度</h2></div><span class="phase-tag" id="rnn-count"></span></div>'+
     '<div class="controls" role="group" aria-label="循环层深度"><button data-depth="1">单层双向</button><button data-depth="2">双层双向</button></div>'+
     '<div class="controls" aria-label="时间线播放控制"><button id="rnn-prev">上一步</button><button id="rnn-play" class="primary">播放</button><button id="rnn-next">下一步</button><button id="rnn-reset">回到输入</button></div>'+
+    '<div class="seq-notation"><span><var>h</var><sup>t</sup>, <var>y</var><sup>t</sup> = <var>f</var><sub>1</sub>(<var>h</var><sup>t−1</sup>, <var>x</var><sup>t</sup>)</span><span><var>g</var><sup>t−1</sup>, <var>z</var><sup>t</sup> = <var>f</var><sub>2</sub>(<var>g</var><sup>t</sup>, <var>x</var><sup>t</sup>)</span><span><var>p</var><sup>t</sup> = <var>f</var><sub>3</sub>(<var>y</var><sup>t</sup>, <var>z</var><sup>t</sup>)</span></div>'+
     '<div id="rnn-scheme" class="seq-graph" tabindex="0"></div><p id="rnn-abstract-caption" aria-live="polite"></p>'+
+    '<p class="seq-note">数值例简化为 y 直接读对应的 h，z 直接读对应的 g；f 的下标是函数编号，状态的上标是时间位置。</p>'+
     '<div id="rnn-lanes" class="rnn-lanes" aria-label="按层和时间显示状态"></div>'+
     '<div class="meter" id="rnn-film" aria-label="跳转训练阶段"></div>'+
     '<div id="rnn-caption" class="step" aria-live="polite"></div>';
@@ -481,12 +547,14 @@ function recurrentDemo(){
     grid+=row("预测 pₜ",s.pred.map(v=>frame>end?fmt(v):"·"),()=>frame===end+1||after);
     E("rnn-lanes").innerHTML=grid;
     const widths=layers.map(()=>3),shown=Math.min(end,frame),symbolic=symbolicNew(sequenceBeats(widths,shown));
-    E("rnn-scheme").innerHTML=sequenceSchematic(widths,shown,back?"back":"forward","bi");
-    const outputs=symbolic?.joined.map(t=>"c"+t+" = [h→"+t+"; h←"+t+"]").join("、");
-    E("rnn-abstract-caption").textContent=frame===0?"起点：x₁、x₂、x₃ 可用；两条链的边界状态从零开始。":
-      frame<=end?"第 "+(symbolic.l+1)+" 层这一拍：得到 h→"+symbolic.i+" 与 h←"+symbolic.j+"。"+(outputs?" 现在可拼接 "+outputs+"。":" 还没有同一时间位的两路状态到齐。"):
+    E("rnn-scheme").innerHTML=referenceBiRNN(depth,frame,back?"back":"forward");
+    const sup=["⁰","¹","²","³"],tick=t=>sup[t];
+    const outputs=symbolic?.joined.map(t=>"[y"+tick(t)+"; z"+tick(t)+"]").join("、");
+    const got=symbolic?"f₁ 得到 h"+tick(symbolic.i)+" 和 y"+tick(symbolic.i)+"；f₂ 得到 g"+tick(symbolic.j-1)+" 和 z"+tick(symbolic.j)+"。":"";
+    E("rnn-abstract-caption").textContent=frame===0?"起点：x¹、x²、x³ 可用；左端 h⁰ = 0，右端 g³ = 0。":
+      frame<=end?"第 "+(symbolic.l+1)+" 层这一拍："+got+(outputs?" 同位置两路到齐："+outputs+"。":" 还没有同一时间位的两路输出到齐。"):
       back?"橙色箭头反过来：梯度沿前向依赖图倒着走，不是再跑一次从右往左读输入。":
-      frame===end+1?"顶层 c₁、c₂、c₃ 已就绪 → 分别得到 p₁、p₂、p₃。":
+      frame===end+1?"顶层三个位置的 y、z 都已就绪。f₃ 读取同位置的一对，得到 p¹、p²、p³。":
       after?"新参数已应用；用同一序列重新计算全部状态和预测。":"p₁、p₂、p₃ 与对应标签比较 → 得到损失 L。";
     const values=a.grads.at(-1)[0];
     let expl=["输入到位","整条序列可见。两个方向的边界状态都初始化为 0。","h₀→ = 0；末端 h← = 0"];
