@@ -3712,6 +3712,32 @@ function hintScopedContext(raw,rules){
   if(options.length>1)return {options,why:"只看你现在的问题。它还有几个可能的卡点，先选一个。"};
   return {options:[],why:"你已经说明哪部分不用再提示。现在的问题还需要一条证据：说一下失败的那行、实际输入或报错最后一行，也可以检查当前草稿。",unresolved:true};
 }
+// Learn what is missing from the learner's own report, not from the presence
+// of a topic word alone. This does not decide what caused the failure.
+function hintMissingObservation(raw){
+  const q=String(raw??"").trim();
+  if(!q||q.length>230||/[\r\n`"“”「」『』]/u.test(q))return null;
+  if(/(?:[\d]+\s*[×x]\s*\d+|\([\d, ]+\)|=\s*None\b|:\s*(?:RuntimeError|TypeError)|实际(?:输入|输出)(?:是|为)|得到\s*\[|具体问题是)/iu.test(q))return null;
+  // If a learner asks a separate, concrete how-to, don't force debugging first.
+  if(/(?:顺便|另外|另一个问题|具体想问|但我想问|请解释|只想知道)|\b(?:separately|unrelated|explain how|could you explain|specifically asking)\b/iu.test(q))return null;
+  const uncertain=/(?:觉得.{0,8}(?:不对|奇怪)|有点奇怪|不太对劲|说不(?:准|清|上|好)|不知道(?:哪里|是哪|哪个|何时)|我怀疑|偶尔.{0,12}(?:不行|失败)|一会儿.{0,14}一会儿)|\b(?:something (?:is wrong|changed|looks off)|not sure what changed|can[’']t tell (?:where|what|which)|sometimes fails|behaves differently)\b/iu.test(q);
+  const noTensor=/(?:不知道|没弄清|不清楚|没确认|没记下).{0,12}(?:哪个张量|哪一个张量|哪个参数|哪一拍)|\b(?:don[’']t know|didn[’']t check|not sure) which (?:tensor|parameter)\b/iu.test(q);
+  const beforeAfter=/(?:说不好|不确定|不清楚).{0,12}(?:反向前|清零后|反传前)|\b(?:not sure|don[’']t know) (?:if|whether) I checked (?:before|after) backward\b/iu.test(q);
+  const noError=/(?:没(?:看到|捕获|保存|记下|记住|抄下)|没有记录|没确认).{0,13}(?:报错|异常|行号|错误信息)|\b(?:don[’']t have|didn[’']t save|lost|didn[’']t copy) (?:the |any )?(?:error message|exception|line number|changed line|message or the changed line)\b/iu.test(q);
+  const notRun=/(?:还没(?:试着)?运行|还没试跑|还没跑过|尚未运行)|\b(?:haven[’']t (?:run|executed) (?:it|the cell) yet|didn[’']t run it yet)\b/iu.test(q);
+  const noLocation=/(?:没(?:记下|找出|找到|确认|定位)|不知道).{0,14}(?:发生在哪|哪一步出错|第一处不一致|从哪层开始变)|\b(?:don[’']t know|haven[’']t found) (?:where it first differs|where it (?:first )?fails|which layer first changes)\b/iu.test(q);
+  let why="",evidenceKind="";
+  if(/(?:梯度|反向|反传|backward|gradients?|\.grad\b)/iu.test(q)&&(noTensor||beforeAfter)&&(uncertain||beforeAfter)){
+    evidenceKind="gradient";why="先取一条观测：同一个张量在 backward 之后、清空梯度之前，.grad 实际是 None、零还是非零？先不猜哪一步断了。";
+  }else if(uncertain&&notRun){
+    evidenceKind="not-run";why="先用一条最小输入运行当前草稿，只记第一个异常或第一个意外结果。还没运行时，不能判断是初始化、前向还是其它环节。";
+  }else if(uncertain&&noError){
+    evidenceKind="error";why="请先复现一次，只贴终端最后一行报错。不需要贴所有堆栈、文件路径或完整代码。";
+  }else if(uncertain&&noLocation){
+    evidenceKind="location";why="用同一条输入找第一个不一致的中间输出，再告诉我它的实际形状或值。先别凭后面一层的术语猜原因。";
+  }
+  return why?{options:[],unresolved:true,evidenceKind,why}:null;
+}
 function correctedHintTopic(q){
   // Only explicit paired correction, not ordinary confusion ("不是很懂"/"not sure")
   // or additive statements ("不只…"/"not only… but also").
@@ -3740,6 +3766,7 @@ function decideHint(question,choice,source,recent=null){
   const paused=pauseHintRequest(String(question??"").trim());if(paused)return paused;
   const ordered=orderedHintRequest(question,hintRules);if(ordered)return ordered;
   const contextual=hintScopedContext(question,hintRules);if(contextual)return contextual;
+  const observation=hintMissingObservation(question);if(observation)return observation;
   const corrected=correctedHintTopic(q),focus=corrected??q;
   // Signals overlap within a topic. Multiple matches are not extra votes.
   const matched=Object.keys(hintRules).filter(key=>hintRules[key].signals.some(rx=>rx.test(focus)));
@@ -4472,6 +4499,7 @@ function decideCnnHint(question,choice,_source,recent=null){
   const paused=pauseHintRequest(String(question??"").trim());if(paused)return paused;
   const ordered=orderedHintRequest(question,cnnHints);if(ordered)return ordered;
   const contextual=hintScopedContext(question,cnnHints);if(contextual)return contextual;
+  const observation=hintMissingObservation(question);if(observation)return observation;
   const corrected=correctedHintTopic(q);
   const focus=corrected??q;
   const options=Object.keys(cnnHints).filter(key=>cnnHints[key].signal.test(focus));
@@ -4530,6 +4558,7 @@ function decideResHint(question,choice,_source,recent=null){
   const paused=pauseHintRequest(String(question??"").trim());if(paused)return paused;
   const ordered=orderedHintRequest(question,resHints);if(ordered)return ordered;
   const contextual=hintScopedContext(question,resHints);if(contextual)return contextual;
+  const observation=hintMissingObservation(question);if(observation)return observation;
   const corrected=correctedHintTopic(q);
   const options=Object.keys(resHints).filter(key=>resHints[key].signal.test(corrected??q));
   if(options.length===1)return {key:options[0],why:corrected===null?"根据你描述的卡点":"按你更正后的卡点"};
@@ -4573,6 +4602,7 @@ function decideDenseHint(question,choice,_source,recent=null){
   const paused=pauseHintRequest(String(question??"").trim());if(paused)return paused;
   const ordered=orderedHintRequest(question,denseHints);if(ordered)return ordered;
   const contextual=hintScopedContext(question,denseHints);if(contextual)return contextual;
+  const observation=hintMissingObservation(question);if(observation)return observation;
   const corrected=correctedHintTopic(q);
   const options=Object.keys(denseHints).filter(key=>denseHints[key].signal.test(corrected??q));
   if(options.length===1)return {key:options[0],why:corrected===null?"根据你描述的卡点":"按你更正后的卡点"};
