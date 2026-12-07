@@ -30,10 +30,12 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 @media(max-width:720px){.road{grid-template-columns:1fr}}
 .ide-hints{background:#252830;border-block:1px solid #414b5c;padding:11px 13px}.ide-hints summary{color:#c4dcfc;font-weight:700}.ide-hints form{display:grid;grid-template-columns:minmax(145px,1fr) minmax(130px,.6fr) auto;gap:7px;margin-top:10px}.ide-hints label{display:grid;gap:3px;color:#c8cbd5;font-size:.8rem}.ide-hints input,.ide-hints select{min-width:0;width:100%;font:inherit;padding:6px;border:1px solid #565c6b;border-radius:4px;background:#1d212a;color:#edf2fb}.ide-hints form button{align-self:end}.ide-hint-output{color:#e1e7f3;margin-top:8px}.ide-hint-output small{display:block;color:#b4bed1}.ide-hint-output p{margin:3px 0}.hint-refine{display:flex;gap:5px;flex-wrap:wrap;margin-top:7px}.ide-hints #hint-more{margin-top:7px}
 @media(max-width:720px){.ide-hints form{grid-template-columns:1fr}.ide-hints form button{justify-self:start}}
+.top-actions .search-trigger{width:auto;padding-inline:10px;gap:7px}.search-trigger kbd{font:.69rem var(--mono);border:1px solid var(--line);border-radius:4px;padding:2px 4px}.atlas-search{width:min(550px,calc(100% - 28px));padding:0;border:1px solid var(--line);border-radius:16px;background:var(--surface);color:var(--ink);box-shadow:0 20px 70px #10101033}.atlas-search::backdrop{background:#1b23336b}.search-head{display:flex;align-items:center;gap:7px;padding:10px 13px}.search-head label{flex:1;min-width:0}.search-head input{display:block;width:100%;font:inherit;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:9px;padding:7px}.search-list{margin:0;padding:0 10px 10px;list-style:none;display:grid;gap:4px;max-height:55vh;overflow:auto}.search-list li{display:flex;align-items:center;gap:8px;padding:6px 10px;border:1px solid transparent;border-radius:8px}.search-list li[aria-selected=true]{background:var(--wash);border-color:var(--line)}.search-list a{flex:1;text-decoration:none;font-weight:700}.search-list small{color:var(--muted)}.search-help{border-top:1px solid var(--line);padding:7px 13px;color:var(--muted);font-size:.81rem}.search-empty{margin:8px 13px}.lesson-head h1:focus{outline:none}
+@media(max-width:720px){.top-actions .search-trigger{width:35px;padding:0}.search-trigger span,.search-trigger kbd{display:none}}
 </style>
 </head>
 <body>
-<header class="top"><div class="wrap"><a class="brand" href="#map"><i aria-hidden="true"></i><span>DL Atlas</span></a><nav class="crumbs" id="crumbs" aria-label="当前位置"></nav><div class="top-actions"><a class="button symbols-link" href="#symbols">图例</a><button id="theme" type="button" aria-label="切换明暗主题">☾</button></div></div></header>
+<header class="top"><div class="wrap"><a class="brand" href="#map"><i aria-hidden="true"></i><span>DL Atlas</span></a><nav class="crumbs" id="crumbs" aria-label="当前位置"></nav><div class="top-actions"><button id="search-open" class="search-trigger" type="button" aria-label="搜索章节" aria-haspopup="dialog"><b aria-hidden="true">⌕</b><span>搜索</span><kbd>Ctrl K</kbd></button><a class="button symbols-link" href="#symbols">图例</a><button id="theme" type="button" aria-label="切换明暗主题">☾</button></div></div></header>
 <main class="wrap" id="workspace">
 <section id="map"><header class="map-title"><div><div class="micro">深度学习 · 线路总览</div><h1>神经网络学习地图</h1><p>每一站只学一件事：先看结构，再动手算，最后用 PyTorch 写出来。可以顺着线路走，也可以直接进实验。</p></div><a class="button primary" href="#mlp/start">从 MLP 开始 ▸</a></header>
 <div class="micro map-caption">学习主线 / MLP → CNN → RESNET → DENSENET</div>
@@ -47,6 +49,7 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 </section>
 <footer>参考：<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Linear.html">PyTorch Linear</a> · <a href="https://docs.pytorch.org/tutorials/beginner/basics/autogradqs_tutorial.html">Autograd</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Conv2d.html">Conv2d</a> · <a href="https://arxiv.org/abs/1512.03385">ResNet 论文</a> · <a href="https://arxiv.org/abs/1608.06993">DenseNet 论文</a>。网页可离线打开。</footer>
 </main>
+<dialog class="atlas-search" id="atlas-search" aria-labelledby="search-heading"><div class="search-head"><label><span id="search-heading" class="micro">跳转章节</span><input id="search-input" type="search" placeholder="搜模型、章节或术语…" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="search-list" autocomplete="off"></label><button type="button" id="search-close">关闭</button></div><p id="search-empty" class="search-empty" hidden>没找到已开放的章节。试试 MLP、梯度、卷积或拼接。</p><ul id="search-list" class="search-list" role="listbox" aria-label="已开放的章节"></ul><p class="search-help">↑ ↓ 选择　Enter 前往　Esc 返回</p></dialog>
 <noscript>请启用 JavaScript 以使用交互实验。</noscript>
 <script>
 "use strict";
@@ -476,7 +479,59 @@ function route(){
   E("overview").hidden=routePage!=="start";E("lab").hidden=routePage!=="lab";E("coding").hidden=routePage!=="coding";
   if(routePage==="lab")paint();
 }
-setupLab();setupCoding();
+function installAtlasSearch(){
+  const sheet=E("atlas-search"),button=E("search-open"),input=E("search-input"),list=E("search-list");
+  const extra={"mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","resnet/start":"捷径 残差 加法 shortcut","densenet/start":"concat 拼接 通道 growth"};
+  const index=tracks.flatMap(([model,,info,stops])=>stops.filter(([slug])=>slug).map(([slug,title])=>{
+    const key=model+"/"+slug;
+    return {path:"#"+key,name:names[model],title,terms:(title+" "+names[model]+" "+info+" "+(extra[key]??"")).toLowerCase()};
+  }));
+  let picked=0,results=[],returnFocus=null,navigating=false;
+  function mark(){
+    Array.from(list.children).forEach((r,i)=>r.setAttribute("aria-selected",String(i===picked)));
+    if(results.length)input.setAttribute("aria-activedescendant","atlas-search-row-"+picked);
+    else input.removeAttribute("aria-activedescendant");
+  }
+  function choose(i){
+    const dest=results[i]?.path;
+    if(!dest)return;
+    navigating=true;sheet.close();location.hash=dest;
+  }
+  function paint(){
+    const words=input.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    results=index.filter(d=>words.every(word=>d.terms.includes(word)));
+    picked=0;list.replaceChildren();
+    results.forEach((d,i)=>{
+      const li=document.createElement("li"),a=document.createElement("a"),label=document.createElement("small");
+      li.id="atlas-search-row-"+i;li.setAttribute("role","option");
+      a.href=d.path;a.textContent=d.title;a.tabIndex=-1;
+      a.onclick=e=>{e.preventDefault();choose(i)};
+      label.textContent=d.name;li.append(a,label);list.append(li);
+    });
+    E("search-empty").hidden=results.length>0;mark();
+  }
+  function show(){
+    if(sheet.open)return;
+    navigating=false;returnFocus=document.activeElement;input.value="";paint();sheet.showModal();input.focus();
+  }
+  button.onclick=show;E("search-close").onclick=()=>sheet.close();input.oninput=paint;
+  input.addEventListener("keydown",e=>{
+    if((e.key==="ArrowDown"||e.key==="ArrowUp")&&results.length){
+      e.preventDefault();picked=(picked+(e.key==="ArrowDown"?1:results.length-1))%results.length;mark();
+      list.children[picked].scrollIntoView({block:"nearest"});
+    }else if(e.key==="Enter"){e.preventDefault();choose(picked)}
+  });
+  sheet.addEventListener("close",()=>{
+    if(navigating){const target=E("lesson-title");target.tabIndex=-1;requestAnimationFrame(()=>target.focus({preventScroll:true}))}
+    else returnFocus?.focus({preventScroll:true});
+  });
+  addEventListener("keydown",e=>{
+    if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"&&!e.altKey&&!e.target?.closest?.("textarea,[contenteditable]")){
+      e.preventDefault();show();
+    }
+  });
+}
+setupLab();setupCoding();installAtlasSearch();
 addEventListener("hashchange",()=>{route();scrollTo(0,0)});
 route();
 </script>
