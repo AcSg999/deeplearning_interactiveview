@@ -388,11 +388,11 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .epoch-body{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(225px,1fr);gap:20px;padding:12px 0;border-block:1px solid var(--line)}
 .epoch-body figure{min-width:0;margin:0}
 .epoch-body figcaption{font-size:.83rem;font-weight:650}
-#epoch-chart svg{display:block;width:100%;height:126px;overflow:visible}
-#epoch-chart text{font:11px var(--mono);fill:var(--muted)}
-#epoch-chart line{stroke:var(--line);stroke-width:1.4}
-#epoch-chart polyline{fill:none;stroke:var(--accent);stroke-width:2}
-#epoch-chart circle{fill:var(--accent)}
+:is(#epoch-chart,#conv-epoch-chart) svg{display:block;width:100%;height:126px;overflow:visible}
+:is(#epoch-chart,#conv-epoch-chart) text{font:11px var(--mono);fill:var(--muted)}
+:is(#epoch-chart,#conv-epoch-chart) line{stroke:var(--line);stroke-width:1.4}
+:is(#epoch-chart,#conv-epoch-chart) polyline{fill:none;stroke:var(--accent);stroke-width:2}
+:is(#epoch-chart,#conv-epoch-chart) circle{fill:var(--accent)}
 .epoch-readout strong{display:block;margin:3px 0}
 .epoch-readout p{margin:3px 0;font-size:.82rem;min-height:2.7em;color:var(--muted)}
 .epoch-readout dl{margin:0;font:12px var(--mono)}
@@ -504,6 +504,12 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 #hint-shape-clue{grid-column:1/-1;margin:2px 0;color:#b8d5f4}
 #hint-shape-clue:empty{display:none}
 @media(max-width:670px){#hint-shape-check{grid-template-columns:repeat(2,minmax(0,1fr))}#hint-shape-check button{justify-self:start}}
+#cnn-lab [hidden]{display:none!important}
+.conv-epoch-body{grid-template-columns:minmax(0,1.1fr) minmax(245px,1fr)}
+#conv-epoch-kernel{max-width:290px}
+#conv-epoch-kernel button{padding:2px;font-size:.72rem}
+#conv-epoch-cell{min-height:1.7em}
+@media(max-width:650px){.conv-epoch-body{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -1475,6 +1481,93 @@ function setupInception(){
   paint(0);trainView();
 }
 
+// This small regression task shares the real single-kernel derivative used
+// by the existing microscope. Evaluation observes weights; it does not write.
+const convTeachingKernel=[.04,-.18,.13,.22,.11,-.12,-.08,.14,-.07];
+const convEpochImages=[cnnImage,
+  [0,1,0,0,1, .2,.9,-.3,.5,-.1, .1,.1,.6,-.5,.3, .6,.4,-.1,.2,.9, .4,.1,-.4,.3,-.9]];
+function convEpochTraining(rate=.15){
+  const samples=convEpochImages.map((x,i)=>({id:i?"B":"A",x,
+    target:cnnTrace(x,convTeachingKernel,Array(9).fill(0)).output}));
+  const loss=k=>samples.reduce((sum,q)=>sum+cnnTrace(q.x,k,q.target).loss,0)/samples.length;
+  let k=[...cnnKernel];
+  const frames=[{epoch:0,n:0,phase:"eval",weights:k,mean:loss(k)}];
+  for(let epoch=1;epoch<=5;epoch++){
+    for(const [i,sample] of samples.entries()){
+      const n=(epoch-1)*2+i,s=cnnTrace(sample.x,k,sample.target);
+      frames.push({epoch,n,phase:"gradient",weights:k,sample,trace:s});
+      const updated=k.map((v,j)=>v-rate*s.grad[j]);
+      frames.push({epoch,n:n+1,phase:"step",weights:updated,prior:k,sample,trace:s,
+        result:cnnTrace(sample.x,updated,sample.target).loss});
+      k=updated;
+    }
+    frames.push({epoch,n:2*epoch,phase:"eval",weights:k,mean:loss(k)});
+  }
+  return frames;
+}
+globalThis.NNlabConvEpochTrace=convEpochTraining;
+function setupConvEpochs(wrap){
+  const manual=wrap.querySelector(".lab"),intro=wrap.querySelector(".lab-lead");
+  intro.insertAdjacentHTML("beforebegin",'<div class="mlp-lenses" role="group" aria-label="卷积实验模式">'+
+    '<button id="conv-view-step" aria-pressed="true">拆解一步 · 共享梯度</button><button id="conv-view-epochs" aria-pressed="false">连续训练 · 5 个 epoch</button></div>'+
+    '<section id="conv-epoch-panel" class="sim-card epoch-panel" hidden aria-label="CNN 五轮训练">'+
+    '<div class="epoch-title"><div><span class="micro">训练实验 / CONV2D</span><h3>同一个核如何从两张图学习？</h3></div><span id="conv-epoch-badge" class="phase-tag"></span></div>'+
+    '<p class="epoch-intro">每轮依次看 A、B 两张 5×5 图。一个 3×3 卷积核在每张图的九个窗口间共享。每图计算梯度后做一次 SGD，轮末只评估。</p>'+
+    '<div class="epoch-body conv-epoch-body"><figure><figcaption>训练集平均损失 · 轮末评估</figcaption><div id="conv-epoch-chart"></div></figure>'+
+    '<div class="epoch-readout"><p class="micro" id="conv-epoch-counter"></p><strong id="conv-epoch-action"></strong><p id="conv-epoch-explain"></p>'+
+    '<div id="conv-epoch-kernel" class="conv-grid" style="--n:3" role="group" aria-label="选择要跟踪的核权重"></div>'+
+    '<p id="conv-epoch-cell"></p></div></div>'+
+    '<div class="epoch-control"><button id="conv-epoch-prev">上一步</button><button id="conv-epoch-play" class="primary">连续播放</button><button id="conv-epoch-next">下一步</button><button id="conv-epoch-reset">回到初始</button>'+timelineMarkup("conv-epoch")+'</div>'+
+    '<p class="epoch-note">固定 η = 0.15，无动量。目标由一个固定的教学卷积核生成；这个演示不代表真实图像分类，也没有验证集。</p></section>');
+  const trace=convEpochTraining(), points=trace.filter(f=>f.phase==="eval"), scale=Math.max(1e-12,...points.map(f=>f.mean));
+  const kernel=E("conv-epoch-kernel");
+  kernel.innerHTML=Array.from({length:9},(_,i)=>'<button type="button" data-epoch-weight="'+i+'" class="conv-cell"></button>').join("");
+  let at=0,k=4,timeline;
+  const d=n=>n.toFixed(5);
+  function paint(i){
+    at=i;
+    const f=trace[i],phase=f.phase,isEval=phase==="eval",isStep=phase==="step";
+    E("conv-epoch-badge").textContent=i===0?"训练前":"EPOCH "+f.epoch+" / 5";
+    E("conv-epoch-counter").textContent="SGD "+f.n+" / 10";
+    E("conv-epoch-action").textContent=isEval?(i?"轮末平均损失：":"初始平均损失：")+d(f.mean):
+      "图 "+f.sample.id+" · "+(isStep?"一次 SGD 已写入":"九个窗口的贡献合成梯度");
+    E("conv-epoch-explain").textContent=isEval?"固定当前参数，评估两张图；这一步不更新权重。":
+      isStep?"该图损失 "+d(f.trace.loss)+" → "+d(f.result)+"。下一张图接着用这份核。":
+      "此时权重还没改。当前图损失 "+d(f.trace.loss)+"，选一个核格看贡献的和。";
+    const [r,c]=cnnCoord(k);
+    E("conv-epoch-cell").textContent="w["+r+","+c+"] = "+d(f.weights[k])+(isStep?"（原 "+d(f.prior[k])+"）":
+      isEval?"":"；∂L/∂w = "+d(f.trace.grad[k])+"（九格贡献之和）");
+    kernel.querySelectorAll("button").forEach((b,j)=>{
+      const [r,c]=cnnCoord(j);
+      b.setAttribute("aria-label","核权重 "+r+","+c);
+      b.setAttribute("aria-pressed",String(k===j));
+      b.textContent=d(f.weights[j]);
+    });
+    const xy=points.map((v,j)=>[45+62*j,113-83*v.mean/scale]);
+    const seen=xy.slice(0,1+Math.floor(i/5));
+    E("conv-epoch-chart").innerHTML='<svg viewBox="0 0 394 141" role="img" aria-label="横轴为 epoch，纵轴为平均损失"><line x1="45" y1="113" x2="355" y2="113"/><line x1="45" y1="30" x2="45" y2="113"/><text x="2" y="32">'+d(scale)+'</text><text x="30" y="116">0</text>'+
+      xy.map(([x],j)=>'<text x="'+x+'" y="134" text-anchor="middle">'+(j||"初始")+'</text>').join("")+
+      '<polyline points="'+seen.map(v=>v.join(",")).join(" ")+'"/>'+
+      seen.map(([x,y],j)=>'<circle cx="'+x+'" cy="'+y+'" r="3.6"><title>'+d(points[j].mean)+'</title></circle>').join("")+'</svg>';
+  }
+  timeline=connectTimeline({prefix:"conv-epoch",playId:"conv-epoch-play",prevId:"conv-epoch-prev",nextId:"conv-epoch-next",
+    position:()=>at,end:()=>trace.length-1,render:paint,interval:650,label:i=>{
+      const f=trace[i];return f.epoch?"第 "+f.epoch+" 轮，"+(f.phase==="eval"?"轮末评估":f.sample.id+(f.phase==="step"?" 更新":" 求梯度")):"训练前";
+    }});
+  kernel.onclick=e=>{const b=e.target.closest("[data-epoch-weight]");if(b){timeline.pause();k=+b.dataset.epochWeight;paint(at)}};
+  function view(show){
+    activeTimeline?.();
+    E("conv-epoch-panel").hidden=!show;
+    manual.hidden=show;intro.hidden=show;
+    E("conv-view-step").setAttribute("aria-pressed",String(!show));
+    E("conv-view-epochs").setAttribute("aria-pressed",String(show));
+  }
+  E("conv-view-step").onclick=()=>view(false);
+  E("conv-view-epochs").onclick=()=>view(true);
+  E("conv-epoch-reset").onclick=()=>timeline.seek(0);
+  paint(0);
+}
+
 function setupConvLab(){
   const wrap=E("cnn-lab");
   const marks=[...cnnRange.map(i=>{const [r,c]=cnnCoord(i);return r+","+c}),"损失","反传","更新"];
@@ -1551,6 +1644,7 @@ function setupConvLab(){
     if(b){go(+b.dataset.output);wrap.querySelector('[data-output="'+step+'"]').focus()}
   };
   paint();
+  setupConvEpochs(wrap);
 }
 
 // Vector BasicBlock isolates the same residual dependencies as the CNN block.
