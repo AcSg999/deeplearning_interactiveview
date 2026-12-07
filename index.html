@@ -524,6 +524,17 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 #hint-compare-error textarea{min-width:0;width:100%;resize:vertical}
 #hint-compare-error button{justify-self:start}
 #hint-compare-error p:empty{display:none}
+#dense-epoch-terms{margin:.35rem 0;gap:.24rem}
+#dense-epoch-terms > div{padding:.18rem .40rem}
+#dense-epoch-panel .controls{margin:.24rem 0}
+#dense-epoch-panel .controls button[aria-pressed=true]{border-color:var(--accent);background:var(--mint);color:var(--ink)}
+#dense-epoch-panel .res-epoch-chart polyline{stroke:var(--accent)}
+#dense-epoch-panel .res-epoch-chart circle{fill:var(--accent)}
+.dense-epoch-strip .channel-view [data-picked]{box-shadow:inset 0 0 0 1px var(--forward)}
+.dense-epoch-strip .channel-view{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.26rem;margin:.38rem 0}
+.dense-epoch-strip .channel-view small,.dense-epoch-strip .channel-view b{display:block}
+.dense-epoch-strip .channel-view b{font:600 .80rem var(--mono)}
+.dense-epoch-strip .channel-view small{font-size:.68rem}
 </style>
 </head>
 <body>
@@ -806,6 +817,83 @@ function denseUpdate(p,g){
   return Object.fromEntries(Object.entries(p).map(([k,v])=>[k,Array.isArray(v)?v.map((w,i)=>w-denseRate*g[k][i]):v-denseRate*g[k]]));
 }
 globalThis.NNlabDense=Object.freeze({trace:denseTrace,update:denseUpdate,example:()=>({x:[...denseX],p:structuredClone(denseInitial),target:denseY,rate:denseRate})});
+function denseEpochTrace(){
+  const samples=[
+    {id:"A",x:[.8,-.3],y:.4},{id:"B",x:[.15,.65],y:.18},{id:"C",x:[-.45,.3],y:-.24}
+  ];
+  const evaluate=p=>samples.reduce((a,q)=>a+denseTrace(q.x,p,q.y).loss,0)/samples.length;
+  let p=structuredClone(denseInitial);
+  const frames=[{epoch:0,n:0,phase:"eval",p,mean:evaluate(p)}];
+  for(let epoch=1;epoch<=5;epoch++){
+    for(const [i,q] of samples.entries()){
+      const n=(epoch-1)*samples.length+i,t=denseTrace(q.x,p,q.y);
+      frames.push({epoch,n,phase:"gradient",p,q,t});
+      const after=denseUpdate(p,t.grad);
+      frames.push({epoch,n:n+1,phase:"step",p:after,prior:p,q,t,after:denseTrace(q.x,after,q.y)});
+      p=after;
+    }
+    frames.push({epoch,n:epoch*samples.length,phase:"eval",p,mean:evaluate(p)});
+  }
+  return frames;
+}
+globalThis.NNlabDenseEpochTrace=denseEpochTrace;
+function setupDenseEpochs(el){
+  const manual=el.querySelector(".lab"),lead=el.querySelector(".lab-lead");
+  lead.insertAdjacentHTML("beforebegin",'<div class="mlp-lenses" role="group" aria-label="DenseNet 实验模式">'+
+    '<button id="dense-lens-step" aria-pressed="true">拆解一步 · 拼接与反传</button><button id="dense-lens-epochs" aria-pressed="false">连续训练 · 5 个 epoch</button></div>'+
+    '<section id="dense-epoch-panel" class="sim-card epoch-panel" hidden aria-label="DenseNet 五轮训练">'+
+    '<div class="epoch-title"><div><span class="micro">训练实验 / DENSE BLOCK</span><h3>原通道的三份梯度在哪里相加？</h3></div><span class="phase-tag" id="dense-epoch-badge"></span></div>'+
+    '<p class="epoch-intro">每轮依次训练 A、B、C。两层分别追加一个通道，读出四个通道做预测。轮末固定权重，只评估三条样本。</p>'+
+    '<div class="epoch-body"><figure><figcaption>训练集平均损失 · 轮末</figcaption><div class="res-epoch-chart" id="dense-epoch-chart"></div><div class="dense-epoch-strip" id="dense-epoch-channels"></div></figure>'+
+    '<div class="epoch-readout"><p class="micro" id="dense-epoch-counter"></p><strong id="dense-epoch-title"></strong>'+
+    '<div class="controls" role="group" aria-label="检查哪一条原输入通道"><button id="dense-epoch-a" aria-pressed="true">原通道 1</button><button id="dense-epoch-b" aria-pressed="false">原通道 2</button></div>'+
+    '<div class="res-summary" id="dense-epoch-terms"></div><p id="dense-epoch-note"></p></div></div>'+
+    '<div class="epoch-control"><button id="dense-epoch-prev">上一步</button><button id="dense-epoch-play" class="primary">连续播放</button><button id="dense-epoch-next">下一步</button><button id="dense-epoch-reset">回到初始</button>'+timelineMarkup("dense-epoch")+'</div>'+
+    '<p class="epoch-note">每次只看单个空间位置；1×1 卷积 + ReLU，固定 η = 0.12，无动量。不等同于完整 DenseNet 或实际图像训练。</p></section>');
+  const trace=denseEpochTrace(),points=trace.filter(r=>r.phase==="eval"),max=Math.max(1e-12,...points.map(r=>r.mean));
+  let at=0,k=0,timeline;
+  const dec=v=>v.toFixed(5);
+  const row=(label,value)=>'<div><b>'+label+'</b><code>'+value+'</code></div>';
+  const names=["原通道 1","原通道 2","第一层 x₁","第二层 x₂"];
+  function paint(i){
+    at=i;
+    const f=trace[i],t=f.t,up=f.phase==="step",ev=f.phase==="eval";
+    E("dense-epoch-badge").textContent=i?"EPOCH "+f.epoch+" / 5":"训练前";
+    E("dense-epoch-counter").textContent="SGD "+f.n+" / 15";
+    E("dense-epoch-title").textContent=ev?(i?"轮末":"初始")+"平均损失："+dec(f.mean):"样本 "+f.q.id+(up?" · 已更新权重":" · 三条梯度回到同一通道");
+    E("dense-epoch-channels").innerHTML=t?'<figcaption>拼接后的通道 · '+(up?"用新参数重算":"当前前向")+'</figcaption><div class="channel-view">'+(up?f.after:t).block.map((v,j)=>
+      '<span class="'+(j<2?"origin-a":"origin-b")+'"'+(j===k?' data-picked':'')+'><small>'+names[j]+'</small><b>'+dec(v)+'</b></span>').join("")+'</div>':
+      '<p class="sim-note">轮末只读平均损失。拖到任意样本拍可查看四个通道。</p>';
+    E("dense-epoch-terms").innerHTML=(t?
+      row("读出直达",dec(t.dBlock[k]))+row("第二层 → 原通道",dec(t.from2[k]))+
+      row("经第一层返回",dec(t.dx1[k]))+row("三份之和 ∂L/∂x₀",dec(t.dx[k])):"")+
+      row("第一层权重 W₁["+k+"]",up?dec(f.prior.w1[k])+" → "+dec(f.p.w1[k]):
+        dec(f.p.w1[k])+(t?"；梯度 "+dec(t.grad.w1[k]):""));
+    E("dense-epoch-note").textContent=ev?"评估拍不更新任何权重。":up?
+      "上表是更新前的三份梯度；用新参数重算后，该样本损失 "+dec(t.loss)+" → "+dec(f.after.loss)+"。":
+      "Concat 按槽位拆回原来各组。原输入被三个地方读取，所以要把贡献相加，而不是把三份梯度再拼成更宽的向量。";
+    const xy=points.map((q,j)=>[48+59*j,112-82*q.mean/max]);
+    const seen=xy.slice(0,1+Math.floor(i/7));
+    E("dense-epoch-chart").innerHTML='<svg viewBox="0 0 374 138" role="img" aria-label="横轴 epoch，纵轴平均训练损失"><path d="M48 30V112H343"/><text x="3" y="34">'+dec(max)+'</text><text x="32" y="115">0</text>'+
+      xy.map(([x],j)=>'<text x="'+x+'" y="133" text-anchor="middle">'+(j||"初始")+'</text>').join("")+
+      '<polyline points="'+seen.map(v=>v.join(",")).join(" ")+'"/>'+
+      seen.map(([x,y],j)=>'<circle cx="'+x+'" cy="'+y+'" r="3.6"><title>'+dec(points[j].mean)+'</title></circle>').join("")+'</svg>';
+    E("dense-epoch-a").setAttribute("aria-pressed",String(k===0));E("dense-epoch-b").setAttribute("aria-pressed",String(k===1));
+  }
+  timeline=connectTimeline({prefix:"dense-epoch",playId:"dense-epoch-play",prevId:"dense-epoch-prev",nextId:"dense-epoch-next",
+    position:()=>at,end:()=>trace.length-1,render:paint,interval:630,label:i=>{
+      const f=trace[i];return i?"第 "+f.epoch+" 轮，"+(f.phase==="eval"?"轮末评估":f.q.id+(f.phase==="step"?" 更新":" 求梯度")):"训练前";
+    }});
+  function view(show){
+    activeTimeline?.();E("dense-epoch-panel").hidden=!show;manual.hidden=show;lead.hidden=show;
+    E("dense-lens-step").setAttribute("aria-pressed",String(!show));E("dense-lens-epochs").setAttribute("aria-pressed",String(show));
+  }
+  E("dense-lens-step").onclick=()=>view(false);
+  E("dense-lens-epochs").onclick=()=>view(true);
+  for(const [i,key] of ["dense-epoch-a","dense-epoch-b"].entries())E(key).onclick=()=>{timeline.pause();k=i;paint(at)};
+  E("dense-epoch-reset").onclick=()=>timeline.seek(0);
+  paint(0);
+}
 function setupDenseLab(){
   const el=E("densenet-lab"),labels=["输入","追加 x₁","追加 x₂","读出与损失","拼接拆梯度","合并到 x₀","预览更新"];
   let step=0,p=structuredClone(denseInitial),updates=0,last=null,muted=false;
@@ -865,6 +953,7 @@ function setupDenseLab(){
   };
   el.querySelectorAll("[data-dense-beat]").forEach((n,i)=>n.onclick=()=>timeline.seek(i));
   paint();
+  setupDenseEpochs(el);
 }
 // Exact per-position channel projection and 2×2 spatial average, with no padding.
 const transitionPlanes=Array.from({length:4},(_,i)=>Array.from({length:16},(_,j)=>{
