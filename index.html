@@ -462,6 +462,42 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .lenet-transport{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
 .lenet-transport .timeline{flex:1 1 230px}
 @media(max-width:820px){.lenet-strip{grid-template-columns:repeat(4,minmax(0,1fr))}.lenet-reading{grid-template-columns:1fr}}
+#cnn-inception{padding:0;border:0;background:none;box-shadow:none}
+.inception-sheet{padding:14px 17px;border:1px solid var(--line);background:var(--surface);border-radius:14px}
+.in-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.in-head h2{font-size:1.26rem;margin:2px 0 10px}
+.in-board{display:grid;grid-template-columns:minmax(110px,.9fr) minmax(270px,3fr) minmax(145px,1.2fr);gap:12px;align-items:stretch}
+.in-input,.in-out{display:grid;place-content:center;gap:4px;min-width:0;border:1px solid var(--line);background:var(--surface);border-radius:5px;text-align:center}
+.in-board code{font:700 12px var(--mono)}
+#in-lanes{display:grid;gap:4px}
+#in-lanes button{display:grid;grid-template-columns:45px minmax(0,1fr) minmax(0,1fr) 44px;gap:4px;align-items:center;text-align:left;padding:5px 7px;border-radius:5px;font-size:.82rem;background:var(--surface)}
+#in-lanes button[data-picked]{border-color:var(--accent);box-shadow:inset 2px 0 var(--accent)}
+@media(min-width:691px){
+  #in-lanes button{position:relative}
+  #in-lanes button::before,#in-lanes button::after{content:"";position:absolute;top:50%;width:13px;height:1px;background:var(--line);pointer-events:none}
+  #in-lanes button::before{right:100%}#in-lanes button::after{left:100%}
+  #cnn-inception[data-beat="1"] #in-lanes button::before,
+  #cnn-inception[data-beat="2"] #in-lanes button[data-picked]::before,
+  #cnn-inception[data-beat="2"] #in-lanes button[data-picked]::after{background:var(--accent)}
+}
+
+#in-lanes button span:first-of-type{color:var(--muted)}
+#in-lanes button code{color:var(--accent);text-align:right}
+#in-slices{display:flex;gap:1px;min-width:115px}
+#in-slices span{background:color-mix(in srgb,var(--accent) 20%,var(--surface));min-width:14px;border-bottom:2px solid var(--accent);font:10px var(--mono);padding:3px 0}
+#in-slices span[data-picked]{background:var(--accent);color:var(--surface)}
+#cnn-inception[data-beat="0"] #in-lanes,#cnn-inception[data-beat="0"] .in-out,#cnn-inception[data-beat="1"] .in-out{opacity:.59}
+#cnn-inception[data-beat="0"] .in-input,#cnn-inception[data-beat="2"] .in-out,#cnn-inception[data-beat="3"] .in-network{border-color:var(--accent)}
+.in-caption{margin:9px 0 5px;font-size:.88rem;min-height:2em}
+.in-transport{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px}
+.in-transport .timeline{flex:1 1 230px}
+.in-network{padding:8px;border:1px solid var(--line);border-radius:7px;font-size:.83rem}
+.in-network>div:first-child{display:flex;justify-content:space-between}
+.in-network-rail{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:6px 0}
+.in-network-rail>span,.in-network-rail>b{padding:2px 8px;border:1px solid var(--line);border-radius:3px;font:12px var(--mono)}
+.in-network-rail small{color:var(--accent);font:11px system-ui}
+#in-aux-note{margin:2px 0}
+@media(max-width:690px){.in-board{grid-template-columns:1fr}.in-input,.in-out{padding:8px}}
 </style>
 </head>
 <body>
@@ -485,6 +521,7 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 <div class="page" id="cnn-lab" hidden></div>
 <div class="page" id="cnn-stack" hidden></div>
 <div class="page" id="cnn-lenet" hidden></div>
+<div class="page" id="cnn-inception" hidden></div>
 <div class="page" id="resnet-lab" hidden></div>
 <div class="page" id="densenet-lab" hidden></div>
 <div class="page" id="densenet-transition" hidden></div>
@@ -1362,6 +1399,74 @@ function setupLeNet(){
     timeline.seek(0);
   };
   paint(0);
+}
+
+const inceptionBranches=[
+  {label:"1×1",prep:"直接投影",op:"1×1 卷积",out:64,weight:192*64},
+  {label:"3×3",prep:"1×1 · 192→96",op:"3×3 · 96→128",out:128,weight:192*96+9*96*128},
+  {label:"5×5",prep:"1×1 · 192→16",op:"5×5 · 16→32",out:32,weight:192*16+25*16*32},
+  {label:"池化",prep:"3×3 最大池化",op:"1×1 · 192→32",out:32,weight:192*32}
+];
+function traceInception(inputWidth){
+  if(!Number.isInteger(inputWidth)||inputWidth<3||inputWidth>224)throw RangeError("width");
+  let start=0;
+  return inceptionBranches.map(b=>{
+    const end=start+b.out, row={...b,start,end,shape:[1,b.out,inputWidth,inputWidth]};
+    start=end;return row;
+  });
+}
+globalThis.NNlabInception=Object.freeze({trace:traceInception});
+function setupInception(){
+  const host=E("cnn-inception");
+  host.innerHTML='<section class="inception-sheet" aria-labelledby="in-title"><header class="in-head">'+
+    '<div><span class="micro">GOOGLENET / INCEPTION (3a)</span><h2 id="in-title">一张输入，四条并行支路</h2></div>'+
+    '<span class="phase-tag">N × C × H × W</span></header>'+
+    '<div class="in-board"><div class="in-input"><b>同一输入</b><code>1 × 192 × 28 × 28</code></div>'+
+    '<div id="in-lanes" aria-label="选择要检查的支路"></div>'+
+    '<div class="in-out"><b>沿 C 拼接</b><code>1 × 256 × 28 × 28</code><div id="in-slices" aria-label="拼接后的通道切片"></div></div></div>'+
+    '<p class="in-caption" id="in-caption"></p>'+
+    '<div class="in-transport"><button id="in-prev">上一步</button><button id="in-play" class="primary">连续播放</button><button id="in-next">下一步</button>'+timelineMarkup("in")+'</div>'+
+    '<div class="in-network"><div><b>整网的辅助分类器</b><label><input type="checkbox" id="in-train" checked> 从训练视角看</label></div>'+
+    '<div class="in-network-rail"><span>3a → 3b</span><span>4a <small data-aux>辅助头</small></span><span>4b → 4c</span><span>4d <small data-aux>辅助头</small></span><span>4e → 5a → 5b</span><b>主分类头</b></div>'+
+    '<p id="in-aux-note"></p></div><p class="stack-note">结构演示，不是训练过程。步幅均为 1；3×3 / 5×5 卷积分别填充 1 / 2，池化填充 1，保证四路高宽相同。'+
+    '<a href="https://openaccess.thecvf.com/content_cvpr_2015/papers/Szegedy_Going_Deeper_With_2015_CVPR_paper.pdf#page=5">原论文表 1 与辅助头</a></p></section>'+
+    '<details class="stack-code"><summary>跑一下 PyTorch：复现 3a 的四条支路</summary><pre id="in-torch"><code>import torch\nfrom torch import nn\n\ndef conv(a, b, k):\n    return [nn.Conv2d(a, b, k, padding=k // 2), nn.ReLU()]\n\nbranches = nn.ModuleList([\n    nn.Sequential(*conv(192, 64, 1)),\n    nn.Sequential(*conv(192, 96, 1), *conv(96, 128, 3)),\n    nn.Sequential(*conv(192, 16, 1), *conv(16, 32, 5)),\n    nn.Sequential(nn.MaxPool2d(3, stride=1, padding=1), *conv(192, 32, 1)),\n])\nx = torch.ones(1, 192, 28, 28)\nwith torch.no_grad():\n    ys = [branch(x) for branch in branches]\n    print([tuple(y.shape) for y in ys])\n    print(tuple(torch.cat(ys, dim=1).shape))</code></pre>'+
+    '<p>这是原论文 3a 的通道宽度和空间运算，不包含权重或整个 GoogLeNet。<a href="#cnn/coding">先手写一个 CNN →</a></p></details>';
+  const lanes=E("in-lanes"), slices=E("in-slices"),trace=traceInception(28);
+  lanes.innerHTML=trace.map((l,i)=>'<button type="button" data-lane="'+i+'"><b>'+l.label+'</b><span>'+l.prep+'</span><span>'+l.op+'</span><code>'+l.out+' C</code></button>').join("");
+  slices.innerHTML=trace.map((l,i)=>'<span style="flex:'+l.out+'" data-lane="'+i+'" title="通道 '+(l.start+1)+'–'+l.end+'">'+l.out+'</span>').join("");
+  let at=0,branch=-1,timeline;
+  const labels=["输入","四路并行","拼接","整网训练与推理"];
+  function trainView(){
+    const train=E("in-train").checked;
+    host.querySelectorAll("[data-aux]").forEach(e=>e.hidden=!train);
+    E("in-aux-note").textContent=train?"训练：4a、4d 各接一个辅助分类器。总损失 = 主损失 + 0.3 ×（两项辅助损失之和）。":
+      "推理：不用辅助分类器，只输出主分类头的结果。3a 本身在训练和推理时都执行。";
+  }
+  function paint(i){
+    at=i;host.dataset.beat=String(i);
+    if(at<=1)branch=-1;
+    for(const el of host.querySelectorAll("[data-lane]")){
+      const chosen=+el.dataset.lane===branch;
+      el.toggleAttribute("data-picked",chosen);
+      if(el.tagName==="BUTTON")el.setAttribute("aria-pressed",String(chosen));
+    }
+    const messages=[
+      "把同一个 192 通道张量分给四条路，不是提前把 192 个通道切成四份。",
+      "四路可独立计算，输出分别有 64、128、32、32 个通道。先做 1×1 降通道，可大幅减小宽核的参数量。",
+      "每一路仍是 28×28。拼接保留四块结果：64 + 128 + 32 + 32 = 256，不把它们求和。",
+      "继续看整网：辅助分类器在 4a、4d，不在这个 3a 模块里。勾选和取消，比较训练与推理。"
+    ];
+    const row=trace[branch];
+    E("in-caption").textContent=row?
+      row.label+"支路 → 输出通道 "+(row.start+1)+"–"+row.end+"。本路卷积权重 "+row.weight.toLocaleString("en-US")+
+      " 个（不含偏置）"+(branch===2?"；若直接做 192→32 的 5×5，则是 153,600 个。":"。"):messages[i];
+  }
+  timeline=connectTimeline({prefix:"in",playId:"in-play",prevId:"in-prev",nextId:"in-next",
+    position:()=>at,end:()=>3,render:i=>{branch=-1;paint(i)},label:i=>labels[i],interval:1550});
+  lanes.onclick=e=>{const node=e.target.closest("button[data-lane]");if(node){timeline.seek(2);branch=+node.dataset.lane;paint(2)}};
+  E("in-train").onchange=trainView;
+  paint(0);trainView();
 }
 
 function setupConvLab(){
@@ -2315,7 +2420,7 @@ function setupCoding(lesson){
 const names={mlp:"MLP",cnn:"CNN",resnet:"ResNet",densenet:"DenseNet",rnn:"RNN"};
 const tracks=[
   ["mlp","01","全连接",[["start","结构 · 线性层与 ReLU"],["lab","实验 · 前向、反向与 SGD"],["coding","代码 · 手写 nn.Module"]]],
-  ["cnn","02","空间",[["start","结构 · 局部连接与权重共享"],["lab","实验 · 滑窗与梯度累加"],["stack","实验 · 层叠与感受野"],["lenet","结构 · LeNet-5"],["coding","代码 · 手写 TinyCNN"]]],
+  ["cnn","02","空间",[["start","结构 · 局部连接与权重共享"],["lab","实验 · 滑窗与梯度累加"],["stack","实验 · 层叠与感受野"],["lenet","结构 · LeNet-5"],["inception","结构 · GoogLeNet / Inception v1"],["coding","代码 · 手写 TinyCNN"]]],
   ["resnet","03","残差",[["start","结构 · 恒等与投影"],["lab","实验 · 捷径上的梯度"],["coding","代码 · 手写 BasicBlock"]]],
   ["densenet","04","密集连接",[["start","结构 · Concat 与通道来源"],["lab","实验 · 多层特征流和反向"],["transition","实验 · 压通道与降采样"],["coding","代码 · 手写 DenseBlock"],["examples","代码 · 结构示例"]]],
   ["rnn","05","序列",[["start","结构与实验 · 双向及深层 RNN"],["pyramid","实验 · 金字塔 RNN"],["coding","代码 · 手写 StackedBiRNN"],["examples","代码 · 结构示例"]]]
@@ -2519,7 +2624,7 @@ function route(){
     return;
   }
   const exampleTab=["examples","结构示例"];
-  const available=routeModel==="mlp"?chapters:routeModel==="rnn"?[chapters[0],["pyramid","02 金字塔 RNN"],chapters[2],exampleTab]:routeModel==="cnn"?[chapters[0],chapters[1],["stack","03 层叠与感受野"],["lenet","04 LeNet-5"],["coding","05 手写 PyTorch"],exampleTab]:routeModel==="resnet"?[...chapters,exampleTab]:[chapters[0],chapters[1],["transition","03 过渡层"],["coding","04 手写 PyTorch"],exampleTab];
+  const available=routeModel==="mlp"?chapters:routeModel==="rnn"?[chapters[0],["pyramid","02 金字塔 RNN"],chapters[2],exampleTab]:routeModel==="cnn"?[chapters[0],chapters[1],["stack","03 层叠与感受野"],["lenet","04 LeNet-5"],["inception","05 Inception"],["coding","06 手写 PyTorch"],exampleTab]:routeModel==="resnet"?[...chapters,exampleTab]:[chapters[0],chapters[1],["transition","03 过渡层"],["coding","04 手写 PyTorch"],exampleTab];
   routePage=available.some(([v])=>v===requestedPage)?requestedPage:"start";
   visited.add(routeModel+"/"+routePage);save("nnlab-visited",[...visited].join("|"));
   const chap=available.find(([k])=>k===routePage)[1];
@@ -2546,6 +2651,10 @@ function route(){
     E("lesson-title").textContent="LeNet-5：一个早期卷积网络";
     E("lesson-intro").textContent="跟着 1998 年论文逐层读形状，再看现代代码为什么常和原版不同。";
   }
+  if(routePage==="inception"){
+    E("lesson-title").textContent="GoogLeNet：把不同尺度并在一起";
+    E("lesson-intro").textContent="追踪 3a 的四路输出，再把整网切到训练或推理看看。";
+  }
   if(routePage==="pyramid"){
     E("lesson-title").textContent="Pyramid RNN：合并相邻时间步";
     E("lesson-intro").textContent="和普通深层 BiRNN 用同一个双向结构，区别在跨层时怎样组织序列。";
@@ -2563,6 +2672,8 @@ function route(){
   if(!E("cnn-stack").hidden)setupCnnStack();
   E("cnn-lenet").hidden=routePage!=="lenet"||routeModel!=="cnn";
   if(!E("cnn-lenet").hidden)setupLeNet();
+  E("cnn-inception").hidden=routePage!=="inception"||routeModel!=="cnn";
+  if(!E("cnn-inception").hidden)setupInception();
   E("resnet-lab").hidden=routePage!=="lab"||routeModel!=="resnet";
   if(!E("resnet-lab").hidden)setupResidualLab();
   E("densenet-lab").hidden=routePage!=="lab"||routeModel!=="densenet";
@@ -2571,13 +2682,13 @@ function route(){
   if(!E("densenet-transition").hidden)setupTransitionLab();
   lastRoute=routeModel+"/"+routePage;
   if(previous&&previous!==lastRoute){
-    const lessonMotionPanel=["overview","lab","cnn-lab","cnn-stack","cnn-lenet","resnet-lab","densenet-lab","densenet-transition","coding"].map(E).find(panel=>!panel.hidden);
+    const lessonMotionPanel=["overview","lab","cnn-lab","cnn-stack","cnn-lenet","cnn-inception","resnet-lab","densenet-lab","densenet-transition","coding"].map(E).find(panel=>!panel.hidden);
     appearUi("lesson-content",lessonMotionPanel);
   }
 }
 function installChapterSearch(){
   const sheet=E("nnlab-search"),button=E("search-open"),input=E("search-input"),list=E("search-list");
-  const extra={"mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","cnn/lab":"互相关 卷积核 共享 梯度 cnn convolution backward","cnn/stack":"感受野 层叠 stride pooling receptive field 尺寸 通道 maxpool","cnn/lenet":"LeNet-5 1998 C3 C5 RBF 部分连接 早期卷积 分类","cnn/coding":"cnn conv2d notebook 编辑器 torch pytorch 手写分类器","resnet/start":"捷径 残差 加法 shortcut","resnet/lab":"残差 恒等 投影 梯度 加法 projection shortcut","resnet/coding":"手写 basicblock 残差 工作台 conv2d batchnorm2d","densenet/start":"concat 拼接 通道 growth","densenet/lab":"梯度 汇总 增长率 denseblock concat","densenet/coding":"手写 denseblock concat 通道 pytorch 代码 工作台","densenet/transition":"压缩 过渡层 降采样 average pooling avgpool transition 1×1","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度","rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell","rnn/coding":"双向 RNN 手写 stackedbirnn 序列梯度 torch 工作台"};
+  const extra={"mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","cnn/lab":"互相关 卷积核 共享 梯度 cnn convolution backward","cnn/stack":"感受野 层叠 stride pooling receptive field 尺寸 通道 maxpool","cnn/lenet":"LeNet-5 1998 C3 C5 RBF 部分连接 早期卷积 分类","cnn/inception":"googlenet inception v1 bottleneck 3a 4a 4d concat 辅助头 降通道","cnn/coding":"cnn conv2d notebook 编辑器 torch pytorch 手写分类器","resnet/start":"捷径 残差 加法 shortcut","resnet/lab":"残差 恒等 投影 梯度 加法 projection shortcut","resnet/coding":"手写 basicblock 残差 工作台 conv2d batchnorm2d","densenet/start":"concat 拼接 通道 growth","densenet/lab":"梯度 汇总 增长率 denseblock concat","densenet/coding":"手写 denseblock concat 通道 pytorch 代码 工作台","densenet/transition":"压缩 过渡层 降采样 average pooling avgpool transition 1×1","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度","rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell","rnn/coding":"双向 RNN 手写 stackedbirnn 序列梯度 torch 工作台"};
   const index=tracks.flatMap(([model,,info,stops])=>stops.filter(([slug])=>slug).map(([slug,title])=>{
     const key=model+"/"+slug;
     return {path:"#"+key,name:names[model],title,terms:(title+" "+names[model]+" "+info+" "+(extra[key]??"")).toLowerCase()};
