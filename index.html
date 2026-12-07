@@ -165,7 +165,7 @@ const model={
   mlp:{n:"01 / 全连接网络",title:"MLP：从输入到预测",lead:"训练一个有两个输入、两个隐藏单元、一个输出的小网络。结构图、交互和代码用同样的尺寸。",flow:[["输入","[N, 2]"],["Linear","2 → 2"],["ReLU","[N, 2]"],["Linear","2 → 1"],["预测","[N, 1]"]],
     insight:"每个隐藏单元都读到所有输入。两层纯线性变换仍然只是一个仿射变换；插入 ReLU 后才有非线性表达能力。",limit:"全连接不利用邻接关系。把大图直接摊平，权重随输入尺寸增加，同一种局部纹理在不同位置也不会自动共享检测器。",chapters:"第 1 节：线性层和 ReLU · 第 2 节：前向、梯度与 SGD · 第 3 节：手写 nn.Module"},
   cnn:{n:"02 / 卷积神经网络",title:"CNN：同一个检测器扫过整张图",lead:"这个结构例使用 NCHW 张量，3×3 核、步幅 1、无填充。数值实验先只看一个核；结构示例再看两个输出通道。",flow:[["输入","[N, 1, 5, 5]"],["Conv2d","1 → 2 通道"],["ReLU","[N, 2, 3, 3]"],["汇聚","[N, 2]"],["Linear","[N, K]"]],
-    insight:"卷积核只读取局部窗口，但同样的权重会在许多位置重复使用。反向时，同一个核权重收到来自各位置的梯度并求和。",limit:"步幅、填充改变尺寸与边界行为。卷积能让局部模式随输入移动，不等于最终输出始终是平移不变的。",chapters:"滑窗与共享梯度已开放。可运行的手写卷积分类器练习待制作。"},
+    insight:"卷积核只读取局部窗口，但同样的权重会在许多位置重复使用。反向时，同一个核权重收到来自各位置的梯度并求和。",limit:"步幅、填充改变尺寸与边界行为。卷积能让局部模式随输入移动，不等于最终输出始终是平移不变的。",chapters:"滑窗、共享梯度和手写卷积分类器均已开放。"},
   resnet:{n:"03 / 残差网络",title:"ResNet：学变化，保留原输入",lead:"从一个 BasicBlock 开始。输入沿主支路计算 F(x)，沿捷径传递 x；两路形状必须匹配才可以相加。",flow:[["输入 x","[N, C, H, W]"],["残差支路 F(x)","3×3 → BN → ReLU → 3×3 → BN"],["相加 ⊕","F(x) + x"],["ReLU","[N, C, H, W]"]],
     insight:"在相加节点，上游梯度会传给两个输入。对恒等捷径，相加前对 x 的导数有一条直接路径；这有助于训练深层网络，但不保证任何深度都好训练。",limit:"改变通道数或步幅时，恒等捷径不能直接相加。可以用带相同步幅的 1×1 投影匹配形状，再相加。",chapters:"待制作：恒等与投影 · 两条梯度路径 · 手写 BasicBlock"},
   densenet:{n:"04 / 密集连接网络",title:"DenseNet：旧特征保留，新特征追加",
@@ -916,12 +916,12 @@ const examples={
   ["金字塔对照","8×8 → 4×16 → 2×16","与普通叠层不同，先在时间轴相邻配对。这里只示范配对，不实现论文里的 pBLSTM。","eight = torch.randn(1, 8, 8)\nfour = torch.cat([eight[:, 0::2], eight[:, 1::2]], dim=-1)\nassert four.shape == (1, 4, 16)\nlayer = nn.RNN(16, 4, batch_first=True, bidirectional=True)\nfour_states, _ = layer(four)\ntwo = torch.cat([four_states[:, 0::2], four_states[:, 1::2]], dim=-1)\nassert two.shape == (1, 2, 16)"]
  ]
 };
-function structureExamples(el,key){
+function structureExamples(el,key,workbench=false){
  const steps=examples[key];
  el.innerHTML='<section class="structure-code"><header><span class="micro">STRUCTURE → CODE</span><h3>按框看示例</h3><p>先选一个结构块，读几行代码并猜一下形状，再收起示例自己写。片段按顺序衔接，不会填进练习编辑器。</p></header>'+
  '<div class="examples-nav" role="group" aria-label="结构块">'+steps.map(([name],i)=>'<button type="button" data-example="'+i+'">'+(i+1)+'. '+name+'</button>').join("")+'</div>'+
  '<div class="examples-panel" aria-live="polite"><code class="example-shape"></code><p class="example-why"></p><pre><code class="example-snippet"></code></pre></div>'+
- '<footer class="example-tail"><span>只读示例，不在此页运行。后续片段沿用前面的变量。</span>'+(key==="mlp"?'<button class="primary" id="examples-return" type="button">收起示例，开始手写</button>':'')+'</footer></section>';
+ '<footer class="example-tail"><span>只读示例，不在此页运行。后续片段沿用前面的变量。</span>'+(workbench?'<button class="primary" id="examples-return" type="button">收起示例，开始手写</button>':'')+'</footer></section>';
  function choose(i){
   const [,shape,why,code]=steps[i];
   for(const b of el.querySelectorAll("[data-example]"))b.setAttribute("aria-pressed",String(i===+b.dataset.example));
@@ -933,12 +933,30 @@ function structureExamples(el,key){
  choose(0);
 }
 
-function setupCoding(){
-  E("coding").innerHTML='<p class="ide-intro" style="margin:0">写完整的 <code>TinyMLP</code>。像 Notebook 一样运行一个代码单元，下面直接显示 PyTorch 输出。每次运行重建模型，互不污染。</p>'+
-    '<div class="ide"><div class="ide-title"><b><i>DL</i> MLP 工作台</b><span id="kernel" class="kernel" role="status">检查内核…</span><div class="ide-actions"><button type="button" id="run-cell" class="ide-run">▶ 运行单元</button><button type="button" id="grade-cell">检查</button><button type="button" id="export-cell">导出</button> <button type="button" id="open-hints" aria-controls="ide-hints">提示</button></div></div>'+
-    '<div class="ide-grid"><aside class="ide-files" aria-label="练习文件"><h3>资源管理器</h3><button type="button" id="show-source" aria-current="true"><span>PY</span>mlp.py</button><button type="button" id="show-guide"><span>MD</span>练习说明</button><button type="button" id="show-examples"><span>PY</span>结构示例</button></aside>'+
-    '<div><div class="ide-editor-tab" id="ide-tab"><span>PY</span>mlp.py <small>Shift + Enter · 运行单元</small></div><div id="ide-workarea" class="ide-editing"><pre class="lines" id="ide-lines" aria-hidden="true"></pre>'+
-    '<div class="editor-layers"><pre id="ide-colors" class="code-colors" aria-hidden="true"></pre><textarea id="code-cell" aria-label="mlp.py Python 代码编辑器" wrap="off" spellcheck="false" autocapitalize="off"></textarea></div></div>'+
+let workbenchModel="";
+const cnnCell=`import torch
+from torch import nn
+
+class TinyCNN(nn.Module):
+    def __init__(self):
+        # 准备卷积和分类头
+        pass
+
+    def forward(self, x):
+        # 卷积 → 激活 → 空间平均 → 三类分数
+        pass
+`;
+function setupCoding(lesson){
+  workbenchModel=lesson;
+  const cnn=lesson==="cnn",file=lesson+".py",draft="dl-atlas-"+lesson+"-code";
+  const intro=cnn?"写完整的 <code>TinyCNN</code>。输入是 [N, 1, H, W]，输出是三类分数 [N, 3]。先看结构示例，再手写复现。":"写完整的 <code>TinyMLP</code>。像 Notebook 一样运行一个代码单元，下面直接显示 PyTorch 输出。每次运行重建模型，互不污染。";
+  const guide=cnn?'<h3>实现目标</h3><p>注册一层卷积和一个分类头。卷积用 3×3 核，不填充，输入 1 通道、输出 2 通道。分类头要输出三类分数，不先做 softmax。</p><p>公开样例是 [1, 1, 5, 5]；检查会再试另一种空间尺寸和两组梯度。每次运行从固定参数重建。</p><details><summary>提示：滑窗之后还剩什么？</summary><p>特征图有 2 个通道。保留 N、C，只聚合空间轴。</p></details><details><summary>提示：如何读出每个通道？</summary><p>用张量的 mean，指定末尾两个轴。检查分类头接收的特征维。</p></details>':'';
+
+  E("coding").innerHTML='<p class="ide-intro" style="margin:0">'+intro+'</p>'+
+    '<div class="ide"><div class="ide-title"><b><i>DL</i> '+lesson.toUpperCase()+' 工作台</b><span id="kernel" class="kernel" role="status">检查内核…</span><div class="ide-actions"><button type="button" id="run-cell" class="ide-run">▶ 运行单元</button><button type="button" id="grade-cell">检查</button><button type="button" id="export-cell">导出</button> <button type="button" id="open-hints" aria-controls="ide-hints">提示</button></div></div>'+
+    '<div class="ide-grid"><aside class="ide-files" aria-label="练习文件"><h3>资源管理器</h3><button type="button" id="show-source" aria-current="true"><span>PY</span>'+file+'</button><button type="button" id="show-guide"><span>MD</span>练习说明</button><button type="button" id="show-examples"><span>PY</span>结构示例</button></aside>'+
+    '<div><div class="ide-editor-tab" id="ide-tab"><span>PY</span>'+file+' <small>Shift + Enter · 运行单元</small></div><div id="ide-workarea" class="ide-editing"><pre class="lines" id="ide-lines" aria-hidden="true"></pre>'+
+    '<div class="editor-layers"><pre id="ide-colors" class="code-colors" aria-hidden="true"></pre><textarea id="code-cell" aria-label="'+file+' Python 代码编辑器" wrap="off" spellcheck="false" autocapitalize="off"></textarea></div></div>'+
     '<div id="ide-guide" class="ide-readme" hidden><h3>实现目标</h3><p>在 <code>__init__</code> 中调用 <code>super().__init__()</code> 后注册两个 Linear 层。在 <code>forward</code> 中按 Linear → ReLU → Linear 的顺序返回结果。</p>'+
     '<p>先运行公开样例，再用「检查」验证更多输入的前向和梯度。练习支持 Linear、ReLU、局部变量和 return，不是任意 Python 终端。后端负责设置权重、算损失和执行 SGD。</p>'+
     '<details><summary>提示：层的尺寸</summary><p><code>nn.Linear(in_features, out_features)</code>。隐藏层输入两维、输出两维，输出层只返回一维。</p></details>'+
@@ -948,7 +966,9 @@ function setupCoding(){
     '<pre id="cell-output" class="output" role="log" aria-live="polite">等待运行。</pre><div class="ide-bottom"><span id="cell-count">In [ ] · Python</span><span id="cursor-pos">行 1，列 1</span></div></div></div></div>';
   const input=E("code-cell"),painted=E("ide-colors"),numbers=E("ide-lines"),output=E("cell-output");
   let ready=false,running=false,runCount=0,errorLine=null,leaveTab=false;
-  input.value=saved("dl-atlas-mlp-code",mlpCell);
+  const current=()=>E("code-cell")===input;
+  input.value=saved(draft,cnn?cnnCell:mlpCell);
+  if(cnn)E("ide-guide").innerHTML=guide;
   const safe=s=>s.replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
   function highlight(code){
     const re=/(#[^\n]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\b(?:import|from|class|def|return|pass|as|None|self|super)\b|\b\d+(?:\.\d+)?\b)/g;
@@ -982,7 +1002,7 @@ function setupCoding(){
     const source=tab==="source";
     E("ide-workarea").hidden=!source;E("ide-guide").hidden=tab!=="guide";
     E("ide-tab").hidden=!source;E("ide-examples").hidden=tab!=="examples";
-    E("ide-hints").hidden=tab==="examples";
+    E("ide-hints").hidden=cnn||tab==="examples";
     for(const name of ["source","guide","examples"]){
       if(name===tab)E("show-"+name).setAttribute("aria-current","true");else E("show-"+name).removeAttribute("aria-current");
     }
@@ -998,11 +1018,12 @@ function setupCoding(){
       const r=await fetch("/api/status",{cache:"no-store",signal:AbortSignal.timeout(3000)});
       ready=r.ok&&(await r.json()).engine==="PyTorch CPU";
     }catch{ready=false}
-    status(ready?"PyTorch CPU · 已连接":"内核未连接",ready);
+    if(current())status(ready?"PyTorch CPU · 已连接":"内核未连接",ready);
   }
   async function execute(mode){
     if(running)return;
     if(!ready)await probe();
+    if(!current())return;
     if(!ready){write(["后端未连接。请启动 python serve.py 并从 localhost 打开工作台。"],"fail");return}
     running=true;const n=++runCount;errorLine=null;E("go-line").hidden=true;
     E("cell-count").textContent="In ["+n+"] · 正在执行";
@@ -1011,16 +1032,18 @@ function setupCoding(){
     write(["In ["+n+"]: "+(mode==="grade"?"检查模型与梯度":"运行公开样例")+"…"]);
     try{
       const r=await fetch("/api/run",{method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({mode,source:input.value}),signal:AbortSignal.timeout(10000)});
+        body:JSON.stringify({mode,lesson,source:input.value}),signal:AbortSignal.timeout(10000)});
       const data=await r.json();
+      if(!current())return;
       write(["Out ["+n+"]",...(Number.isInteger(data.line)?["第 "+data.line+" 行"]:[]),...(Array.isArray(data.lines)?data.lines:["无输出。"])],data.ok?"pass":"fail");
       if(Number.isInteger(data.line)){errorLine=data.line;E("go-line").hidden=false}
     }catch{
-      ready=false;write(["运行未完成。请确认 localhost 后端仍在运行，再试一次。"],"fail");
+      ready=false;if(current())write(["运行未完成。请确认 localhost 后端仍在运行，再试一次。"],"fail");
     }finally{
-      running=false;E("run-cell").disabled=E("grade-cell").disabled=false;
+      running=false;
+      if(current()){E("run-cell").disabled=E("grade-cell").disabled=false;
       status(ready?"PyTorch CPU · 已连接":"内核未连接",ready);
-      E("cell-count").textContent="In ["+n+"] · Python";
+      E("cell-count").textContent="In ["+n+"] · Python";}
     }
   }
   E("run-cell").onclick=()=>execute("run");E("grade-cell").onclick=()=>execute("grade");
@@ -1031,15 +1054,15 @@ function setupCoding(){
     const start=lines.slice(0,row).reduce((sum,line)=>sum+line.length+1,0);
     input.setSelectionRange(start,start+lines[row].length);input.scrollTop=Math.max(0,20*(row-2));syncScroll();coords();
   };
-  structureExamples(E("ide-examples"),"mlp");
+  structureExamples(E("ide-examples"),lesson,true);
   E("show-source").onclick=()=>show("source",true);E("show-guide").onclick=()=>show("guide");
   E("show-examples").onclick=()=>show("examples");
   E("examples-return").onclick=()=>show("source",true);
   E("export-cell").onclick=()=>{
     const a=document.createElement("a"),url=URL.createObjectURL(new Blob([input.value],{type:"text/plain;charset=utf-8"}));
-    a.href=url;a.download="mlp.py";a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);
+    a.href=url;a.download=file;a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);
   };
-  input.oninput=()=>{save("dl-atlas-mlp-code",input.value);paintEditor()};
+  input.oninput=()=>{save(draft,input.value);paintEditor()};
   input.onscroll=syncScroll;
   for(const type of ["click","keyup","select"])input.addEventListener(type,coords);
   input.addEventListener("keydown",e=>{
@@ -1053,14 +1076,19 @@ function setupCoding(){
     }
     leaveTab=false;
   });
-  initHints(input);
-  E("open-hints").onclick=()=>{show("source");E("ide-hints").open=true;E("hint-question").focus()};
+  if(cnn){
+    E("ide-hints").hidden=true;
+    E("open-hints").onclick=()=>{show("guide");E("ide-guide").querySelector("summary").focus()};
+  }else{
+    initHints(input);
+    E("open-hints").onclick=()=>{show("source");E("ide-hints").open=true;E("hint-question").focus()};
+  }
   paintEditor();probe();
 }
 const names={mlp:"MLP",cnn:"CNN",resnet:"ResNet",densenet:"DenseNet",rnn:"RNN"};
 const tracks=[
   ["mlp","01","全连接",[["start","结构 · 线性层与 ReLU"],["lab","实验 · 前向、反向与 SGD"],["coding","代码 · 手写 nn.Module"]]],
-  ["cnn","02","空间",[["start","结构 · 局部连接与权重共享"],["lab","实验 · 滑窗与梯度累加"],["examples","代码 · 结构示例"]]],
+  ["cnn","02","空间",[["start","结构 · 局部连接与权重共享"],["lab","实验 · 滑窗与梯度累加"],["coding","代码 · 手写 TinyCNN"]]],
   ["resnet","03","残差",[["start","结构 · 恒等与投影"],[null,"实验 · 捷径上的梯度"],["examples","代码 · 结构示例"]]],
   ["densenet","04","密集连接",[["start","结构 · Concat 与通道来源"],[null,"实验 · 多层特征流和反向"],["examples","代码 · 结构示例"]]],
   ["rnn","05","序列",[["start","结构与实验 · 双向及深层 RNN"],["pyramid","实验 · 金字塔 RNN"],["examples","代码 · 结构示例"]]]
@@ -1096,7 +1124,7 @@ function route(){
     road();return;
   }
   const exampleTab=["examples","结构示例"];
-  const available=routeModel==="mlp"?chapters:routeModel==="rnn"?[chapters[0],["pyramid","02 金字塔 RNN"],exampleTab]:routeModel==="cnn"?[chapters[0],chapters[1],exampleTab]:[chapters[0],exampleTab];
+  const available=routeModel==="mlp"?chapters:routeModel==="rnn"?[chapters[0],["pyramid","02 金字塔 RNN"],exampleTab]:routeModel==="cnn"?[...chapters,exampleTab]:[chapters[0],exampleTab];
   routePage=available.some(([v])=>v===requestedPage)?requestedPage:"start";
   visited.add(routeModel+"/"+routePage);save("dl-atlas-visited",[...visited].join("|"));
   const chap=available.find(([k])=>k===routePage)[1];
@@ -1117,12 +1145,13 @@ function route(){
   if(routePage==="pyramid")pyramidDemo();else if(routeModel==="rnn"&&routePage==="start")recurrentDemo();
   E("overview").hidden=routePage!=="start"&&routePage!=="pyramid"&&routePage!=="examples";E("lab").hidden=routePage!=="lab"||routeModel!=="mlp";E("coding").hidden=routePage!=="coding";
   E("cnn-lab").hidden=routePage!=="lab"||routeModel!=="cnn";
+  if(routePage==="coding"&&workbenchModel!==routeModel)setupCoding(routeModel);
   if(!E("lab").hidden)paint();
   if(!E("cnn-lab").hidden)setupConvLab();
 }
 function installAtlasSearch(){
   const sheet=E("atlas-search"),button=E("search-open"),input=E("search-input"),list=E("search-list");
-  const extra={"mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","cnn/lab":"互相关 卷积核 共享 梯度 cnn convolution backward","resnet/start":"捷径 残差 加法 shortcut","densenet/start":"concat 拼接 通道 growth","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度","rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell"};
+  const extra={"mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","cnn/lab":"互相关 卷积核 共享 梯度 cnn convolution backward","cnn/coding":"cnn conv2d notebook 编辑器 torch pytorch 手写分类器","resnet/start":"捷径 残差 加法 shortcut","densenet/start":"concat 拼接 通道 growth","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度","rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell"};
   const index=tracks.flatMap(([model,,info,stops])=>stops.filter(([slug])=>slug).map(([slug,title])=>{
     const key=model+"/"+slug;
     return {path:"#"+key,name:names[model],title,terms:(title+" "+names[model]+" "+info+" "+(extra[key]??"")).toLowerCase()};
@@ -1172,7 +1201,7 @@ function installAtlasSearch(){
     }
   });
 }
-setupLab();setupCoding();installAtlasSearch();
+setupLab();installAtlasSearch();
 addEventListener("hashchange",()=>{route();scrollTo(0,0)});
 route();
 </script>
