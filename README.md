@@ -1,0 +1,22 @@
+# DL Atlas / 神经网络学习地图
+
+浏览器只有一个页面。结构和数值动画可离线打开。手写区是 VS Code 风格编辑器加 Notebook 式的运行与输出；打开 localhost 版本后，不用切换到另一个编辑器或终端。
+
+## 运行（Windows PowerShell）
+
+在仓库目录执行：
+
+```powershell
+python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+python serve.py
+```
+
+如果已装 PyTorch，跳过第一条；也可双击 Windows 的 `Start-Atlas.cmd` 启动并自动打开网页。打开 `http://127.0.0.1:8765/`，选择 MLP → 手写 PyTorch。按 **Shift+Enter** 运行公开样例；点 **检查** 进一步验证批量输出和梯度。控制台显示实际 PyTorch CPU 输出。Ctrl+C 停服务。
+
+直接双击 `index.html` 仍能看教材、用数值实验和写代码；浏览器不会把离线计算或格式检查冒充 PyTorch 后端。编辑草稿保存在当前浏览器本地。
+
+## 执行边界
+
+第一版只有 MLP 的模型单元；每次运行都从固定权重重建模型，不继承上一次的张量或优化器状态。后端将课程支持的 `nn.Linear`、ReLU、张量变量和调用解析为受限操作，再交给真实 PyTorch。不是通用的 Jupyter 内核，不执行任意 Python，也不开放公网。测试跑在后端，练习页不默认展示参考解。导出的 `mlp.py` 是自己写的模型定义。
+
+运行测试：`python -m unittest -v test_runner.py`。

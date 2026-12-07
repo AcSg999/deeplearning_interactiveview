@@ -19,6 +19,9 @@ h1,h2,h3,p{margin:0}h1,h2{font-weight:800;line-height:1.16}h1{font-size:clamp(2.
 pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:auto;font:13px/1.55 var(--mono);margin:11px 0}code{font-family:var(--mono)}details{border-top:1px solid var(--line);padding:10px 0}summary{cursor:pointer;font-weight:700}.answers label{display:block;margin:7px 0}.answers input{border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:8px;padding:7px 9px;max-width:100%;width:min(100%,29rem);font:13px var(--mono)}.answers label span{display:block}.notice{color:var(--muted);min-height:1.4rem}footer{color:var(--muted);margin:25px 0 29px;font-size:.84rem}
 @media(max-width:720px){.wrap{width:calc(100% - 29px)}.top .wrap{width:calc(100% - 24px);gap:10px}.brand{font-size:.91rem}.crumbs{font-size:.76rem;gap:5px}.crumbs b{display:none}.top-actions .symbols-link{display:none}.map-title{display:block;padding:24px 0 22px}.map-title>.button{margin-top:14px}.map-title h1{margin-bottom:8px}.road{grid-template-columns:1fr;gap:0;padding:6px 0 13px}.road::before{display:none}.route-group{padding:10px 0 4px;border-bottom:1px solid var(--line)}.route-group:last-child{border-bottom:0}.route-group::after{top:54px}.station{min-height:42px}.lesson{margin-top:17px}.page{padding:15px}.lab,.insights{grid-template-columns:1fr}.graph svg{min-height:150px}}
 @media(prefers-reduced-motion:reduce){.graph .signal{animation:none}}
+/* Coding is a distinct workbench inside the Atlas chapter shell. */
+#coding{padding:0;overflow:hidden}.ide{background:#1e1f23;color:#d4d7de;--ide-edge:#383a43;font-size:.86rem;line-height:1.5}.ide button{min-height:32px;padding:4px 9px;border-radius:4px;background:#30333a;color:#e6e8ed;border:1px solid #464a55;font-weight:650}.ide button.ide-run{background:#285e49;border-color:#458c6d;color:#fff}.ide button:focus-visible,.ide textarea:focus-visible{outline:2px solid #88bbff;outline-offset:-2px}.ide-title{display:flex;align-items:center;justify-content:space-between;gap:7px;flex-wrap:wrap;background:#25272c;padding:7px 11px;border-bottom:1px solid var(--ide-edge)}.ide-title b{display:flex;align-items:center;gap:8px}.ide-title b i{font:800 .73rem var(--mono);color:#9fd1fb}.ide-actions{display:flex;gap:6px;flex-wrap:wrap}.kernel{display:inline-flex;align-items:center;gap:6px;font-size:.75rem;color:#bec4ce}.kernel::before{content:"";width:8px;height:8px;border-radius:100%;background:#b9a16e}.kernel[data-ready]::before{background:#78cc9d}.ide-grid{display:grid;grid-template-columns:156px minmax(0,1fr);min-width:0}.ide-files{background:#26282e;border-right:1px solid var(--ide-edge);padding:11px 9px 13px;min-width:0}.ide-files h3,.ide-panel-head b{font-size:.7rem;letter-spacing:.10em;text-transform:uppercase;color:#a9abb8;margin-bottom:8px}.ide-files button{width:100%;justify-content:flex-start;background:transparent;border:0;min-height:31px}.ide-files button[aria-current]{background:#343845;border-left:2px solid #74b4ff}.ide-files button span,.ide-editor-tab span{color:#8dc3ff;margin-right:6px;font:800 .72rem var(--mono)}.ide-editor-tab{display:flex;align-items:center;padding:9px 12px;background:#25272c;border-bottom:1px solid var(--ide-edge);font-family:var(--mono)}.ide-editor-tab small{margin-left:auto;color:#a7adb9}.ide-editing{height:329px;position:relative;display:grid;grid-template-columns:46px minmax(0,1fr);overflow:hidden}.ide-editing .lines{overflow:hidden;background:#22232a;color:#9a9eac;text-align:right;white-space:pre;margin:0;padding:12px 8px 0 2px;font:13px/20px var(--mono);border-radius:0}.editor-layers{min-width:0;position:relative;overflow:hidden}.editor-layers .code-colors,.editor-layers textarea{font:13px/20px var(--mono);tab-size:4;white-space:pre;padding:12px;margin:0;border-radius:0;border:0;position:absolute;inset:0;width:100%;height:100%;overflow:auto;box-sizing:border-box}.editor-layers .code-colors{pointer-events:none;background:#1e1f23;color:#e1e3e9;scrollbar-width:none}.editor-layers textarea{resize:none;background:transparent;color:transparent;caret-color:#e6eaf0}.editor-layers textarea::selection{background:#34669c88;color:transparent}.code-colors .kw{color:#d9a9f6}.code-colors .comment{color:#a0bc91}.code-colors .number{color:#a7d9ba}.code-colors .string{color:#e6b99d}.ide-readme{padding:14px;min-height:250px}.ide-readme p{margin:0 0 8px}.ide-panel-head{background:#24262b;border-top:1px solid var(--ide-edge);padding:7px 12px;display:flex;align-items:center;justify-content:space-between;gap:10px}.ide-panel-head b{margin:0}.ide .output{padding:9px 12px;min-height:108px;max-height:190px;background:#1c1d21;border-radius:0;color:#dce1e9;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}.ide .output[data-result=pass]{color:#9fe0af}.ide .output[data-result=fail]{color:#ffc8a3}.ide-bottom{padding:4px 11px;background:#2b496e;color:#e6edf8;display:flex;justify-content:space-between;gap:5px;flex-wrap:wrap;font-size:.75rem}.ide-intro{background:var(--surface);border-bottom:1px solid var(--line);padding:13px 17px;color:var(--muted)}.ide-intro code{overflow-wrap:anywhere}
+@media(max-width:720px){.ide-grid{grid-template-columns:minmax(0,1fr)}.ide-files{display:flex;align-items:center;gap:7px;border-bottom:1px solid var(--ide-edge);border-right:0;padding:5px 8px}.ide-files h3{display:none}.ide-files button{width:auto}.ide-editing{height:320px;grid-template-columns:36px minmax(0,1fr)}.ide-editor-tab small{display:none}.ide-title{padding:6px 8px}.ide-title b{font-size:.76rem}}
 </style>
 </head>
 <body>
@@ -169,53 +172,127 @@ function setupLab(){
 function dial(id,label,min,max,step,value){
   return '<label for="input-'+id+'"><span>'+label+'</span><input id="input-'+id+'" type="range" min="'+min+'" max="'+max+'" step="'+step+'" value="'+value+'"><output id="dial-'+id+'"></output></label>';
 }
-const pyTemplate=[
- "import torch","from torch import nn","","class TinyMLP(nn.Module):",
- "    def __init__(self):","        super().__init__()","        self.hidden = __H__",
- "        self.out = __O__","","    def forward(self, x):","        h = __R__","        return __Y__",
- "","model = TinyMLP()","x = torch.tensor([[0.7, -0.2]])","target = torch.tensor([[0.8]])",
- "with torch.no_grad():","    model.hidden.weight.copy_(torch.tensor([[0.8, -0.4], [-0.3, 0.75]]))",
- "    model.hidden.bias.copy_(torch.tensor([0.10, -0.04]))",
- "    model.out.weight.copy_(torch.tensor([[0.62, -0.50]]))","    model.out.bias.copy_(torch.tensor([0.07]))",
- "opt = torch.optim.SGD(model.parameters(), lr=0.12)","opt.zero_grad()","pred = model(x)",
- "assert pred.shape == (1, 1)","assert torch.allclose(pred, torch.tensor([[0.5288]]))",
- "loss = 0.5 * (pred - target).square().mean()","loss.backward()",
- "assert model.hidden.weight.grad[1].abs().max().item() == 0.0","opt.step()",
- "with torch.no_grad():","    new_loss = 0.5 * (model(x) - target).square().mean()",
- "assert new_loss.item() < loss.item()",
- "print(f'prediction={pred.item():.4f}; loss {loss.item():.5f} -> {new_loss.item():.5f}')",""
+const mlpCell=[
+  "import torch","from torch import nn","",
+  "class TinyMLP(nn.Module):","    def __init__(self):","        super().__init__()",
+  "        # 写出两个 Linear 层：2 → 2，然后 2 → 1",
+  "","    def forward(self, x):","        # 将隐藏层的输出经过 ReLU，再送入输出层",
+  "        return x",""
 ].join("\n");
-const ideal=["nn.Linear(2, 2)","nn.Linear(2, 1)","torch.relu(self.hidden(x))","self.out(h)"];
-const tags=["__H__","__O__","__R__","__Y__"];
-const labels=["隐藏线性层","输出线性层","隐藏激活","输出表达式"];
-const canon=s=>s.replace(/\s+/g,"");
-function source(answers){return tags.reduce((src,tag,i)=>src.replace(tag,()=>answers[i]||"TODO"),pyTemplate)}
 function setupCoding(){
-  E("coding").innerHTML='<p>完成四行关键代码。下面的训练脚本直接复用数值实验的初始权重、输入和目标。浏览器只检查写法，不执行 Python；下载后用本地 PyTorch 跑测试。</p>'+
-    '<form class="answers" id="answers">'+labels.map((label,i)=>'<label><span>'+String(i+1)+'. '+label+'</span><input id="answer-'+i+'" spellcheck="false" autocomplete="off" placeholder="在这里填表达式"></label>').join("")+
-    '<div class="controls"><button type="submit" class="primary">检查四行</button><button type="button" id="download">下载当前脚本</button><button type="button" id="download-solution">下载参考解</button></div></form>'+
-    '<p class="notice" id="answer-status" role="status"></p>'+
-    '<details><summary>提示一：看尺寸</summary><p>两层权重的形状依次是 [2, 2] 与 [1, 2]。PyTorch 的 Linear 参数顺序是输入维度、输出维度。</p></details>'+
-    '<details><summary>提示二：看数据流</summary><p>先对第一个 Linear 的结果做 ReLU，再把这个隐藏向量交给第二层。回归输出直接返回。</p></details>'+
-    '<details><summary>展开参考解</summary><pre><code id="solution-preview"></code></pre></details>'+
-    '<pre><code id="py-preview"></code></pre><p>保存脚本后运行 <code>python mlp_exercise.py</code>；缺少 PyTorch 时参照 <a href="https://pytorch.org/get-started/locally/">官方安装说明</a>。</p>';
-  const read=()=>labels.map((_,i)=>E("answer-"+i).value.trim());
-  const refresh=()=>{E("py-preview").textContent=source(read())};
-  E("solution-preview").textContent=source(ideal);
-  E("answers").oninput=()=>{E("answer-status").textContent="";refresh()};
-  E("answers").onsubmit=e=>{
-    e.preventDefault();
-    const mismatched=read().map((n,i)=>canon(n)===canon(ideal[i])||
-      (i===2&&canon(n)==="self.hidden(x).relu()")?null:labels[i]).filter(Boolean);
-    E("answer-status").textContent=mismatched.length?"建议核对："+mismatched.join("、")+"。其他等价写法请用本地脚本验证。":"四行与参考写法一致。下一步下载，再在本地验证输出、梯度和损失。";
-  };
-  function download(code,name){
-    const a=document.createElement("a"),url=URL.createObjectURL(new Blob([code],{type:"text/plain;charset=utf-8"}));
-    a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);
+  E("coding").innerHTML='<p class="ide-intro" style="margin:0">写完整的 <code>TinyMLP</code>。像 Notebook 一样运行一个代码单元，下面直接显示 PyTorch 输出。每次运行重建模型，互不污染。</p>'+
+    '<div class="ide"><div class="ide-title"><b><i>DL</i> MLP 工作台</b><span id="kernel" class="kernel" role="status">检查内核…</span><div class="ide-actions"><button type="button" id="run-cell" class="ide-run">▶ 运行单元</button><button type="button" id="grade-cell">检查</button><button type="button" id="export-cell">导出</button></div></div>'+
+    '<div class="ide-grid"><aside class="ide-files" aria-label="练习文件"><h3>资源管理器</h3><button type="button" id="show-source" aria-current="true"><span>PY</span>mlp.py</button><button type="button" id="show-guide"><span>MD</span>练习说明</button></aside>'+
+    '<div><div class="ide-editor-tab" id="ide-tab"><span>PY</span>mlp.py <small>Shift + Enter · 运行单元</small></div><div id="ide-workarea" class="ide-editing"><pre class="lines" id="ide-lines" aria-hidden="true"></pre>'+
+    '<div class="editor-layers"><pre id="ide-colors" class="code-colors" aria-hidden="true"></pre><textarea id="code-cell" aria-label="mlp.py Python 代码编辑器" wrap="off" spellcheck="false" autocapitalize="off"></textarea></div></div>'+
+    '<div id="ide-guide" class="ide-readme" hidden><h3>实现目标</h3><p>在 <code>__init__</code> 中调用 <code>super().__init__()</code> 后注册两个 Linear 层。在 <code>forward</code> 中按 Linear → ReLU → Linear 的顺序返回结果。</p>'+
+    '<p>先运行公开样例，再用「检查」验证更多输入的前向和梯度。练习支持 Linear、ReLU、局部变量和 return，不是任意 Python 终端。后端负责设置权重、算损失和执行 SGD。</p>'+
+    '<details><summary>提示：层的尺寸</summary><p><code>nn.Linear(in_features, out_features)</code>。隐藏层输入两维、输出两维，输出层只返回一维。</p></details>'+
+    '<details><summary>提示：激活写在哪</summary><p>只在两层 Linear 之间用 ReLU，可写 <code>torch.relu(...)</code> 或张量的 <code>.relu()</code>。</p></details></div>'+
+    '<div class="ide-panel-head"><b>终端 / Notebook 输出</b><div><button id="go-line" type="button" hidden>跳到报错行</button> <button id="clear-output" type="button">清空</button></div></div>'+
+    '<pre id="cell-output" class="output" role="log" aria-live="polite">等待运行。</pre><div class="ide-bottom"><span id="cell-count">In [ ] · Python</span><span id="cursor-pos">行 1，列 1</span></div></div></div></div>';
+  const input=E("code-cell"),painted=E("ide-colors"),numbers=E("ide-lines"),output=E("cell-output");
+  let ready=false,running=false,runCount=0,errorLine=null,leaveTab=false;
+  input.value=saved("dl-atlas-mlp-code",mlpCell);
+  const safe=s=>s.replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+  function highlight(code){
+    const re=/(#[^\n]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\b(?:import|from|class|def|return|pass|as|None|self|super)\b|\b\d+(?:\.\d+)?\b)/g;
+    let result="",cursor=0;
+    for(const match of code.matchAll(re)){
+      const x=match[0];
+      const type=x.startsWith("#")?"comment":/^[\"']/.test(x)?"string":/^\d/.test(x)?"number":"kw";
+      result+=safe(code.slice(cursor,match.index))+'<span class="'+type+'">'+safe(x)+'</span>';
+      cursor=match.index+x.length;
+    }
+    return result+safe(code.slice(cursor))+"\n";
   }
-  E("download").onclick=()=>download(source(read()),"mlp_exercise.py");
-  E("download-solution").onclick=()=>download(source(ideal),"mlp_solution.py");
-  refresh();
+  function coords(){
+    const up=input.value.slice(0,input.selectionStart).split("\n");
+    E("cursor-pos").textContent="行 "+up.length+"，列 "+(up.at(-1).length+1);
+  }
+  function syncScroll(){painted.scrollTop=input.scrollTop;painted.scrollLeft=input.scrollLeft;numbers.scrollTop=input.scrollTop}
+  function paintEditor(){
+    painted.innerHTML=highlight(input.value);
+    numbers.textContent=input.value.split("\n").map((_,i)=>i+1).join("\n")+"\n";
+    syncScroll();coords();
+  }
+  function status(label,on){
+    E("kernel").textContent=label;E("kernel").toggleAttribute("data-ready",on);
+  }
+  function write(lines,result){
+    if(result)output.dataset.result=result;else delete output.dataset.result;
+    output.textContent=lines.join("\n");output.scrollTop=0;
+  }
+  function show(source,focus=false){
+    E("ide-workarea").hidden=!source;E("ide-guide").hidden=source;E("ide-tab").hidden=!source;
+    for(const [id,value] of [["show-source",source],["show-guide",!source]]){
+      if(value)E(id).setAttribute("aria-current","true");else E(id).removeAttribute("aria-current");
+    }
+    if(source){paintEditor();if(focus)input.focus()}
+  }
+  async function probe(){
+    if(location.protocol==="file:"){
+      status("仅编辑 · 内核未连接",false);
+      write(["当前为离线文件。要运行代码，请在仓库目录执行 python serve.py，然后打开 http://127.0.0.1:8765/。"]);
+      return;
+    }
+    try{
+      const r=await fetch("/api/status",{cache:"no-store",signal:AbortSignal.timeout(3000)});
+      ready=r.ok&&(await r.json()).engine==="PyTorch CPU";
+    }catch{ready=false}
+    status(ready?"PyTorch CPU · 已连接":"内核未连接",ready);
+  }
+  async function execute(mode){
+    if(running)return;
+    if(!ready)await probe();
+    if(!ready){write(["后端未连接。请启动 python serve.py 并从 localhost 打开工作台。"],"fail");return}
+    running=true;const n=++runCount;errorLine=null;E("go-line").hidden=true;
+    E("cell-count").textContent="In ["+n+"] · 正在执行";
+    E("run-cell").disabled=E("grade-cell").disabled=true;
+    status("PyTorch CPU · 忙碌",true);
+    write(["In ["+n+"]: "+(mode==="grade"?"检查模型与梯度":"运行公开样例")+"…"]);
+    try{
+      const r=await fetch("/api/run",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({mode,source:input.value}),signal:AbortSignal.timeout(10000)});
+      const data=await r.json();
+      write(["Out ["+n+"]",...(Number.isInteger(data.line)?["第 "+data.line+" 行"]:[]),...(Array.isArray(data.lines)?data.lines:["无输出。"])],data.ok?"pass":"fail");
+      if(Number.isInteger(data.line)){errorLine=data.line;E("go-line").hidden=false}
+    }catch{
+      ready=false;write(["运行未完成。请确认 localhost 后端仍在运行，再试一次。"],"fail");
+    }finally{
+      running=false;E("run-cell").disabled=E("grade-cell").disabled=false;
+      status(ready?"PyTorch CPU · 已连接":"内核未连接",ready);
+      E("cell-count").textContent="In ["+n+"] · Python";
+    }
+  }
+  E("run-cell").onclick=()=>execute("run");E("grade-cell").onclick=()=>execute("grade");
+  E("clear-output").onclick=()=>{errorLine=null;E("go-line").hidden=true;write(["等待运行。"])};
+  E("go-line").onclick=()=>{
+    if(errorLine===null)return;show(true,true);
+    const lines=input.value.split("\n"),row=Math.max(0,Math.min(lines.length-1,errorLine-1));
+    const start=lines.slice(0,row).reduce((sum,line)=>sum+line.length+1,0);
+    input.setSelectionRange(start,start+lines[row].length);input.scrollTop=Math.max(0,20*(row-2));syncScroll();coords();
+  };
+  E("show-source").onclick=()=>show(true,true);E("show-guide").onclick=()=>show(false);
+  E("export-cell").onclick=()=>{
+    const a=document.createElement("a"),url=URL.createObjectURL(new Blob([input.value],{type:"text/plain;charset=utf-8"}));
+    a.href=url;a.download="mlp.py";a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);
+  };
+  input.oninput=()=>{save("dl-atlas-mlp-code",input.value);paintEditor()};
+  input.onscroll=syncScroll;
+  for(const type of ["click","keyup","select"])input.addEventListener(type,coords);
+  input.addEventListener("keydown",e=>{
+    if(e.key==="Enter"&&(e.shiftKey||e.ctrlKey||e.metaKey)){
+      e.preventDefault();execute("run");return;
+    }
+    if(e.key==="Escape"){leaveTab=true;return}
+    if(e.key==="Tab"&&!e.shiftKey&&!leaveTab){
+      e.preventDefault();input.setRangeText("    ",input.selectionStart,input.selectionEnd,"end");
+      input.dispatchEvent(new Event("input"));
+    }
+    leaveTab=false;
+  });
+  paintEditor();probe();
 }
 const names={mlp:"MLP",cnn:"CNN",resnet:"ResNet"};
 const tracks=[
