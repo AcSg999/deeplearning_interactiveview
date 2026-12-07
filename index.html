@@ -1352,7 +1352,13 @@ function correctedHintTopic(q){
   const zh=/(?:^|[。！？!?；;，,])\s*(?:我\s*)?(?:不是(?![只仅])|并非)[^。！？!?；;]+?而是[\s：:,，]*(.*)/u;
   const en=/(?:^|[.!?;,])\s*(?:(?:it is|it's|i am|i'm|i'm really)\s+)?not\s+(?!only\b|just\b|sure\b|yet\b)[^.!?;]+?,\s*but\s+(?!also\b)(.*)/i;
   const m=zh.exec(q)??en.exec(q);
-  if(!m)return null;
+  if(!m){
+    // An explicit opt-out is not a positive topic. Only suppress short
+    // standalone exclusions, not uncertainty, a question or a second clause.
+    const zhExclude=/^(?:请\s*)?(?:(?:不要|不用|不必|别)\s*(?:给我\s*)?(?:解释|讲|说|提示|回答)|(?:我\s*)?(?:不是|并非)\s*(?:在\s*)?问)\s*[^，,。！？!?；;：:\n]{1,85}[。！!]?$/u;
+    const enExclude=/^(?:please\s+)?(?:(?:do not|don't|don’t|no need to)\s+(?:explain|discuss|cover|answer)|(?:(?:i am|i'm|i’m)\s+)?not\s+asking\s+about)\s+[^,.!?:;\n]{1,100}[.!]?$/i;
+    return (zhExclude.test(q)&&!/[吗么][。！!]?$/u.test(q))||enExclude.test(q)?"":null;
+  }
   // Do not guess when the second clause itself makes another correction.
   return /而是|,\s*but\b/i.test(m[1])?"":m[1];
 }
