@@ -1308,8 +1308,8 @@ function correctedHintTopic(q){
 function hintFromRun(question,recent,rules){
   if(!recent||!Object.hasOwn(rules,recent.key))return null;
   if(question&&!/^(?:为什么报错[？?]?|怎么报错了[？?]?|这个错误[？?]?|why (?:this|the) error[?]?)$/i.test(question))return null;
-  const where=Number.isInteger(recent.line)?"（第 "+recent.line+" 行）":"";
-  return {key:recent.key,why:"按当前这份代码的运行提示"+where};
+  const where=Number.isInteger(recent.line)&&recent.line>0?"（第 "+recent.line+" 行）":"";
+  return {key:recent.key,why:"按当前这份代码的运行提示"+where,diagnostic:recent};
 }
 function decideHint(question,choice,source,recent=null){
   if(Object.hasOwn(hintRules,choice))return {key:choice,why:"按你选的卡点"};
@@ -1330,7 +1330,7 @@ function decideHint(question,choice,source,recent=null){
   return {options:[...new Set(options.concat(["inherit","syntax"]))].slice(0,6),why:"我还没定位到你卡在哪。先选一类，或说得更具体一点。"};
 }
 globalThis.DLHint=Object.freeze({decide:decideHint,topics:Object.freeze(Object.keys(hintRules))});
-function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null){
+function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,jump=()=>{}){
   let decision=null,level=0;
   const question=E("hint-question"),choice=E("hint-topic"),output=E("hint-result"),follow=E("hint-more"),refine=E("hint-refine");
   choice.innerHTML='<option value="">我用自己的话描述</option>'+Object.entries(rules).map(([key,item])=>'<option value="'+key+'">'+item.label+'</option>').join("");
@@ -1349,6 +1349,13 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null){
     const rule=rules[decision.key],tag=document.createElement("small"),p=document.createElement("p");
     tag.textContent=decision.why+" · "+rule.label+" · 第 "+(level+1)+" 层";
     p.textContent=rule.steps[level];output.append(tag,p);appearUi("hint-result",output,3);
+    const run=decision.diagnostic;
+    if(run===context()&&Number.isInteger(run?.line)&&run.line>0){
+      const anchor=document.createElement("button");
+      anchor.type="button";anchor.id="hint-line";anchor.textContent="查看报错第 "+run.line+" 行";
+      anchor.onclick=()=>{if(run===context())jump(run.line)};
+      refine.append(anchor);
+    }
     follow.hidden=level>=rule.steps.length-1;
     if(follow.hidden){const n=document.createElement("small");n.textContent="先试着改一处再运行；这里不会替你补代码。";output.append(n)}
   }
@@ -1640,7 +1647,9 @@ function setupCoding(lesson){
       const data=await r.json();
       if(!current())return;
       write(["Out ["+n+"]",...(Number.isInteger(data.line)?["第 "+data.line+" 行"]:[]),...(Array.isArray(data.lines)?data.lines:["无输出。"])],data.ok?"pass":"fail");
-      if(Number.isInteger(data.line)){errorLine=data.line;E("go-line").hidden=false}
+      if(input.value===submitted&&Number.isInteger(data.line)&&data.line>0&&data.line<=submitted.split("\n").length){
+        errorLine=data.line;E("go-line").hidden=false;
+      }
       if(!data.ok&&input.value===submitted&&Object.hasOwn(rules,data.hint)){
         recent={key:data.hint,line:errorLine};
       }
@@ -1655,12 +1664,16 @@ function setupCoding(lesson){
   }
   E("run-cell").onclick=()=>execute("run");E("grade-cell").onclick=()=>execute("grade");
   E("clear-output").onclick=()=>{errorLine=null;recent=null;resetHints();E("go-line").hidden=true;write(["等待运行。"])};
-  E("go-line").onclick=()=>{
-    if(errorLine===null)return;show("source",true);
-    const lines=input.value.split("\n"),row=Math.max(0,Math.min(lines.length-1,errorLine-1));
-    const start=lines.slice(0,row).reduce((sum,line)=>sum+line.length+1,0);
-    input.setSelectionRange(start,start+lines[row].length);input.scrollTop=Math.max(0,20*(row-2));syncScroll();coords();
-  };
+  function jumpToLine(line){
+    const lines=input.value.split("\n");
+    if(!Number.isInteger(line)||line<1||line>lines.length)return;
+    show("source",true);
+    const row=line-1,start=lines.slice(0,row).reduce((sum,value)=>sum+value.length+1,0);
+    const lineHeight=parseFloat(getComputedStyle(input).lineHeight)||21;
+    input.setSelectionRange(start,start+lines[row].length);
+    input.scrollTop=Math.max(0,lineHeight*(row-2));syncScroll();coords();
+  }
+  E("go-line").onclick=()=>jumpToLine(errorLine);
   structureExamples(E("ide-examples"),lesson,true);
   E("show-source").onclick=()=>show("source",true);E("show-guide").onclick=()=>show("guide");
   E("show-examples").onclick=()=>show("examples");
@@ -1669,7 +1682,7 @@ function setupCoding(lesson){
     const a=document.createElement("a"),url=URL.createObjectURL(new Blob([input.value],{type:"text/plain;charset=utf-8"}));
     a.href=url;a.download=file;a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);
   };
-  input.oninput=()=>{recent=null;resetHints();save(draft,input.value);paintEditor()};
+  input.oninput=()=>{errorLine=null;recent=null;E("go-line").hidden=true;resetHints();save(draft,input.value);paintEditor()};
   input.onscroll=syncScroll;
   for(const type of ["click","keyup","select"])input.addEventListener(type,coords);
   input.addEventListener("keydown",e=>{
@@ -1685,7 +1698,7 @@ function setupCoding(lesson){
   });
   if(resnet)E("hint-question").placeholder="例如：恒等捷径应该传哪个张量？";
   else if(cnn)E("hint-question").placeholder="例如：怎么只平均空间维度？";
-  resetHints=initHints(input,rules,resolve,()=>recent);
+  resetHints=initHints(input,rules,resolve,()=>recent,jumpToLine);
   E("open-hints").onclick=()=>{show("source");E("ide-hints").open=true;E("hint-question").focus()};
   paintEditor();probe();
 }
