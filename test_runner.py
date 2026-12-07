@@ -54,8 +54,16 @@ class RunnerTest(unittest.TestCase):
         with self.assertRaises(LessonError) as error:
             parse_model(MODEL.replace("def forward(self, x):", "def forward(self, x)"))
         self.assertEqual(error.exception.line, 10)
-        with self.assertRaisesRegex(LessonError, "2→2"):
+        self.assertEqual(error.exception.hint, "syntax")
+        with self.assertRaisesRegex(LessonError, "2→2") as wrong:
             parse_model(MODEL.replace("nn.Linear(2, 2)", "nn.Linear(2, 3)"))
+        self.assertEqual(wrong.exception.hint, "shapes")
+        with self.assertRaises(LessonError) as missing_init:
+            parse_model(MODEL.replace("        super().__init__()\n", ""))
+        self.assertEqual(missing_init.exception.hint, "setup")
+        with self.assertRaises(LessonError) as incomplete:
+            parse_model(MODEL.replace("        self.out = nn.Linear(2, 1)\n", ""))
+        self.assertIsNone(incomplete.exception.hint)
 
     def test_rejects_outside_lesson_scope(self):
         for bad in ["print('hello')\n" + MODEL, MODEL.replace("return self.out(h)", "return torch.zeros(1)"),

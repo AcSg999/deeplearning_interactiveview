@@ -49,7 +49,7 @@ def parse_model(source, lesson="mlp"):
     try:
         tree = ast.parse(source)
     except (SyntaxError, ValueError, RecursionError) as err:
-        raise LessonError("语法错误：请检查冒号、括号和缩进。", getattr(err, "lineno", None), "syntax" if cnn else None) from None
+        raise LessonError("语法错误：请检查冒号、括号和缩进。", getattr(err, "lineno", None), "syntax") from None
     need(sum(1 for _ in ast.walk(tree)) <= 360, tree, "练习仅支持一个小模型。")
     classes = []
     for node in tree.body:
@@ -94,7 +94,7 @@ def parse_model(source, lesson="mlp"):
         and isinstance(super_call.func, ast.Attribute) and super_call.func.attr == "__init__"
         and isinstance(super_call.func.value, ast.Call) and path(super_call.func.value.func) == ("super",)
         and not super_call.func.value.args and not super_call.func.value.keywords,
-        first, "请先调用 super().__init__()。")
+        first, "请先调用 super().__init__()。", "setup" if not cnn else None)
 
     layers = {}
     for statement in init.body[1:]:
@@ -137,7 +137,7 @@ def parse_model(source, lesson="mlp"):
             "先声明 1→2 的卷积，再声明把 2 维映射到 3 类的 Linear。")
     else:
         need(len(layers) <= 4 and params == [("linear", 2, 2), ("linear", 2, 1)], init,
-            "请按 2→2、2→1 的顺序定义两个 Linear 层。")
+            "请按 2→2、2→1 的顺序定义两个 Linear 层。", "shapes" if len(params) == 2 else None)
 
     forward = methods["forward"]
     var = args_for(forward, 2)[1]

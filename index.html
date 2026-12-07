@@ -951,7 +951,13 @@ function correctedHintTopic(q){
   // Do not guess when the second clause itself makes another correction.
   return /而是|,\s*but\b/i.test(m[1])?"":m[1];
 }
-function decideHint(question,choice,source){
+function hintFromRun(question,recent,rules){
+  if(!recent||!Object.hasOwn(rules,recent.key))return null;
+  if(question&&!/^(?:为什么报错[？?]?|怎么报错了[？?]?|这个错误[？?]?|why (?:this|the) error[?]?)$/i.test(question))return null;
+  const where=Number.isInteger(recent.line)?"（第 "+recent.line+" 行）":"";
+  return {key:recent.key,why:"按当前这份代码的运行提示"+where};
+}
+function decideHint(question,choice,source,recent=null){
   if(Object.hasOwn(hintRules,choice))return {key:choice,why:"按你选的卡点"};
   const q=String(question??"").trim().slice(0,250);
   const corrected=correctedHintTopic(q),focus=corrected??q;
@@ -960,6 +966,8 @@ function decideHint(question,choice,source){
   if(match.length===1||(corrected===null&&match.length>1&&match[0][1]>match[1][1]))
     return {key:match[0][0],why:corrected===null?"根据你描述的卡点":"按你更正后的卡点"};
   if(match.length>1)return {options:match.map(([key])=>key),why:"你提到了不止一个卡点。先选你想解决的那个。"};
+  const tied=hintFromRun(q,recent,hintRules);
+  if(tied)return tied;
   const c=localCodeNotes(source),options=[];
   if(!c.imports)options.push("imports");
   if(!c.hasClass||!c.hasInit||!c.hasForward)options.push("structure");
@@ -1036,9 +1044,8 @@ function decideCnnHint(question,choice,_source,recent=null){
   const options=Object.keys(cnnHints).filter(key=>cnnHints[key].signal.test(focus));
   if(options.length===1)return {key:options[0],why:corrected===null?"根据你描述的卡点":"按你更正后的卡点"};
   if(options.length>1)return {options,why:"这句话可以指几个不同的卡点。先挑你要解决的那个。"};
-  if(recent&&Object.hasOwn(cnnHints,recent.key)&&(/^(?:为什么报错[？?]?|怎么报错了[？?]?|这个错误[？?]?|why (?:this|the) error[?]?)$/i.test(q)||!q)){
-    return {key:recent.key,why:"按当前这份代码的运行提示"+(recent.line?"（第 "+recent.line+" 行）":"")};
-  }
+  const tied=hintFromRun(q,recent,cnnHints);
+  if(tied)return tied;
   return {options:Object.keys(cnnHints),why:"我还没定位到当前卡点。选一个结构，或描述你看到的输入、输出和错误。"};
 }
 globalThis.DLCnnHint=Object.freeze({decide:decideCnnHint});
@@ -1202,7 +1209,7 @@ function setupCoding(lesson){
       if(!current())return;
       write(["Out ["+n+"]",...(Number.isInteger(data.line)?["第 "+data.line+" 行"]:[]),...(Array.isArray(data.lines)?data.lines:["无输出。"])],data.ok?"pass":"fail");
       if(Number.isInteger(data.line)){errorLine=data.line;E("go-line").hidden=false}
-      if(cnn&&!data.ok&&input.value===submitted&&Object.hasOwn(cnnHints,data.hint)){
+      if(!data.ok&&input.value===submitted&&Object.hasOwn(cnn?cnnHints:hintRules,data.hint)){
         recent={key:data.hint,line:errorLine};
       }
     }catch{
@@ -1230,7 +1237,7 @@ function setupCoding(lesson){
     const a=document.createElement("a"),url=URL.createObjectURL(new Blob([input.value],{type:"text/plain;charset=utf-8"}));
     a.href=url;a.download=file;a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);
   };
-  input.oninput=()=>{recent=null;if(cnn)resetHints();save(draft,input.value);paintEditor()};
+  input.oninput=()=>{recent=null;resetHints();save(draft,input.value);paintEditor()};
   input.onscroll=syncScroll;
   for(const type of ["click","keyup","select"])input.addEventListener(type,coords);
   input.addEventListener("keydown",e=>{
@@ -1245,7 +1252,7 @@ function setupCoding(lesson){
     leaveTab=false;
   });
   if(cnn)E("hint-question").placeholder="例如：怎么只平均空间维度？";
-  resetHints=cnn?initHints(input,cnnHints,decideCnnHint,()=>recent):initHints(input);
+  resetHints=cnn?initHints(input,cnnHints,decideCnnHint,()=>recent):initHints(input,hintRules,decideHint,()=>recent);
   E("open-hints").onclick=()=>{show("source");E("ide-hints").open=true;E("hint-question").focus()};
   paintEditor();probe();
 }
