@@ -220,6 +220,85 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .dense-block-row [data-new]{border-color:var(--accent);box-shadow:inset 0 -2px var(--accent)}
 #dense-gate[aria-pressed=true]{border-color:var(--accent);background:var(--rose)}
 @media(max-width:450px){.dense-block-row{font-size:.72rem;grid-template-columns:minmax(61px,1.15fr) repeat(4,minmax(0,1fr))}}
+/* Workbench: warm paper for the brief, one inset surface for actual code. */
+#coding{border-radius:16px;overflow:hidden}
+.ide[data-workbench]{--bench-paper:var(--surface);--bench-muted:var(--muted);--bench-edge:var(--line);
+  --code-surface:#20252c;--code-chrome:#252b34;--code-ink:#eef1f6;--code-muted:#adb8c9;
+  --code-rule:#3d4654;--code-active:#c6b7f0;line-height:1.5;color:var(--ink);background:var(--bench-paper)}
+.ide[data-workbench] .ide-title{background:var(--bench-paper);border-bottom:1px solid var(--bench-edge);
+  padding:18px 22px;justify-content:space-between;gap:12px}
+.ide-mast-label{margin:0 0 3px;color:var(--bench-muted);font-size:.78rem;font-weight:650}
+.ide-mast h2{line-height:1.14;font-size:clamp(1.28rem,2.6vw,1.86rem);font-weight:800;letter-spacing:-.025em}
+.ide-mast h2 code{font-size:.88em;font-weight:750}
+.ide[data-workbench] .ide-actions{gap:6px;align-content:center}
+.ide[data-workbench] .ide-title button{background:transparent;border-color:transparent;color:var(--ink);min-height:37px;padding:5px 9px;border-radius:6px}
+.ide[data-workbench] .ide-title button:hover{background:var(--wash)}
+.ide[data-workbench] .ide-title #grade-cell{border-color:var(--bench-edge)}
+.ide[data-workbench] .ide-title .ide-run{background:var(--ink);color:var(--paper);border-color:var(--ink);padding-inline:13px}
+.ide[data-workbench] .ide-title .ide-run:hover{background:color-mix(in srgb,var(--ink) 89%,var(--accent));color:var(--paper)}
+.ide[data-workbench] .ide-grid{display:grid;grid-template-columns:minmax(0,2.5fr) minmax(225px,1fr);gap:18px;align-items:start;padding:17px 19px 20px}
+.ide-editor-shell{min-width:0;border:1px solid var(--code-rule);border-radius:9px;overflow:hidden;background:var(--code-surface);color:var(--code-ink)}
+.ide[data-workbench] .ide-files{display:flex;align-items:center;flex-wrap:wrap;gap:2px;background:var(--code-chrome);
+  border:0;border-bottom:1px solid var(--code-rule);padding:4px 7px 0;min-width:0}
+.ide[data-workbench] .ide-files button{width:auto;min-height:33px;padding:5px 9px;border-radius:5px 5px 0 0;
+  border:1px solid transparent;border-bottom:2px solid transparent;color:var(--code-muted);background:transparent}
+.ide[data-workbench] .ide-files button:hover{background:#313847;color:var(--code-ink)}
+.ide[data-workbench] .ide-files button[aria-current]{border-bottom-color:var(--code-active);background:var(--code-surface);color:var(--code-ink)}
+.ide[data-workbench] .ide-files button span,.ide[data-workbench] .ide-editor-tab span{color:var(--code-active)}
+.ide[data-workbench] .ide-editor-tab{background:var(--code-surface);color:var(--code-ink);padding:5px 12px;
+  border-bottom:1px solid var(--code-rule);font-size:.74rem}
+.ide[data-workbench] .ide-editor-tab small{font-size:inherit;color:var(--code-muted)}
+.ide[data-workbench] .ide-editor-tab small kbd{font:inherit;border:1px solid var(--code-rule);padding:0 3px;border-radius:3px}
+.ide[data-workbench] .ide-editing{--cell-line:21px;--cell-pad:11px;height:clamp(305px,38vh,405px);grid-template-columns:40px minmax(0,1fr)}
+.ide[data-workbench] .ide-editing .lines,.ide[data-workbench] .editor-layers :is(.code-colors,textarea){
+  font-size:.87rem;line-height:var(--cell-line);padding-block:var(--cell-pad)}
+.ide[data-workbench] .ide-editing .lines{background:var(--code-chrome);color:var(--code-muted);border-right:1px solid var(--code-rule)}
+.ide[data-workbench] .editor-layers{background:var(--code-surface)}
+.ide[data-workbench] .code-colors{background:transparent;color:var(--code-ink)}
+.ide[data-workbench] .code-colors .kw{color:#dcc4fb}
+.ide[data-workbench] .code-colors .comment{color:#a9bda2}
+.ide-current-line{position:absolute;pointer-events:none;inset:0 0 auto;height:var(--cell-line);
+  background:#2c3440;border-left:2px solid var(--code-active);opacity:0}
+.ide[data-workbench] .editor-layers:focus-within .ide-current-line{opacity:1}
+.ide[data-workbench] .editor-layers textarea:focus-visible{outline:1px solid transparent}
+.ide[data-workbench] .editor-layers:has(textarea:focus-visible){box-shadow:inset 0 0 0 1px #8d9ab1}
+.ide[data-workbench] .ide-panel-head,.ide[data-workbench] .ide-bottom{
+  background:var(--code-chrome);color:var(--code-muted);border-color:var(--code-rule);padding-inline:12px}
+.ide[data-workbench] .ide-panel-head b{font-size:.74rem;color:var(--code-ink);letter-spacing:0;text-transform:none}
+.ide[data-workbench] .ide-panel-head button{background:transparent;border-color:var(--code-rule);min-height:27px;color:var(--code-ink)}
+.ide[data-workbench] .output{background:var(--code-surface);min-height:64px;padding:8px 12px;color:var(--code-muted);border-radius:0}
+.ide[data-workbench] .output[data-result=pass]{color:#a6e2bb}
+.ide[data-workbench] .output[data-result=fail]{color:#ffc9bd}
+.ide[data-workbench] .ide-bottom{border-top:1px solid var(--code-rule);font-size:.71rem}
+.ide[data-workbench] .ide-readme,.ide[data-workbench] .structure-code{background:var(--bench-paper);color:var(--ink);padding:17px}
+.ide[data-workbench] .structure-code button{border-color:var(--line);background:var(--paper);color:var(--ink)}
+.ide[data-workbench] .structure-code button[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 -2px var(--accent)}
+.ide-side{min-width:0;padding:3px 1px 0 3px}
+.ide-side-kicker{color:var(--bench-muted);font-size:.77rem;margin-bottom:6px}
+.ide-side h3{font-size:1.12rem;letter-spacing:-.02em}
+.ide-side .ide-intro{padding:0;margin:9px 0 12px;border:0;background:transparent;color:var(--bench-muted)}
+.ide-shape{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:10px 0 6px;font-size:.76rem}
+.ide-shape code{padding:2px 5px;background:var(--wash);border:1px solid var(--bench-edge);border-radius:4px}
+.ide-mini{width:100%;margin-top:12px;padding:5px 4px;border-block:1px solid var(--bench-edge);color:var(--accent)}
+.ide-mini svg{display:block;width:100%;height:auto;max-height:88px}
+.ide[data-workbench] .kernel{display:flex;margin-top:9px;font-size:.76rem;color:var(--bench-muted)}
+.ide[data-workbench] .kernel[data-ready]::before{background:#3a9468}
+.ide[data-workbench] .ide-hints{background:none;color:var(--ink);border-block:1px solid var(--bench-edge);margin-top:14px;padding:11px 0}
+.ide[data-workbench] .ide-hints summary{color:var(--ink);font-size:.83rem}
+.ide[data-workbench] .ide-hints form{grid-template-columns:minmax(0,1fr);gap:8px}
+.ide[data-workbench] .ide-hints label,.ide[data-workbench] .ide-hint-output small{color:var(--bench-muted)}
+.ide[data-workbench] .ide-hints :is(input,select,button){background:var(--paper);color:var(--ink);border-color:var(--bench-edge);min-height:34px}
+.ide[data-workbench] .ide-hints :is(input,select,button):focus-visible,.ide[data-workbench] .ide-title button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.ide[data-workbench] .ide-hint-output{color:var(--ink)}
+@media(max-width:780px){
+  .ide[data-workbench] .ide-title{padding:13px 12px}
+  .ide[data-workbench] .ide-grid{grid-template-columns:minmax(0,1fr);gap:14px;padding:10px 11px 15px}
+  .ide[data-workbench] .ide-title .ide-actions{flex-wrap:wrap}
+  .ide[data-workbench] .ide-title button,.ide[data-workbench] .ide-files button{min-height:42px}
+  .ide[data-workbench] .ide-editing{grid-template-columns:34px minmax(0,1fr);height:305px}
+  .ide-side{padding:0 3px}
+  .ide-mini svg{max-height:72px}
+}
 </style>
 </head>
 <body>
@@ -1365,21 +1444,29 @@ function setupCoding(lesson){
   workbenchModel=lesson;
   const cnn=lesson==="cnn",resnet=lesson==="resnet",file=lesson+".py",draft="nnlab-"+lesson+"-code";
   const [rules,resolve]=resnet?[resHints,decideResHint]:cnn?[cnnHints,decideCnnHint]:[hintRules,decideHint];
-  const intro=resnet?"手写恒等捷径版 <code>BasicBlock</code>。输入和输出形状都是 [N, 2, H, W]。此练习固定 BN 的运行统计量，只训练参数。":cnn?"写完整的 <code>TinyCNN</code>。输入是 [N, 1, H, W]，输出是三类分数 [N, 3]。先看结构示例，再手写复现。":"写完整的 <code>TinyMLP</code>。像 Notebook 一样运行一个代码单元，下面直接显示 PyTorch 输出。每次运行重建模型，互不污染。";
+  const intro=resnet?"主路计算完再加上原输入。这个练习固定 BN 的运行统计量，只训练参数。":cnn?"写完整的 <code>TinyCNN</code>。输入是 [N, 1, H, W]，输出是三类分数 [N, 3]。先看结构示例，再手写复现。":"写完整的 <code>TinyMLP</code>。像 Notebook 一样运行一个代码单元，下面直接显示 PyTorch 输出。每次运行重建模型，互不污染。";
   const guide=resnet?'<h3>实现目标 · 恒等捷径</h3><p>两组卷积和 BatchNorm2d。卷积保持 2 个通道和原空间尺寸，使用 3×3 核、padding=1、bias=False。同一种层的两个实例按执行顺序声明。</p><p>保留原始输入作为捷径。采用相同形状的逐元素加法，不做广播。公开样例 4×4；检查还会用 5×7。</p><details><summary>提示：什么时候合并？</summary><p>比较哪一步保持了完整的残差支路输出。加号前不能把主路最后一次归一化的负值提前截断。</p></details><details><summary>提示：两处 ReLU</summary><p>先在结构图找出分别处于主路内部和合并节点之后的激活，标记它们各自读的是谁。</p></details>':cnn?'<h3>实现目标</h3><p>注册一层卷积和一个分类头。卷积用 3×3 核，不填充，输入 1 通道、输出 2 通道。分类头要输出三类分数，不先做 softmax。</p><p>公开样例是 [1, 1, 5, 5]；检查会再试另一种空间尺寸和两组梯度。每次运行从固定参数重建。</p><details><summary>提示：滑窗之后还剩什么？</summary><p>特征图有 2 个通道。保留 N、C，只聚合空间轴。</p></details><details><summary>提示：如何读出每个通道？</summary><p>用张量的 mean，指定末尾两个轴。检查分类头接收的特征维。</p></details>':'';
 
-  E("coding").innerHTML='<p class="ide-intro" style="margin:0">'+intro+'</p>'+
-    '<div class="ide"><div class="ide-title"><b><i>NN</i> '+lesson.toUpperCase()+' 工作台</b><span id="kernel" class="kernel" role="status">检查内核…</span><div class="ide-actions"><button type="button" id="run-cell" class="ide-run">▶ 运行单元</button><button type="button" id="grade-cell">检查</button><button type="button" id="export-cell">导出</button> <button type="button" id="open-hints" aria-controls="ide-hints">提示</button></div></div>'+
-    '<div class="ide-grid"><aside class="ide-files" aria-label="练习文件"><h3>资源管理器</h3><button type="button" id="show-source" aria-current="true"><span>PY</span>'+file+'</button><button type="button" id="show-guide"><span>MD</span>练习说明</button><button type="button" id="show-examples"><span>PY</span>结构示例</button></aside>'+
-    '<div><div class="ide-editor-tab" id="ide-tab"><span>PY</span>'+file+' <small>Shift + Enter · 运行单元</small></div><div id="ide-workarea" class="ide-editing"><pre class="lines" id="ide-lines" aria-hidden="true"></pre>'+
-    '<div class="editor-layers"><pre id="ide-colors" class="code-colors" aria-hidden="true"></pre><textarea id="code-cell" aria-label="'+file+' Python 代码编辑器" wrap="off" spellcheck="false" autocapitalize="off"></textarea></div></div>'+
+  const name=resnet?"BasicBlock":cnn?"TinyCNN":"TinyMLP";
+  const before=resnet?"[N, 2, H, W]":cnn?"[N, 1, H, W]":"[N, 2]";
+  const after=resnet?"[N, 2, H, W]":cnn?"[N, 3]":"[N, 1]";
+  const diagram=resnet?'<div class="ide-mini"><svg viewBox="0 0 234 66" role="img" aria-label="主路 F(x) 与捷径 x 在加号汇合"><g fill="none" stroke="currentColor" stroke-width="1.4"><path d="M18 34H58M132 34H157M181 34H216M37 34V9H169V22"/><rect x="58" y="22" width="74" height="24" rx="4"/><circle cx="169" cy="34" r="12"/></g><g fill="currentColor" font-family="system-ui" font-size="12" text-anchor="middle"><text x="11" y="38">x</text><text x="95" y="38">F(x)</text><text x="169" y="38">+</text><text x="224" y="38">y</text><text x="102" y="61">主路计算变化，捷径传原值</text></g></svg></div>':"";
+  const hints='<details id="ide-hints" class="ide-hints"><summary>离线提示 · 只帮你迈下一步</summary><form id="hint-form"><label>我卡在哪里？<input id="hint-question" maxlength="250" placeholder="例如：应该继承哪个类？"></label><label>或者选一个卡点<select id="hint-topic"></select></label><button type="submit">给我一点提示</button></form><div id="hint-result" class="ide-hint-output" role="status"></div><div id="hint-refine" class="hint-refine"></div><button type="button" id="hint-more" hidden>我试过了，再具体一点</button></details>';
+  E("coding").innerHTML=
+    '<div class="ide" data-workbench><div class="ide-title"><div class="ide-mast"><p class="ide-mast-label">'+names[lesson]+' · PyTorch 实验</p><h2>手写 <code>'+name+'</code></h2></div><div class="ide-actions"><button type="button" id="open-hints" aria-controls="ide-hints">提示</button><button type="button" id="export-cell">导出</button><button type="button" id="grade-cell">检查</button><button type="button" id="run-cell" class="ide-run">▶ 运行单元</button></div></div>'+
+    '<div class="ide-grid"><div class="ide-editor-shell"><nav class="ide-files" aria-label="练习文件"><button type="button" id="show-source" aria-current="true"><span>PY</span>'+file+'</button><button type="button" id="show-guide"><span>MD</span>练习说明</button><button type="button" id="show-examples"><span>PY</span>结构示例</button></nav>'+
+    '<div class="ide-editor-tab" id="ide-tab">编辑代码 <small><kbd>Shift</kbd> + <kbd>Enter</kbd> 运行</small></div><div id="ide-workarea" class="ide-editing"><pre class="lines" id="ide-lines" aria-hidden="true"></pre>'+
+    '<div class="editor-layers"><div id="ide-current-line" class="ide-current-line" aria-hidden="true"></div><pre id="ide-colors" class="code-colors" aria-hidden="true"></pre><textarea id="code-cell" aria-label="'+file+' Python 代码编辑器" wrap="off" spellcheck="false" autocapitalize="off"></textarea></div></div>'+
     '<div id="ide-guide" class="ide-readme" hidden><h3>实现目标</h3><p>在 <code>__init__</code> 中调用 <code>super().__init__()</code> 后注册两个 Linear 层。在 <code>forward</code> 中按 Linear → ReLU → Linear 的顺序返回结果。</p>'+
     '<p>先运行公开样例，再用「检查」验证更多输入的前向和梯度。练习支持 Linear、ReLU、局部变量和 return，不是任意 Python 终端。后端负责设置权重、算损失和执行 SGD。</p>'+
     '<details><summary>提示：层的尺寸</summary><p><code>nn.Linear(in_features, out_features)</code>。隐藏层输入两维、输出两维，输出层只返回一维。</p></details>'+
     '<details><summary>提示：激活写在哪</summary><p>只在两层 Linear 之间用 ReLU，可写 <code>torch.relu(...)</code> 或张量的 <code>.relu()</code>。</p></details></div>'+
-    '<div id="ide-examples" hidden></div><details id="ide-hints" class="ide-hints"><summary>离线提示 · 只帮你迈下一步</summary><form id="hint-form"><label>我卡在哪里？<input id="hint-question" maxlength="250" placeholder="例如：应该继承哪个类？"></label><label>或者选一个卡点<select id="hint-topic"></select></label><button type="submit">给我一点提示</button></form><div id="hint-result" class="ide-hint-output" role="status"></div><div id="hint-refine" class="hint-refine"></div><button type="button" id="hint-more" hidden>我试过了，再具体一点</button></details>'+
+    '<div id="ide-examples" hidden></div>'+
     '<div class="ide-panel-head"><b>终端 / Notebook 输出</b><div><button id="go-line" type="button" hidden>跳到报错行</button> <button id="clear-output" type="button">清空</button></div></div>'+
-    '<pre id="cell-output" class="output" role="log" aria-live="polite">等待运行。</pre><div class="ide-bottom"><span id="cell-count">In [ ] · Python</span><span id="cursor-pos">行 1，列 1</span></div></div></div></div>';
+    '<pre id="cell-output" class="output" role="log" aria-live="polite">等待运行。</pre><div class="ide-bottom"><span id="cell-count">In [ ] · Python</span><span id="cursor-pos">行 1，列 1</span></div></div>'+
+    '<aside class="ide-side" aria-label="本次练习"><p class="ide-side-kicker">本次练习</p><h3>'+(resnet?"主路 + 恒等捷径":cnn?"从图像到类别":"从输入到预测")+'</h3>'+
+    diagram+'<div class="ide-shape" aria-label="输入到输出形状"><code>'+before+'</code><span aria-hidden="true">→</span><code>'+after+'</code></div>'+
+    '<p class="ide-intro">'+intro+'</p><span id="kernel" class="kernel" role="status">检查内核…</span>'+hints+'</aside></div></div>';
   const input=E("code-cell"),painted=E("ide-colors"),numbers=E("ide-lines"),output=E("cell-output");
   let ready=false,running=false,runCount=0,errorLine=null,leaveTab=false,recent=null,resetHints=()=>{};
   const current=()=>E("code-cell")===input;
@@ -1397,11 +1484,16 @@ function setupCoding(lesson){
     }
     return result+safe(code.slice(cursor))+"\n";
   }
+  let editorLine=0;
+  function positionCurrentLine(){
+    E("ide-current-line").style.transform="translateY(calc(var(--cell-pad) + "+editorLine+" * var(--cell-line) - "+input.scrollTop+"px))";
+  }
   function coords(){
     const up=input.value.slice(0,input.selectionStart).split("\n");
     E("cursor-pos").textContent="行 "+up.length+"，列 "+(up.at(-1).length+1);
+    editorLine=up.length-1;positionCurrentLine();
   }
-  function syncScroll(){painted.scrollTop=input.scrollTop;painted.scrollLeft=input.scrollLeft;numbers.scrollTop=input.scrollTop}
+  function syncScroll(){painted.scrollTop=input.scrollTop;painted.scrollLeft=input.scrollLeft;numbers.scrollTop=input.scrollTop;positionCurrentLine()}
   function paintEditor(){
     painted.innerHTML=highlight(input.value);
     numbers.textContent=input.value.split("\n").map((_,i)=>i+1).join("\n")+"\n";
