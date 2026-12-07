@@ -474,12 +474,24 @@ function localCodeNotes(source){
     hasLayers:/nn\s*\.\s*Linear\s*\(/.test(code)
   };
 }
+function correctedHintTopic(q){
+  // Only explicit paired correction, not ordinary confusion ("不是很懂"/"not sure")
+  // or additive statements ("不只…"/"not only… but also").
+  const zh=/(?:^|[。！？!?；;，,])\s*(?:我\s*)?(?:不是(?![只仅])|并非)[^。！？!?；;]+?而是[\s：:,，]*(.*)/u;
+  const en=/(?:^|[.!?;,])\s*(?:(?:it is|it's|i am|i'm|i'm really)\s+)?not\s+(?!only\b|just\b|sure\b|yet\b)[^.!?;]+?,\s*but\s+(?!also\b)(.*)/i;
+  const m=zh.exec(q)??en.exec(q);
+  if(!m)return null;
+  // Do not guess when the second clause itself makes another correction.
+  return /而是|,\s*but\b/i.test(m[1])?"":m[1];
+}
 function decideHint(question,choice,source){
   if(Object.hasOwn(hintRules,choice))return {key:choice,why:"按你选的卡点"};
   const q=String(question??"").trim().slice(0,250);
-  const match=Object.entries(hintRules).map(([key,rule])=>[key,rule.signals.filter(rx=>rx.test(q)).length])
+  const corrected=correctedHintTopic(q),focus=corrected??q;
+  const match=Object.entries(hintRules).map(([key,rule])=>[key,rule.signals.filter(rx=>rx.test(focus)).length])
     .filter(([,n])=>n>0).sort((a,b)=>b[1]-a[1]);
-  if(match.length&&(!match[1]||match[0][1]>match[1][1]))return {key:match[0][0],why:"根据你描述的卡点"};
+  if(match.length===1||(corrected===null&&match.length>1&&match[0][1]>match[1][1]))
+    return {key:match[0][0],why:corrected===null?"根据你描述的卡点":"按你更正后的卡点"};
   if(match.length>1)return {options:match.map(([key])=>key),why:"你提到了不止一个卡点。先选你想解决的那个。"};
   const c=localCodeNotes(source),options=[];
   if(!c.imports)options.push("imports");

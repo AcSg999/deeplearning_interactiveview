@@ -1,0 +1,33 @@
+pivot	shapes	不是问怎么 import torch 或者导入哪个库，而是第二层的 in_features 怎么定？
+pivot	setup	不是搞不懂反向或梯度更新，而是我还不知道怎样注册这一层。
+pivot	forward	我不是问怎么继承基类或父类，而是 ReLU 到底放哪里？
+pivot	imports	并非输入输出维度有问题，而是文件开头应该引入哪个库？
+pivot	syntax	不是没懂构造器的初始化，而是声明后的冒号和缩进都报错。
+pivot	inherit	不是在问类和方法怎么分，而是想确定我该继承哪个父类。
+pivot	gradients	不是问该用哪种激活、怎么写 forward，而是为什么梯度一直为零？
+pivot	structure	不是问 torch 怎么 import 或者引入哪个库，而是这一步该定义类还是定义方法？
+pivot	shapes	It is not about import errors, but about the shape of the second matrix.
+pivot	imports	Not a question about inheritance or base class naming, but which module to import.
+pivot	setup	I'm not asking about the output shape, but how to register a layer in the constructor.
+pivot	gradients	Not another question about forward or ReLU, but why the gradient vanishes.
+pivot	abstain	我不是问如何反向，而是今天晚上的天气。
+pivot	abstain	不是问模型要导入哪个库，而是求解释我复制的这段。
+pivot	abstain	不是导入或者库名问题，而是梯度不动且维度也没弄懂。
+pivot	abstain	Not an import question, but about paying my rent.
+control	imports	文件最开始用哪个库？
+control	inherit	Which base class fits the whole model?
+control	structure	我是先写类还是方法？
+control	setup	构造的时候忘记初始化会怎样？
+control	shapes	in_features 和 out_features 到底填多少？
+control	forward	激活函数连在这两层之间吗？
+control	syntax	这个缩进报错从哪查？
+control	gradients	用 backward 以后为什么 loss 不下降？
+control	forward	我不是很懂 forward 的数据流。
+control	shapes	Not sure about input shape.
+control	inherit	不只是 import 写对就行，我关心能不能继承父类。
+control	setup	不是在问初始化的细节？
+control	abstain	语法和维度各卡了一处。
+control	abstain	forward 和 gradient 都需要一点提示。
+control	abstain	说不清，先帮我看整体。
+control	abstain	怎么查看明天的火车时刻？
+control	abstain	just tell me more.
