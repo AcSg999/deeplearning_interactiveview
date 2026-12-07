@@ -2828,8 +2828,32 @@ function hintConvChannels(raw){
       w[1]+" × "+groups+" 组 = "+want+" 个预期输入通道。权重的第一轴 "+w[0]+" 是输出通道数。",
     next:"先核对进卷积前的通道轴：输入数据的轴顺序是否正确，上一层产生了几个通道？这条报错不能单独判断应该改输入还是改层定义。"};
 }
+// View's stride rejection is distinct from an impossible element count.
+// The latter may come from view or reshape; do not guess the API from it.
+function hintReshapeDiagnostic(raw){
+  const s=String(raw??"").trim().replace(/^RuntimeError:[ \t]*/,"");
+  if(s.length>240)return null;
+  if(/^view size is not compatible with input tensor's size and stride \(at least one dimension spans across two contiguous subspaces\)\.(?: Use \.reshape\(\.\.\.\) instead\.)?$/.test(s)){
+    return {kind:"view",title:"view 的存储布局报错",
+      text:"这条报错指向 stride（张量沿每个轴走一步时，存储位置跳几格），不是元素总数不够。这次 view 拟合并的维度，无法沿原来的存储排布直接查看。",
+      next:"先看失败那一行之前的 shape 和 stride()，特别是有没有转轴或切片。若结果必须和原张量共享存储，不要直接换成 reshape；它在必要时会复制。"};
+  }
+  const m=/^shape '(\[[\d, \-]{0,105}\])' is invalid for input of size (\d{1,16})\.?$/.exec(s);
+  if(!m)return null;
+  const inside=m[1].slice(1,-1).trim(),parts=inside?inside.split(",").map(v=>v.trim()):[];
+  if(parts.length>8||parts.some(v=>!/^(?:-1|\d{1,9})$/.test(v)))return null;
+  const dims=parts.map(BigInt),inferred=dims.filter(v=>v===-1n).length;
+  if(inferred>1)return null;
+  const actual=BigInt(m[2]),known=dims.filter(v=>v!==-1n).reduce((a,b)=>a*b,1n);
+  if(inferred===0?actual===known:known===0n||actual%known===0n)return null;
+  const text=inferred===0?"目标形状 "+m[1]+" 要 "+known+" 个元素，实际输入有 "+actual+" 个。"+
+    "改变形状不会增减元素。":"目标形状 "+m[1]+" 的已知维度相乘是 "+known+
+    "；实际的 "+actual+" 个元素不能被它整除，所以 -1 无法推断成整数轴长。";
+  return {kind:"element-count",title:"改变形状时的元素数报错",text,
+    next:"先对照失败那一行实际收到的形状，确认目标应该保留哪些轴。尝试把每个目标维度对应回原来的数据，而不是靠复制、转轴或更换 API 消除报错。"};
+}
 function hintPastedDiagnostic(raw){
-  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw);
+  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintReshapeDiagnostic(raw);
   if(evidence)return evidence;
   const matrix=hintMatmulDiagnostic(raw);
   return matrix?{...matrix,kind:"matrix",title:"矩阵乘法报错"}:null;
@@ -3079,7 +3103,11 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
   E("hint-form").onsubmit=e=>{
     e.preventDefault();
     const pasted=choice.value?null:hintPastedDiagnostic(question.value);
-    decision=pasted?{pasted}:resolve(question.value,choice.value,editor.value,context());
+    const reshapeLike=!choice.value&&/^(?:RuntimeError:[ \t]*)?(?:view size is not compatible|shape '\[|cannot reshape tensor of)/.test(question.value.trim());
+    decision=pasted?{pasted}:reshapeLike?{
+      unresolved:true,options:[],
+      why:"暂时不能从这段报错区分元素数和存储布局。请贴终端最后一行完整报错，或检查当前草稿；如果能补充失败前的输入形状和目标形状，更容易定位。"
+    }:resolve(question.value,choice.value,editor.value,context());
     level=0;show();
   };
   follow.onclick=()=>{if(decision?.key&&level<rules[decision.key].steps.length-1){level++;show()}};
