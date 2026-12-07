@@ -28,6 +28,8 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .route-group[data-track=densenet]{--track:var(--amber)}
 .dense-lesson{border-top:1px solid var(--line);margin-top:18px;padding-top:15px}.dense-lesson p{color:var(--muted);margin:6px 0}.dense-lesson .flow{margin:11px 0}.flow .dense-lane{display:flex;gap:5px;align-items:center;border:0}.dense-lane b,.channel-view span{display:inline-grid;place-items:center;min-width:35px;min-height:33px;border-radius:5px;background:var(--mint);color:var(--forward);font:800 .89rem var(--mono)}.dense-lane.B b,.channel-view .origin-b{background:var(--rose);color:var(--backward)}.channel-view .muted-channel{opacity:.4}.channel-view{display:inline-flex;gap:5px;margin-left:8px}.dense-choices{display:flex;gap:5px;flex-wrap:wrap;margin:7px 0 13px}.dense-choices [aria-pressed=true]{border-color:var(--amber);background:var(--wash)}.dense-result{background:var(--wash);border-radius:10px;padding:11px 13px}.dense-result .dense-add{border-top:1px solid var(--line);padding-top:9px}
 @media(max-width:720px){.road{grid-template-columns:1fr}}
+.ide-hints{background:#252830;border-block:1px solid #414b5c;padding:11px 13px}.ide-hints summary{color:#c4dcfc;font-weight:700}.ide-hints form{display:grid;grid-template-columns:minmax(145px,1fr) minmax(130px,.6fr) auto;gap:7px;margin-top:10px}.ide-hints label{display:grid;gap:3px;color:#c8cbd5;font-size:.8rem}.ide-hints input,.ide-hints select{min-width:0;width:100%;font:inherit;padding:6px;border:1px solid #565c6b;border-radius:4px;background:#1d212a;color:#edf2fb}.ide-hints form button{align-self:end}.ide-hint-output{color:#e1e7f3;margin-top:8px}.ide-hint-output small{display:block;color:#b4bed1}.ide-hint-output p{margin:3px 0}.hint-refine{display:flex;gap:5px;flex-wrap:wrap;margin-top:7px}.ide-hints #hint-more{margin-top:7px}
+@media(max-width:720px){.ide-hints form{grid-template-columns:1fr}.ide-hints form button{justify-self:start}}
 </style>
 </head>
 <body>
@@ -214,9 +216,99 @@ const mlpCell=[
   "","    def forward(self, x):","        # 将隐藏层的输出经过 ReLU，再送入输出层",
   "        return x",""
 ].join("\n");
+// Offline teaching rules. No request, model inference, execution, or editor mutation.
+const hintRules={
+  imports:{label:"导入哪个库",signals:[/引入|导入|哪个库|库名|import|module not found/i,/\bnn\b.*(?:未定义|找不到|not defined)/i],steps:[
+    "先确认你缺的是张量运算，还是网络层。两者都来自同一个机器学习库，但不在同一个命名空间。",
+    "你要写 Linear 和模型基类时，找 PyTorch 专门放网络层的子模块，而不是在张量上找。",
+    "检查你的文件顶部有没有把网络层子模块绑定为常用的两个字母。再看你在类定义里用的是不是同一个名字。"]},
+  inherit:{label:"该继承哪个类",signals:[/继承|父类|基类|superclass|\binherit\b|base class/i],steps:[
+    "先想：哪个父类能让这个模型自动收集参数，而不只是做一个普通 Python 对象？",
+    "找 PyTorch 神经网络子模块里作为模型和层共同基础的类，不要继承 Linear：Linear 是要放在模型里的部件。",
+    "这个基类名字表达的是「可组合的模块」。找到后，检查你是不是在类名后的括号里放它，而不是在 forward 里使用它。"]},
+  structure:{label:"类还是方法",signals:[/写类|定义类|还是方法|类和方法|类还是|定义方法|放在哪|class or|(?:class|method).{0,12}(?:method|class)/i],steps:[
+    "用一个类表示整个模型；把创建部件和使用部件拆开。先在纸上写两栏：建网络、跑数据。",
+    "初始化方法只负责准备会反复用到的层，前向方法只负责把这一批数据送过已有的层。",
+    "看缩进：两个方法应该同一级缩进，都在模型类里面。返回预测的语句属于前向方法，不属于类体或初始化方法。"]},
+  setup:{label:"初始化和注册",signals:[/初始化|注册|父类初始化|__init__|训练不到|\bsuper\b|constructor/i],steps:[
+    "创建第一个可学习层之前，先让父类完成它自己的初始化。否则模型可能无法正确登记参数。",
+    "想想初始化时定义的层以后应该从哪个对象取出来。如果只用一个局部变量，前向时还能找到它吗？",
+    "检查两层是不是都绑定到当前模型对象上，而且调用它们时使用相同的名字。只创建一次，不要在每个前向步骤重建。"]},
+  shapes:{label:"张量形状或 Linear 参数",signals:[/形状|维度|这个尺寸|输入输出|\bshape\b|\bmat\d\b|sizes? (?:do not|cannot)|in_features|out_features/i],steps:[
+    "沿着结构图追最后一维，先别管 batch。每次 Linear 都要回答两个问题：这一层读几维、吐几维？",
+    "把上一层的输出维度填到下一层的输入这一栏。ReLU 只改数值，不改通道或特征数。",
+    "在测试样本的两个输入值和最后一个预测值之间，结构图还画了两个隐藏单元。分别写出三处宽度，再检查两层是否首尾接上。"]},
+  forward:{label:"前向怎么连、ReLU 放哪",signals:[/前向|激活|relu|数据流|如何返回|返回.*什么|\bforward\b/i],steps:[
+    "从输入开始用箭头把部件排一遍。先问：哪一步算隐藏值，哪一步把它变成最后的预测？",
+    "这题想对隐藏值做非线性处理。先算隐藏值，再做激活；不要直接把输入送给输出层。",
+    "最后得到的是回归数值，不要求非负。画一下如果连最后一层也加激活，负预测会发生什么。"]},
+  syntax:{label:"Python 语法或缩进",signals:[/冒号|缩进|括号|语法|syntax|indent(?:ation)?|expected.*:/i],steps:[
+    "先只定位第一处语法报错，不要一次修改好几行。解析器指的那一行，有时是上一行没写完。",
+    "检查类和方法声明的行尾是否结束，然后比对下一行缩进。方法体比方法声明多一层。",
+    "数一下调用的开括号和闭括号，再检查最里面的参数列表。改完先运行公开样例，不急着检查全部测试。"]},
+  gradients:{label:"梯度或更新",signals:[/梯度|不下降|反向|权重.*(?:改|更新)|backward|gradients?|loss.*(?:stuck|decreas)/i],steps:[
+    "先分清你看到的是前向结果、损失、梯度，还是参数更新后的结果。这四个量不是一回事。",
+    "如果某隐藏单元的激活前输入为负，ReLU 会把它在这一条样本上的梯度挡住。单个梯度是零不一定是错误。",
+    "用数值实验复原同一个样本，先检查隐藏值和预测，再对照梯度。反向只是计算梯度；更新还需要学习率和优化器。"]}
+};
+function localCodeNotes(source){
+  const code=String(source??"").slice(0,12000).replace(/#[^\n]*/g,"");
+  return {
+    imports:/\b(?:from torch import nn|import torch\.nn as nn)\b/.test(code),
+    hasClass:/^\s*class\s+\w+/m.test(code),
+    hasInit:/^\s*def\s+__init__\s*\(/m.test(code),
+    hasForward:/^\s*def\s+forward\s*\(/m.test(code),
+    hasLayers:/nn\s*\.\s*Linear\s*\(/.test(code)
+  };
+}
+function decideHint(question,choice,source){
+  if(Object.hasOwn(hintRules,choice))return {key:choice,why:"按你选的卡点"};
+  const q=String(question??"").trim().slice(0,250);
+  const match=Object.entries(hintRules).map(([key,rule])=>[key,rule.signals.filter(rx=>rx.test(q)).length])
+    .filter(([,n])=>n>0).sort((a,b)=>b[1]-a[1]);
+  if(match.length&&(!match[1]||match[0][1]>match[1][1]))return {key:match[0][0],why:"根据你描述的卡点"};
+  if(match.length>1)return {options:match.map(([key])=>key),why:"你提到了不止一个卡点。先选你想解决的那个。"};
+  const c=localCodeNotes(source),options=[];
+  if(!c.imports)options.push("imports");
+  if(!c.hasClass||!c.hasInit||!c.hasForward)options.push("structure");
+  if(!c.hasLayers)options.push("setup","shapes");
+  if(c.hasLayers&&c.hasForward)options.push("forward","gradients");
+  return {options:[...new Set(options.concat(["inherit","syntax"]))].slice(0,6),why:"我还没定位到你卡在哪。先选一类，或说得更具体一点。"};
+}
+globalThis.DLHint=Object.freeze({decide:decideHint,topics:Object.freeze(Object.keys(hintRules))});
+function initHints(editor){
+  let decision=null,level=0;
+  const question=E("hint-question"),choice=E("hint-topic"),output=E("hint-result"),follow=E("hint-more"),refine=E("hint-refine");
+  choice.innerHTML='<option value="">我用自己的话描述</option>'+Object.entries(hintRules).map(([key,item])=>'<option value="'+key+'">'+item.label+'</option>').join("");
+  function show(){
+    output.replaceChildren();refine.replaceChildren();follow.hidden=true;
+    if(!decision)return;
+    if(!decision.key){
+      output.textContent=decision.why;
+      for(const key of decision.options){
+        const b=document.createElement("button");b.type="button";b.textContent=hintRules[key].label;
+        b.onclick=()=>{choice.value=key;decision=decideHint(question.value,key,editor.value);level=0;show()};
+        refine.append(b);
+      }
+      return;
+    }
+    const rule=hintRules[decision.key],tag=document.createElement("small"),p=document.createElement("p");
+    tag.textContent=decision.why+" · "+rule.label+" · 第 "+(level+1)+" 层";
+    p.textContent=rule.steps[level];output.append(tag,p);
+    follow.hidden=level>=rule.steps.length-1;
+    if(follow.hidden){const n=document.createElement("small");n.textContent="先试着改一处再运行；这里不会替你补代码。";output.append(n)}
+  }
+  function reset(){
+    if(!decision)return;
+    decision=null;level=0;show();
+  }
+  E("hint-form").onsubmit=e=>{e.preventDefault();decision=decideHint(question.value,choice.value,editor.value);level=0;show()};
+  follow.onclick=()=>{if(decision?.key&&level<hintRules[decision.key].steps.length-1){level++;show()}};
+  question.oninput=reset;choice.onchange=reset;
+}
 function setupCoding(){
   E("coding").innerHTML='<p class="ide-intro" style="margin:0">写完整的 <code>TinyMLP</code>。像 Notebook 一样运行一个代码单元，下面直接显示 PyTorch 输出。每次运行重建模型，互不污染。</p>'+
-    '<div class="ide"><div class="ide-title"><b><i>DL</i> MLP 工作台</b><span id="kernel" class="kernel" role="status">检查内核…</span><div class="ide-actions"><button type="button" id="run-cell" class="ide-run">▶ 运行单元</button><button type="button" id="grade-cell">检查</button><button type="button" id="export-cell">导出</button></div></div>'+
+    '<div class="ide"><div class="ide-title"><b><i>DL</i> MLP 工作台</b><span id="kernel" class="kernel" role="status">检查内核…</span><div class="ide-actions"><button type="button" id="run-cell" class="ide-run">▶ 运行单元</button><button type="button" id="grade-cell">检查</button><button type="button" id="export-cell">导出</button> <button type="button" id="open-hints" aria-controls="ide-hints">提示</button></div></div>'+
     '<div class="ide-grid"><aside class="ide-files" aria-label="练习文件"><h3>资源管理器</h3><button type="button" id="show-source" aria-current="true"><span>PY</span>mlp.py</button><button type="button" id="show-guide"><span>MD</span>练习说明</button></aside>'+
     '<div><div class="ide-editor-tab" id="ide-tab"><span>PY</span>mlp.py <small>Shift + Enter · 运行单元</small></div><div id="ide-workarea" class="ide-editing"><pre class="lines" id="ide-lines" aria-hidden="true"></pre>'+
     '<div class="editor-layers"><pre id="ide-colors" class="code-colors" aria-hidden="true"></pre><textarea id="code-cell" aria-label="mlp.py Python 代码编辑器" wrap="off" spellcheck="false" autocapitalize="off"></textarea></div></div>'+
@@ -224,6 +316,7 @@ function setupCoding(){
     '<p>先运行公开样例，再用「检查」验证更多输入的前向和梯度。练习支持 Linear、ReLU、局部变量和 return，不是任意 Python 终端。后端负责设置权重、算损失和执行 SGD。</p>'+
     '<details><summary>提示：层的尺寸</summary><p><code>nn.Linear(in_features, out_features)</code>。隐藏层输入两维、输出两维，输出层只返回一维。</p></details>'+
     '<details><summary>提示：激活写在哪</summary><p>只在两层 Linear 之间用 ReLU，可写 <code>torch.relu(...)</code> 或张量的 <code>.relu()</code>。</p></details></div>'+
+    '<details id="ide-hints" class="ide-hints"><summary>离线提示 · 只帮你迈下一步</summary><form id="hint-form"><label>我卡在哪里？<input id="hint-question" maxlength="250" placeholder="例如：应该继承哪个类？"></label><label>或者选一个卡点<select id="hint-topic"></select></label><button type="submit">给我一点提示</button></form><div id="hint-result" class="ide-hint-output" role="status"></div><div id="hint-refine" class="hint-refine"></div><button type="button" id="hint-more" hidden>我试过了，再具体一点</button></details>'+
     '<div class="ide-panel-head"><b>终端 / Notebook 输出</b><div><button id="go-line" type="button" hidden>跳到报错行</button> <button id="clear-output" type="button">清空</button></div></div>'+
     '<pre id="cell-output" class="output" role="log" aria-live="polite">等待运行。</pre><div class="ide-bottom"><span id="cell-count">In [ ] · Python</span><span id="cursor-pos">行 1，列 1</span></div></div></div></div>';
   const input=E("code-cell"),painted=E("ide-colors"),numbers=E("ide-lines"),output=E("cell-output");
@@ -327,6 +420,8 @@ function setupCoding(){
     }
     leaveTab=false;
   });
+  initHints(input);
+  E("open-hints").onclick=()=>{E("ide-hints").open=true;E("hint-question").focus()};
   paintEditor();probe();
 }
 const names={mlp:"MLP",cnn:"CNN",resnet:"ResNet",densenet:"DenseNet"};
