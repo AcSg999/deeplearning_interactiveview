@@ -1992,69 +1992,84 @@ function traceCnnHead(size,sample,swap){
   return {h,w,input,before,...calc(input[sample]),flatWeight,avgWeight,bias:headBias};
 }
 globalThis.NNlabHead=Object.freeze({trace:traceCnnHead});
-function traceMaxPool(stride,tie){
-  if(![1,2].includes(stride)||typeof tie!=="boolean")throw RangeError("pool demo");
+function tracePoolGrad(stride,tie,kind="max"){
+  if(![1,2].includes(stride)||typeof tie!=="boolean"||!["max","avg"].includes(kind))throw RangeError("pool demo");
   const x=[[1,tie?9:2,3,0],[2,9,6,2],[0,4,5,7]],g=[[1,2,-1],[3,-2,4]];
   const H=x.length,W=x[0].length,rows=1+Math.floor((H-2)/stride),cols=1+Math.floor((W-2)/stride);
   const grads=x.map(row=>row.map(()=>0));
   const ops=Array.from({length:rows*cols},(_,i)=>{
     const row=Math.floor(i/cols),col=i%cols,u=row*stride,v=col*stride;
     const cells=[[u,v],[u,v+1],[u+1,v],[u+1,v+1]];
-    const value=Math.max(...cells.map(([r,c])=>x[r][c])),maxima=cells.filter(([r,c])=>x[r][c]===value);
-    const [r,c]=maxima[0];
-    return {row,col,u,v,r,c,value,maxima,grad:g[row][col],index:r*W+c};
+    const values=cells.map(([r,c])=>x[r][c]),peak=Math.max(...values);
+    const maxima=kind==="max"?cells.filter(([r,c])=>x[r][c]===peak):[];
+    const [[r,c]]=kind==="max"?maxima:cells;
+    const value=kind==="max"?peak:values.reduce((s,v)=>s+v,0)/cells.length;
+    const grad=g[row][col],hits=kind==="max"?[[r,c]]:cells;
+    return {row,col,u,v,r,c,value,values,cells,maxima,grad,
+      index:kind==="max"?r*W+c:null,hits,delta:grad/hits.length};
   });
   const passes=ops.map((_,i)=>({back:false,i,dx:grads.map(r=>r.slice())}));
   for(let i=ops.length-1;i>=0;i--){
-    const {r,c,grad}=ops[i],before=grads[r][c];
-    grads[r][c]+=grad;
-    passes.push({back:true,i,before,dx:grads.map(row=>row.slice())});
+    const {hits,delta}=ops[i],previous=hits.map(([r,c])=>grads[r][c]);
+    for(const [r,c] of hits)grads[r][c]+=delta;
+    passes.push({back:true,i,before:previous[0],previous,dx:grads.map(row=>row.slice())});
   }
-  return {x,rows,cols,ops,passes};
+  return {kind,x,rows,cols,ops,passes};
 }
-globalThis.NNlabPoolGrad=Object.freeze({trace:traceMaxPool});
+globalThis.NNlabPoolGrad=Object.freeze({trace:tracePoolGrad});
 function setupPoolGrad(){
   E("cnn-stack").innerHTML=stackLenses("pool")+
     '<section class="cnn-stack-sheet" id="cnn-pool-player" aria-labelledby="pool-title">'+
-    '<header class="stack-head"><div><span class="micro">03 / MAXPOOL BACKWARD</span><h2 id="pool-title">最大池化：梯度回到哪一格？</h2></div>'+
-    '<div class="head-controls"><label>步幅<select id="pool-stride"><option>1</option><option>2</option></select></label>'+
-    '<label>窗口最大值<select id="pool-tie"><option value="0">原始特征图</option><option value="1">加一个并列最大值</option></select></label></div></header>'+
-    '<p class="stack-note">前向记下每个 2 × 2 窗口的最大值坐标；反向把给定的上游梯度加回那些坐标。重叠窗口可能选中同一格。</p>'+
-    '<div class="pool-phase" role="group" aria-label="跳到阶段"><button id="pool-start">01 前向记录位置</button><button id="pool-back">02 反向累加梯度</button></div>'+
+    '<header class="stack-head"><div><span class="micro">03 / POOLING BACKWARD</span><h2 id="pool-title">池化：梯度回到哪一格？</h2></div>'+
+    '<div class="head-controls"><label>算子<select id="pool-kind"><option value="max">最大池化</option><option value="avg">平均池化</option></select></label><label>步幅<select id="pool-stride"><option>1</option><option>2</option></select></label>'+
+    '<label>输入<select id="pool-tie"><option value="0">原始特征图</option><option value="1">加一个并列最大值</option></select></label></div></header>'+
+    '<p class="stack-note">同一特征图、同一组上游梯度。最大池化选一格；平均池化把梯度平分给四格。切换算子，对比同一拍。</p>'+
+    '<div class="pool-phase" role="group" aria-label="跳到阶段"><button id="pool-start">01 前向计算池化值</button><button id="pool-back">02 反向累加梯度</button></div>'+
     '<div class="pad-flow pool-arc"><figure><figcaption><span>输入 x</span><b>3 × 4</b></figcaption><div id="pool-x"></div></figure>'+
     '<figure><figcaption><span>输出 y / 上游梯度</span><b id="pool-output-shape"></b></figcaption><div id="pool-y"></div></figure>'+
     '<figure><figcaption><span>输入梯度 ∂L/∂x</span><b>3 × 4</b></figcaption><div id="pool-dx"></div></figure></div>'+
     '<div class="head-detail" id="pool-window-copy"></div>'+
     '<div class="stack-transport"><button id="pool-prev">上一步</button><button class="primary" id="pool-play">连续播放</button><button id="pool-next">下一步</button>'+timelineMarkup("pool")+'</div>'+
-    '<p class="stack-note">虚框是并列但未被选中的格。本例按验证过的 PyTorch CPU 行优先取法展示；不要把并列时的位置当作跨框架保证。</p></section>'+
-    '<details class="stack-code"><summary>PyTorch 对照：返回最大值索引并核对 backward</summary><pre><code id="pool-demo-code"></code></pre>'+
-    '<p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.MaxPool2d.html">PyTorch MaxPool2d</a> · <a href="#cnn/coding">去手写 CNN →</a></p></details>';
-  let frame=0,stride=1,tie=false,data=traceMaxPool(stride,tie);
+    '<p class="stack-note"><span id="pool-kind-note"></span></p></section>'+
+    '<details class="stack-code"><summary>PyTorch 对照：复现当前算子和 backward</summary><pre><code id="pool-demo-code"></code></pre>'+
+    '<p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.MaxPool2d.html">MaxPool2d</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.AvgPool2d.html">AvgPool2d</a> · <a href="#cnn/coding">去手写 CNN →</a></p></details>';
+  let frame=0,stride=1,tie=false,kind="max",data=tracePoolGrad(stride,tie,kind);
   const n=v=>String(v).replace("-","−"),pair=(a,b)=>"("+a+", "+b+")";
-  function grid(rows,cols,name,cell){
+  function grid(rows,cols,name,cell,subLabel="g "){
     const d=35, ox=(187-cols*d)/2,oy=(126-rows*d)/2;
     return '<svg viewBox="0 0 187 126" role="img" aria-label="'+name+'"><g transform="translate('+ox+' '+oy+')">'+
       Array.from({length:rows},(_,r)=>Array.from({length:cols},(_,c)=>{
         const [value,style,sub]=cell(r,c),x=c*d,y=r*d;
         return '<g><rect class="'+style+'" x="'+(x+1)+'" y="'+(y+1)+'" width="33" height="33" rx="3"/>'+
-          '<text x="'+(x+17.5)+'" y="'+(y+(sub!=null?13:17.5))+'" dominant-baseline="central" text-anchor="middle">'+value+'</text>'+
-          (sub!=null?'<text x="'+(x+17.5)+'" y="'+(y+26)+'" style="font-size:8px" text-anchor="middle">g '+n(sub)+'</text>':'')+'</g>';
+          '<text x="'+(x+17.5)+'" y="'+(y+(sub!=null?13:17.5))+'" dominant-baseline="central" text-anchor="middle"'+(value.length>=4?' style="font-size:11px"':'')+'>'+value+'</text>'+
+          (sub!=null?'<text x="'+(x+17.5)+'" y="'+(y+26)+'" style="font-size:8px" text-anchor="middle">'+subLabel+n(sub)+'</text>':'')+'</g>';
       }).join("")).join("")+'</g></svg>';
   }
   function render(at){
     frame=at;
-    const {x,ops,passes,rows,cols}=data,p=passes[at],q=ops[p.i],back=p.back;
+    const {x,ops,passes,rows,cols}=data,p=passes[at],q=ops[p.i],back=p.back,avg=kind==="avg";
+    const hit=(r,c)=>q.hits.some(([a,b])=>a===r&&b===c);
     E("pool-start").setAttribute("aria-pressed",String(!back));E("pool-back").setAttribute("aria-pressed",String(back));
     E("pool-output-shape").textContent=rows+" × "+cols;
-    E("pool-x").innerHTML=grid(3,4,"当前输入窗口 "+pair(q.u,q.v)+"，选择 "+pair(q.r,q.c),(r,c)=>[
-      n(x[r][c]),r===q.r&&c===q.c?"pool-hit":q.maxima.some(([a,b])=>a===r&&b===c)?"pool-tie":
+    E("pool-x").innerHTML=grid(3,4,"当前输入窗口 "+pair(q.u,q.v)+(avg?"，平均四格":"，选择 "+pair(q.r,q.c)),(r,c)=>[
+      n(x[r][c]),hit(r,c)?"pool-hit":q.maxima.some(([a,b])=>a===r&&b===c)?"pool-tie":
       r>=q.u&&r<q.u+2&&c>=q.v&&c<q.v+2?"pad-scan":"pad-cell",null]);
     E("pool-y").innerHTML=grid(rows,cols,"池化值与上游梯度",(r,c)=>{
       const j=r*cols+c,d=ops[j];
       return [back||j<=p.i?n(d.value):"·",j===p.i?"pool-hit":"pad-cell",back?d.grad:null];
     });
-    E("pool-dx").innerHTML=grid(3,4,"已累加的输入梯度",(r,c)=>[back?n(p.dx[r][c]):"·",back&&r===q.r&&c===q.c?"pool-hit":"pad-cell",null]);
+    E("pool-dx").innerHTML=grid(3,4,"已累加的输入梯度",(r,c)=>[back?n(p.dx[r][c]):"·",back&&hit(r,c)?"pool-hit":"pad-cell",avg&&back&&hit(r,c)?q.delta:null],"Δ ");
     const pos=pair(q.r,q.c),out=pair(q.row,q.col);
+    E("pool-kind-note").textContent=avg?
+      "这里无 padding，窗口固定 2 × 2，每个值的权重都是 ¼。同一格收到几个窗口的贡献就加几次，不再除以窗口数。":
+      "虚框是并列但未被选中的格。这里验证了 PyTorch CPU 的选择，不把它当作跨框架保证。";
+    if(avg){
+      const i=Math.max(0,q.hits.findIndex(([r,c])=>r===1&&c===1)),[r,c]=q.hits[i];
+      E("pool-window-copy").innerHTML=back?
+        '<strong>反向</strong>　输出 '+out+' 的 '+n(q.grad)+' ÷ 4 = '+n(q.delta)+'，加给四格。输入 '+pair(r,c)+'：'+n(p.previous[i])+' + ('+n(q.delta)+') = '+n(p.dx[r][c])+'。':
+        '<strong>前向</strong>　输出 '+out+' = ('+q.values.map(n).join(' + ')+') ÷ 4 = '+n(q.value)+'。四格各占 ¼，不记录最大值位置。';
+      return;
+    }
     E("pool-window-copy").innerHTML=back?
       '<strong>反向</strong>　输出 '+out+' 把 '+n(q.grad)+' 加到输入 '+pos+'：'+n(p.before)+' + ('+n(q.grad)+') = '+n(p.dx[q.r][q.c])+'。其它格本拍不变。':
       '<strong>前向</strong>　输出 '+out+' 取 '+n(q.value)+'，保存输入坐标 '+pos+'（展平索引 '+q.index+'）。'+
@@ -2063,9 +2078,10 @@ function setupPoolGrad(){
   function snippet(){
     const g=Array.from({length:data.rows},(_,r)=>data.ops.filter(o=>o.row===r).map(o=>o.grad));
     E("pool-demo-code").textContent="import torch\nfrom torch import nn\n\nx = torch.tensor("+JSON.stringify(data.x)+", dtype=torch.float64, requires_grad=True)\n"+
-      "pool = nn.MaxPool2d(2, stride="+stride+", return_indices=True)\ny, indices = pool(x[None, None])\n"+
+      (kind==="avg"?"pool = nn.AvgPool2d(2, stride="+stride+")\ny = pool(x[None, None])\n":
+        "pool = nn.MaxPool2d(2, stride="+stride+", return_indices=True)\ny, indices = pool(x[None, None])\n")+
       "upstream = torch.tensor("+JSON.stringify(g)+", dtype=x.dtype)[None, None]\n"+
-      "y.backward(upstream)\nprint(y[0, 0])\nprint(indices[0, 0])\nprint(x.grad)";
+      "y.backward(upstream)\nprint(y[0, 0])\n"+(kind==="max"?"print(indices[0, 0])\n":"")+"print(x.grad)";
   }
   const t=connectTimeline({prefix:"pool",playId:"pool-play",prevId:"pool-prev",nextId:"pool-next",
     position:()=>frame,end:()=>data.passes.length-1,render,interval:690,
@@ -2074,7 +2090,10 @@ function setupPoolGrad(){
   E("pool-start").onclick=()=>t.seek(0);E("pool-back").onclick=()=>t.seek(data.ops.length);
   E("pool-stride").onchange=E("pool-tie").onchange=()=>{
     stride=+E("pool-stride").value;tie=E("pool-tie").value==="1";
-    data=traceMaxPool(stride,tie);frame=0;t.seek(0);snippet();
+    data=tracePoolGrad(stride,tie,kind);frame=0;t.seek(0);snippet();
+  };
+  E("pool-kind").onchange=()=>{
+    kind=E("pool-kind").value; data=tracePoolGrad(stride,tie,kind);t.seek(frame);snippet();
   };
   E("lens-stack").onclick=()=>{t.pause();setupCnnStack();E("lens-stack").focus()};
   E("lens-head").onclick=()=>{t.pause();setupCnnHead();E("lens-head").focus()};
