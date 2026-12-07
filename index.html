@@ -180,6 +180,34 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
   .rnn-trace .rnn-row{font-size:.71rem;margin:2px 0}
   .rnn-trace .rnn-row div{min-height:18px;padding:1px 0}
 }
+/* Page motion uses NNlab's route colours and never drives the lesson clock. */
+.tabs{position:relative;isolation:isolate}
+.tabs a{position:relative}
+.chapter-indicator{position:absolute;left:0;top:0;width:1px;height:2px;border-radius:2px;
+  background:var(--accent);pointer-events:none;transform-origin:left center}
+.station[href],.tabs a,.examples-nav button,#search-list li{transition:background-color 140ms ease-out,color 140ms ease-out}
+.station::before{transition:background-color 140ms ease-out,box-shadow 140ms ease-out}
+.station[href]:is(:hover,:focus-visible)::before{background:var(--track);box-shadow:0 0 0 3px color-mix(in srgb,var(--track) 23%,transparent)}
+.station[href]:is(:hover,:focus-visible){color:var(--ink)}
+@media(prefers-reduced-motion:no-preference){
+  .road.route-arrive::before{transform-origin:left center;animation:draw-rail 460ms var(--motion-out) backwards}
+  .road.route-arrive .route-group::after{transform-origin:center top;animation:draw-spur 300ms var(--motion-out) backwards;animation-delay:calc(42ms * var(--route-order))}
+  .road.route-arrive .route{animation:arrive 260ms var(--motion-out) backwards;animation-delay:calc(42ms * var(--route-order))}
+  .road.route-arrive .station-stack{animation:arrive 330ms var(--motion-out) backwards;animation-delay:calc(35ms + 42ms * var(--route-order))}
+  .road.route-arrive:focus-within .route,.road.route-arrive:focus-within .station-stack{animation:none}
+  #nnlab-search[open]{animation:search-arrive 195ms var(--motion-out)}
+  #nnlab-search[open]::backdrop{animation:veil-arrive 160ms ease-out}
+  .ide button,.top-actions button{transition:background-color 140ms ease-out,border-color 140ms ease-out,transform 140ms var(--motion-out)}
+  .ide button:not(:disabled):active,.top-actions button:active{transform:scale(.97)}
+}
+@keyframes draw-rail{from{transform:scaleX(0);opacity:.25}to{transform:none;opacity:1}}
+@keyframes draw-spur{from{transform:scaleY(0);opacity:.25}to{transform:none;opacity:1}}
+@keyframes arrive{from{opacity:.68;transform:translateY(5px)}to{opacity:1;transform:none}}
+@keyframes search-arrive{from{opacity:.72;translate:0 -7px}to{opacity:1;translate:none}}
+@keyframes veil-arrive{from{opacity:0}to{opacity:1}}
+@media(prefers-reduced-motion:reduce){
+  .station[href],.tabs a,.examples-nav button,#search-list li,.station::before{transition:none}
+}
 </style>
 </head>
 <body>
@@ -253,6 +281,21 @@ const nodes=[
 const connections=[[0,2],[0,3],[1,2],[1,3],[2,4],[3,4]];
 const blocked=(a,i)=>i<2?false:i===4?false:a.z[i-2]<=0;
 const reducedMotion=matchMedia("(prefers-reduced-motion: reduce)");
+const uiMotion=new Map();
+const uiEase="cubic-bezier(.22,1,.36,1)";
+function finishUiMotion(key,element,frames,ms){
+  uiMotion.get(key)?.cancel();
+  if(!element?.animate||element.hidden||reducedMotion.matches)return;
+  const animation=element.animate(frames,{duration:ms,easing:uiEase});
+  uiMotion.set(key,animation);
+  animation.onfinish=()=>{if(uiMotion.get(key)===animation)uiMotion.delete(key)};
+}
+function appearUi(key,element,distance=5){
+  finishUiMotion(key,element,[{opacity:.76,transform:"translateY("+distance+"px)"},{opacity:1,transform:"none"}],210);
+}
+reducedMotion.addEventListener?.("change",()=>{
+  if(reducedMotion.matches){for(const a of uiMotion.values())a.cancel();uiMotion.clear()}
+});
 let shownGraphStep=-1;
 function graph(a,force=false){
   const key=stages[step],animate=(force||shownGraphStep!==step)&&!reducedMotion.matches;
@@ -1055,7 +1098,7 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null){
     }
     const rule=rules[decision.key],tag=document.createElement("small"),p=document.createElement("p");
     tag.textContent=decision.why+" · "+rule.label+" · 第 "+(level+1)+" 层";
-    p.textContent=rule.steps[level];output.append(tag,p);
+    p.textContent=rule.steps[level];output.append(tag,p);appearUi("hint-result",output,3);
     follow.hidden=level>=rule.steps.length-1;
     if(follow.hidden){const n=document.createElement("small");n.textContent="先试着改一处再运行；这里不会替你补代码。";output.append(n)}
   }
@@ -1277,9 +1320,10 @@ function setupCoding(lesson){
   function write(lines,result){
     if(result)output.dataset.result=result;else delete output.dataset.result;
     output.textContent=lines.join("\n");output.scrollTop=0;
+    if(result&&current())finishUiMotion("runner-result",output,[{opacity:.65},{opacity:1}],205);
   }
   function show(tab,focus=false){
-    const source=tab==="source";
+    const source=tab==="source",prior=document.querySelector(".ide-files [aria-current]")?.id;
     E("ide-workarea").hidden=!source;E("ide-guide").hidden=tab!=="guide";
     E("ide-tab").hidden=!source;E("ide-examples").hidden=tab!=="examples";
     E("ide-hints").hidden=tab!=="source";
@@ -1287,6 +1331,7 @@ function setupCoding(lesson){
       if(name===tab)E("show-"+name).setAttribute("aria-current","true");else E("show-"+name).removeAttribute("aria-current");
     }
     if(source){paintEditor();if(focus)input.focus()}
+    if(prior!=="show-"+tab&&!source)appearUi("workbench-panel",E(tab==="guide"?"ide-guide":"ide-examples"),4);
   }
   async function probe(){
     if(location.protocol==="file:"){
@@ -1386,8 +1431,8 @@ function saved(key,fallback){
 function save(key,val){try{localStorage.setItem(key,val)}catch{}}
 let visited=new Set(saved("nnlab-visited","").split("|").filter(Boolean));
 function road(){
-  E("road").innerHTML=tracks.map(([id,n,tag,stops])=>
-    '<section class="route-group" data-track="'+id+'"><a class="route" data-model="'+id+'" href="#'+id+'/start"><b>'+names[id]+'<span class="group-label">'+tag+'</span></b><span class="line-number">'+n+'</span></a><ul class="station-stack">'+
+  E("road").innerHTML=tracks.map(([id,n,tag,stops],i)=>
+    '<section class="route-group" data-track="'+id+'" style="--route-order:'+i+'"><a class="route" data-model="'+id+'" href="#'+id+'/start"><b>'+names[id]+'<span class="group-label">'+tag+'</span></b><span class="line-number">'+n+'</span></a><ul class="station-stack">'+
     stops.map(([key,label])=>key?'<li><a class="station" '+(visited.has(id+"/"+key)?'data-visited ':'')+'href="#'+id+'/'+key+'">'+label+'</a></li>':
       '<li><span class="station" aria-disabled="true">'+label+'</span></li>').join("")+'</ul></section>').join("");
 }
@@ -1401,16 +1446,40 @@ theme(saved("nnlab-theme",defaultTheme));
 E("theme").onclick=()=>{
   const next=document.documentElement.dataset.theme==="dark"?"light":"dark";
   theme(next);save("nnlab-theme",next);
+  finishUiMotion("theme",E("theme"),[{rotate:"-16deg",opacity:.75},{rotate:"0deg",opacity:1}],225);
 };
+const tabs=E("tabs");
+let lastRoute="";
+function chapterMarker(){
+  const current=tabs.querySelector('[aria-current="page"]'),marker=tabs.querySelector(".chapter-indicator");
+  if(!current||!marker||E("lesson").hidden)return null;
+  const area=tabs.getBoundingClientRect(),pill=current.getBoundingClientRect();
+  marker.style.left=(pill.left-area.left+10)+"px";
+  marker.style.top=(pill.bottom-area.top-4)+"px";
+  marker.style.width=Math.max(1,pill.width-20)+"px";
+  return marker;
+}
+addEventListener("resize",()=>{uiMotion.get("chapter-indicator")?.cancel();chapterMarker()});
 function route(){
-  activeTimeline?.();const [requested,requestedPage]=location.hash.slice(1).split("/");
+  activeTimeline?.();
+  const priorTab=tabs.querySelector(".chapter-indicator")?.getBoundingClientRect();
+  const restoreTabFocus=tabs.contains(document.activeElement);
+  const wasModel=routeModel;
+  const previous=lastRoute;
+  uiMotion.get("lesson-content")?.cancel();const [requested,requestedPage]=location.hash.slice(1).split("/");
   routeModel=Object.hasOwn(model,requested)?requested:"";
   const active=Boolean(routeModel),isSymbols=requested==="symbols";
   E("map").hidden=active||isSymbols; E("lesson").hidden=!active; E("symbols").hidden=!isSymbols;
   if(!active){
     document.documentElement.style.removeProperty("--accent");
     E("crumbs").innerHTML=isSymbols?'<a href="#map">地图</a><span aria-hidden="true">›</span><b>图例</b>':'';
-    road();return;
+    lastRoute=isSymbols?"symbols":"map";
+    if(!isSymbols&&previous!==lastRoute){
+      road();
+      E("road").classList.remove("route-arrive");
+      requestAnimationFrame(()=>{if(lastRoute==="map")E("road").classList.add("route-arrive")});
+    }else if(isSymbols&&previous!==lastRoute)appearUi("lesson-content",E("symbols"));
+    return;
   }
   const exampleTab=["examples","结构示例"];
   const available=routeModel==="mlp"?chapters:routeModel==="rnn"?[chapters[0],["pyramid","02 金字塔 RNN"],exampleTab]:routeModel==="cnn"?[...chapters,exampleTab]:routeModel==="resnet"?[...chapters,exampleTab]:[chapters[0],exampleTab];
@@ -1422,8 +1491,16 @@ function route(){
   E("lesson-num").textContent=model[routeModel].n;
   E("lesson-title").textContent=model[routeModel].title;
   E("lesson-intro").textContent=model[routeModel].lead;
-  E("tabs").innerHTML=available.map(([v,l])=>
+  tabs.innerHTML='<span class="chapter-indicator" aria-hidden="true"></span>'+available.map(([v,l])=>
     '<a href="#'+routeModel+'/'+v+'"'+(v===routePage?' aria-current="page"':'')+'>'+l+'</a>').join("");
+  const marker=chapterMarker();
+  if(restoreTabFocus)tabs.querySelector('[aria-current="page"]')?.focus({preventScroll:true});
+  if(marker&&priorTab?.width&&wasModel===routeModel){
+    const box=marker.getBoundingClientRect();
+    const dx=priorTab.left-box.left,dy=priorTab.top-box.top,ratio=priorTab.width/box.width;
+    if(dx||dy||ratio!==1)finishUiMotion("chapter-indicator",marker,
+      [{transform:"translate("+dx+"px,"+dy+"px) scaleX("+ratio+")"},{transform:"none"}],250);
+  }
   if(routePage==="pyramid"){
     E("lesson-title").textContent="Pyramid RNN：合并相邻时间步";
     E("lesson-intro").textContent="和普通深层 BiRNN 用同一个双向结构，区别在跨层时怎样组织序列。";
@@ -1439,6 +1516,11 @@ function route(){
   if(!E("cnn-lab").hidden)setupConvLab();
   E("resnet-lab").hidden=routePage!=="lab"||routeModel!=="resnet";
   if(!E("resnet-lab").hidden)setupResidualLab();
+  lastRoute=routeModel+"/"+routePage;
+  if(previous&&previous!==lastRoute){
+    const lessonMotionPanel=["overview","lab","cnn-lab","resnet-lab","coding"].map(E).find(panel=>!panel.hidden);
+    appearUi("lesson-content",lessonMotionPanel);
+  }
 }
 function installChapterSearch(){
   const sheet=E("nnlab-search"),button=E("search-open"),input=E("search-input"),list=E("search-list");
@@ -1470,6 +1552,7 @@ function installChapterSearch(){
       label.textContent=d.name;li.append(a,label);list.append(li);
     });
     E("search-empty").hidden=results.length>0;mark();
+    if(sheet.open&&results.length)finishUiMotion("search-results",list,[{opacity:.76},{opacity:1}],150);
   }
   function show(){
     if(sheet.open)return;
