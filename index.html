@@ -425,6 +425,25 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 #red-player[data-phase="2"] [data-red-phase="2"]{color:var(--accent);box-shadow:inset 0 -2px var(--accent)}
 .red-caption{font-size:.87rem;min-height:2.55em;margin:8px 0 3px}
 @media(max-width:650px){.red-board{grid-template-columns:1fr}.red-results{grid-template-columns:1fr 1fr;grid-template-rows:auto}}
+#bias-player{scroll-margin-top:68px}
+.bias-rate{display:flex;align-items:center;gap:6px;font-size:.81rem;flex-wrap:wrap}
+.bias-rate input{accent-color:var(--accent);max-width:155px}
+.bias-rate output{font:700 13px var(--mono);min-width:23px}
+.bias-board{border-block:1px solid var(--line);padding:8px 0;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(245px,1fr);gap:13px;align-items:center}
+.bias-board figure{margin:0;min-width:0}
+.bias-board svg{display:block;width:100%;height:180px}
+.bias-board figcaption{display:flex;flex-wrap:wrap;justify-content:center;gap:5px 14px;font-size:.76rem;color:var(--muted)}
+.bias-board svg text{font:10px var(--mono);fill:var(--muted)}
+.bias-axis,.bias-opt{stroke:var(--line);stroke-width:1;fill:none}
+.bias-opt,.bias-trial-stroke{stroke-dasharray:4 3}
+.bias-curve{stroke:var(--muted);stroke-width:1.45;fill:none}
+.bias-base{stroke:var(--surface);fill:var(--accent)}
+.bias-trial{stroke:var(--ink);fill:var(--surface);stroke-width:1.2}
+.bias-base-stroke,.bias-trial-stroke{stroke:var(--accent);fill:none;stroke-width:1.4}
+.bias-trial-stroke{stroke:var(--ink)}
+.bias-reading{font-size:.86rem}
+.bias-reading :is(#bias-base,#bias-trial,#bias-floor){font:12px var(--mono);padding-bottom:4px;border-bottom:1px solid var(--line)}
+@media(max-width:650px){.bias-board{grid-template-columns:1fr}}
 #lab [hidden]{display:none!important}
 @media(max-width:650px){.epoch-body{grid-template-columns:1fr;gap:9px}}
 #cnn-pool-player{scroll-margin-block-start:68px}
@@ -3220,13 +3239,85 @@ function setupMlpReduction(){
   E("red-repeat").onchange=()=>timeline.seek(at);
   draw(0);
 }
+// Only the output bias moves; ReLU states stay fixed, so the batch objective
+// in c is a parabola with constant unit curvature for the half-MSE.
+function mlpBiasStudy(rate=2.2){
+  if(!Number.isFinite(rate)||rate<0||rate>2.4)throw RangeError("Bias experiment learning rate");
+  const base=epochExamples.map(s=>differentiate({...initial,c:0},s.x,s.y).error);
+  const star=-base.reduce((a,b)=>a+b,0)/base.length;
+  const objective=c=>base.reduce((a,b)=>a+.5*(b+c)**2,0)/base.length;
+  const trace=eta=>{
+    let c=initial.c;
+    return Array.from({length:6},(_,epoch)=>{
+      const grad=c-star,loss=objective(c);
+      const frame={epoch,c,grad,loss};
+      c-=eta*grad;
+      return frame;
+    });
+  };
+  const radius=Math.abs(initial.c-star)*1.4**5*1.13;
+  const curve=Array.from({length:61},(_,i)=>{
+    const c=star+radius*(i/30-1);
+    return {c,loss:objective(c)};
+  });
+  return {star,minLoss:objective(star),radius,curve,baseline:trace(.5),trial:trace(rate)};
+}
+globalThis.NNlabBiasStudy=mlpBiasStudy;
+function setupMlpBiasStudy(){
+  const sheet=E("bias-player");
+  sheet.innerHTML='<header class="epoch-title"><div><span class="micro">MLP / LEARNING RATE</span>'+
+    '<h3>学习率太大时，为什么每次都跨过谷底？</h3></div>'+
+    '<label class="bias-rate" for="bias-rate">对照组 η <input id="bias-rate" type="range" min=".1" max="2.4" step=".1" value="2.2"><output id="bias-rate-value"></output></label></header>'+
+    '<p class="epoch-intro">冻结 MLP 的其余参数，只更新输出偏置 c。每轮用 A、B、C 整批求一次平均损失并更新一次；两条路径从同一点起跑。</p>'+
+    '<div class="bias-board"><figure><div id="bias-plot"></div><figcaption><span>● 基准 η = .5</span><span>◆ 对照 η 可调</span><span>┊ 最低点 c*</span></figcaption></figure>'+
+    '<div class="bias-reading"><p class="micro" id="bias-epoch"></p><b>当前偏置与梯度</b><p id="bias-base"></p><p id="bias-trial"></p>'+
+    '<p id="bias-floor"></p><p id="bias-story"></p></div></div>'+
+    '<div class="epoch-control"><button id="bias-prev">上一轮</button><button id="bias-play" class="primary">连续播放</button>'+
+    '<button id="bias-next">下一轮</button>'+timelineMarkup("bias")+'</div>'+
+    '<p class="epoch-note">在这个固定其余参数的例子里，c 到最低点的有符号距离每轮乘 (1 − η)。2 是这个一维算例的边界，不是所有神经网络的通用设置。'+
+    '<a href="https://docs.pytorch.org/docs/stable/generated/torch.optim.SGD.html">PyTorch SGD</a></p>';
+  let at=0,rate=2.2,t=mlpBiasStudy(rate);
+  const num=x=>x.toFixed(4);
+  function paintBias(i){
+    at=i;
+    E("bias-rate-value").textContent=rate.toFixed(1);
+    const bound=t.curve[0].loss*1.04,px=c=>200+149*(c-t.star)/t.radius,py=l=>144-111*l/bound;
+    const path=rows=>rows.map(r=>px(r.c).toFixed(2)+","+py(r.loss).toFixed(2)).join(" ");
+    const stamp=(r,k)=>k==="base"?'<circle class="bias-base" cx="'+px(r.c)+'" cy="'+py(r.loss)+'" r="4.8"/>':
+      '<path class="bias-trial" d="M'+px(r.c)+' '+(py(r.loss)-6)+'l6 6 -6 6 -6 -6Z"/>';
+    const axisX=px(t.star);
+    E("bias-plot").innerHTML='<svg viewBox="0 0 376 171" role="img" aria-label="固定其他参数后的损失曲线，随轮次标出两组偏置">'+
+      '<path class="bias-axis" d="M47 29V144H349"/><line class="bias-opt" x1="'+axisX+'" x2="'+axisX+'" y1="28" y2="144"/>'+
+      '<text x="5" y="34">'+num(bound)+'</text><text x="33" y="147">0</text><text x="8" y="16">平均损失</text>'+
+      '<text x="349" y="160">c</text><text x="'+axisX+'" y="160" text-anchor="middle">c*</text><polyline class="bias-curve" points="'+path(t.curve)+'"/>'+
+      '<polyline class="bias-base-stroke" points="'+path(t.baseline.slice(0,i+1))+'"/>'+
+      '<polyline class="bias-trial-stroke" points="'+path(t.trial.slice(0,i+1))+'"/>'+
+      stamp(t.trial[i],"trial")+stamp(t.baseline[i],"base")+'</svg>';
+    const show=(r,eta)=>"η "+eta+" · c = "+num(r.c)+" · L = "+num(r.loss)+" · ∂L/∂c = "+num(r.grad);
+    E("bias-epoch").textContent=i?"Epoch "+i+" / 5":"开始前";
+    E("bias-base").textContent=show(t.baseline[i],".5");
+    E("bias-trial").textContent=show(t.trial[i],rate.toFixed(1));
+    E("bias-floor").textContent="最低点 c* = "+num(t.star)+"，最低训练损失 "+num(t.minLoss);
+    E("bias-story").textContent=!i?"两个标记从同一点开始。调 η 不改初值或训练数据。":
+      rate>2?"每轮跨到另一侧，而且离谷底更远，训练损失反而升高。":
+      rate===2?"每轮跳到另一侧，离谷底的距离不变，损失也不变。":
+      rate>1?"每轮跨过谷底，但距离缩短，损失仍下降。":
+      rate===1?"这条一维曲线恰好一步到达谷底，其余轮次不再变化。":
+      "每轮往谷底靠近，没有跨到另一侧。";
+  }
+  const timeline=connectTimeline({prefix:"bias",playId:"bias-play",prevId:"bias-prev",nextId:"bias-next",
+    position:()=>at,end:()=>5,render:paintBias,label:i=>i?"第 "+i+" 轮":"开始前",interval:1050,
+    onStart:()=>{if(sheet.getBoundingClientRect().bottom>innerHeight)framePlayback(sheet)}});
+  E("bias-rate").oninput=e=>{rate=+e.target.value;t=mlpBiasStudy(rate);timeline.seek(at)};
+  paintBias(0);
+}
 let epochTimeline;
 function setupMlpEpochs(){
   const lab=E("lab");
   const manual=lab.querySelector(".lab");
   const header=lab.querySelector(".lab-lead");
   header.insertAdjacentHTML("afterend",'<div class="mlp-lenses" role="group" aria-label="选择实验">'+
-    '<button id="show-epochs" aria-pressed="true">连续训练 · 5 个 epoch</button><button id="show-step" aria-pressed="false">拆解一步 · 前向与反向</button><button id="show-reduction" aria-pressed="false">合成一批 · mean / sum</button></div>'+
+    '<button id="show-epochs" aria-pressed="true">连续训练 · 5 个 epoch</button><button id="show-step" aria-pressed="false">拆解一步 · 前向与反向</button><button id="show-reduction" aria-pressed="false">合成一批 · mean / sum</button><button id="show-bias" aria-pressed="false">学习率 · 走多远</button></div>'+
     '<section id="epoch-panel" class="sim-card epoch-panel" aria-label="MLP 五轮训练">'+
     '<div class="epoch-title"><div><span class="micro">训练实验 / MLP</span><h3>同一组参数，五次遍历</h3></div><span class="phase-tag" id="epoch-badge"></span></div>'+
     '<p class="epoch-intro">每轮按 A → B → C 遍历三条样本。每条样本更新一次；轮末用同一组参数对三条样本重新求平均损失，不更新。</p>'+
@@ -3235,7 +3326,8 @@ function setupMlpEpochs(){
     '<dl><div><dt>W[0,0]</dt><dd id="epoch-w"></dd></div><div><dt>v₁</dt><dd id="epoch-v"></dd></div><div><dt>输出偏置 c</dt><dd id="epoch-c"></dd></div></dl></div></div>'+
     '<div class="epoch-control"><button id="epoch-prev">上一步</button><button id="epoch-play" class="primary">连续播放</button><button id="epoch-next">下一步</button><button id="epoch-reset">回到初始</button>'+timelineMarkup("epoch")+'</div>'+
     '<p class="epoch-note">固定学习率 η = 0.12 · 无动量 SGD · 损失为 ½(ŷ−y)²。这条曲线是训练集损失，不是验证结果。</p></section>'+
-    '<section id="red-player" class="sim-card epoch-panel" aria-label="小批量损失归约" hidden></section>');
+    '<section id="red-player" class="sim-card epoch-panel" aria-label="小批量损失归约" hidden></section>'+
+    '<section id="bias-player" class="sim-card epoch-panel" aria-label="一维偏置的学习率对照" hidden></section>');
   header.textContent="先看参数怎样跨轮累积，再放慢，拆开一次更新。";
   const trace=mlpEpochTrace(), points=trace.filter(f=>f.mean!==undefined);
   const max=points[0].mean, fmt4=x=>x.toFixed(4);
@@ -3266,15 +3358,15 @@ function setupMlpEpochs(){
       return f.epoch===0?"训练前":("第 "+f.epoch+" 轮，"+(f.sample?"样本 "+f.sample.id:"全量评估"));
     }});
   const panel=E("epoch-panel");
-  const reduction=E("red-player");
-  setupMlpReduction();
+  const reduction=E("red-player"),bias=E("bias-player");
+  setupMlpReduction();setupMlpBiasStudy();
   function select(view){
     activeTimeline?.();
-    panel.hidden=view!=="epochs";manual.hidden=view!=="step";reduction.hidden=view!=="reduction";
-    for(const key of ["epochs","step","reduction"])E("show-"+key).setAttribute("aria-pressed",String(key===view));
+    panel.hidden=view!=="epochs";manual.hidden=view!=="step";reduction.hidden=view!=="reduction";bias.hidden=view!=="bias";
+    for(const key of ["epochs","step","reduction","bias"])E("show-"+key).setAttribute("aria-pressed",String(key===view));
   }
   E("epoch-reset").onclick=()=>epochTimeline.seek(0);
-  for(const key of ["epochs","step","reduction"])E("show-"+key).onclick=()=>select(key);
+  for(const key of ["epochs","step","reduction","bias"])E("show-"+key).onclick=()=>select(key);
   select("epochs");
   paintEpoch(0);
 }
