@@ -58,22 +58,22 @@ def parse_model(source, lesson="mlp"):
             classes.append(node)
         elif isinstance(node, ast.Import):
             need(all((n.name, n.asname) in {("torch", None), ("torch.nn", "nn"),
-                ("torch.nn.functional", "F")} for n in node.names), node, "只支持 PyTorch 教程中的导入。")
+                ("torch.nn.functional", "F")} for n in node.names), node, "只支持 PyTorch 教程中的导入。", "imports" if resnet else None)
         elif isinstance(node, ast.ImportFrom):
             need(node.level == 0 and node.module == "torch" and len(node.names) == 1
                 and (node.names[0].name, node.names[0].asname) == ("nn", None),
-                node, "只支持 from torch import nn。")
+                node, "只支持 from torch import nn。", "imports" if resnet else None)
         elif isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
             continue
         else:
             need(False, node, f"顶层只写导入和 {model_name} 类；训练与测试由终端运行。")
-    need(len(classes) == 1, tree, f"请定义一个 {model_name} 类。")
+    need(len(classes) == 1, tree, f"请定义一个 {model_name} 类。", "inherit" if resnet else None)
     cls = classes[0]
     need(cls.name == model_name and len(cls.bases) == 1 and path(cls.bases[0]) == ("nn", "Module")
         and not cls.decorator_list and not cls.keywords and not getattr(cls, "type_params", ()), cls,
-        f"类声明应为 class {model_name}(nn.Module):")
+        f"类声明应为 class {model_name}(nn.Module):", "inherit" if resnet else None)
     need(len(cls.body) == 2 and all(isinstance(n, ast.FunctionDef) for n in cls.body)
-        and {n.name for n in cls.body} == {"__init__", "forward"}, cls, "请写出 __init__ 和 forward 两个方法。")
+        and {n.name for n in cls.body} == {"__init__", "forward"}, cls, "请写出 __init__ 和 forward 两个方法。", "setup" if resnet else None)
     methods = {n.name: n for n in cls.body}
 
     def args_for(method, count):

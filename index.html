@@ -1326,6 +1326,22 @@ function decideCnnHint(question,choice,_source,recent=null){
 }
 globalThis.DLCnnHint=Object.freeze({decide:decideCnnHint});
 const resHints={
+  imports:{label:"PyTorch 导入",signal:/导入|引入|怎么引库|哪个库|\bimport\b|\bmodule not found\b/i,steps:[
+    "先区分 PyTorch 包和提供网络层的子模块。类声明和卷积层用的是同一个短名字。",
+    "查看练习首行和第二行：一个名字用来调用张量操作，另一个名字提供 Module 和 Conv2d。",
+    "回到「结构示例」的第一块，对照哪一行建立了 nn 这个名字。只补你真正缺少的那个导入。"]},
+  inherit:{label:"类与继承",signal:/继承|父类|基类|类声明|类名|\bbase class\b|\binherit\b|\bsubclass\b/i,steps:[
+    "先写一个表示整个 BasicBlock 的类。它不是卷积层本身，而是把多个层组织起来的模块。",
+    "回到结构示例，找出 PyTorch 用来表示可组合网络模块的基类。不要选具体的卷积或归一化层来继承。",
+    "检查类名是否与练习要求一致，再看括号里的父类和行尾冒号。先留方法体，别一次补完整个块。"]},
+  setup:{label:"初始化与前向分工",signal:/构造函数|初始化|先写什么方法|定义在哪|写.{0,8}类还是.{0,8}方法|__init__|\bconstructor\b|\bsuper\b/i,steps:[
+    "先把动作分两类：只在创建模型时注册一次的层，和每次来一个 x 都要重新计算的值。",
+    "构造部分先让父类初始化，之后才给自己保存卷积和归一化层。前向部分负责调用已经注册的层。",
+    "挑一个卷积名：检查这个名字是先挂在模型对象上，还是临时在 forward 里创建。只修这个位置，然后重新运行。"]},
+  syntax:{label:"语法、括号和缩进",signal:/语法|缩进|冒号|括号|\bsyntax\b|\bindent(?:ation)?\b/i,steps:[
+    "先检查错误行和上一行，别同时改模型逻辑。你是在写类、方法，还是方法体？",
+    "类和方法的声明以冒号收尾，方法体比方法声明缩进一层。打开的括号要成对。",
+    "只修第一处看得见的问题后重跑。如果错误移动了，再看新行号。"]},
   conv:{label:"卷积后尺寸",signal:/padding|stride|卷积核|步幅|填充|空间尺寸|3×3/i,steps:[
     "先在输入和输出框各写一次 N、C、H、W，看看题目要求哪些维度保持不变。",
     "没有步幅放缩时，3 格宽的窗口会从每边少读一格。先想边界各要补几格。",
@@ -1357,7 +1373,7 @@ function decideResHint(question,choice,_source,recent=null){
   const options=Object.keys(resHints).filter(key=>resHints[key].signal.test(corrected??q));
   if(options.length===1)return {key:options[0],why:corrected===null?"根据你描述的卡点":"按你更正后的卡点"};
   if(options.length>1)return {options,why:"这涉及几个步骤，先挑你想检查的那个。"};
-  return hintFromRun(q,recent,resHints)??{options:Object.keys(resHints),why:"我还没定位到卡点。先选一个步骤，或告诉我实际看到的形状或错误。"};
+  return hintFromRun(q,recent,resHints)??{options:["imports","inherit","setup","conv","skip","merge"],why:"我还没定位到卡点。先选一个步骤，或用下拉菜单查看所有卡点。"};
 }
 // Ordered original micro-examples. Each line group maps to one architecture
 // block; no snippet is inserted into the student's workbench.
