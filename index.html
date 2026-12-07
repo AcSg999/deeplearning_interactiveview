@@ -535,8 +535,8 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .dense-epoch-strip .channel-view small,.dense-epoch-strip .channel-view b{display:block}
 .dense-epoch-strip .channel-view b{font:600 .80rem var(--mono)}
 .dense-epoch-strip .channel-view small{font-size:.68rem}
-#hint-broadcast-details{flex:1 0 100%;font-size:.84rem}
-#hint-broadcast-details summary{cursor:pointer;color:#b8d5f4}
+.hint-helper{flex:1 0 100%;font-size:.84rem}
+.hint-helper summary{cursor:pointer;color:#b8d5f4}
 #hint-broadcast-grid>div{display:grid;grid-template-columns:3.8rem repeat(var(--axis-count),minmax(0,1fr));align-items:center;gap:.25rem;margin:.14rem 0}
 #hint-broadcast-grid b{min-width:3.8rem}
 #hint-broadcast-grid code{padding:.13rem .26rem;min-width:2.15em;text-align:center;overflow-wrap:anywhere;border:1px solid #8296b86b;border-radius:.24rem}
@@ -2306,27 +2306,44 @@ function hintShapeClue(a,b){
   if(i<0)return "形状相同。用同一条输入，只挑一个输出位置比较数值，先确认第一个相差的值出现在哪里。";
   return "第 "+(i+1)+" 个轴最先不同：预期 "+a[i]+"，实际 "+b[i]+"。沿结构图找这个轴第一次变成实际值的那一层；先别改其它轴。";
 }
-// Compare only explicit operand shapes, not the code or operator. Missing
-// leading dimensions are treated as singleton dimensions.
-function hintBroadcast(left,right){
-  const a=hintShape(left),b=hintShape(right);
-  if(!a||!b)return {message:"填两个运算输入的形状，例如 (4, 1) 和 (4,)。不能填代码或变量名。"};
+// Missing leading dimensions are treated as singleton dimensions.
+function hintAlignAxes(a,b){
   const rank=Math.max(a.length,b.length),aligned=[a,b].map(q=>Array(rank-q.length).fill(null).concat(q));
   const [u,v]=aligned,out=Array(rank),expanded=[];
   for(let i=rank-1;i>=0;i--){
     const x=u[i]??1,y=v[i]??1;
-    if(x!==y&&x!==1&&y!==1){
-      return {aligned,focus:i,message:"从右往左，第 "+(rank-i)+" 个轴不匹配："+x+" 对 "+y+"。沿着这两个输入回查该轴代表什么，别先改其它轴。"};
-    }
+    if(x!==y&&x!==1&&y!==1)return {aligned,focus:i,x,y,fromRight:rank-i};
     out[i]=x===1?y:x;
     if(x!==y||u[i]===null||v[i]===null)expanded.push(i);
   }
-  const tuple="("+out.join(", ")+(rank===1?",":"")+")";
-  const unexpectedOuter=rank>=2&&u.some((n,i)=>(n??1)===1&&(v[i]??1)>1)&&v.some((n,i)=>(n??1)===1&&(u[i]??1)>1);
+  return {aligned,out,expanded};
+}
+const hintTuple=d=>"("+d.join(", ")+(d.length===1?",":"")+")";
+function hintBroadcast(left,right){
+  const a=hintShape(left),b=hintShape(right);
+  if(!a||!b)return {message:"填两个运算输入的形状，例如 (4, 1) 和 (4,)。不能填代码或变量名。"};
+  const axes=hintAlignAxes(a,b);
+  if(!axes.out)return {...axes,message:"从右往左，第 "+axes.fromRight+" 个轴不匹配："+axes.x+" 对 "+axes.y+"。沿着这两个输入回查该轴代表什么，别先改其它轴。"};
+  const [u,v]=axes.aligned;
+  const unexpectedOuter=u.length>=2&&u.some((n,i)=>(n??1)===1&&(v[i]??1)>1)&&v.some((n,i)=>(n??1)===1&&(u[i]??1)>1);
   const next=unexpectedOuter?
     "两边各自扩展了不同的轴。核对你想做的是一一对应，还是两组数据两两组合。":
-    expanded.length?"先核对被扩展的轴是不是你有意共享的（例如所有样本共用一个通道偏置）。":"没有轴被扩展；如果数值仍不对，挑同一位置检查操作数。";
-  return {aligned,out,expanded,message:"若运算支持逐元素广播，输出形状是 "+tuple+"。"+next};
+    axes.expanded.length?"先核对被扩展的轴是不是你有意共享的（例如所有样本共用一个通道偏置）。":"没有轴被扩展；如果数值仍不对，挑同一位置检查操作数。";
+  return {...axes,message:"若运算支持逐元素广播，输出形状是 "+hintTuple(axes.out)+"。"+next};
+}
+function hintMatmul(left,right){
+  const a=hintShape(left),b=hintShape(right);
+  if(!a||!b)return {message:"只填两个操作数的形状，例如 (2, 3) 和 (3, 4)，不接受代码或变量名。"};
+  if(!a.length||!b.length)return {message:"至少一个输入是标量。矩阵乘法要求两个输入至少各有一个轴；先确认是不是只想做逐元素缩放。"};
+  const leftVector=a.length===1,rightVector=b.length===1;
+  const x=leftVector?[1,...a]:a,y=rightVector?[...b,1]:b;
+  const inner=[x.at(-1),y.at(-2)];
+  if(inner[0]!==inner[1])return {inner,kind:"inner",message:"参与求和的两个轴不同："+inner[0]+" 对 "+inner[1]+"。核对左输入最后一轴和右输入"+(rightVector?"唯一一轴":"倒数第二轴")+"的含义；别先改批次轴。"};
+  const batch=hintAlignAxes(x.slice(0,-2),y.slice(0,-2));
+  if(!batch.out)return {inner,kind:"batch",message:"矩阵内轴匹配（"+inner[0]+"），但批次从右对齐后第 "+batch.fromRight+" 个轴冲突："+batch.x+" 对 "+batch.y+"。先比较两侧的批次形状。"};
+  const out=[...batch.out,...(leftVector?[]:[x.at(-2)]),...(rightVector?[]:[y.at(-1)])];
+  return {inner,out,message:"矩阵乘法输出形状是 "+hintTuple(out)+"。参与求和的轴长为 "+inner[0]+"，不出现在输出中。"+
+    (leftVector||rightVector?"临时补给一维输入的轴也会去掉。":"批次轴只在左侧广播，最后两轴按矩阵乘法计算。")};
 }
 // Compare one explicitly reported scalar from the same input and output index.
 function hintScalar(raw){
@@ -2444,6 +2461,14 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
     fields.append(grid);
     E("hint-broadcast-check").addEventListener("input",()=>grid.replaceChildren());
   }
+  function offerMatmulCheck(){
+    const details=document.createElement("details"),summary=document.createElement("summary");
+    details.id="hint-matmul-details";details.className="hint-helper";
+    summary.textContent="排查矩阵乘法（@ / matmul）";
+    details.append(summary);refine.append(details);
+    offerComparison("matmul","检查矩阵乘法",["左输入形状","右输入形状"],"(2, 3)",
+      (left,right)=>hintMatmul(left,right).message,details);
+  }
   function offerAssertCloseCheck(){
     const details=document.createElement("details"),summary=document.createElement("summary"),form=document.createElement("form");
     const field=document.createElement("textarea"),label=document.createElement("label"),button=document.createElement("button"),result=document.createElement("p");
@@ -2473,7 +2498,7 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
         const back=document.createElement("button");
         back.type="button";back.id="hint-return-observations";back.textContent="换一个情况";
         back.onclick=offerObservationChoice;refine.append(back);
-        if(id==="output"){offerShapeCheck();offerBroadcastCheck()}
+        if(id==="output"){offerShapeCheck();offerBroadcastCheck();offerMatmulCheck()}
         if(id==="error")offerAssertCloseCheck();
       };
       refine.append(b);
