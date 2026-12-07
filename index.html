@@ -2578,6 +2578,39 @@ function hintMatmulDiagnostic(raw){
   return {text:"左矩阵 "+hintTuple([m,k])+" 的最后一轴是 "+k+"，右矩阵 "+hintTuple([j,n])+" 的第一轴是 "+j+"，无法按这两个轴求和。",
     next:"先看报错那一步的两个输入。如果那一步确实是 Linear，就核对它收到的特征宽度和该层的 in_features。报错中的行数可能已合并批次轴，不能据此推断原张量形状。"};
 }
+// A cat error reports the join axis, not the axis whose sizes differ.
+// Tensor numbers are zero-based positions in the input list.
+function hintConcatDiagnostic(raw){
+  const s=String(raw??"").trim();
+  if(s.length>240)return null;
+  const m=/^(?:RuntimeError:[ \t]*)?Sizes of tensors must match except in dimension (\d{1,2})\. Expected size (\d{1,9}) but got size (\d{1,9}) for tensor number (\d{1,6}) in the list\.$/.exec(s);
+  if(!m)return null;
+  const [axis,want,got,index]=m.slice(1).map(Number);
+  if(want===got||index<1)return null;
+  return {kind:"cat",title:"张量拼接报错",axis,want,got,index,
+    text:"dim="+axis+" 是拼接轴，可以长短不同。报错说列表索引 "+index+"（第 "+(index+1)+" 个张量）有一个其它轴是 "+got+"，而基准张量是 "+want+"。",
+    next:"先把参与拼接的两个张量在 torch.cat 前的形状逐轴对照，跳过 dim="+axis+"。单凭这句报错不能判断是高、宽还是其它轴。"};
+}
+function hintPastedDiagnostic(raw){
+  const cat=hintConcatDiagnostic(raw);
+  if(cat)return cat;
+  const matrix=hintMatmulDiagnostic(raw);
+  return matrix?{...matrix,kind:"matrix",title:"矩阵乘法报错"}:null;
+}
+function hintConcatClue(a,b,diagnostic){
+  const x=hintShape(a),y=hintShape(b),{axis,want,got}=diagnostic;
+  if(!x||!y)return "只填 torch.cat 前的两个张量形状，例如 (1, 64, 28, 28)。";
+  if(x.length===1&&x[0]===0||y.length===1&&y[0]===0)
+    return "一维空张量 (0,) 是 PyTorch 拼接的特殊情况。请抄下报错中参与尺寸比较的两组非占位形状。";
+  if(x.length!==y.length||axis>=x.length)
+    return "这两个形状与该报错不一致：请核对是不是同一次拼接的两个输入，并确认 dim。";
+  const diffs=x.flatMap((v,i)=>i!==axis&&v!==y[i]?[i]:[]);
+  if(!diffs.length)return "这两组形状沿 dim="+axis+" 拼接不冲突。请核对报错是否来自同一次运行，或列表里还有其它输入。";
+  const matches=diffs.filter(i=>x[i]===want&&y[i]===got);
+  if(!matches.length)return "输入形状的差异与报错里的 "+want+" → "+got+" 对不上。先核对形状是否来自同一次运行，以及两者的顺序。";
+  const description=diffs.map(i=>"轴 "+i+"（"+x[i]+" 对 "+y[i]+"）").join("、");
+  return "从 0 数，不匹配的是 "+description+"。先回到两路第一次尺寸不同的那一步；暂时别改拼接轴。";
+}
 // Compare one explicitly reported scalar from the same input and output index.
 function hintScalar(raw){
   const s=String(raw??"").trim().normalize("NFKC");
@@ -2651,6 +2684,18 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
     form.onsubmit=e=>{e.preventDefault();result.textContent=compare(expected.value,actual.value)};
     form.oninput=()=>{result.textContent="";if(id==="shape")E("hint-scalar-check")?.remove()};
     target.append(form);
+  }
+  function offerConcatCheck(q){
+    const details=document.createElement("details"),summary=document.createElement("summary");
+    details.id="hint-cat-details";details.className="hint-helper";
+    summary.textContent="有实际形状？对照哪一轴不匹配";
+    details.append(summary);refine.append(details);
+    offerComparison("cat","对照非拼接轴",["基准张量形状","列表索引 "+q.index+" 的张量形状"],"(1, 64, 28, 28)",
+      (a,b)=>hintConcatClue(a,b,q),details);
+  }
+  function showPasted(q,fromDraft=false){
+    presentEvidence((fromDraft?"当前运行的":"你贴出的")+q.title,q.text,q.next);
+    if(q.kind==="cat")offerConcatCheck(q);
   }
   function offerShapeCheck(){
     offerComparison("shape","对照形状",["预期形状","实际形状"],"(1, 3, 8, 8)",(expected,actual)=>{
@@ -2748,9 +2793,9 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
       const source=editor.value,run=context(),observation=run?.message?null:observeHintDraft(source);
       const line=run?.line??observation?.line;
       if(!run?.message&&!observation){offerObservationChoice();return;}
-      const matrix=hintMatmulDiagnostic(run?.message);
-      if(matrix){
-        presentEvidence("当前运行的矩阵乘法报错",matrix.text,matrix.next);
+      const diagnostic=hintPastedDiagnostic(run?.message);
+      if(diagnostic){
+        showPasted(diagnostic,true);
         addJump("hint-draft-line",line,()=>source===editor.value&&run===context());
         return;
       }
@@ -2763,8 +2808,8 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
   function show(){
     output.replaceChildren();refine.replaceChildren();follow.hidden=true;
     if(!decision)return;
-    if(decision.matrix){
-      presentEvidence("你贴出的矩阵乘法报错",decision.matrix.text,decision.matrix.next);
+    if(decision.pasted){
+      showPasted(decision.pasted);
       return;
     }
     if(!decision.key){
@@ -2796,8 +2841,8 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
   }
   E("hint-form").onsubmit=e=>{
     e.preventDefault();
-    const matrix=choice.value?null:hintMatmulDiagnostic(question.value);
-    decision=matrix?{matrix}:resolve(question.value,choice.value,editor.value,context());
+    const pasted=choice.value?null:hintPastedDiagnostic(question.value);
+    decision=pasted?{pasted}:resolve(question.value,choice.value,editor.value,context());
     level=0;show();
   };
   follow.onclick=()=>{if(decision?.key&&level<rules[decision.key].steps.length-1){level++;show()}};
