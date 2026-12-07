@@ -929,6 +929,16 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .rs-caption p{margin:2px 0}.rs-caption fieldset{border:0;padding:0;margin:0}.rs-caption legend{padding:0 0 3px}
 #rs-coords{display:flex;gap:4px}#rs-coords button{padding:2px 5px;font-size:11px}
 #rs-coords button[aria-pressed=true]{outline:1px solid var(--accent)}
+.packed-controls{display:flex;gap:16px;margin:8px 0;font-size:12px;color:var(--muted)}
+.packed-controls select{margin-left:3px;border:1px solid var(--line);padding:2px 5px;border-radius:4px;background:var(--wash)}
+.packed-row{display:grid;grid-template-columns:minmax(102px,1.16fr) repeat(4,minmax(0,1fr));gap:5px;align-items:center;margin:3px 0;font-size:12px}
+.packed-row>span{text-align:center;border-radius:3px;padding:3px;background:var(--wash);min-width:0}
+.packed-row>span.packed-hot{outline:1px solid var(--accent);background:color-mix(in srgb,var(--accent) 15%,var(--surface))}
+.packed-row>span.packed-diff{box-shadow:inset 0 -2px var(--accent);font-weight:700}
+.packed-row[data-packed=axis]>span,.packed-row>span.packed-empty{color:var(--muted)}
+.packed-row[data-packed=b]>span:has(code){border-bottom:1px solid var(--line)}
+.packed-divider{color:var(--muted);border-top:1px solid var(--line);margin-top:7px;padding-top:4px;font-size:10px;letter-spacing:.04em}
+#packed-note{font-size:12px;min-height:40px;margin:7px 0 3px}
 </style>
 </head>
 <body>
@@ -1765,6 +1775,65 @@ function rnnFutureTrace(value,depth=2,freeze=false){
     pred:states.at(-1).joined.map(v=>dot(v,readout))};
 }
 globalThis.NNlabBiRNNFuture=rnnFutureTrace;
+// Forward intervention with one shared PyTorch-compatible RNN parameter set.
+function rnnPackedTrace(length,pad){
+  const a=[.45,.9,-.25,.6],b=[.8,-.4,1,.25].map((x,i)=>i<length?x:pad);
+  const weights=[{u:.6,w:.4,bias:.12},{u:-.45,w:.32,bias:.18}];
+  const step=(x,{u,w,bias},p)=>Math.tanh(u*x+w*p+bias);
+  function scan(input,size,dir){
+    const output=Array(input.length).fill(null);let h=0;
+    for(let i=0;i<size;i++){
+      const t=dir?size-1-i:i;
+      output[t]=h=step(input[t],weights[dir],h);
+    }
+    return {output,h};
+  }
+  return {a,b,weights,dense:weights.map((_,d)=>scan(b,4,d)),pack:weights.map((_,d)=>scan(b,length,d)),
+    batchSizes:a.map((_,t)=>1+Number(t<length))};
+}
+globalThis.NNlabRnnPackedTrace=rnnPackedTrace;
+function setupRnnLength(){
+  const el=E("rnn-length");
+  let at=0,length=2,pad=0;
+  const labels=["补齐批次","扫描第 1 格","扫描第 2 格","扫描第 3 格","扫描第 4 格","比较真实位置"];
+  el.innerHTML='<div class="epoch-title"><div><span class="micro">BiRNN / VARIABLE LENGTH</span><h3>补的 0 也会改动状态</h3></div><span class="phase-tag" id="packed-phase"></span></div>'+
+    '<div class="packed-controls"><label>序列 B 真实长度 <select id="packed-length"><option value="1">1</option><option value="2" selected>2</option><option value="3">3</option></select></label>'+
+    '<label>补位输入值 <select id="packed-pad"><option value="0">0</option><option value="1">1（对照）</option></select></label></div>'+
+    '<div id="packed-board"></div><p id="packed-note"></p>'+
+    '<div class="epoch-control"><button id="packed-prev">上一步</button><button id="packed-play" class="primary">播放</button><button id="packed-next">下一步</button>'+timelineMarkup("packed")+'</div>'+
+    '<p class="epoch-note">固定权重的前向实验，不更新参数。两种方法都从零初态开始。每行都是同一个 RNN 的一条方向链。<a href="https://docs.pytorch.org/docs/main/generated/torch.nn.utils.rnn.pack_padded_sequence.html">PyTorch：pack_padded_sequence →</a></p>';
+  const fmt=x=>x.toFixed(4).replace("-","−");
+  function row(name,vals,kind,scan=[],hot=-1,diff=[]){
+    return '<div class="packed-row" data-packed="'+kind+'"><b>'+name+'</b>'+vals.map((x,t)=>
+      '<span'+(t===hot?' class="packed-hot"':diff.includes(t)?' class="packed-diff"':x===null?' class="packed-empty"':'')+'><code>'+
+      (x===null?'—':scan.length&&!scan.slice(0,Math.min(4,at)).includes(t)?'·':x)+'</code></span>').join("")+'</div>';
+  }
+  function paint(i){
+    at=i;
+    const t=rnnPackedTrace(length,pad);
+    const order1=[0,1,2,3],order2=[3,2,1,0],valid1=order1.slice(0,length),valid2=[...valid1].reverse();
+    const diff=i===5?valid1.filter(t0=>Math.abs(t.dense[1].output[t0]-t.pack[1].output[t0])>1e-9):[];
+    function run(name,item,key,order){
+      return row(name,item.output.map(x=>x===null?null:fmt(x)),key,order,i>0&&i<5?order[i-1]:-1,key.endsWith("-back")?diff:[]);
+    }
+    E("packed-board").innerHTML=row("时间位置",["t₁","t₂","t₃","t₄"],"axis")+
+      row("批次 · A（四个真值）",t.a,"a")+row("批次 · B",t.b.map((x,j)=>j<length?x:"PAD "+x),"b")+
+      '<div class="packed-divider">同一序列 B · 同一组权重</div>'+
+      run("普通 →",t.dense[0],"dense-forward",order1)+run("按长度 →",t.pack[0],"pack-forward",valid1)+
+      run("普通 ←",t.dense[1],"dense-back",order2)+run("按长度 ←",t.pack[1],"pack-back",valid2);
+    E("packed-phase").textContent=(i+1)+" / 6";
+    E("packed-note").textContent=i===0?"A、B 一起补到 4 格；若只打包有效位置，各时间位参与计算的样本数是 ["+t.batchSizes.join(", ")+"]。":
+      i===5?"B 的 t₁：普通 ← "+fmt(t.dense[1].output[0])+"，按长度 ← "+fmt(t.pack[1].output[0])+"。普通 ← 已让补位影响真实位置；只在损失里忽略 PAD，无法撤销这段递推。普通 → 的有效位置未被右侧补位改动，但最后状态仍可能不同。":
+      i===1?"第一拍：普通 ← 从右端的补位开始，按长度 ← 从 B 最后一个真实位置开始。":
+      "亮格是这一拍读入的位置。按长度扫描到头后，后面的拍子不更新该方向；“—”表示没有计算，不是状态等于 0。";
+  }
+  const t=connectTimeline({prefix:"packed",playId:"packed-play",prevId:"packed-prev",nextId:"packed-next",
+    position:()=>at,end:()=>5,render:paint,interval:820,label:i=>labels[i]});
+  E("packed-length").onchange=e=>{length=+e.target.value;t.seek(0)};
+  E("packed-pad").onchange=e=>{pad=+e.target.value;t.seek(at)};
+  paint(0);
+}
+
 function setupRnnFuture(host){
   host.innerHTML='<div class="epoch-title"><div><span class="micro">前向对照 / FUTURE INPUT</span><h3>只改未来一个输入，前面的状态会变吗？</h3></div><span class="phase-tag" id="future-badge"></span></div>'+
     '<p class="epoch-intro">固定权重和前两个输入，只改 x³。看浅层与深层分别在哪一条路径上收到这次改动。</p>'+
@@ -5146,7 +5215,7 @@ const tracks=[
   ["cnn","02","空间",[["start","结构 · 局部连接与权重共享"],["lab","实验 · 滑窗与梯度累加"],["padding","实验 · 空间采样"],["stack","实验 · 层叠与感受野"],["groups","实验 · 卷积通道分组"],["lenet","结构 · LeNet-5"],["inception","结构 · GoogLeNet / Inception v1"],["coding","代码 · 手写 TinyCNN"]]],
   ["resnet","03","残差",[["start","结构 · 恒等与投影"],["lab","实验 · 捷径上的梯度"],["coding","代码 · 手写 BasicBlock"]]],
   ["densenet","04","密集连接",[["start","结构 · Concat 与通道来源"],["lab","实验 · 多层特征流和反向"],["transition","实验 · 压通道与降采样"],["coding","代码 · 手写 DenseBlock"],["examples","代码 · 结构示例"]]],
-  ["rnn","05","序列",[["start","结构与实验 · 双向及深层 RNN"],["pyramid","实验 · 金字塔 RNN"],["coding","代码 · 手写 StackedBiRNN"],["examples","代码 · 结构示例"]]]
+  ["rnn","05","序列",[["start","结构与实验 · 双向及深层 RNN"],["pyramid","实验 · 金字塔 RNN"],["length","实验 · 变长序列"],["coding","代码 · 手写 StackedBiRNN"],["examples","代码 · 结构示例"]]]
 ];
 function saved(key,fallback){
   try{
@@ -5347,7 +5416,7 @@ function route(){
     return;
   }
   const exampleTab=["examples","结构示例"];
-  const available=routeModel==="mlp"?chapters:routeModel==="rnn"?[chapters[0],["pyramid","02 金字塔 RNN"],chapters[2],exampleTab]:routeModel==="cnn"?[chapters[0],chapters[1],["padding","03 空间采样"],["stack","04 层叠与感受野"],["groups","05 通道分组"],["lenet","06 LeNet-5"],["inception","07 Inception"],["coding","08 手写 PyTorch"],exampleTab]:routeModel==="resnet"?[...chapters,exampleTab]:[chapters[0],chapters[1],["transition","03 过渡层"],["coding","04 手写 PyTorch"],exampleTab];
+  const available=routeModel==="mlp"?chapters:routeModel==="rnn"?[chapters[0],["pyramid","02 金字塔 RNN"],["length","03 变长序列"],["coding","04 手写 PyTorch"],exampleTab]:routeModel==="cnn"?[chapters[0],chapters[1],["padding","03 空间采样"],["stack","04 层叠与感受野"],["groups","05 通道分组"],["lenet","06 LeNet-5"],["inception","07 Inception"],["coding","08 手写 PyTorch"],exampleTab]:routeModel==="resnet"?[...chapters,exampleTab]:[chapters[0],chapters[1],["transition","03 过渡层"],["coding","04 手写 PyTorch"],exampleTab];
   routePage=available.some(([v])=>v===requestedPage)?requestedPage:"start";
   E("lesson").dataset.layout=["start","coding","examples"].includes(routePage)?"reading":"lab";
   visited.add(routeModel+"/"+routePage);save("nnlab-visited",[...visited].join("|"));
@@ -5383,6 +5452,10 @@ function route(){
     E("lesson-title").textContent="Pyramid RNN：合并相邻时间步";
     E("lesson-intro").textContent="和普通深层 BiRNN 用同一个双向结构，区别在跨层时怎样组织序列。";
   }
+  if(routePage==="length"){
+    E("lesson-title").textContent="BiRNN：补位不是跳过";
+    E("lesson-intro").textContent="同样的短序列，普通扫描与按真实长度扫描从哪里开始？";
+  }
   if(routePage==="transition"){
     E("lesson-title").textContent="DenseNet：过渡层怎样压缩？";
     E("lesson-intro").textContent="先混合通道，再缩小空间。试着把一个输入通道置零，观察影响如何沿两步传递。";
@@ -5395,11 +5468,12 @@ function route(){
     if(dx||dy||ratio!==1)finishUiMotion("chapter-indicator",marker,
       [{transform:"translate("+dx+"px,"+dy+"px) scaleX("+ratio+")"},{transform:"none"}],250);
   }
-  E("overview").innerHTML=routePage==="examples"?'<div id="architecture-examples"></div>':routePage==="pyramid"?'<section class="reader-card" id="rnn-pyramid"></section>':outline(routeModel);
+  E("overview").innerHTML=routePage==="examples"?'<div id="architecture-examples"></div>':routePage==="pyramid"?'<section class="reader-card" id="rnn-pyramid"></section>':routePage==="length"?'<section class="sim-card epoch-panel" id="rnn-length"></section>':outline(routeModel);
   if(routePage==="examples")structureExamples(E("architecture-examples"),routeModel);
   if(routeModel==="densenet")denseDemo();
+  if(routePage==="length")setupRnnLength();
   if(routePage==="pyramid")pyramidDemo();else if(routeModel==="rnn"&&routePage==="start")recurrentDemo();
-  E("overview").hidden=routePage!=="start"&&routePage!=="pyramid"&&routePage!=="examples";E("lab").hidden=routePage!=="lab"||routeModel!=="mlp";E("coding").hidden=routePage!=="coding";
+  E("overview").hidden=routePage!=="start"&&routePage!=="pyramid"&&routePage!=="length"&&routePage!=="examples";E("lab").hidden=routePage!=="lab"||routeModel!=="mlp";E("coding").hidden=routePage!=="coding";
   E("cnn-lab").hidden=routePage!=="lab"||routeModel!=="cnn";
   if(routePage==="coding"&&workbenchModel!==routeModel)setupCoding(routeModel);
   if(!E("lab").hidden)paint();
@@ -5428,7 +5502,7 @@ function route(){
 }
 function installChapterSearch(){
   const sheet=E("nnlab-search"),button=E("search-open"),input=E("search-input"),list=E("search-list");
-  const extra={"mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","cnn/lab":"互相关 卷积核 共享 梯度 cnn convolution backward","cnn/padding":"padding same valid 填充 边界 补零 偶数核 张量尺寸 stride dilation 步幅 膨胀 空洞卷积", "cnn/stack":"感受野 层叠 stride pooling receptive field 尺寸 通道 maxpool 池化反向 argmax 梯度累加 分类头 全局平均池化 flatten logits","cnn/groups":"分组 通道 混合 groups depthwise 逐通道 点卷积 1x1", "cnn/lenet":"LeNet-5 1998 C3 C5 RBF 部分连接 早期卷积 分类","cnn/inception":"googlenet inception v1 bottleneck 3a 4a 4d concat 辅助头 降通道","cnn/coding":"cnn conv2d notebook 编辑器 torch pytorch 手写分类器","resnet/start":"捷径 残差 加法 shortcut","resnet/lab":"残差 恒等 投影 梯度 加法 projection shortcut","resnet/coding":"手写 basicblock 残差 工作台 conv2d batchnorm2d","densenet/start":"concat 拼接 通道 growth","densenet/lab":"梯度 汇总 增长率 denseblock concat","densenet/coding":"手写 denseblock concat 通道 pytorch 代码 工作台","densenet/transition":"压缩 过渡层 降采样 average pooling avgpool transition 1×1","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度","rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell","rnn/coding":"双向 RNN 手写 stackedbirnn 序列梯度 torch 工作台"};
+  const extra={"rnn/length":"变长 序列 补齐 掩码 padding pack_padded_sequence batch_sizes","mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","cnn/lab":"互相关 卷积核 共享 梯度 cnn convolution backward","cnn/padding":"padding same valid 填充 边界 补零 偶数核 张量尺寸 stride dilation 步幅 膨胀 空洞卷积", "cnn/stack":"感受野 层叠 stride pooling receptive field 尺寸 通道 maxpool 池化反向 argmax 梯度累加 分类头 全局平均池化 flatten logits","cnn/groups":"分组 通道 混合 groups depthwise 逐通道 点卷积 1x1", "cnn/lenet":"LeNet-5 1998 C3 C5 RBF 部分连接 早期卷积 分类","cnn/inception":"googlenet inception v1 bottleneck 3a 4a 4d concat 辅助头 降通道","cnn/coding":"cnn conv2d notebook 编辑器 torch pytorch 手写分类器","resnet/start":"捷径 残差 加法 shortcut","resnet/lab":"残差 恒等 投影 梯度 加法 projection shortcut","resnet/coding":"手写 basicblock 残差 工作台 conv2d batchnorm2d","densenet/start":"concat 拼接 通道 growth","densenet/lab":"梯度 汇总 增长率 denseblock concat","densenet/coding":"手写 denseblock concat 通道 pytorch 代码 工作台","densenet/transition":"压缩 过渡层 降采样 average pooling avgpool transition 1×1","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度","rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell","rnn/coding":"双向 RNN 手写 stackedbirnn 序列梯度 torch 工作台"};
   const index=tracks.flatMap(([model,,info,stops])=>stops.filter(([slug])=>slug).map(([slug,title])=>{
     const key=model+"/"+slug;
     return {path:"#"+key,name:names[model],title,terms:(title+" "+names[model]+" "+info+" "+(extra[key]??"")).toLowerCase()};
