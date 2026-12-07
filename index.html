@@ -404,6 +404,27 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .epoch-control{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 .epoch-control .timeline{flex:1 1 230px}
 .epoch-note{margin:8px 0 0}
+.mlp-lenses{flex-wrap:wrap}
+#red-player{scroll-margin-top:68px}
+#red-player header label{font-size:.8rem;white-space:nowrap;color:var(--muted)}
+#red-repeat{accent-color:var(--accent)}
+.red-board{display:grid;grid-template-columns:minmax(0,3fr) minmax(190px,1.35fr);gap:13px}
+.red-table{min-height:214px;border-top:1px solid var(--line);padding-top:2px}
+.red-table table{width:100%;border-collapse:collapse;text-align:right;font:13px var(--mono)}
+.red-table th:first-child{text-align:left}
+.red-table :is(td,th){padding:6px;border-bottom:1px solid var(--line)}
+.red-table thead th{color:var(--muted);font:650 .76rem system-ui}
+.red-results{display:grid;grid-template-rows:1fr 1fr;gap:6px}
+.red-results div{border:1px solid var(--line);border-radius:6px;padding:6px 9px}
+.red-results b{font-size:.8rem}
+.red-results p{margin:3px 0;font:12px var(--mono);color:var(--muted)}
+#red-player[data-phase="3"] .red-results div,#red-player[data-phase="4"] .red-results div{border-color:var(--accent)}
+#red-player[data-phase="4"] .red-results p:last-child{color:var(--accent);font-weight:700}
+#red-player[data-phase="0"] [data-red-phase="0"],
+#red-player[data-phase="1"] [data-red-phase="1"],
+#red-player[data-phase="2"] [data-red-phase="2"]{color:var(--accent);box-shadow:inset 0 -2px var(--accent)}
+.red-caption{font-size:.87rem;min-height:2.55em;margin:8px 0 3px}
+@media(max-width:650px){.red-board{grid-template-columns:1fr}.red-results{grid-template-columns:1fr 1fr;grid-template-rows:auto}}
 #lab [hidden]{display:none!important}
 @media(max-width:650px){.epoch-body{grid-template-columns:1fr;gap:9px}}
 #cnn-pool-player{scroll-margin-block-start:68px}
@@ -3139,13 +3160,73 @@ function mlpEpochTrace(rate=.12){
   return snapshots;
 }
 globalThis.NNlabEpochTrace=mlpEpochTrace;
+// Same frozen starting weights for every example: this is a batch, not
+// sequential SGD. Compare two disjoint previews without changing a lesson.
+function mlpReductionTrace(repeat=1,rate=.12){
+  if(![1,2].includes(repeat)||!Number.isFinite(rate)||rate<0||rate>1)throw RangeError("Reduction teaching settings");
+  const rows=Array.from({length:repeat},(_,i)=>epochExamples.map(s=>({
+    id:s.id+(i?"′":""),...differentiate(initial,s.x,s.y),y:s.y
+  }))).flat();
+  const n=rows.length,sumOf=f=>rows.reduce((a,r)=>a+f(r),0);
+  const outcome=div=>{
+    const pick=f=>sumOf(r=>f(r.grad))/div;
+    const grad={w:initial.w.map((r,i)=>r.map((_,j)=>pick(g=>g.w[i][j]))),
+      b:initial.b.map((_,i)=>pick(g=>g.b[i])),v:initial.v.map((_,i)=>pick(g=>g.v[i])),c:pick(g=>g.c)};
+    return {loss:sumOf(r=>r.loss)/div,grad,next:update(initial,grad,rate)};
+  };
+  return {n,rate,initial:copy(initial),rows,mean:outcome(n),sum:outcome(1)};
+}
+globalThis.NNlabReductionTrace=mlpReductionTrace;
+function setupMlpReduction(){
+  const sheet=E("red-player"),labels=["预测","逐样本损失","逐样本梯度","归约","一次更新"];
+  sheet.innerHTML='<header class="epoch-title"><div><span class="micro">MLP / BATCH REDUCTION</span>'+
+    '<h3>样本相同，为什么一步更新的幅度不同？</h3></div>'+
+    '<label><input type="checkbox" id="red-repeat"> 把同一批再复制一份</label></header>'+
+    '<p class="epoch-intro">沿用 A、B、C 和初始权重。这次先用同一组权重算完一批，再统一更新一次；不是连续训练中每看一条就更新。</p>'+
+    '<div class="red-board"><div class="red-table"><table><thead><tr><th scope="col">样本</th>'+
+    '<th scope="col" data-red-phase="0">预测 ŷ / 目标 y</th><th scope="col" data-red-phase="1">½(ŷ − y)²</th>'+
+    '<th scope="col" data-red-phase="2">对输出偏置 c 的梯度</th></tr></thead><tbody id="red-rows"></tbody></table></div>'+
+    '<div class="red-results" aria-label="同时比较两种归约"><div><b>mean · 除以项数</b><p id="red-mean-loss"></p><p id="red-mean-grad"></p><p id="red-mean-step"></p></div>'+
+    '<div><b>sum · 只相加</b><p id="red-sum-loss"></p><p id="red-sum-grad"></p><p id="red-sum-step"></p></div></div></div>'+
+    '<p class="red-caption" id="red-caption"></p>'+
+    '<div class="epoch-control"><button id="red-prev">上一步</button><button id="red-play" class="primary">连续播放</button>'+
+    '<button id="red-next">下一步</button>'+timelineMarkup("red")+'</div>'+
+    '<p class="epoch-note">每条样本恰好一个输出；这里保留 ½ 系数，与本章一致。PyTorch 的 MSELoss 不含 ½，mean 除以全部损失元素数。'+
+    '<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.MSELoss.html">PyTorch 文档</a>。此处不把一步推演当成一次训练结果。</p>';
+  let at=0;
+  const f=n=>n.toFixed(4);
+  function draw(i){
+    at=i;sheet.dataset.phase=String(i);
+    const t=mlpReductionTrace(E("red-repeat").checked?2:1);
+    E("red-rows").innerHTML=t.rows.map(r=>'<tr><th scope="row">'+r.id+'</th><td>'+f(r.pred)+" / "+f(r.y)+'</td><td>'+
+      (i>=1?f(r.loss):"—")+'</td><td>'+(i>=2?f(r.grad.c):"—")+'</td></tr>').join("");
+    for(const mode of ["mean","sum"]){
+      const branch=t[mode];
+      E("red-"+mode+"-loss").textContent="损失 "+(i>=3?f(branch.loss):"—");
+      E("red-"+mode+"-grad").textContent="∂L/∂c "+(i>=3?f(branch.grad.c):"—");
+      E("red-"+mode+"-step").textContent="c 预览 "+(i>=4?f(t.initial.c)+" → "+f(branch.next.c):"—");
+    }
+    E("red-caption").textContent=[
+      "先用同一组参数做前向。复制只增加样本个数，A′、B′、C′ 的预测与原来完全相同。",
+      "先不求平均。每行是一个标量误差；表里一共有 "+t.n+" 项。",
+      "每一项都对同一个偏置 c 给出一份梯度。这里只把 c 单独列出来，其余参数同样合并。",
+      "sum 把 "+t.n+" 项加起来；mean 再除以 "+t.n+"。切换复制，只有 sum 的损失和梯度会翻倍。",
+      "在同一个起点用 η = 0.12，sum 的参数改变量是 mean 的 "+t.n+" 倍；若 sum 改用 η / "+t.n+"，这一次普通 SGD 更新相同。"
+    ][i];
+  }
+  const timeline=connectTimeline({prefix:"red",playId:"red-play",prevId:"red-prev",nextId:"red-next",
+    position:()=>at,end:()=>4,render:draw,label:i=>labels[i],interval:1250,
+    onStart:()=>{if(sheet.getBoundingClientRect().bottom>innerHeight)framePlayback(sheet)}});
+  E("red-repeat").onchange=()=>timeline.seek(at);
+  draw(0);
+}
 let epochTimeline;
 function setupMlpEpochs(){
   const lab=E("lab");
   const manual=lab.querySelector(".lab");
   const header=lab.querySelector(".lab-lead");
   header.insertAdjacentHTML("afterend",'<div class="mlp-lenses" role="group" aria-label="选择实验">'+
-    '<button id="show-epochs" aria-pressed="true">连续训练 · 5 个 epoch</button><button id="show-step" aria-pressed="false">拆解一步 · 前向与反向</button></div>'+
+    '<button id="show-epochs" aria-pressed="true">连续训练 · 5 个 epoch</button><button id="show-step" aria-pressed="false">拆解一步 · 前向与反向</button><button id="show-reduction" aria-pressed="false">合成一批 · mean / sum</button></div>'+
     '<section id="epoch-panel" class="sim-card epoch-panel" aria-label="MLP 五轮训练">'+
     '<div class="epoch-title"><div><span class="micro">训练实验 / MLP</span><h3>同一组参数，五次遍历</h3></div><span class="phase-tag" id="epoch-badge"></span></div>'+
     '<p class="epoch-intro">每轮按 A → B → C 遍历三条样本。每条样本更新一次；轮末用同一组参数对三条样本重新求平均损失，不更新。</p>'+
@@ -3153,7 +3234,8 @@ function setupMlpEpochs(){
     '<div class="epoch-readout"><span class="micro" id="epoch-counter"></span><strong id="epoch-action"></strong><p id="epoch-detail"></p>'+
     '<dl><div><dt>W[0,0]</dt><dd id="epoch-w"></dd></div><div><dt>v₁</dt><dd id="epoch-v"></dd></div><div><dt>输出偏置 c</dt><dd id="epoch-c"></dd></div></dl></div></div>'+
     '<div class="epoch-control"><button id="epoch-prev">上一步</button><button id="epoch-play" class="primary">连续播放</button><button id="epoch-next">下一步</button><button id="epoch-reset">回到初始</button>'+timelineMarkup("epoch")+'</div>'+
-    '<p class="epoch-note">固定学习率 η = 0.12 · 无动量 SGD · 损失为 ½(ŷ−y)²。这条曲线是训练集损失，不是验证结果。</p></section>');
+    '<p class="epoch-note">固定学习率 η = 0.12 · 无动量 SGD · 损失为 ½(ŷ−y)²。这条曲线是训练集损失，不是验证结果。</p></section>'+
+    '<section id="red-player" class="sim-card epoch-panel" aria-label="小批量损失归约" hidden></section>');
   header.textContent="先看参数怎样跨轮累积，再放慢，拆开一次更新。";
   const trace=mlpEpochTrace(), points=trace.filter(f=>f.mean!==undefined);
   const max=points[0].mean, fmt4=x=>x.toFixed(4);
@@ -3184,16 +3266,16 @@ function setupMlpEpochs(){
       return f.epoch===0?"训练前":("第 "+f.epoch+" 轮，"+(f.sample?"样本 "+f.sample.id:"全量评估"));
     }});
   const panel=E("epoch-panel");
-  function select(epochs){
+  const reduction=E("red-player");
+  setupMlpReduction();
+  function select(view){
     activeTimeline?.();
-    panel.hidden=!epochs;manual.hidden=epochs;
-    E("show-epochs").setAttribute("aria-pressed",epochs);
-    E("show-step").setAttribute("aria-pressed",!epochs);
+    panel.hidden=view!=="epochs";manual.hidden=view!=="step";reduction.hidden=view!=="reduction";
+    for(const key of ["epochs","step","reduction"])E("show-"+key).setAttribute("aria-pressed",String(key===view));
   }
   E("epoch-reset").onclick=()=>epochTimeline.seek(0);
-  E("show-epochs").onclick=()=>select(true);
-  E("show-step").onclick=()=>select(false);
-  select(true);
+  for(const key of ["epochs","step","reduction"])E("show-"+key).onclick=()=>select(key);
+  select("epochs");
   paintEpoch(0);
 }
 
