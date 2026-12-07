@@ -518,6 +518,12 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .res-epoch-chart polyline{fill:none;stroke:var(--violet);stroke-width:2.5}
 .res-epoch-chart circle{fill:var(--violet)}
 .res-epoch-chart text{font:11px var(--mono);fill:var(--muted)}
+#hint-compare-error{flex:1 0 100%;font-size:.84rem}
+#hint-compare-error summary{cursor:pointer;color:#b8d5f4}
+#hint-compare-error form{display:grid;gap:.35rem;margin-top:.4rem}
+#hint-compare-error textarea{min-width:0;width:100%;resize:vertical}
+#hint-compare-error button{justify-self:start}
+#hint-compare-error p:empty{display:none}
 </style>
 </head>
 <body>
@@ -2123,6 +2129,25 @@ function hintScalarClue(expected,observed){
   const difference=Number(Math.abs(a.value-b.value).toPrecision(8)).toString();
   return "此位置的绝对差约为 "+difference+"。先查题目有没有指定误差容限；若超出容限，再沿同一输入找差异第一次出现在哪一层。";
 }
+// Treat a pasted PyTorch comparison failure only as an observation. This
+// intentionally recognizes structured assert_close lines, not arbitrary errors.
+function assertCloseHint(source){
+  const raw=String(source??"").trim(),clean=raw.replace(/\r/g,"");
+  if(raw.length>2400||!/(?:^|\n)(?:AssertionError:\s*)?Tensor-likes are not close!\s*(?:\n|$)/.test(clean))
+    return "贴上 torch.testing.assert_close 的最后几行（以 Tensor-likes are not close! 开头）。其他报错不会在这里猜原因。";
+  const mismatch=/^\s*Mismatched elements:\s*(\d{1,12})\s*\/\s*(\d{1,12})(?:\s*\([0-9.]+%\))?\s*$/m.exec(clean);
+  const maxAbs=/^\s*Greatest absolute difference:\s*([^ \n]{1,35})\s+at index\s*(\([\d, ]{0,125}\))(?:\s*\(up to [^()\n]{1,35} allowed\))?\s*$/m.exec(clean);
+  const parsed=maxAbs?hintShape(maxAbs[2]):null,delta=maxAbs?hintScalar(maxAbs[1]):null;
+  if(mismatch&&(+mismatch[1]<1||+mismatch[1]>+mismatch[2]))
+    return "比对摘要里的不匹配数量不合法。请复制原报错的完整几行。";
+  const intro=mismatch?"有 "+Number(mismatch[1])+" / "+Number(mismatch[2])+" 个位置未通过这次比较。":"两个张量这次没有通过数值比较。";
+  if(parsed&&delta){
+    const idx="("+parsed.join(", ")+(parsed.length===1?",":"")+")";
+    return intro+" 先用同一输入，在索引 "+idx+" 分别查看实际和预期值；这里报告的是绝对差最大的坐标，不一定是最先算错的地方。"+
+      (delta.finite?" 再沿计算图向前查这个位置的来源，不要只靠放宽容限。":" 这个差不是有限数，先找哪一路最早出现 NaN 或无穷大。");
+  }
+  return intro+" 没读到可用坐标。复制绝对差和索引那一行，或挑一个不匹配的位置手动核对；不要从这一句推断哪一层错了。";
+}
 function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,jump=()=>{}){
   let decision=null,level=0;
   const question=E("hint-question"),choice=E("hint-topic"),output=E("hint-result"),follow=E("hint-more"),refine=E("hint-refine");
@@ -2170,6 +2195,18 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
       return clue;
     },refine);
   }
+  function offerAssertCloseCheck(){
+    const details=document.createElement("details"),summary=document.createElement("summary"),form=document.createElement("form");
+    const field=document.createElement("textarea"),label=document.createElement("label"),button=document.createElement("button"),result=document.createElement("p");
+    details.id="hint-compare-error";summary.textContent="读懂 PyTorch 的数值比较报错";
+    field.id="hint-compare-error-text";field.rows=3;field.maxLength=2400;field.spellcheck=false;
+    label.htmlFor=field.id;label.textContent="粘贴 assert_close 的最后几行";
+    button.type="submit";button.textContent="找一个检查位置";
+    result.id="hint-compare-error-clue";result.setAttribute("role","status");
+    form.append(label,field,button,result);details.append(summary,form);refine.append(details);
+    form.onsubmit=e=>{e.preventDefault();result.textContent=assertCloseHint(field.value)};
+    field.oninput=()=>{result.textContent=""};
+  }
   function guideByObservation(){
     const routes=[
       ["start","还不知道在哪写","先定位第一个空白",
@@ -2188,6 +2225,7 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
         back.type="button";back.id="hint-return-observations";back.textContent="换一个情况";
         back.onclick=offerObservationChoice;refine.append(back);
         if(id==="output")offerShapeCheck();
+        if(id==="error")offerAssertCloseCheck();
       };
       refine.append(b);
     }
