@@ -106,6 +106,20 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .example-tail{margin:8px 0 0;display:flex;gap:8px;justify-content:space-between;align-items:center;flex-wrap:wrap}
 #architecture-examples,#ide-examples,.examples-panel{min-width:0}.structure-code pre{margin:8px 0;max-width:100%}
 @media(max-width:420px){.ide-files{flex-wrap:wrap}}
+
+.conv-boards{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,3fr) minmax(0,3fr);align-items:start;gap:10px;margin:14px 0 6px}
+.conv-boards b{display:block;margin-bottom:6px;font-size:.84rem}.conv-boards small{color:var(--muted);font: .79rem var(--mono)}
+.conv-grid{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:3px}
+.conv-grid>*{display:grid;place-items:center;font:700 clamp(.64rem,1.1vw,.8rem) var(--mono);min-width:0;height:30px;min-height:30px;border:1px solid var(--line);border-radius:5px;background:var(--paper);padding:2px;white-space:nowrap}
+.conv-grid .window{color:var(--ink);background:var(--mint);border-color:var(--forward)}
+.conv-grid .selected,.conv-grid [aria-pressed=true],.conv-terms [data-active=true]{outline:2px solid var(--accent);outline-offset:-2px;color:var(--ink);background:var(--mint);animation:conv-pulse .35s ease-out}
+.conv-grid button:focus-visible{outline:2px dashed var(--accent);outline-offset:1px}
+.conv-grid .gradients,.conv-grid .grads{background:var(--rose)}
+.conv-terms p{color:var(--muted);font-size:.82rem;margin:5px 0 8px}
+.conv-update{font-weight:800;color:var(--accent)}
+@keyframes conv-pulse{from{opacity:.45}to{opacity:1}}
+@media(max-width:980px){.conv-boards{grid-template-columns:1fr 1fr}.conv-boards>div:first-child{grid-column:1/-1}}
+@media(prefers-reduced-motion:reduce){.conv-grid *{animation:none!important}}
 </style>
 </head>
 <body>
@@ -119,6 +133,7 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 <section class="lesson" id="lesson" aria-labelledby="lesson-title" hidden><header class="lesson-head"><div id="lesson-num" class="micro"></div><h1 id="lesson-title"></h1><p id="lesson-intro"></p><nav class="tabs" id="tabs" aria-label="章节"></nav></header>
 <div class="page" id="overview"></div>
 <div class="page" id="lab" hidden></div>
+<div class="page" id="cnn-lab" hidden></div>
 <div class="page" id="coding" hidden></div>
 </section>
 <footer>参考：<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Linear.html">PyTorch Linear</a> · <a href="https://docs.pytorch.org/tutorials/beginner/basics/autogradqs_tutorial.html">Autograd</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Conv2d.html">Conv2d</a> · <a href="https://arxiv.org/abs/1512.03385">ResNet 论文</a> · <a href="https://arxiv.org/abs/1608.06993">DenseNet 论文</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.RNN.html">PyTorch RNN</a>。网页可离线打开。</footer>
@@ -149,8 +164,8 @@ const vec=x=>"["+x.map(fmt).join(", ")+"]";
 const model={
   mlp:{n:"01 / 全连接网络",title:"MLP：从输入到预测",lead:"训练一个有两个输入、两个隐藏单元、一个输出的小网络。结构图、交互和代码用同样的尺寸。",flow:[["输入","[N, 2]"],["Linear","2 → 2"],["ReLU","[N, 2]"],["Linear","2 → 1"],["预测","[N, 1]"]],
     insight:"每个隐藏单元都读到所有输入。两层纯线性变换仍然只是一个仿射变换；插入 ReLU 后才有非线性表达能力。",limit:"全连接不利用邻接关系。把大图直接摊平，权重随输入尺寸增加，同一种局部纹理在不同位置也不会自动共享检测器。",chapters:"第 1 节：线性层和 ReLU · 第 2 节：前向、梯度与 SGD · 第 3 节：手写 nn.Module"},
-  cnn:{n:"02 / 卷积神经网络",title:"CNN：同一个检测器扫过整张图",lead:"这个结构例使用 NCHW 张量，3×3 核、步幅 1、无填充。滑窗实验和 PyTorch 练习会分节补上。",flow:[["输入","[N, 1, 5, 5]"],["Conv2d","1 → 2 通道"],["ReLU","[N, 2, 3, 3]"],["汇聚","[N, 2]"],["Linear","[N, K]"]],
-    insight:"卷积核只读取局部窗口，但同样的权重会在许多位置重复使用。反向时，同一个核权重收到来自各位置的梯度并求和。",limit:"步幅、填充改变尺寸与边界行为。卷积能让局部模式随输入移动，不等于最终输出始终是平移不变的。",chapters:"待制作：可移动滑窗 · 共享参数的梯度 · 手写卷积分类器"},
+  cnn:{n:"02 / 卷积神经网络",title:"CNN：同一个检测器扫过整张图",lead:"这个结构例使用 NCHW 张量，3×3 核、步幅 1、无填充。数值实验先只看一个核；结构示例再看两个输出通道。",flow:[["输入","[N, 1, 5, 5]"],["Conv2d","1 → 2 通道"],["ReLU","[N, 2, 3, 3]"],["汇聚","[N, 2]"],["Linear","[N, K]"]],
+    insight:"卷积核只读取局部窗口，但同样的权重会在许多位置重复使用。反向时，同一个核权重收到来自各位置的梯度并求和。",limit:"步幅、填充改变尺寸与边界行为。卷积能让局部模式随输入移动，不等于最终输出始终是平移不变的。",chapters:"滑窗与共享梯度已开放。可运行的手写卷积分类器练习待制作。"},
   resnet:{n:"03 / 残差网络",title:"ResNet：学变化，保留原输入",lead:"从一个 BasicBlock 开始。输入沿主支路计算 F(x)，沿捷径传递 x；两路形状必须匹配才可以相加。",flow:[["输入 x","[N, C, H, W]"],["残差支路 F(x)","3×3 → BN → ReLU → 3×3 → BN"],["相加 ⊕","F(x) + x"],["ReLU","[N, C, H, W]"]],
     insight:"在相加节点，上游梯度会传给两个输入。对恒等捷径，相加前对 x 的导数有一条直接路径；这有助于训练深层网络，但不保证任何深度都好训练。",limit:"改变通道数或步幅时，恒等捷径不能直接相加。可以用带相同步幅的 1×1 投影匹配形状，再相加。",chapters:"待制作：恒等与投影 · 两条梯度路径 · 手写 BasicBlock"},
   densenet:{n:"04 / 密集连接网络",title:"DenseNet：旧特征保留，新特征追加",
@@ -273,7 +288,7 @@ function outline(key){
     '<section class="reader-card"><span class="micro">边界 / TRADE-OFF</span><h2>什么时候不够用？</h2><p>'+m.limit+'</p></section></div>'+
     (key==="rnn"?'<section class="reader-card" id="rnn-demo"></section>':"")+
     (key==="densenet"?'<section class="reader-card dense-lesson" id="dense-demo"></section>':"")+
-    '<div class="reader-finish"><p>'+m.chapters+'</p>'+(key==="mlp"?'<a class="button primary" href="#mlp/lab">进入数值实验 →</a>':'<a class="button" href="#map">返回线路图</a>')+'</div>';
+    '<div class="reader-finish"><p>'+m.chapters+'</p>'+((key==="mlp"||key==="cnn")?'<a class="button primary" href="#'+key+'/lab">进入数值实验 →</a>' :'<a class="button" href="#map">返回线路图</a>')+'</div>';
 }
 function denseDemo(){
   const same=[["A",[2,5]],["B",[7,1]]];
@@ -600,6 +615,120 @@ function recurrentDemo(){
   };
   el.querySelectorAll("[data-depth]").forEach(b=>b.onclick=()=>{stopRnn();depth=+b.dataset.depth;go(0)});
   redraw();
+}
+
+// One image and one filter so every multiply and gradient term is visible.
+// PyTorch Conv2d uses unflipped cross-correlation. Loss is 1/2 MSE.
+const cnnImage=[
+  0,.3,1,.2,0, .1,.2,.9,.1,0, .3,0,1,.2,.1,
+  .4,.2,.8,0,0, .6,.3,1,.2,.1
+];
+const cnnKernel=[-.15,0,.15,-.3,.05,.3,-.15,0,.15];
+const cnnTarget=[.6,0,-.6,.6,0,-.6,.6,0,-.6];
+const cnnRange=Array.from({length:9},(_,i)=>i);
+const cnnCoord=i=>[Math.floor(i/3),i%3];
+function cnnTrace(x,k,target){
+  const tiles=cnnRange.map(i=>{
+    const [r,c]=cnnCoord(i);
+    return cnnRange.map(j=>{
+      const [u,v]=cnnCoord(j);
+      return {offset:(r+u)*5+c+v,value:x[(r+u)*5+c+v],weight:k[j]};
+    });
+  });
+  const output=tiles.map(row=>row.reduce((s,a)=>s+a.value*a.weight,0));
+  const residual=output.map((y,i)=>y-target[i]);
+  const dz=residual.map(d=>d/9);
+  const contributions=cnnRange.map(j=>tiles.map((row,i)=>row[j].value*dz[i]));
+  const grad=contributions.map(values=>values.reduce((a,b)=>a+b,0));
+  const loss=residual.reduce((a,b)=>a+b*b,0)/18;
+  return {tiles,output,dz,contributions,grad,loss};
+}
+globalThis.DLConvolution=Object.freeze({trace:cnnTrace,
+  x:[...cnnImage],kernel:[...cnnKernel],target:[...cnnTarget]});
+let stopConv=()=>{};
+function setupConvLab(){
+  const wrap=E("cnn-lab");
+  const marks=[...cnnRange.map(i=>{const [r,c]=cnnCoord(i);return r+","+c}),"损失","反传","更新"];
+  wrap.innerHTML='<p class="lab-lead">一张 5×5 图，一组 3×3 权重。每次滑动得到一个输出；反传时，再问每个位置给<strong>同一个权重</strong>贡献了多少。图里只跟踪一个卷积核，不加偏置或激活。</p>'+
+   '<div class="lab"><section><div class="sim-card sim-diagram"><div class="sim-heading"><div><span class="micro">LIVE TRACE / CONV2D</span><h3>滑窗、权重与输出</h3></div><span class="phase-tag" id="conv-counter"></span></div>'+
+   '<div class="conv-boards"><div><b>输入 <small>5×5</small></b><div id="conv-input" class="conv-grid" style="--n:5"></div></div>'+
+   '<div><b>同一个核 <small>3×3</small></b><div id="conv-weights" class="conv-grid" style="--n:3" aria-label="查看某个权重"></div></div>'+
+   '<div><b>输出 <small>3×3</small></b><div id="conv-output" class="conv-grid" style="--n:3" aria-label="选一个输出的位置"></div></div></div>'+
+   '<p id="conv-window-help" class="sim-note"></p></div>'+
+   '<div class="sim-card sim-controls" aria-label="卷积实验播放控制"><button id="conv-prev">上一步</button><button class="primary" id="conv-play">播放</button><button id="conv-next">下一步</button><button id="conv-reset">复位</button></div>'+
+   '<div class="sim-card sim-film"><span class="micro">逐帧回看 / FILMSTRIP</span><div class="meter" id="conv-film">'+marks.map((m,i)=>'<button data-conv-step="'+i+'" aria-label="'+(i<9?'窗口 '+m:m)+'">'+m+'</button>').join("")+'</div></div></section>'+
+   '<aside><div class="sim-card sim-caption"><span class="micro">这一拍 / THIS STEP</span><div class="step" id="conv-caption" aria-live="polite"></div><button class="primary" id="conv-apply" hidden>应用一次 SGD</button></div>'+
+   '<div class="sim-card sim-caption" id="conv-breakdown"><span class="micro">数值拆解 / CONTRIBUTIONS</span><div id="conv-terms" class="conv-terms"></div></div></aside></div>'+
+   '<p class="sim-note">这里使用和 <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Conv2d.html">PyTorch Conv2d</a> 一致的互相关定义，核不翻转。浏览器用本地数值计算；<a href="#cnn/examples">查看逐结构 PyTorch 示例 →</a></p>';
+  let k=[...cnnKernel],step=0,picked=4,run=null,update=null;
+  const last=marks.length-1,rate=.15;
+  const number=n=>Math.abs(n)<.00005?"0":Number(n.toFixed(4)).toString();
+  const name=(prefix,i)=>{const [r,c]=cnnCoord(i);return prefix+"["+r+","+c+"]"};
+  stopConv=()=>{clearInterval(run);run=null;if(wrap.isConnected)E("conv-play").textContent="播放"};
+  function paint(){
+    const s=cnnTrace(cnnImage,k,cnnTarget),forward=step<9,gradient=step>=10;
+    const tile=s.tiles[forward?step:0],u=s.contributions[picked];
+    const index=tile[picked].offset,highlighted=new Set(tile.map(v=>v.offset));
+    E("conv-counter").textContent=String(step+1).padStart(2,"0")+" / "+marks.length;
+    E("conv-input").innerHTML=cnnImage.map((v,i)=>
+      '<span class="conv-cell'+(forward&&highlighted.has(i)?' window':'')+(forward&&i===index?' selected':'')+'" data-pixel="'+i+'">'+number(v)+'</span>').join("");
+    E("conv-weights").innerHTML=k.map((v,i)=>
+      '<button type="button" class="conv-cell'+(gradient?' gradients':'')+'" data-weight="'+i+'" aria-label="'+name("权重",i)+'" aria-pressed="'+(i===picked)+'">'+number(v)+'</button>').join("");
+    E("conv-output").innerHTML=s.output.map((v,i)=>
+      '<button type="button" class="conv-cell'+(gradient?' gradients':'')+'" data-output="'+i+'" aria-label="'+name("输出",i)+'" aria-pressed="'+(i===step)+'">'+(i<=step?number(v):"·")+'</button>').join("");
+    E("conv-window-help").textContent=forward?"窗口位置（从 0 开始）："+name("z",step)+"。深色标出与 "+name("w",picked)+" 对应的输入格。":gradient?"点一个核权重，右侧显示九个输出位置对它的贡献。":"九个输出都已得到。和同位置的九个目标值比较。";
+    let title,lead,formula,terms;
+    if(forward){
+      title="只算 "+name("z",step);lead="把窗口与核里对应的数相乘，再相加。下一拍移动的是窗口，不是换一个核。";
+      formula=name("z",step)+" = "+tile.map(({value,weight})=>number(value)+"×("+number(weight)+")").join(" + ")+" = "+number(s.output[step]);
+      terms=tile.map(({value,weight},i)=>'<span'+(i===picked?' data-active="true"':'')+'>'+number(value*weight)+'</span>');
+    }else if(!gradient){
+      title="九格合成一个损失";lead="每格都参与。这里不经过 ReLU，目标也可以是负数。";
+      formula="L = Σ(z − target)² / 18 = "+number(s.loss);
+      terms=cnnTarget.map(v=>'<span>'+number(v)+'</span>');
+    }else{
+      title=step===10?"每个位置都给同一个权重贡献梯度":"拿累加后的梯度更新核";
+      lead=step===10?"对应输入格 × 该位置的损失梯度。下面九格相加，只更新一个 "+name("w",picked)+"，不是为每个窗口存一份权重。":"学习率固定为 0.15。播放到这里不会改权重，按按钮才执行一次。";
+      formula="∂L/∂"+name("w",picked)+" = "+u.map(v=>"("+number(v)+")").join(" + ")+" = "+number(s.grad[picked]);
+      terms=u.map(v=>'<span class="grads">'+number(v)+'</span>');
+    }
+    E("conv-caption").innerHTML='<h3>'+title+'</h3><p>'+lead+'</p><code class="formula">'+formula+'</code>'+
+      (update?'<p class="conv-update">最近一次 SGD：损失 '+number(update.before)+' → '+number(update.after)+'</p>':'');
+    E("conv-terms").innerHTML='<p>'+(forward?'对应格的乘积':gradient?name("w",picked)+" 的逐位置梯度贡献":"目标值")+'</p><div class="conv-grid" style="--n:3">'+terms.join("")+'</div>';
+    E("conv-prev").disabled=step===0;E("conv-next").disabled=step===last;E("conv-apply").hidden=step!==last;
+    wrap.querySelectorAll("[data-conv-step]").forEach((b,i)=>{
+      if(i===step)b.setAttribute("aria-current","step");else b.removeAttribute("aria-current");
+    });
+  }
+  function go(i){step=Math.max(0,Math.min(last,i));paint()}
+  E("conv-prev").onclick=()=>{stopConv();go(step-1)};
+  E("conv-next").onclick=()=>{stopConv();go(step+1)};
+  E("conv-reset").onclick=()=>{stopConv();k=[...cnnKernel];update=null;picked=4;go(0)};
+  E("conv-apply").onclick=()=>{
+    const before=cnnTrace(cnnImage,k,cnnTarget);
+    k=k.map((v,j)=>v-rate*before.grad[j]);
+    update={before:before.loss,after:cnnTrace(cnnImage,k,cnnTarget).loss};
+    go(0);E("conv-next").focus();
+  };
+  E("conv-play").onclick=()=>{
+    if(run){stopConv();return}
+    if(step===last)go(0);
+    E("conv-play").textContent="暂停";
+    run=setInterval(()=>{go(step+1);if(step===last)stopConv()},700);
+  };
+  E("conv-film").onclick=e=>{
+    const b=e.target.closest("[data-conv-step]");
+    if(b){stopConv();go(+b.dataset.convStep)}
+  };
+  E("conv-weights").onclick=e=>{
+    const b=e.target.closest("[data-weight]");
+    if(b){stopConv();picked=+b.dataset.weight;paint();wrap.querySelector('[data-weight="'+picked+'"]').focus()}
+  };
+  E("conv-output").onclick=e=>{
+    const b=e.target.closest("[data-output]");
+    if(b){stopConv();go(+b.dataset.output);wrap.querySelector('[data-output="'+step+'"]').focus()}
+  };
+  paint();
 }
 
 function setupLab(){
@@ -931,7 +1060,7 @@ function setupCoding(){
 const names={mlp:"MLP",cnn:"CNN",resnet:"ResNet",densenet:"DenseNet",rnn:"RNN"};
 const tracks=[
   ["mlp","01","全连接",[["start","结构 · 线性层与 ReLU"],["lab","实验 · 前向、反向与 SGD"],["coding","代码 · 手写 nn.Module"]]],
-  ["cnn","02","空间",[["start","结构 · 局部连接与权重共享"],[null,"实验 · 滑窗与梯度累加"],["examples","代码 · 结构示例"]]],
+  ["cnn","02","空间",[["start","结构 · 局部连接与权重共享"],["lab","实验 · 滑窗与梯度累加"],["examples","代码 · 结构示例"]]],
   ["resnet","03","残差",[["start","结构 · 恒等与投影"],[null,"实验 · 捷径上的梯度"],["examples","代码 · 结构示例"]]],
   ["densenet","04","密集连接",[["start","结构 · Concat 与通道来源"],[null,"实验 · 多层特征流和反向"],["examples","代码 · 结构示例"]]],
   ["rnn","05","序列",[["start","结构与实验 · 双向及深层 RNN"],["pyramid","实验 · 金字塔 RNN"],["examples","代码 · 结构示例"]]]
@@ -957,7 +1086,7 @@ E("theme").onclick=()=>{
   theme(next);save("dl-atlas-theme",next);
 };
 function route(){
-  stop();stopRnn();const [requested,requestedPage]=location.hash.slice(1).split("/");
+  stop();stopRnn();stopConv();const [requested,requestedPage]=location.hash.slice(1).split("/");
   routeModel=Object.hasOwn(model,requested)?requested:"";
   const active=Boolean(routeModel),isSymbols=requested==="symbols";
   E("map").hidden=active||isSymbols; E("lesson").hidden=!active; E("symbols").hidden=!isSymbols;
@@ -967,7 +1096,7 @@ function route(){
     road();return;
   }
   const exampleTab=["examples","结构示例"];
-  const available=routeModel==="mlp"?chapters:routeModel==="rnn"?[chapters[0],["pyramid","02 金字塔 RNN"],exampleTab]:[chapters[0],exampleTab];
+  const available=routeModel==="mlp"?chapters:routeModel==="rnn"?[chapters[0],["pyramid","02 金字塔 RNN"],exampleTab]:routeModel==="cnn"?[chapters[0],chapters[1],exampleTab]:[chapters[0],exampleTab];
   routePage=available.some(([v])=>v===requestedPage)?requestedPage:"start";
   visited.add(routeModel+"/"+routePage);save("dl-atlas-visited",[...visited].join("|"));
   const chap=available.find(([k])=>k===routePage)[1];
@@ -986,12 +1115,14 @@ function route(){
   if(routePage==="examples")structureExamples(E("architecture-examples"),routeModel);
   if(routeModel==="densenet")denseDemo();
   if(routePage==="pyramid")pyramidDemo();else if(routeModel==="rnn"&&routePage==="start")recurrentDemo();
-  E("overview").hidden=routePage!=="start"&&routePage!=="pyramid"&&routePage!=="examples";E("lab").hidden=routePage!=="lab";E("coding").hidden=routePage!=="coding";
-  if(routePage==="lab")paint();
+  E("overview").hidden=routePage!=="start"&&routePage!=="pyramid"&&routePage!=="examples";E("lab").hidden=routePage!=="lab"||routeModel!=="mlp";E("coding").hidden=routePage!=="coding";
+  E("cnn-lab").hidden=routePage!=="lab"||routeModel!=="cnn";
+  if(!E("lab").hidden)paint();
+  if(!E("cnn-lab").hidden)setupConvLab();
 }
 function installAtlasSearch(){
   const sheet=E("atlas-search"),button=E("search-open"),input=E("search-input"),list=E("search-list");
-  const extra={"mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","resnet/start":"捷径 残差 加法 shortcut","densenet/start":"concat 拼接 通道 growth","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度","rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell"};
+  const extra={"mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","cnn/lab":"互相关 卷积核 共享 梯度 cnn convolution backward","resnet/start":"捷径 残差 加法 shortcut","densenet/start":"concat 拼接 通道 growth","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度","rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell"};
   const index=tracks.flatMap(([model,,info,stops])=>stops.filter(([slug])=>slug).map(([slug,title])=>{
     const key=model+"/"+slug;
     return {path:"#"+key,name:names[model],title,terms:(title+" "+names[model]+" "+info+" "+(extra[key]??"")).toLowerCase()};
