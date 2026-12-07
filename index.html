@@ -2707,9 +2707,24 @@ function hintConcatDiagnostic(raw){
     text:"dim="+axis+" 是拼接轴，可以长短不同。报错说列表索引 "+index+"（第 "+(index+1)+" 个张量）有一个其它轴是 "+got+"，而基准张量是 "+want+"。",
     next:"先把参与拼接的两个张量在 torch.cat 前的形状逐轴对照，跳过 dim="+axis+"。单凭这句报错不能判断是高、宽还是其它轴。"};
 }
+// Restrict this diagnostic to the regular, 2-D operator and verify
+// both reported channel counts against the shapes before giving guidance.
+function hintConvChannels(raw){
+  const s=String(raw??"").trim();
+  if(s.length>240)return null;
+  const m=/^(?:RuntimeError:[ \t]*)?Given groups=(\d{1,6}), weight of size (\[[\d, ]{7,65}\]), expected input(\[[\d, ]{7,65}\]) to have (\d{1,9}) channels, but got (\d{1,9}) channels instead\.?$/.exec(s);
+  if(!m)return null;
+  const groups=Number(m[1]),w=hintShape(m[2]),input=hintShape(m[3]),want=Number(m[4]),got=Number(m[5]);
+  if(!groups||w?.length!==4||input?.length!==4||w.some(d=>d<1)||
+      w[0]%groups!==0||want!==groups*w[1]||got!==input[1]||want===got)return null;
+  return {kind:"conv",title:"二维卷积输入通道报错",
+    text:"报错里的输入 "+hintTuple(input)+" 有 "+got+" 个通道。权重的第二轴是每组输入通道数："+
+      w[1]+" × "+groups+" 组 = "+want+" 个预期输入通道。权重的第一轴 "+w[0]+" 是输出通道数。",
+    next:"先核对进卷积前的通道轴：输入数据的轴顺序是否正确，上一层产生了几个通道？这条报错不能单独判断应该改输入还是改层定义。"};
+}
 function hintPastedDiagnostic(raw){
-  const cat=hintConcatDiagnostic(raw);
-  if(cat)return cat;
+  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw);
+  if(evidence)return evidence;
   const matrix=hintMatmulDiagnostic(raw);
   return matrix?{...matrix,kind:"matrix",title:"矩阵乘法报错"}:null;
 }
