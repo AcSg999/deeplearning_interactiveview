@@ -1,4 +1,4 @@
-# DL Atlas / 神经网络学习地图
+# NNlab / 神经网络实验室
 
 浏览器只有一个页面。结构和数值动画可离线打开。手写区是 VS Code 风格编辑器加 Notebook 式的运行与输出；打开 localhost 版本后，不用切换到另一个编辑器或终端。
 
@@ -11,7 +11,7 @@ python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
 python serve.py
 ```
 
-如果已装 PyTorch，跳过第一条；也可双击 Windows 的 `Start-Atlas.cmd` 启动并自动打开网页。打开 `http://127.0.0.1:8765/`，选择 MLP、CNN 或 ResNet → 手写 PyTorch。按 **Shift+Enter** 运行公开样例；点 **检查** 进一步验证批量输出和梯度。控制台显示实际 PyTorch CPU 输出。Ctrl+C 停服务。
+如果已装 PyTorch，跳过第一条；也可双击 Windows 的 `Start-NNlab.cmd` 启动并自动打开网页。打开 `http://127.0.0.1:8765/`，选择 MLP、CNN 或 ResNet → 手写 PyTorch。按 **Shift+Enter** 运行公开样例；点 **检查** 进一步验证批量输出和梯度。控制台显示实际 PyTorch CPU 输出。Ctrl+C 停服务。
 
 直接双击 `index.html` 仍能看教材、用数值实验和写代码；浏览器不会把离线计算或格式检查冒充 PyTorch 后端。编辑草稿保存在当前浏览器本地。
 

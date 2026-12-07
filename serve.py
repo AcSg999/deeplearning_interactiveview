@@ -1,4 +1,4 @@
-"""Local DL Atlas runner. Learner code is parsed, never executed as Python."""
+"""Local NNlab runner. Learner code is parsed, never executed as Python."""
 import argparse
 import ast
 import json
@@ -432,7 +432,7 @@ def run_resnet(source, grade):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "DLAtlas/1"
+    server_version = "NNlab/1"
 
     def setup(self):
         self.request.settimeout(5)
@@ -498,14 +498,14 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Run DL Atlas on your own machine only.")
+    parser = argparse.ArgumentParser(description="Run NNlab on your own machine only.")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--open", action="store_true", help="Open the local lesson in a browser.")
     options = parser.parse_args()
     torch.set_num_threads(1)
     with ThreadingHTTPServer(("127.0.0.1", options.port), Handler) as server:
         url = f"http://127.0.0.1:{server.server_address[1]}/"
-        print(f"DL Atlas: {url}   (Ctrl-C to stop)", flush=True)
+        print(f"NNlab: {url}   (Ctrl-C to stop)", flush=True)
         if options.open:
             opener = Timer(.25, lambda: webbrowser.open(url))
             opener.daemon = True

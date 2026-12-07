@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="从框图和真实数值，到手写 PyTorch：MLP、CNN、ResNet、DenseNet 与 RNN 交互教材。">
-<title>神经网络工坊 · Deep Learning Atlas</title>
+<meta name="description" content="NNlab：从结构图和真实数值，到手写 PyTorch：MLP、CNN、ResNet、DenseNet 与 RNN 交互教材。">
+<title>NNlab · 神经网络实验室</title>
 <style>
 :root{color-scheme:light;--paper:#f4f3ef;--surface:#fcfcfb;--wash:#eeede8;--ink:#1b1b19;--muted:#55544f;--fine:#686761;--line:#dbd9d0;--dots:#d8d5c9;--blue:#2a78d6;--green:#178763;--violet:#7650be;--accent:var(--blue);--forward:#235fae;--backward:#ac4c2b;--mint:#eaf1fc;--rose:#f8eae1;--shadow:0 2px 15px #2826140b;--mono:ui-monospace,SFMono-Regular,Consolas,monospace}
 :root[data-theme=dark]{color-scheme:dark;--paper:#151514;--surface:#20201e;--wash:#282824;--ink:#f2f1ed;--muted:#bcbab2;--fine:#aaa89d;--line:#3e3d37;--dots:#3a3932;--blue:#70aaff;--green:#58cda4;--violet:#b699f7;--forward:#91bbfc;--backward:#f9ac8d;--mint:#26354b;--rose:#482d27;--shadow:0 4px 17px #0004}
 *{box-sizing:border-box}body{margin:0;color:var(--ink);background-color:var(--paper);background-image:radial-gradient(var(--dots) .85px,transparent .85px);background-size:22px 22px;font:15px/1.6 system-ui,"Segoe UI",sans-serif}button,input,textarea{font:inherit}button,a,input,textarea,summary{outline-offset:4px}:focus-visible{outline:2px solid var(--accent)}button{cursor:pointer}button:disabled{cursor:default;opacity:.5}a{color:var(--ink)}[hidden]{display:none!important}
-.wrap{width:min(100% - 48px,1130px);margin-inline:auto}.top{position:sticky;top:0;z-index:4;border-bottom:1px solid var(--line);background:var(--paper)}.top .wrap{width:calc(100% - 34px);min-height:55px;display:flex;align-items:center;gap:17px}.brand{display:inline-flex;align-items:center;gap:9px;white-space:nowrap;font-weight:800;text-decoration:none}.brand i{display:block;width:21px;height:21px;border:4px solid var(--blue);border-radius:50%;position:relative}.brand i::after{content:"";position:absolute;top:5px;left:-3px;right:-3px;height:3px;background:var(--ink);border-radius:2px}.crumbs{display:flex;align-items:center;flex:1;gap:9px;font-size:.86rem;color:var(--muted);min-width:0}.crumbs a{text-decoration:none}.crumbs a:hover{text-decoration:underline}.crumbs b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}.top-actions{margin-left:auto;display:flex;gap:8px}
+.wrap{width:min(100% - 48px,1130px);margin-inline:auto}.top{position:sticky;top:0;z-index:4;border-bottom:1px solid var(--line);background:var(--paper)}.top .wrap{width:calc(100% - 34px);min-height:55px;display:flex;align-items:center;gap:17px}.brand{display:inline-flex;align-items:center;gap:9px;white-space:nowrap;font-weight:800;text-decoration:none}.brand-mark{width:24px;height:23px;flex:none;color:var(--blue);fill:var(--blue)}.crumbs{display:flex;align-items:center;flex:1;gap:9px;font-size:.86rem;color:var(--muted);min-width:0}.crumbs a{text-decoration:none}.crumbs a:hover{text-decoration:underline}.crumbs b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}.top-actions{margin-left:auto;display:flex;gap:8px}
 button,.button{display:inline-flex;align-items:center;justify-content:center;min-height:38px;border:1px solid var(--line);padding:6px 12px;border-radius:100px;background:var(--surface);color:var(--ink);font-weight:700;text-decoration:none;white-space:nowrap}.primary{background:var(--ink);color:var(--paper);border-color:var(--ink)}.top-actions a,.top-actions button{box-shadow:var(--shadow);font-size:.85rem;min-height:35px}.top-actions button{width:36px;padding:0}.micro{color:var(--fine);font-size:.73rem;letter-spacing:.13em;font-weight:800}.phase-tag{font:800 .71rem var(--mono);border:1px solid var(--line);border-radius:999px;padding:1px 8px;color:var(--muted);white-space:nowrap}
 h1,h2,h3,p{margin:0}h1,h2{font-weight:800;line-height:1.16}h1{font-size:clamp(2.32rem,5.6vw,4.05rem);letter-spacing:-.045em;margin:11px 0 14px}.map-title{display:flex;justify-content:space-between;gap:15px;align-items:flex-start;padding:39px 0 32px}.map-title p{color:var(--muted);max-width:43rem}.map-title>.button{margin-top:9px}.map-caption{margin-bottom:11px}
 .road{position:relative;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px;padding:29px 0 33px;border-top:1px solid var(--line)}.road::before{content:"";position:absolute;z-index:0;top:73px;left:11px;right:0;height:4px;border-radius:6px;background:linear-gradient(90deg,var(--blue) 0 34%,var(--green) 34% 68%,var(--violet) 68% 91%,transparent 91%)}.route-group{--track:var(--blue);position:relative;min-width:0}.route-group[data-track=cnn]{--track:var(--green)}.route-group[data-track=resnet]{--track:var(--violet)}.route-group::after{content:"";position:absolute;top:49px;bottom:20px;left:12px;width:4px;border-radius:4px;background:var(--track);pointer-events:none}.route{display:inline-grid;grid-template-rows:31px 23px;justify-items:start;gap:3px;color:var(--ink);font-weight:800;text-decoration:none;position:relative;z-index:1}.route b{font-size:1.02rem;align-self:start}.route .line-number{font:800 .75rem var(--mono);min-width:26px;padding:2px 5px;text-align:center;border:2px solid var(--paper);background:var(--track);color:#101010;border-radius:999px}.route .group-label{padding:0 8px;color:var(--muted);font-size:.78rem;font-weight:500}.route:hover b,.station[href]:hover{text-decoration:underline}.station-stack{display:grid;gap:2px;margin:9px 0 0;padding:0;list-style:none}.station{z-index:1;position:relative;min-height:40px;display:flex;gap:11px;align-items:center;padding-left:6px;font-size:.94rem;font-weight:650;text-decoration:none}.station::before{content:"";z-index:1;width:12px;height:12px;flex:none;border:2px solid var(--track);border-radius:50%;background:var(--paper)}.station:hover::before,.station[data-visited]::before{background:var(--track)}.station:not([href]){color:var(--fine);font-weight:500}.station:not([href])::before{border-style:dashed}.map-legend{display:flex;gap:18px;flex-wrap:wrap;color:var(--muted);font-size:.82rem;border-top:1px solid var(--line);padding-top:14px}
@@ -19,7 +19,7 @@ h1,h2,h3,p{margin:0}h1,h2{font-weight:800;line-height:1.16}h1{font-size:clamp(2.
 pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:auto;font:13px/1.55 var(--mono);margin:11px 0}code{font-family:var(--mono)}details{border-top:1px solid var(--line);padding:10px 0}summary{cursor:pointer;font-weight:700}.answers label{display:block;margin:7px 0}.answers input{border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:8px;padding:7px 9px;max-width:100%;width:min(100%,29rem);font:13px var(--mono)}.answers label span{display:block}.notice{color:var(--muted);min-height:1.4rem}footer{color:var(--muted);margin:25px 0 29px;font-size:.84rem}
 @media(max-width:720px){.wrap{width:calc(100% - 29px)}.top .wrap{width:calc(100% - 24px);gap:10px}.brand{font-size:.91rem}.crumbs{font-size:.76rem;gap:5px}.crumbs b{display:none}.top-actions .symbols-link{display:none}.map-title{display:block;padding:24px 0 22px}.map-title>.button{margin-top:14px}.map-title h1{margin-bottom:8px}.road{grid-template-columns:1fr;gap:0;padding:6px 0 13px}.road::before{display:none}.route-group{padding:10px 0 4px;border-bottom:1px solid var(--line)}.route-group:last-child{border-bottom:0}.route-group::after{top:54px}.station{min-height:42px}.lesson{margin-top:17px}.page{padding:15px}.lab,.insights{grid-template-columns:1fr}.graph svg{min-height:150px}}
 @media(prefers-reduced-motion:reduce){.graph .signal{animation:none}}
-/* Coding is a distinct workbench inside the Atlas chapter shell. */
+/* Coding is a distinct workbench inside the NNlab chapter shell. */
 #coding{padding:0;overflow:hidden}.ide{background:#1e1f23;color:#d4d7de;--ide-edge:#383a43;font-size:.86rem;line-height:1.5}.ide button{min-height:32px;padding:4px 9px;border-radius:4px;background:#30333a;color:#e6e8ed;border:1px solid #464a55;font-weight:650}.ide button.ide-run{background:#285e49;border-color:#458c6d;color:#fff}.ide button:focus-visible,.ide textarea:focus-visible{outline:2px solid #88bbff;outline-offset:-2px}.ide-title{display:flex;align-items:center;justify-content:space-between;gap:7px;flex-wrap:wrap;background:#25272c;padding:7px 11px;border-bottom:1px solid var(--ide-edge)}.ide-title b{display:flex;align-items:center;gap:8px}.ide-title b i{font:800 .73rem var(--mono);color:#9fd1fb}.ide-actions{display:flex;gap:6px;flex-wrap:wrap}.kernel{display:inline-flex;align-items:center;gap:6px;font-size:.75rem;color:#bec4ce}.kernel::before{content:"";width:8px;height:8px;border-radius:100%;background:#b9a16e}.kernel[data-ready]::before{background:#78cc9d}.ide-grid{display:grid;grid-template-columns:156px minmax(0,1fr);min-width:0}.ide-files{background:#26282e;border-right:1px solid var(--ide-edge);padding:11px 9px 13px;min-width:0}.ide-files h3,.ide-panel-head b{font-size:.7rem;letter-spacing:.10em;text-transform:uppercase;color:#a9abb8;margin-bottom:8px}.ide-files button{width:100%;justify-content:flex-start;background:transparent;border:0;min-height:31px}.ide-files button[aria-current]{background:#343845;border-left:2px solid #74b4ff}.ide-files button span,.ide-editor-tab span{color:#8dc3ff;margin-right:6px;font:800 .72rem var(--mono)}.ide-editor-tab{display:flex;align-items:center;padding:9px 12px;background:#25272c;border-bottom:1px solid var(--ide-edge);font-family:var(--mono)}.ide-editor-tab small{margin-left:auto;color:#a7adb9}.ide-editing{height:329px;position:relative;display:grid;grid-template-columns:46px minmax(0,1fr);overflow:hidden}.ide-editing .lines{overflow:hidden;background:#22232a;color:#9a9eac;text-align:right;white-space:pre;margin:0;padding:12px 8px 0 2px;font:13px/20px var(--mono);border-radius:0}.editor-layers{min-width:0;position:relative;overflow:hidden}.editor-layers .code-colors,.editor-layers textarea{font:13px/20px var(--mono);tab-size:4;white-space:pre;padding:12px;margin:0;border-radius:0;border:0;position:absolute;inset:0;width:100%;height:100%;overflow:auto;box-sizing:border-box}.editor-layers .code-colors{pointer-events:none;background:#1e1f23;color:#e1e3e9;scrollbar-width:none}.editor-layers textarea{resize:none;background:transparent;color:transparent;caret-color:#e6eaf0}.editor-layers textarea::selection{background:#34669c88;color:transparent}.code-colors .kw{color:#d9a9f6}.code-colors .comment{color:#a0bc91}.code-colors .number{color:#a7d9ba}.code-colors .string{color:#e6b99d}.ide-readme{padding:14px;min-height:250px}.ide-readme p{margin:0 0 8px}.ide-panel-head{background:#24262b;border-top:1px solid var(--ide-edge);padding:7px 12px;display:flex;align-items:center;justify-content:space-between;gap:10px}.ide-panel-head b{margin:0}.ide .output{padding:9px 12px;min-height:108px;max-height:190px;background:#1c1d21;border-radius:0;color:#dce1e9;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}.ide .output[data-result=pass]{color:#9fe0af}.ide .output[data-result=fail]{color:#ffc8a3}.ide-bottom{padding:4px 11px;background:#2b496e;color:#e6edf8;display:flex;justify-content:space-between;gap:5px;flex-wrap:wrap;font-size:.75rem}.ide-intro{background:var(--surface);border-bottom:1px solid var(--line);padding:13px 17px;color:var(--muted)}.ide-intro code{overflow-wrap:anywhere}
 @media(max-width:720px){.ide-grid{grid-template-columns:minmax(0,1fr)}.ide-files{display:flex;align-items:center;gap:7px;border-bottom:1px solid var(--ide-edge);border-right:0;padding:5px 8px}.ide-files h3{display:none}.ide-files button{width:auto}.ide-editing{height:320px;grid-template-columns:36px minmax(0,1fr)}.ide-editor-tab small{display:none}.ide-title{padding:6px 8px}.ide-title b{font-size:.76rem}}
 :root{--amber:#af6f18}:root[data-theme=dark]{--amber:#e9ad59}
@@ -30,7 +30,7 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 @media(max-width:720px){.road{grid-template-columns:1fr}}
 .ide-hints{background:#252830;border-block:1px solid #414b5c;padding:11px 13px}.ide-hints summary{color:#c4dcfc;font-weight:700}.ide-hints form{display:grid;grid-template-columns:minmax(145px,1fr) minmax(130px,.6fr) auto;gap:7px;margin-top:10px}.ide-hints label{display:grid;gap:3px;color:#c8cbd5;font-size:.8rem}.ide-hints input,.ide-hints select{min-width:0;width:100%;font:inherit;padding:6px;border:1px solid #565c6b;border-radius:4px;background:#1d212a;color:#edf2fb}.ide-hints form button{align-self:end}.ide-hint-output{color:#e1e7f3;margin-top:8px}.ide-hint-output small{display:block;color:#b4bed1}.ide-hint-output p{margin:3px 0}.hint-refine{display:flex;gap:5px;flex-wrap:wrap;margin-top:7px}.ide-hints #hint-more{margin-top:7px}
 @media(max-width:720px){.ide-hints form{grid-template-columns:1fr}.ide-hints form button{justify-self:start}}
-.top-actions .search-trigger{width:auto;padding-inline:10px;gap:7px}.search-trigger kbd{font:.69rem var(--mono);border:1px solid var(--line);border-radius:4px;padding:2px 4px}.atlas-search{width:min(550px,calc(100% - 28px));padding:0;border:1px solid var(--line);border-radius:16px;background:var(--surface);color:var(--ink);box-shadow:0 20px 70px #10101033}.atlas-search::backdrop{background:#1b23336b}.search-head{display:flex;align-items:center;gap:7px;padding:10px 13px}.search-head label{flex:1;min-width:0}.search-head input{display:block;width:100%;font:inherit;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:9px;padding:7px}.search-list{margin:0;padding:0 10px 10px;list-style:none;display:grid;gap:4px;max-height:55vh;overflow:auto}.search-list li{display:flex;align-items:center;gap:8px;padding:6px 10px;border:1px solid transparent;border-radius:8px}.search-list li[aria-selected=true]{background:var(--wash);border-color:var(--line)}.search-list a{flex:1;text-decoration:none;font-weight:700}.search-list small{color:var(--muted)}.search-help{border-top:1px solid var(--line);padding:7px 13px;color:var(--muted);font-size:.81rem}.search-empty{margin:8px 13px}.lesson-head h1:focus{outline:none}
+.top-actions .search-trigger{width:auto;padding-inline:10px;gap:7px}.search-trigger kbd{font:.69rem var(--mono);border:1px solid var(--line);border-radius:4px;padding:2px 4px}.nnlab-search{width:min(550px,calc(100% - 28px));padding:0;border:1px solid var(--line);border-radius:16px;background:var(--surface);color:var(--ink);box-shadow:0 20px 70px #10101033}.nnlab-search::backdrop{background:#1b23336b}.search-head{display:flex;align-items:center;gap:7px;padding:10px 13px}.search-head label{flex:1;min-width:0}.search-head input{display:block;width:100%;font:inherit;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:9px;padding:7px}.search-list{margin:0;padding:0 10px 10px;list-style:none;display:grid;gap:4px;max-height:55vh;overflow:auto}.search-list li{display:flex;align-items:center;gap:8px;padding:6px 10px;border:1px solid transparent;border-radius:8px}.search-list li[aria-selected=true]{background:var(--wash);border-color:var(--line)}.search-list a{flex:1;text-decoration:none;font-weight:700}.search-list small{color:var(--muted)}.search-help{border-top:1px solid var(--line);padding:7px 13px;color:var(--muted);font-size:.81rem}.search-empty{margin:8px 13px}.lesson-head h1:focus{outline:none}
 @media(max-width:720px){.top-actions .search-trigger{width:35px;padding:0}.search-trigger span,.search-trigger kbd{display:none}}
 :root{--motion-beat:620ms;--motion-reveal:240ms;--motion-out:cubic-bezier(.22,1,.36,1)}
 #lab{border:0;padding:0;background:transparent;box-shadow:none}#lab>.lab-lead{padding:0 2px;margin:2px 0 13px}#lab .lab{grid-template-columns:minmax(0,1.75fr) minmax(270px,1fr);gap:13px}.sim-card{background:var(--surface);border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow);min-width:0}.sim-diagram{padding:13px 14px 7px}.sim-heading{display:flex;justify-content:space-between;gap:8px;align-items:center}.sim-heading h3{font-size:1rem}.sim-heading .micro{margin:0}.sim-diagram .graph{background:none;border:0;border-radius:0}.sim-diagram svg{font:15px var(--mono)}.sim-diagram .wire{stroke:var(--line);stroke-width:2.1;opacity:1}.sim-diagram .signal{stroke-width:2.6;stroke-linecap:round;stroke-dasharray:none;animation:none}.node rect{fill:var(--surface);stroke:var(--line);stroke-width:1.3}.node .chip-title{font:700 14px system-ui;fill:var(--muted)}.node .chip-value{font-weight:800;font-size:18px}.node .chip-state{font:650 12px system-ui;fill:var(--fine)}.node.hot rect{stroke:var(--forward);fill:var(--mint)}.node.blocked rect{stroke:var(--fine);stroke-dasharray:4 3}.graph[data-phase="反向"] .node.hot rect{fill:var(--rose);stroke:var(--backward)}.sig-token{fill:var(--forward)}.graph[data-phase="反向"] .sig-token{fill:var(--backward)}.diagram-label{font:650 13px system-ui;fill:var(--fine);text-anchor:middle}.diagram-bin{fill:var(--wash)}
@@ -141,9 +141,9 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 </style>
 </head>
 <body>
-<header class="top"><div class="wrap"><a class="brand" href="#map"><i aria-hidden="true"></i><span>DL Atlas</span></a><nav class="crumbs" id="crumbs" aria-label="当前位置"></nav><div class="top-actions"><button id="search-open" class="search-trigger" type="button" aria-label="搜索章节" aria-haspopup="dialog"><b aria-hidden="true">⌕</b><span>搜索</span><kbd>Ctrl K</kbd></button><a class="button symbols-link" href="#symbols">图例</a><button id="theme" type="button" aria-label="切换明暗主题">☾</button></div></div></header>
+<header class="top"><div class="wrap"><a class="brand" href="#map"><svg class="brand-mark" viewBox="0 0 25 23" aria-hidden="true"><path d="M4 5L13 11L21 4M4 18L13 11L21 19" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="4" cy="5" r="2.6"/><circle cx="4" cy="18" r="2.6"/><circle cx="13" cy="11" r="3.2"/><circle cx="21" cy="4" r="2.6"/><circle cx="21" cy="19" r="2.6"/></svg><span>NNlab</span></a><nav class="crumbs" id="crumbs" aria-label="当前位置"></nav><div class="top-actions"><button id="search-open" class="search-trigger" type="button" aria-label="搜索章节" aria-haspopup="dialog"><b aria-hidden="true">⌕</b><span>搜索</span><kbd>Ctrl K</kbd></button><a class="button symbols-link" href="#symbols">图例</a><button id="theme" type="button" aria-label="切换明暗主题">☾</button></div></div></header>
 <main class="wrap" id="workspace">
-<section id="map"><header class="map-title"><div><div class="micro">深度学习 · 线路总览</div><h1>神经网络学习地图</h1><p>每一站只学一件事：先看结构，再动手算，最后用 PyTorch 写出来。可以顺着线路走，也可以直接进实验。</p></div><a class="button primary" href="#mlp/start">从 MLP 开始 ▸</a></header>
+<section id="map"><header class="map-title"><div><div class="micro">深度学习 · 线路总览</div><h1>NNlab</h1><p>交互式神经网络实验室。先看结构，再动手算，最后用 PyTorch 写出来。可以顺着线路走，也可以直接进实验。</p></div><a class="button primary" href="#mlp/start">从 MLP 开始 ▸</a></header>
 <div class="micro map-caption">学习主线 / MLP → CNN → RESNET → DENSENET → RNN</div>
 <nav class="road" id="road" aria-label="模型路线图"></nav>
 <div class="map-legend"><span>○ 可学习</span><span>● 已访问</span><span>◌ 待开放</span></div></section>
@@ -157,7 +157,7 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 </section>
 <footer>参考：<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Linear.html">PyTorch Linear</a> · <a href="https://docs.pytorch.org/tutorials/beginner/basics/autogradqs_tutorial.html">Autograd</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Conv2d.html">Conv2d</a> · <a href="https://arxiv.org/abs/1512.03385">ResNet 论文</a> · <a href="https://arxiv.org/abs/1608.06993">DenseNet 论文</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.RNN.html">PyTorch RNN</a>。网页可离线打开。</footer>
 </main>
-<dialog class="atlas-search" id="atlas-search" aria-labelledby="search-heading"><div class="search-head"><label><span id="search-heading" class="micro">跳转章节</span><input id="search-input" type="search" placeholder="搜模型、章节或术语…" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="search-list" autocomplete="off"></label><button type="button" id="search-close">关闭</button></div><p id="search-empty" class="search-empty" hidden>没找到已开放的章节。试试 MLP、梯度、卷积或拼接。</p><ul id="search-list" class="search-list" role="listbox" aria-label="已开放的章节"></ul><p class="search-help">↑ ↓ 选择　Enter 前往　Esc 返回</p></dialog>
+<dialog class="nnlab-search" id="nnlab-search" aria-labelledby="search-heading"><div class="search-head"><label><span id="search-heading" class="micro">跳转章节</span><input id="search-input" type="search" placeholder="搜模型、章节或术语…" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="search-list" autocomplete="off"></label><button type="button" id="search-close">关闭</button></div><p id="search-empty" class="search-empty" hidden>没找到已开放的章节。试试 MLP、梯度、卷积或拼接。</p><ul id="search-list" class="search-list" role="listbox" aria-label="已开放的章节"></ul><p class="search-help">↑ ↓ 选择　Enter 前往　Esc 返回</p></dialog>
 <noscript>请启用 JavaScript 以使用交互实验。</noscript>
 <script>
 "use strict";
@@ -1132,12 +1132,12 @@ class BasicBlock(nn.Module):
 `;
 function setupCoding(lesson){
   workbenchModel=lesson;
-  const cnn=lesson==="cnn",resnet=lesson==="resnet",file=lesson+".py",draft="dl-atlas-"+lesson+"-code";
+  const cnn=lesson==="cnn",resnet=lesson==="resnet",file=lesson+".py",draft="nnlab-"+lesson+"-code";
   const intro=resnet?"手写恒等捷径版 <code>BasicBlock</code>。输入和输出形状都是 [N, 2, H, W]。此练习固定 BN 的运行统计量，只训练参数。":cnn?"写完整的 <code>TinyCNN</code>。输入是 [N, 1, H, W]，输出是三类分数 [N, 3]。先看结构示例，再手写复现。":"写完整的 <code>TinyMLP</code>。像 Notebook 一样运行一个代码单元，下面直接显示 PyTorch 输出。每次运行重建模型，互不污染。";
   const guide=resnet?'<h3>实现目标 · 恒等捷径</h3><p>两组卷积和 BatchNorm2d。卷积保持 2 个通道和原空间尺寸，使用 3×3 核、padding=1、bias=False。同一种层的两个实例按执行顺序声明。</p><p>保留原始输入作为捷径。采用相同形状的逐元素加法，不做广播。公开样例 4×4；检查还会用 5×7。</p><details><summary>提示：什么时候合并？</summary><p>比较哪一步保持了完整的残差支路输出。加号前不能把主路最后一次归一化的负值提前截断。</p></details><details><summary>提示：两处 ReLU</summary><p>先在结构图找出分别处于主路内部和合并节点之后的激活，标记它们各自读的是谁。</p></details>':cnn?'<h3>实现目标</h3><p>注册一层卷积和一个分类头。卷积用 3×3 核，不填充，输入 1 通道、输出 2 通道。分类头要输出三类分数，不先做 softmax。</p><p>公开样例是 [1, 1, 5, 5]；检查会再试另一种空间尺寸和两组梯度。每次运行从固定参数重建。</p><details><summary>提示：滑窗之后还剩什么？</summary><p>特征图有 2 个通道。保留 N、C，只聚合空间轴。</p></details><details><summary>提示：如何读出每个通道？</summary><p>用张量的 mean，指定末尾两个轴。检查分类头接收的特征维。</p></details>':'';
 
   E("coding").innerHTML='<p class="ide-intro" style="margin:0">'+intro+'</p>'+
-    '<div class="ide"><div class="ide-title"><b><i>DL</i> '+lesson.toUpperCase()+' 工作台</b><span id="kernel" class="kernel" role="status">检查内核…</span><div class="ide-actions"><button type="button" id="run-cell" class="ide-run">▶ 运行单元</button><button type="button" id="grade-cell">检查</button><button type="button" id="export-cell">导出</button> <button type="button" id="open-hints" aria-controls="ide-hints">提示</button></div></div>'+
+    '<div class="ide"><div class="ide-title"><b><i>NN</i> '+lesson.toUpperCase()+' 工作台</b><span id="kernel" class="kernel" role="status">检查内核…</span><div class="ide-actions"><button type="button" id="run-cell" class="ide-run">▶ 运行单元</button><button type="button" id="grade-cell">检查</button><button type="button" id="export-cell">导出</button> <button type="button" id="open-hints" aria-controls="ide-hints">提示</button></div></div>'+
     '<div class="ide-grid"><aside class="ide-files" aria-label="练习文件"><h3>资源管理器</h3><button type="button" id="show-source" aria-current="true"><span>PY</span>'+file+'</button><button type="button" id="show-guide"><span>MD</span>练习说明</button><button type="button" id="show-examples"><span>PY</span>结构示例</button></aside>'+
     '<div><div class="ide-editor-tab" id="ide-tab"><span>PY</span>'+file+' <small>Shift + Enter · 运行单元</small></div><div id="ide-workarea" class="ide-editing"><pre class="lines" id="ide-lines" aria-hidden="true"></pre>'+
     '<div class="editor-layers"><pre id="ide-colors" class="code-colors" aria-hidden="true"></pre><textarea id="code-cell" aria-label="'+file+' Python 代码编辑器" wrap="off" spellcheck="false" autocapitalize="off"></textarea></div></div>'+
@@ -1281,9 +1281,18 @@ const tracks=[
   ["densenet","04","密集连接",[["start","结构 · Concat 与通道来源"],[null,"实验 · 多层特征流和反向"],["examples","代码 · 结构示例"]]],
   ["rnn","05","序列",[["start","结构与实验 · 双向及深层 RNN"],["pyramid","实验 · 金字塔 RNN"],["examples","代码 · 结构示例"]]]
 ];
-function saved(key,fallback){try{return localStorage.getItem(key)??fallback}catch{return fallback}}
+function saved(key,fallback){
+  try{
+    const value=localStorage.getItem(key);
+    if(value!==null)return value;
+    // Carry over workbench drafts and progress from the earlier preview.
+    const previous=localStorage.getItem(key.replace(/^nnlab-/,"dl-atlas-"));
+    if(previous!==null){try{localStorage.setItem(key,previous)}catch{}return previous}
+  }catch{}
+  return fallback;
+}
 function save(key,val){try{localStorage.setItem(key,val)}catch{}}
-let visited=new Set(saved("dl-atlas-visited","").split("|").filter(Boolean));
+let visited=new Set(saved("nnlab-visited","").split("|").filter(Boolean));
 function road(){
   E("road").innerHTML=tracks.map(([id,n,tag,stops])=>
     '<section class="route-group" data-track="'+id+'"><a class="route" data-model="'+id+'" href="#'+id+'/start"><b>'+names[id]+'<span class="group-label">'+tag+'</span></b><span class="line-number">'+n+'</span></a><ul class="station-stack">'+
@@ -1296,10 +1305,10 @@ function theme(value){
   E("theme").textContent=value==="dark"?"☀":"☾";
   E("theme").setAttribute("aria-label",value==="dark"?"切换到浅色主题":"切换到深色主题");
 }
-theme(saved("dl-atlas-theme",defaultTheme));
+theme(saved("nnlab-theme",defaultTheme));
 E("theme").onclick=()=>{
   const next=document.documentElement.dataset.theme==="dark"?"light":"dark";
-  theme(next);save("dl-atlas-theme",next);
+  theme(next);save("nnlab-theme",next);
 };
 function route(){
   stop();stopRnn();stopConv();stopResidual();const [requested,requestedPage]=location.hash.slice(1).split("/");
@@ -1314,7 +1323,7 @@ function route(){
   const exampleTab=["examples","结构示例"];
   const available=routeModel==="mlp"?chapters:routeModel==="rnn"?[chapters[0],["pyramid","02 金字塔 RNN"],exampleTab]:routeModel==="cnn"?[...chapters,exampleTab]:routeModel==="resnet"?[...chapters,exampleTab]:[chapters[0],exampleTab];
   routePage=available.some(([v])=>v===requestedPage)?requestedPage:"start";
-  visited.add(routeModel+"/"+routePage);save("dl-atlas-visited",[...visited].join("|"));
+  visited.add(routeModel+"/"+routePage);save("nnlab-visited",[...visited].join("|"));
   const chap=available.find(([k])=>k===routePage)[1];
   document.documentElement.style.setProperty("--accent","var(--"+({mlp:"blue",cnn:"green",resnet:"violet",densenet:"amber",rnn:"teal"}[routeModel])+")");
   E("crumbs").innerHTML='<a href="#map">地图</a><span aria-hidden="true">›</span><a href="#'+routeModel+'/start">'+names[routeModel]+'</a><span aria-hidden="true">›</span><b>'+chap+'</b>';
@@ -1339,8 +1348,8 @@ function route(){
   E("resnet-lab").hidden=routePage!=="lab"||routeModel!=="resnet";
   if(!E("resnet-lab").hidden)setupResidualLab();
 }
-function installAtlasSearch(){
-  const sheet=E("atlas-search"),button=E("search-open"),input=E("search-input"),list=E("search-list");
+function installChapterSearch(){
+  const sheet=E("nnlab-search"),button=E("search-open"),input=E("search-input"),list=E("search-list");
   const extra={"mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","cnn/lab":"互相关 卷积核 共享 梯度 cnn convolution backward","cnn/coding":"cnn conv2d notebook 编辑器 torch pytorch 手写分类器","resnet/start":"捷径 残差 加法 shortcut","resnet/lab":"残差 恒等 投影 梯度 加法 projection shortcut","resnet/coding":"手写 basicblock 残差 工作台 conv2d batchnorm2d","densenet/start":"concat 拼接 通道 growth","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度","rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell"};
   const index=tracks.flatMap(([model,,info,stops])=>stops.filter(([slug])=>slug).map(([slug,title])=>{
     const key=model+"/"+slug;
@@ -1349,7 +1358,7 @@ function installAtlasSearch(){
   let picked=0,results=[],returnFocus=null,navigating=false;
   function mark(){
     Array.from(list.children).forEach((r,i)=>r.setAttribute("aria-selected",String(i===picked)));
-    if(results.length)input.setAttribute("aria-activedescendant","atlas-search-row-"+picked);
+    if(results.length)input.setAttribute("aria-activedescendant","nnlab-search-row-"+picked);
     else input.removeAttribute("aria-activedescendant");
   }
   function choose(i){
@@ -1363,7 +1372,7 @@ function installAtlasSearch(){
     picked=0;list.replaceChildren();
     results.forEach((d,i)=>{
       const li=document.createElement("li"),a=document.createElement("a"),label=document.createElement("small");
-      li.id="atlas-search-row-"+i;li.setAttribute("role","option");
+      li.id="nnlab-search-row-"+i;li.setAttribute("role","option");
       a.href=d.path;a.textContent=d.title;a.tabIndex=-1;
       a.onclick=e=>{e.preventDefault();choose(i)};
       label.textContent=d.name;li.append(a,label);list.append(li);
@@ -1391,7 +1400,7 @@ function installAtlasSearch(){
     }
   });
 }
-setupLab();installAtlasSearch();
+setupLab();installChapterSearch();
 addEventListener("hashchange",()=>{route();scrollTo(0,0)});
 route();
 </script>
