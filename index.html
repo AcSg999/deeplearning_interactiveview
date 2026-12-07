@@ -421,7 +421,7 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 #cnn-head-player{scroll-margin-block-start:66px}
 .head-controls{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
 .head-controls label{display:grid;align-content:end;gap:3px;color:var(--muted)}
-.head-stage{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin:8px 0}
+.head-stage{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;margin:8px 0}
 .head-stage button{padding:5px 4px;font-size:.79rem;border-radius:4px;white-space:nowrap}
 .head-stage [aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 2px var(--accent)}
 .head-stage b{margin-right:5px;color:var(--accent);font-family:var(--mono)}
@@ -439,6 +439,11 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .head-lane>div:first-child strong{font-size:.87rem}
 .head-lane code{display:block;white-space:normal;overflow-wrap:anywhere;font-size:.72rem;line-height:1.44}
 .head-lane .head-diff{color:var(--accent)}
+.head-lane .head-class-target{color:var(--accent);font-weight:700}
+.head-lane .head-loss-readout{letter-spacing:.015em}
+.head-controls option{color:var(--ink)}
+#cnn-head-player .head-stage button{white-space:normal;line-height:1.25}
+
 .head-lane .head-incompatible{color:var(--muted);border-inline-start:2px solid var(--fine);padding-inline-start:5px}
 .head-detail{font-size:.82rem;min-height:2.65em;border-bottom:1px solid var(--line);margin-top:9px;padding-bottom:8px}
 .head-detail strong{color:var(--accent)}
@@ -1991,7 +1996,16 @@ function traceCnnHead(size,sample,swap){
   }
   return {h,w,input,before,...calc(input[sample]),flatWeight,avgWeight,bias:headBias};
 }
-globalThis.NNlabHead=Object.freeze({trace:traceCnnHead});
+function traceHeadLoss(logits,target){
+  if(!Array.isArray(logits)||logits.length!==headClasses||!logits.every(Number.isFinite)||
+      !Number.isInteger(target)||target<0||target>=headClasses)throw RangeError("classifier loss demo");
+  const top=Math.max(...logits),shifted=logits.map(x=>x-top);
+  const weights=shifted.map(Math.exp),sum=weights.reduce((a,b)=>a+b,0);
+  const probabilities=weights.map(w=>w/sum),loss=Math.log(sum)-shifted[target];
+  const grad=probabilities.map((p,i)=>p-Number(i===target));
+  return {target,top,shifted,probabilities,loss,grad};
+}
+globalThis.NNlabHead=Object.freeze({trace:traceCnnHead,loss:traceHeadLoss});
 function tracePoolGrad(stride,tie,kind="max"){
   if(![1,2].includes(stride)||typeof tie!=="boolean"||!["max","avg"].includes(kind))throw RangeError("pool demo");
   const x=[[1,tie?9:2,3,0],[2,9,6,2],[0,4,5,7]],g=[[1,2,-1],[3,-2,4]];
@@ -2112,20 +2126,23 @@ function setupCnnHead(){
     '<header class="stack-head"><div><span class="micro">03 / FROM MAPS TO LOGITS</span><h2 id="head-demo-title">特征图怎么交给分类器？</h2></div>'+
     '<div class="head-controls"><label>特征图 H × W<select id="head-shape"><option value="small">2 × 3</option><option value="wide">3 × 4</option></select></label>'+
     '<label>查看样本<select id="head-batch"><option value="0">样本 0</option><option value="1">样本 1</option></select></label>'+
-    '<label>位置对照<select id="head-swap"><option value="0">原图</option><option value="1">交换 C₀ 左上两格</option></select></label></div></header>'+
-    '<p class="stack-note">两条路收到同一个特征张量。每个分类头的权重固定；只改特征图大小，或交换当前样本中两个值的位置。</p>'+
+    '<label>位置对照<select id="head-swap"><option value="0">原图</option><option value="1">交换 C₀ 左上两格</option></select></label>'+
+    '<label>正确类别<select id="head-target"><option value="0">类 0</option><option value="1">类 1</option><option value="2">类 2</option></select></label></div></header>'+
+    '<p class="stack-note">两条路收到同一个特征张量。权重固定。从相同的特征图出发，跟到类别分数、交叉熵和返回分数的梯度。</p>'+
     '<div id="head-steps" class="head-stage" role="group" aria-label="分类过程"></div>'+
     '<div class="head-board"><div id="head-planes" class="head-planes"></div><div class="head-lanes">'+
     '<div class="head-lane" id="head-flat"></div><div class="head-lane" id="head-avg"></div></div></div>'+
     '<div class="head-detail" id="head-explain"></div>'+
     '<div class="stack-transport"><button id="head-prev">上一步</button><button class="primary" id="head-play">连续播放</button><button id="head-next">下一步</button>'+timelineMarkup("head")+'</div>'+
-    '<p class="stack-note">这里只比较分类头。平均池化不保证整个卷积网络能接受任意输入大小，也不保留每个值的原位置。</p></section>'+
+    '<p class="stack-note">平均池化不保留值的位置，也不保证整个网络接受任意尺寸。本例只算一个样本的损失，不更新权重。</p></section>'+
     '<details class="stack-code"><summary>PyTorch 对照：用同一批特征跑两条路</summary><pre><code id="head-demo-code"></code></pre>'+
-    '<p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.AdaptiveAvgPool2d.html">PyTorch AdaptiveAvgPool2d</a> · <a href="#cnn/coding">去手写 CNN →</a></p></details>';
-  const steps=["读特征图","展平或平均","检查输入宽度","输出类别分数"];
+    '<p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.AdaptiveAvgPool2d.html">AdaptiveAvgPool2d</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.CrossEntropyLoss.html">CrossEntropyLoss</a> · <a href="#cnn/coding">去手写 CNN →</a></p></details>';
+  const steps=["读特征图","展平或平均","检查输入宽度","输出类别分数","概率与损失","回传分数梯度"];
   E("head-steps").innerHTML=steps.map((l,i)=>'<button data-head-stage="'+i+'"><b>0'+(i+1)+'</b>'+l+'</button>').join("");
-  let frame=0,size="small",sample=0,swap=false,s=traceCnnHead(size,sample,swap);
-  const f=v=>Number(v.toFixed(3)).toString().replace("-","−"),list=q=>"["+q.map(f).join(", ")+"]";
+  let frame=0,size="small",sample=0,swap=false,target=0,s=traceCnnHead(size,sample,swap);
+  const f=v=>(v!==0&&Math.abs(v)<.0005?v.toExponential(1):Number(v.toFixed(3)).toString()).replace("-","−");
+  const list=q=>"["+q.map(f).join(", ")+"]";
+  const mark=(q,k)=>"["+q.map((v,i)=>i===target?'<b class="head-class-target" title="'+k+'的正确类">'+f(v)+'</b>':f(v)).join(", ")+"]";
   function paint(i){
     frame=i;
     const width=s.vector.length;
@@ -2136,13 +2153,22 @@ function setupCnnHead(){
     const lane=(name,kind,line,detail,result,css)=>'<div><strong>'+name+'</strong><small>'+kind+'</small></div>'+
       '<div><small>01 / 交给 Linear</small><code>'+line+'</code><code>'+detail+'</code></div>'+
       '<div><small>02 / 各自固定的 Linear</small><code class="'+css+'">'+result+'</code></div>';
+    function lossLane(name,kind,logits){
+      const pass=logits&&traceHeadLoss(logits,target);
+      const stats=pass?'<code><span>p </span>'+mark(pass.probabilities,"概率")+'</code>'+
+        '<code class="head-loss-readout">L = '+f(pass.loss)+'</code>':'<code class="head-incompatible">输入宽度不匹配，不计算损失。</code>';
+      return '<div><strong>'+name+'</strong><small>'+kind+'</small></div>'+
+        '<div><small>02 / 原始分数 z</small><code>'+(logits?mark(logits,"原始分数"):"—")+'</code></div>'+
+        '<div><small>'+(i===4?'03 / 概率与损失':'04 / ∂L/∂z')+'</small>'+
+        (i===4||!pass?stats:'<code>'+mark(pass.grad,"梯度")+'</code><code>L = '+f(pass.loss)+'</code>')+'</div>';
+    }
     const check=width===headWidth?"12 → 3 · 39 个参数":"收到 "+width+"，需要 12";
     const before=s.before.flatLogit,after=s.flatLogit;
-    E("head-flat").innerHTML=lane("直接展平","Flatten(1)",i<1?"—":"[2, "+width+"] · 每个值保留",
+    E("head-flat").innerHTML=i>=4?lossLane("直接展平","Flatten(1)",after):lane("直接展平","Flatten(1)",i<1?"—":"[2, "+width+"] · 每个值保留",
       i<1?"":list(s.vector.slice(0,6))+" …",i<2?"Linear(12, 3)":i===2?check:
       after?(swap?list(before)+" → ":"")+list(after):check+"；不执行 Linear。",
       i>=2&&!after?"head-incompatible":i===3&&swap?"head-diff":"");
-    E("head-avg").innerHTML=lane("全局平均","AvgPool → Flatten",i<1?"—":"[2, 2, 1, 1] → [2, 2]",
+    E("head-avg").innerHTML=i>=4?lossLane("全局平均","AvgPool → Flatten",s.avgLogit):lane("全局平均","AvgPool → Flatten",i<1?"—":"[2, 2, 1, 1] → [2, 2]",
       i<1?"":list(s.avg),i<2?"Linear(2, 3)":i===2?"2 → 3 · 9 个参数":
       (swap?list(s.before.avgLogit)+" → ":"")+list(s.avgLogit),i===3&&swap?"head-diff":"");
     const explanation=[
@@ -2151,7 +2177,9 @@ function setupCnnHead(){
       "展平把 H × W 写进了 Linear 的输入宽度；全局平均只留下通道数 C。"+
         (width!==headWidth?"当前展平宽度为 "+width+"，固定的 12 列权重接不上。":"把特征图改成 3 × 4，再看哪条路接不上。"),
       swap?"交换没有改变 C₀ 的均值，所以全局平均的分数不变。展平保留了位置；固定分类头只在宽度匹配时输出分数。":
-        "输出是三个类别的原始分数，不是概率。换成「交换 C₀ 左上两格」，对比两个分类头记不记得位置。"
+        "输出是三个类别的原始分数，不是概率。换成「交换 C₀ 左上两格」，对比两个分类头记不记得位置。",
+      "图上先减最大值再算概率；切换正确类只改变损失 −log(p<sub>正确类</sub>)。CrossEntropyLoss 接收原始分数 z，内部已做 log-softmax，不要提前做 softmax。",
+      "单样本梯度是 p − one-hot(正确类)。正确类减 1，其它类保留各自概率；换标签看看哪一格变负。"
     ];
     E("head-explain").innerHTML='<strong>'+steps[i]+'</strong>　'+explanation[i];
   }
@@ -2164,14 +2192,23 @@ function setupCnnHead(){
       "    avg_head.bias.copy_(flat_head.bias)\n"+
       "flat = x.flatten(1)\navg = nn.AdaptiveAvgPool2d(1)(x).flatten(1)\n"+
       "logits_flat = flat_head(flat) if flat.shape[-1] == flat_head.in_features else None\n"+
-      "logits_avg = avg_head(avg)\nprint(flat.shape, avg.shape)\nprint(logits_flat, logits_avg)";
+      "logits_avg = avg_head(avg)\nprint(flat.shape, avg.shape)\nprint(logits_flat, logits_avg)\n\n"+
+      "# One selected sample. Pass raw logits, not probabilities.\n"+
+      "sample = "+sample+"\nlabel = torch.tensor(["+target+"])\nout = {}\n"+
+      "for name, scores in ((\"flat\", logits_flat), (\"avg\", logits_avg)):\n"+
+      "    if scores is None:\n        continue\n"+
+      "    z = scores[sample:sample+1].detach().requires_grad_(True)\n"+
+      "    loss = nn.functional.cross_entropy(z, label)\n"+
+      "    (grad,) = torch.autograd.grad(loss, z)\n"+
+      "    out[name] = (z.softmax(dim=-1)[0], loss, grad[0])\n"+
+      "    print(name, *out[name])";
   }
   const t=connectTimeline({prefix:"head",playId:"head-play",prevId:"head-prev",nextId:"head-next",
-    position:()=>frame,end:()=>3,render:paint,label:i=>steps[i],interval:1040,
+    position:()=>frame,end:()=>steps.length-1,render:paint,label:i=>steps[i],interval:1040,
     onStart:()=>{if(E("cnn-head-player").getBoundingClientRect().bottom>innerHeight)framePlayback(E("cnn-head-player"))}});
   E("head-steps").onclick=e=>{const b=e.target.closest("[data-head-stage]");if(b)t.seek(+b.dataset.headStage)};
-  for(const id of ["head-shape","head-batch","head-swap"])E(id).onchange=()=>{
-    size=E("head-shape").value;sample=Number(E("head-batch").value);swap=E("head-swap").value==="1";
+  for(const id of ["head-shape","head-batch","head-swap","head-target"])E(id).onchange=()=>{
+    size=E("head-shape").value;sample=Number(E("head-batch").value);swap=E("head-swap").value==="1";target=+E("head-target").value;
     s=traceCnnHead(size,sample,swap);t.seek(frame);code();
   };
   E("lens-stack").onclick=()=>{t.pause();setupCnnStack();E("lens-stack").focus()};
