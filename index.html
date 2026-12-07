@@ -340,7 +340,14 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .transition-panels p{font-size:.75rem;min-height:38px;display:flex;align-items:center;margin:5px 0;color:var(--muted)}
 .transition-panels .conv-grid>*{font-size:clamp(.61rem,1.2vw,.78rem)}
 #tr-pool button{min-height:36px}
-@media(max-width:1050px){.transition-panels{grid-template-columns:repeat(2,minmax(0,1fr))}.transition-panels>div:last-child{max-width:180px;grid-column:1/-1}}
+.transition-panels h3 small{color:var(--muted);font:400 .72rem var(--mono);margin-left:.4em;white-space:nowrap}
+.transition-panels .conv-grid .anchor{outline:2px solid var(--accent);outline-offset:-2px}
+.tr-ablation{border-top:1px solid var(--line);margin-top:12px;padding-top:9px}
+.tr-ablation button{width:100%}
+.tr-ablation output{display:block;color:var(--muted);font:.78rem/1.6 var(--mono);min-height:3.2em;margin-top:8px;white-space:pre-line}
+.tr-ablation [aria-pressed=true]{border-color:var(--accent);background:var(--mint)}
+@media (761px <= width <= 1150px){#densenet-transition .lab{grid-template-columns:minmax(0,1.45fr) minmax(205px,.78fr);gap:10px}.transition-panels .controls button{min-height:32px;padding:2px 5px}.transition-panels p{min-height:32px}}
+@media(max-width:760px){.transition-panels{grid-template-columns:repeat(2,minmax(0,1fr))}.transition-panels>div:last-child{max-width:180px;grid-column:1/-1}}
 /* Starter cards are a separate reading surface, not a new layout for the model chapters. */
 :root{--torch-accent:#a74833}
 :root[data-theme=dark]{--torch-accent:#f39778}
@@ -1299,42 +1306,58 @@ const transitionPlanes=Array.from({length:4},(_,i)=>Array.from({length:16},(_,j)
 }));
 const transitionWeights=[[.5,-.25,.75,.5],[-.2,.6,.25,.8]];
 const poolWindow=index=>[0,1,4,5].map(offset=>8*(index>>1)+2*(index%2)+offset);
-function transitionTrace(input,weights){
-  const mixed=weights.map(w=>input[0].map((_,j)=>dot(w,input.map(plane=>plane[j]))));
+function transitionTrace(input,weights,muted=-1){
+  const effective=input.map((plane,c)=>c===muted?plane.map(()=>0):plane);
+  const mixed=weights.map(w=>effective[0].map((_,j)=>dot(w,effective.map(plane=>plane[j]))));
   return {mixed,pooled:mixed.map(plane=>Array.from({length:4},(_,i)=>poolWindow(i).reduce((a,j)=>a+plane[j],0)/4))};
 }
 globalThis.NNlabTransition=Object.freeze({trace:transitionTrace,window:poolWindow,example:()=>({input:structuredClone(transitionPlanes),weights:structuredClone(transitionWeights)})});
 function setupTransitionLab(){
   const el=E("densenet-transition"),labels=["输入","混合通道","选择窗口","池化完成"];
-  const trace=transitionTrace(transitionPlanes,transitionWeights);
-  let step=0,source=0,out=0,cell=0;
-  el.innerHTML='<p class="lab-lead">Dense Block 把通道拼宽，过渡层把通道和空间尺寸分别缩小。这个小实验从 <strong>4 × 4 × 4</strong>（通道 × 高 × 宽）走到 <strong>2 × 2 × 2</strong>。原结构在卷积前还有 BN；这里从 BN 后的特征开始，只演示两种压缩。</p>'+
+  const baseline=transitionTrace(transitionPlanes,transitionWeights);
+  let step=0,source=0,out=0,cell=0,muted=-1;
+  el.innerHTML='<p class="lab-lead">Dense Block 的 concat 把特征分通道保留下来。到了过渡层，卷积会重新混合它们。选一个输入通道暂时置零，看看变化能传到哪里。此处从 BN 后开始，只演示卷积和池化。</p>'+
     '<div class="lab"><section><div class="sim-card transition-board"><span class="micro">TRANSITION / 1×1 CONV → AVGPOOL</span>'+
-    '<div class="transition-panels"><div><h3>输入通道</h3><div id="tr-in-choices" class="controls" role="group" aria-label="查看输入通道"></div><div id="tr-input" class="conv-grid" style="--n:4"></div></div>'+
-    '<div><h3>投影结果</h3><div id="tr-out-choices" class="controls" role="group" aria-label="选择输出通道"></div><div id="tr-mixed" class="conv-grid" style="--n:4"></div></div>'+
-    '<div><h3>池化结果</h3><p>点格子选窗口</p><div id="tr-pool" class="conv-grid" style="--n:2" aria-label="选择池化窗口"></div></div></div></div>'+
+    '<div class="transition-panels"><div><h3>输入通道 <small>4 × 4 × 4</small></h3><div id="tr-in-choices" class="controls" role="group" aria-label="查看输入通道"></div><div id="tr-input" class="conv-grid" style="--n:4"></div></div>'+
+    '<div><h3>1×1 卷积 <small>2 × 4 × 4</small></h3><div id="tr-out-choices" class="controls" role="group" aria-label="选择输出通道"></div><div id="tr-mixed" class="conv-grid" style="--n:4"></div></div>'+
+    '<div><h3>2×2 池化 <small>2 × 2 × 2</small></h3><p>点格子选窗口</p><div id="tr-pool" class="conv-grid" style="--n:2" aria-label="选择池化窗口"></div></div></div></div>'+
     '<div class="sim-card sim-controls"><button id="tr-prev">上一步</button><button id="tr-play" class="primary">连续播放</button><button id="tr-next">下一步</button><button id="tr-reset">复位</button>'+timelineMarkup("tr")+'</div></section>'+
-    '<aside><div class="sim-card sim-caption"><div class="step" id="tr-explanation" aria-live="polite"></div></div>'+
+    '<aside><div class="sim-card sim-caption"><div class="step" id="tr-explanation" aria-live="polite"></div><div class="tr-ablation"><button id="tr-mute" aria-pressed="false">将所选通道置零</button><output id="tr-delta" aria-live="polite"></output></div></div>'+
     '<p class="sim-note">别混淆：1×1 不看邻格；2×2 平均只在各自通道内看邻格。</p></aside></div>'+
     '<p class="sim-note">结构来源：<a href="https://openaccess.thecvf.com/content_cvpr_2017/papers/Huang_Densely_Connected_Convolutional_CVPR_2017_paper.pdf#page=3">DenseNet 论文 §3</a>。此页用 JavaScript 离线计算。</p>';
   E("tr-in-choices").innerHTML=transitionPlanes.map((_,i)=>'<button data-input-plane="'+i+'">C'+(i+1)+'</button>').join("");
   E("tr-out-choices").innerHTML=transitionWeights.map((_,i)=>'<button data-output-plane="'+i+'">C'+(i+1)+'</button>').join("");
-  E("tr-pool").innerHTML=trace.pooled[0].map((_,i)=>'<button data-pool-cell="'+i+'" aria-label="池化位置 '+(i+1)+'"></button>').join("");
+  E("tr-pool").innerHTML=baseline.pooled[0].map((_,i)=>'<button data-pool-cell="'+i+'" aria-label="池化位置 '+(i+1)+'"></button>').join("");
   const num=v=>String(Number(v.toFixed(3)));
   function paint(){
     const window=poolWindow(cell);
+    const trace=muted<0?baseline:transitionTrace(transitionPlanes,transitionWeights,muted);
     const mark=(i,phase)=>step>=phase&&window.includes(i);
-    const grid=(values,visible,phase)=>values.map((v,i)=>'<span'+(mark(i,phase)?' class="window"':'')+'>'+ (visible?num(v):"·") +'</span>').join("");
-    E("tr-input").innerHTML=grid(transitionPlanes[source],true,2);
+    const grid=(values,visible,phase)=>values.map((v,i)=>'<span'+(mark(i,phase)?' class="window'+(i===window[0]?' anchor':'')+'"':'')+'>'+ (visible?num(v):"·") +'</span>').join("");
+    E("tr-input").innerHTML=grid(muted===source?transitionPlanes[source].map(()=>0):transitionPlanes[source],true,2);
     E("tr-mixed").innerHTML=grid(trace.mixed[out],step>=1,2);
     E("tr-pool").querySelectorAll("button").forEach((b,i)=>{
       b.textContent=step>=3||step===2&&i===cell?num(trace.pooled[out][i]):"·";
       b.setAttribute("aria-pressed",String(i===cell&&step>=2));
     });
-    el.querySelectorAll("[data-input-plane]").forEach(b=>b.setAttribute("aria-pressed",String(+b.dataset.inputPlane===source)));
+    el.querySelectorAll("[data-input-plane]").forEach(b=>{
+      b.textContent="C"+(+b.dataset.inputPlane+1)+(+b.dataset.inputPlane===muted?" · 0":"");
+      b.setAttribute("aria-pressed",String(+b.dataset.inputPlane===source));
+    });
     el.querySelectorAll("[data-output-plane]").forEach(b=>b.setAttribute("aria-pressed",String(+b.dataset.outputPlane===out)));
     const terms=window.map(i=>trace.mixed[out][i]);
-    const sample=transitionPlanes.map(plane=>plane[window[0]]);
+    const sample=transitionPlanes.map((plane,c)=>c===muted?0:plane[window[0]]);
+    const mute=E("tr-mute"),delta=E("tr-delta");
+    mute.textContent=muted===source?"恢复 C"+(source+1):"将 C"+(source+1)+" 置零";
+    mute.setAttribute("aria-pressed",String(muted===source));
+    if(muted<0)delta.textContent="只改一个输入通道，不改变形状。";
+    else {
+      const k=window[0],d=trace.mixed[out][k]-baseline.mixed[out][k];
+      const q=trace.pooled[out][cell]-baseline.pooled[out][cell];
+      delta.textContent="输入 C"+(muted+1)+" 置零 · 输出 C"+(out+1)+"\n"+
+        "窗口首格 "+num(baseline.mixed[out][k])+" → "+num(trace.mixed[out][k])+"（Δ "+num(d)+"）\n"+
+        "池化格 "+num(baseline.pooled[out][cell])+" → "+num(trace.pooled[out][cell])+"（Δ "+num(q)+"）";
+    }
     const detail=[
       ["看一个通道，而不是看一个像素","四个输入通道各有一张 4×4 特征图。点 C1–C4 看原始值。","形状：[4, 4, 4]"],
       ["1×1：同一位置混合四个数","每个输出通道有一组不同权重。不读取周围像素，所以高和宽不变。","输出 C"+(out+1)+" 所选窗口的首格："+vec(sample)+" · "+vec(transitionWeights[out])+" = "+num(trace.mixed[out][window[0]])+"\n形状：[2, 4, 4]"],
@@ -1350,7 +1373,8 @@ function setupTransitionLab(){
   }
   const timeline=connectTimeline({prefix:"tr",playId:"tr-play",prevId:"tr-prev",nextId:"tr-next",
     position:()=>step,end:()=>labels.length-1,render:i=>{step=i;paint()},interval:1350,label:i=>labels[i]});
-  E("tr-reset").onclick=()=>{source=out=cell=0;timeline.seek(0)};
+  E("tr-reset").onclick=()=>{source=out=cell=0;muted=-1;timeline.seek(0)};
+  E("tr-mute").onclick=()=>{muted=muted===source?-1:source;timeline.seek(Math.max(2,step))};
   E("tr-in-choices").onclick=e=>{const b=e.target.closest("[data-input-plane]");if(b){source=+b.dataset.inputPlane;timeline.seek(step)}};
   E("tr-out-choices").onclick=e=>{const b=e.target.closest("[data-output-plane]");if(b){out=+b.dataset.outputPlane;timeline.seek(Math.max(1,step))}};
   E("tr-pool").onclick=e=>{const b=e.target.closest("[data-pool-cell]");if(b){cell=+b.dataset.poolCell;timeline.seek(2)}};
