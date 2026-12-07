@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="从框图和真实数值，到手写 PyTorch：MLP、CNN 与 ResNet 交互教材。">
+<meta name="description" content="从框图和真实数值，到手写 PyTorch：MLP、CNN、ResNet 与 DenseNet 交互教材。">
 <title>神经网络工坊 · Deep Learning Atlas</title>
 <style>
 :root{color-scheme:light;--paper:#f4f3ef;--surface:#fcfcfb;--wash:#eeede8;--ink:#1b1b19;--muted:#55544f;--fine:#686761;--line:#dbd9d0;--dots:#d8d5c9;--blue:#2a78d6;--green:#178763;--violet:#7650be;--accent:var(--blue);--forward:#235fae;--backward:#ac4c2b;--mint:#eaf1fc;--rose:#f8eae1;--shadow:0 2px 15px #2826140b;--mono:ui-monospace,SFMono-Regular,Consolas,monospace}
@@ -22,22 +22,28 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 /* Coding is a distinct workbench inside the Atlas chapter shell. */
 #coding{padding:0;overflow:hidden}.ide{background:#1e1f23;color:#d4d7de;--ide-edge:#383a43;font-size:.86rem;line-height:1.5}.ide button{min-height:32px;padding:4px 9px;border-radius:4px;background:#30333a;color:#e6e8ed;border:1px solid #464a55;font-weight:650}.ide button.ide-run{background:#285e49;border-color:#458c6d;color:#fff}.ide button:focus-visible,.ide textarea:focus-visible{outline:2px solid #88bbff;outline-offset:-2px}.ide-title{display:flex;align-items:center;justify-content:space-between;gap:7px;flex-wrap:wrap;background:#25272c;padding:7px 11px;border-bottom:1px solid var(--ide-edge)}.ide-title b{display:flex;align-items:center;gap:8px}.ide-title b i{font:800 .73rem var(--mono);color:#9fd1fb}.ide-actions{display:flex;gap:6px;flex-wrap:wrap}.kernel{display:inline-flex;align-items:center;gap:6px;font-size:.75rem;color:#bec4ce}.kernel::before{content:"";width:8px;height:8px;border-radius:100%;background:#b9a16e}.kernel[data-ready]::before{background:#78cc9d}.ide-grid{display:grid;grid-template-columns:156px minmax(0,1fr);min-width:0}.ide-files{background:#26282e;border-right:1px solid var(--ide-edge);padding:11px 9px 13px;min-width:0}.ide-files h3,.ide-panel-head b{font-size:.7rem;letter-spacing:.10em;text-transform:uppercase;color:#a9abb8;margin-bottom:8px}.ide-files button{width:100%;justify-content:flex-start;background:transparent;border:0;min-height:31px}.ide-files button[aria-current]{background:#343845;border-left:2px solid #74b4ff}.ide-files button span,.ide-editor-tab span{color:#8dc3ff;margin-right:6px;font:800 .72rem var(--mono)}.ide-editor-tab{display:flex;align-items:center;padding:9px 12px;background:#25272c;border-bottom:1px solid var(--ide-edge);font-family:var(--mono)}.ide-editor-tab small{margin-left:auto;color:#a7adb9}.ide-editing{height:329px;position:relative;display:grid;grid-template-columns:46px minmax(0,1fr);overflow:hidden}.ide-editing .lines{overflow:hidden;background:#22232a;color:#9a9eac;text-align:right;white-space:pre;margin:0;padding:12px 8px 0 2px;font:13px/20px var(--mono);border-radius:0}.editor-layers{min-width:0;position:relative;overflow:hidden}.editor-layers .code-colors,.editor-layers textarea{font:13px/20px var(--mono);tab-size:4;white-space:pre;padding:12px;margin:0;border-radius:0;border:0;position:absolute;inset:0;width:100%;height:100%;overflow:auto;box-sizing:border-box}.editor-layers .code-colors{pointer-events:none;background:#1e1f23;color:#e1e3e9;scrollbar-width:none}.editor-layers textarea{resize:none;background:transparent;color:transparent;caret-color:#e6eaf0}.editor-layers textarea::selection{background:#34669c88;color:transparent}.code-colors .kw{color:#d9a9f6}.code-colors .comment{color:#a0bc91}.code-colors .number{color:#a7d9ba}.code-colors .string{color:#e6b99d}.ide-readme{padding:14px;min-height:250px}.ide-readme p{margin:0 0 8px}.ide-panel-head{background:#24262b;border-top:1px solid var(--ide-edge);padding:7px 12px;display:flex;align-items:center;justify-content:space-between;gap:10px}.ide-panel-head b{margin:0}.ide .output{padding:9px 12px;min-height:108px;max-height:190px;background:#1c1d21;border-radius:0;color:#dce1e9;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}.ide .output[data-result=pass]{color:#9fe0af}.ide .output[data-result=fail]{color:#ffc8a3}.ide-bottom{padding:4px 11px;background:#2b496e;color:#e6edf8;display:flex;justify-content:space-between;gap:5px;flex-wrap:wrap;font-size:.75rem}.ide-intro{background:var(--surface);border-bottom:1px solid var(--line);padding:13px 17px;color:var(--muted)}.ide-intro code{overflow-wrap:anywhere}
 @media(max-width:720px){.ide-grid{grid-template-columns:minmax(0,1fr)}.ide-files{display:flex;align-items:center;gap:7px;border-bottom:1px solid var(--ide-edge);border-right:0;padding:5px 8px}.ide-files h3{display:none}.ide-files button{width:auto}.ide-editing{height:320px;grid-template-columns:36px minmax(0,1fr)}.ide-editor-tab small{display:none}.ide-title{padding:6px 8px}.ide-title b{font-size:.76rem}}
+:root{--amber:#af6f18}:root[data-theme=dark]{--amber:#e9ad59}
+.road{grid-template-columns:repeat(4,minmax(0,1fr))}
+.road::before{background:linear-gradient(90deg,var(--blue) 0 25%,var(--green) 25% 50%,var(--violet) 50% 75%,var(--amber) 75% 91%,transparent 91%)}
+.route-group[data-track=densenet]{--track:var(--amber)}
+.dense-lesson{border-top:1px solid var(--line);margin-top:18px;padding-top:15px}.dense-lesson p{color:var(--muted);margin:6px 0}.dense-lesson .flow{margin:11px 0}.flow .dense-lane{display:flex;gap:5px;align-items:center;border:0}.dense-lane b,.channel-view span{display:inline-grid;place-items:center;min-width:35px;min-height:33px;border-radius:5px;background:var(--mint);color:var(--forward);font:800 .89rem var(--mono)}.dense-lane.B b,.channel-view .origin-b{background:var(--rose);color:var(--backward)}.channel-view .muted-channel{opacity:.4}.channel-view{display:inline-flex;gap:5px;margin-left:8px}.dense-choices{display:flex;gap:5px;flex-wrap:wrap;margin:7px 0 13px}.dense-choices [aria-pressed=true]{border-color:var(--amber);background:var(--wash)}.dense-result{background:var(--wash);border-radius:10px;padding:11px 13px}.dense-result .dense-add{border-top:1px solid var(--line);padding-top:9px}
+@media(max-width:720px){.road{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
 <header class="top"><div class="wrap"><a class="brand" href="#map"><i aria-hidden="true"></i><span>DL Atlas</span></a><nav class="crumbs" id="crumbs" aria-label="当前位置"></nav><div class="top-actions"><a class="button symbols-link" href="#symbols">图例</a><button id="theme" type="button" aria-label="切换明暗主题">☾</button></div></div></header>
 <main class="wrap" id="workspace">
 <section id="map"><header class="map-title"><div><div class="micro">深度学习 · 线路总览</div><h1>神经网络学习地图</h1><p>每一站只学一件事：先看结构，再动手算，最后用 PyTorch 写出来。可以顺着线路走，也可以直接进实验。</p></div><a class="button primary" href="#mlp/start">从 MLP 开始 ▸</a></header>
-<div class="micro map-caption">学习主线 / MLP → CNN → RESNET</div>
+<div class="micro map-caption">学习主线 / MLP → CNN → RESNET → DENSENET</div>
 <nav class="road" id="road" aria-label="模型路线图"></nav>
 <div class="map-legend"><span>○ 可学习</span><span>● 已访问</span><span>◌ 待开放</span></div></section>
-<section class="lesson" id="symbols" hidden><header class="lesson-head"><div class="micro">阅读说明</div><h1>地图与图解</h1><p>在线路图中选择一个站点，随时回到当前模型的其他章节。</p></header><div class="page"><div class="micro">颜色与记号</div><p>蓝、绿、紫三条线路分别是 MLP、CNN 和 ResNet。圆点填色表示已访问；虚线圆点尚未开放。</p><p>实验中蓝色连线是前向信号，橙色是非零权重梯度。θ 表示可学习参数，∂L/∂θ 是参数的梯度，η 是学习率。</p><a class="button" href="#map">回到地图</a></div></section>
+<section class="lesson" id="symbols" hidden><header class="lesson-head"><div class="micro">阅读说明</div><h1>地图与图解</h1><p>在线路图中选择一个站点，随时回到当前模型的其他章节。</p></header><div class="page"><div class="micro">颜色与记号</div><p>蓝、绿、紫、琥珀四条线路依次是 MLP、CNN、ResNet 和 DenseNet。圆点填色表示已访问；虚线圆点尚未开放。</p><p>实验中蓝色连线是前向信号，橙色是非零权重梯度。θ 表示可学习参数，∂L/∂θ 是参数的梯度，η 是学习率。</p><a class="button" href="#map">回到地图</a></div></section>
 <section class="lesson" id="lesson" aria-labelledby="lesson-title" hidden><header class="lesson-head"><div id="lesson-num" class="micro"></div><h1 id="lesson-title"></h1><p id="lesson-intro"></p><nav class="tabs" id="tabs" aria-label="章节"></nav></header>
 <div class="page" id="overview"></div>
 <div class="page" id="lab" hidden></div>
 <div class="page" id="coding" hidden></div>
 </section>
-<footer>参考：<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Linear.html">PyTorch Linear</a> · <a href="https://docs.pytorch.org/tutorials/beginner/basics/autogradqs_tutorial.html">Autograd</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Conv2d.html">Conv2d</a> · <a href="https://arxiv.org/abs/1512.03385">ResNet 论文</a>。网页可离线打开。</footer>
+<footer>参考：<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Linear.html">PyTorch Linear</a> · <a href="https://docs.pytorch.org/tutorials/beginner/basics/autogradqs_tutorial.html">Autograd</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Conv2d.html">Conv2d</a> · <a href="https://arxiv.org/abs/1512.03385">ResNet 论文</a> · <a href="https://arxiv.org/abs/1608.06993">DenseNet 论文</a>。网页可离线打开。</footer>
 </main>
 <noscript>请启用 JavaScript 以使用交互实验。</noscript>
 <script>
@@ -67,7 +73,13 @@ const model={
   cnn:{n:"02 / 卷积神经网络",title:"CNN：同一个检测器扫过整张图",lead:"这个结构例使用 NCHW 张量，3×3 核、步幅 1、无填充。滑窗实验和 PyTorch 练习会分节补上。",flow:[["输入","[N, 1, 5, 5]"],["Conv2d","1 → 2 通道"],["ReLU","[N, 2, 3, 3]"],["汇聚","[N, 2]"],["Linear","[N, K]"]],
     insight:"卷积核只读取局部窗口，但同样的权重会在许多位置重复使用。反向时，同一个核权重收到来自各位置的梯度并求和。",limit:"步幅、填充改变尺寸与边界行为。卷积能让局部模式随输入移动，不等于最终输出始终是平移不变的。",chapters:"待制作：可移动滑窗 · 共享参数的梯度 · 手写卷积分类器"},
   resnet:{n:"03 / 残差网络",title:"ResNet：学变化，保留原输入",lead:"从一个 BasicBlock 开始。输入沿主支路计算 F(x)，沿捷径传递 x；两路形状必须匹配才可以相加。",flow:[["输入 x","[N, C, H, W]"],["残差支路 F(x)","3×3 → BN → ReLU → 3×3 → BN"],["相加 ⊕","F(x) + x"],["ReLU","[N, C, H, W]"]],
-    insight:"在相加节点，上游梯度会传给两个输入。对恒等捷径，相加前对 x 的导数有一条直接路径；这有助于训练深层网络，但不保证任何深度都好训练。",limit:"改变通道数或步幅时，恒等捷径不能直接相加。可以用带相同步幅的 1×1 投影匹配形状，再相加。",chapters:"待制作：恒等与投影 · 两条梯度路径 · 手写 BasicBlock"}
+    insight:"在相加节点，上游梯度会传给两个输入。对恒等捷径，相加前对 x 的导数有一条直接路径；这有助于训练深层网络，但不保证任何深度都好训练。",limit:"改变通道数或步幅时，恒等捷径不能直接相加。可以用带相同步幅的 1×1 投影匹配形状，再相加。",chapters:"待制作：恒等与投影 · 两条梯度路径 · 手写 BasicBlock"},
+  densenet:{n:"04 / 密集连接网络",title:"DenseNet：旧特征保留，新特征追加",
+    lead:"Dense Block 内每层读前面所有层的输出（也包含块的输入），沿通道拼接，再追加自己新算出的通道。",
+    flow:[["块输入 x₀","[N, 64, H, W]"],["第 1 层读 x₀","生成 16 通道"],["第 2 层读 [x₀, x₁]","80 → 新 16 通道"],["块输出","[N, 96, H, W]"]],
+    insight:"Concat 像把两叠纸上下叠放：编号变成一个长序列，但每一页的内容没变。只要 H、W 对齐，torch.cat(..., dim=1) 就在 NCHW 的通道轴保留各组各自的数值。下一层卷积可以分开读，也可以把它们混合。",
+    limit:"块内每层添加 k 个通道，k 是增长率。拼接的输入越来越宽；过渡层通常用 1×1 卷积压通道，并用池化降空间分辨率。保留各组不是强制后续各组一直独立。",
+    chapters:"先做拼接对照实验；多层反向与 PyTorch 手写章节待开放。"}
 };
 const stages=["输入","线性层","ReLU","预测","损失","反向","更新"];
 const chapters=[["start","01 结构"],["lab","02 数值实验"],["coding","03 手写 PyTorch"]];
@@ -137,7 +149,30 @@ function outline(key){
   const flows=m.flow.map(([title,shape])=>'<div><b>'+title+'</b><small>'+shape+'</small></div>').join('<span aria-hidden="true">→</span>');
   return '<div class="micro">架构图 / ARCHITECTURE</div>'+(key==="resnet"?'<div class="graph" style="margin-bottom:18px">'+residualDiagram()+'</div>':'<div class="flow" aria-label="按顺序排列的结构和张量形状">'+flows+'</div>')+
     '<div class="insights"><article><h3>关键洞见</h3><p>'+m.insight+'</p></article><article><h3>什么时候不够用</h3><p>'+m.limit+'</p></article></div>'+
-    '<p style="margin-top:17px;font-size:.87rem">'+m.chapters+'</p>'+(key==="mlp"?'<a class="button primary" href="#mlp/lab">进入数值实验 →</a>':"");
+    '<p style="margin-top:17px;font-size:.87rem">'+m.chapters+'</p>'+(key==="mlp"?'<a class="button primary" href="#mlp/lab">进入数值实验 →</a>':key==="densenet"?'<section class="dense-lesson" id="dense-demo"></section>':"");
+}
+function denseDemo(){
+  const same=[["A",[2,5]],["B",[7,1]]];
+  const next=[[1,1,0,0],[0,0,1,1],[1,1,1,1]];
+  let mode=0;
+  const wrap=E("dense-demo");
+  if(!wrap)return;
+  wrap.innerHTML='<h3>小实验 · 拼接之后还能分别读两组吗？</h3><p>只看同一个空间位置的通道值。整张特征图在每个位置都按同样的顺序拼接。</p>'+
+    '<div class="flow" aria-label="输入两组特征"></div><div class="dense-choices" role="group" aria-label="下一层读取哪些通道"><button data-read="0">只取 A</button><button data-read="1">只取 B</button><button data-read="2">同时用两组</button></div>'+
+    '<div class="dense-result" aria-live="polite"></div>';
+  const data=same.flatMap(x=>x[1]);
+  const lane=(name,values)=>'<div class="dense-lane '+name+'"><strong>'+name+'</strong> '+values.map(v=>'<b>'+v+'</b>').join(" ")+'</div>';
+  wrap.querySelector(".flow").innerHTML=lane("A",same[0][1])+lane("B",same[1][1]);
+  function read(){
+    const weights=next[mode],sum=dot(weights,data);
+    const shown=data.map((n,i)=>'<span class="'+(i<2?"origin-a":"origin-b")+(weights[i]?"":" muted-channel")+'">'+n+'</span>').join("");
+    wrap.querySelector(".dense-result").innerHTML='<div><strong>Concat</strong> <code class="channel-view" aria-label="二、五属于 A；七、一属于 B">'+shown+'</code></div>'+
+      '<p>下一层 1×1 卷积的一个输出通道：<code>['+weights.join(", ")+'] = 权重</code>，输出 <b>'+sum+'</b>。'+
+      (mode===0?"只读取 A 的两个通道。":mode===1?"只读取 B 的两个通道。":"卷积也可以选择把两组混合。")+'</p>'+
+      '<p class="dense-add"><strong>对照 · Add</strong> <code>A + B = [9, 6]</code>。如果你只看到 [9, 6]，无法唯一恢复两组各是什么；这不等于谁更好，两种连接的目的不同。</p>';
+    wrap.querySelectorAll("[data-read]").forEach(b=>b.setAttribute("aria-pressed",String(Number(b.dataset.read)===mode)));
+  }
+  wrap.querySelectorAll("[data-read]").forEach(b=>b.onclick=()=>{mode=Number(b.dataset.read);read()});read();
 }
 function setupLab(){
   E("lab").innerHTML='<p>一个样本，两层 Linear。用同一个算例对照结构、ReLU、梯度和参数更新。更新前可以来回看，参数只会在点「应用这一步」时改变。</p>'+
@@ -294,11 +329,12 @@ function setupCoding(){
   });
   paintEditor();probe();
 }
-const names={mlp:"MLP",cnn:"CNN",resnet:"ResNet"};
+const names={mlp:"MLP",cnn:"CNN",resnet:"ResNet",densenet:"DenseNet"};
 const tracks=[
   ["mlp","01","全连接",[["start","结构 · 线性层与 ReLU"],["lab","实验 · 前向、反向与 SGD"],["coding","代码 · 手写 nn.Module"]]],
   ["cnn","02","空间",[["start","结构 · 局部连接与权重共享"],[null,"实验 · 滑窗与梯度累加"],[null,"代码 · 手写 CNN"]]],
-  ["resnet","03","残差",[["start","结构 · 恒等与投影"],[null,"实验 · 捷径上的梯度"],[null,"代码 · 手写 BasicBlock"]]]
+  ["resnet","03","残差",[["start","结构 · 恒等与投影"],[null,"实验 · 捷径上的梯度"],[null,"代码 · 手写 BasicBlock"]]],
+  ["densenet","04","密集连接",[["start","结构 · Concat 与通道来源"],[null,"实验 · 多层特征流和反向"],[null,"代码 · 手写 Dense Block"]]]
 ];
 function saved(key,fallback){try{return localStorage.getItem(key)??fallback}catch{return fallback}}
 function save(key,val){try{localStorage.setItem(key,val)}catch{}}
@@ -333,7 +369,7 @@ function route(){
   routePage=routeModel==="mlp"&&chapters.some(([v])=>v===requestedPage)?requestedPage:"start";
   visited.add(routeModel+"/"+routePage);save("dl-atlas-visited",[...visited].join("|"));
   const chap=chapters.find(([k])=>k===routePage)[1];
-  document.documentElement.style.setProperty("--accent","var(--"+({mlp:"blue",cnn:"green",resnet:"violet"}[routeModel])+")");
+  document.documentElement.style.setProperty("--accent","var(--"+({mlp:"blue",cnn:"green",resnet:"violet",densenet:"amber"}[routeModel])+")");
   E("crumbs").innerHTML='<a href="#map">地图</a><span aria-hidden="true">›</span><a href="#'+routeModel+'/start">'+names[routeModel]+'</a><span aria-hidden="true">›</span><b>'+chap+'</b>';
   E("lesson-num").textContent=model[routeModel].n;
   E("lesson-title").textContent=model[routeModel].title;
@@ -341,6 +377,7 @@ function route(){
   E("tabs").innerHTML=(routeModel==="mlp"?chapters:chapters.slice(0,1)).map(([v,l])=>
     '<a href="#'+routeModel+'/'+v+'"'+(v===routePage?' aria-current="page"':'')+'>'+l+'</a>').join("");
   E("overview").innerHTML=outline(routeModel);
+  if(routeModel==="densenet")denseDemo();
   E("overview").hidden=routePage!=="start";E("lab").hidden=routePage!=="lab";E("coding").hidden=routePage!=="coding";
   if(routePage==="lab")paint();
 }
