@@ -186,7 +186,7 @@ const model={
   cnn:{n:"02 / 卷积神经网络",title:"CNN：同一个检测器扫过整张图",lead:"这个结构例使用 NCHW 张量，3×3 核、步幅 1、无填充。数值实验先只看一个核；结构示例再看两个输出通道。",flow:[["输入","[N, 1, 5, 5]"],["Conv2d","1 → 2 通道"],["ReLU","[N, 2, 3, 3]"],["汇聚","[N, 2]"],["Linear","[N, K]"]],
     insight:"卷积核只读取局部窗口，但同样的权重会在许多位置重复使用。反向时，同一个核权重收到来自各位置的梯度并求和。",limit:"步幅、填充改变尺寸与边界行为。卷积能让局部模式随输入移动，不等于最终输出始终是平移不变的。",chapters:"滑窗、共享梯度和手写卷积分类器均已开放。"},
   resnet:{n:"03 / 残差网络",title:"ResNet：学变化，保留原输入",lead:"从一个 BasicBlock 开始。输入沿主支路计算 F(x)，沿捷径传递 x；两路形状必须匹配才可以相加。",flow:[["输入 x","[N, C, H, W]"],["残差支路 F(x)","3×3 → BN → ReLU → 3×3 → BN"],["相加 ⊕","F(x) + x"],["ReLU","[N, C, H, W]"]],
-    insight:"在相加节点，上游梯度会传给两个输入。对恒等捷径，相加前对 x 的导数有一条直接路径；这有助于训练深层网络，但不保证任何深度都好训练。",limit:"改变通道数或步幅时，恒等捷径不能直接相加。可以用带相同步幅的 1×1 投影匹配形状，再相加。",chapters:"恒等与投影、两条梯度路径已开放。可执行的手写 BasicBlock 待制作。"},
+    insight:"在相加节点，上游梯度会传给两个输入。对恒等捷径，相加前对 x 的导数有一条直接路径；这有助于训练深层网络，但不保证任何深度都好训练。",limit:"改变通道数或步幅时，恒等捷径不能直接相加。可以用带相同步幅的 1×1 投影匹配形状，再相加。",chapters:"恒等与投影、两条梯度路径已开放。恒等捷径版 BasicBlock 可手写和运行。"},
   densenet:{n:"04 / 密集连接网络",title:"DenseNet：旧特征保留，新特征追加",
     lead:"Dense Block 内每层读前面所有层的输出（也包含块的输入），沿通道拼接，再追加自己新算出的通道。",
     flow:[["块输入 x₀","[N, 64, H, W]"],["第 1 层读 x₀","生成 16 通道"],["第 2 层读 [x₀, x₁]","80 → 新 16 通道"],["块输出","[N, 96, H, W]"]],
@@ -1118,11 +1118,23 @@ class TinyCNN(nn.Module):
         # 卷积 → 激活 → 空间平均 → 三类分数
         pass
 `;
+const resnetCell=`import torch
+from torch import nn
+
+class BasicBlock(nn.Module):
+    def __init__(self):
+        # 先定义卷积和归一化层
+        pass
+
+    def forward(self, x):
+        # 保留 x 供捷径使用；手写主路、合并及输出
+        pass
+`;
 function setupCoding(lesson){
   workbenchModel=lesson;
-  const cnn=lesson==="cnn",file=lesson+".py",draft="dl-atlas-"+lesson+"-code";
-  const intro=cnn?"写完整的 <code>TinyCNN</code>。输入是 [N, 1, H, W]，输出是三类分数 [N, 3]。先看结构示例，再手写复现。":"写完整的 <code>TinyMLP</code>。像 Notebook 一样运行一个代码单元，下面直接显示 PyTorch 输出。每次运行重建模型，互不污染。";
-  const guide=cnn?'<h3>实现目标</h3><p>注册一层卷积和一个分类头。卷积用 3×3 核，不填充，输入 1 通道、输出 2 通道。分类头要输出三类分数，不先做 softmax。</p><p>公开样例是 [1, 1, 5, 5]；检查会再试另一种空间尺寸和两组梯度。每次运行从固定参数重建。</p><details><summary>提示：滑窗之后还剩什么？</summary><p>特征图有 2 个通道。保留 N、C，只聚合空间轴。</p></details><details><summary>提示：如何读出每个通道？</summary><p>用张量的 mean，指定末尾两个轴。检查分类头接收的特征维。</p></details>':'';
+  const cnn=lesson==="cnn",resnet=lesson==="resnet",file=lesson+".py",draft="dl-atlas-"+lesson+"-code";
+  const intro=resnet?"手写恒等捷径版 <code>BasicBlock</code>。输入和输出形状都是 [N, 2, H, W]。此练习固定 BN 的运行统计量，只训练参数。":cnn?"写完整的 <code>TinyCNN</code>。输入是 [N, 1, H, W]，输出是三类分数 [N, 3]。先看结构示例，再手写复现。":"写完整的 <code>TinyMLP</code>。像 Notebook 一样运行一个代码单元，下面直接显示 PyTorch 输出。每次运行重建模型，互不污染。";
+  const guide=resnet?'<h3>实现目标 · 恒等捷径</h3><p>两组卷积和 BatchNorm2d。卷积保持 2 个通道和原空间尺寸，使用 3×3 核、padding=1、bias=False。同一种层的两个实例按执行顺序声明。</p><p>保留原始输入作为捷径。采用相同形状的逐元素加法，不做广播。公开样例 4×4；检查还会用 5×7。</p><details><summary>提示：什么时候合并？</summary><p>比较哪一步保持了完整的残差支路输出。加号前不能把主路最后一次归一化的负值提前截断。</p></details><details><summary>提示：两处 ReLU</summary><p>先在结构图找出分别处于主路内部和合并节点之后的激活，标记它们各自读的是谁。</p></details>':cnn?'<h3>实现目标</h3><p>注册一层卷积和一个分类头。卷积用 3×3 核，不填充，输入 1 通道、输出 2 通道。分类头要输出三类分数，不先做 softmax。</p><p>公开样例是 [1, 1, 5, 5]；检查会再试另一种空间尺寸和两组梯度。每次运行从固定参数重建。</p><details><summary>提示：滑窗之后还剩什么？</summary><p>特征图有 2 个通道。保留 N、C，只聚合空间轴。</p></details><details><summary>提示：如何读出每个通道？</summary><p>用张量的 mean，指定末尾两个轴。检查分类头接收的特征维。</p></details>':'';
 
   E("coding").innerHTML='<p class="ide-intro" style="margin:0">'+intro+'</p>'+
     '<div class="ide"><div class="ide-title"><b><i>DL</i> '+lesson.toUpperCase()+' 工作台</b><span id="kernel" class="kernel" role="status">检查内核…</span><div class="ide-actions"><button type="button" id="run-cell" class="ide-run">▶ 运行单元</button><button type="button" id="grade-cell">检查</button><button type="button" id="export-cell">导出</button> <button type="button" id="open-hints" aria-controls="ide-hints">提示</button></div></div>'+
@@ -1139,8 +1151,8 @@ function setupCoding(lesson){
   const input=E("code-cell"),painted=E("ide-colors"),numbers=E("ide-lines"),output=E("cell-output");
   let ready=false,running=false,runCount=0,errorLine=null,leaveTab=false,recent=null,resetHints=()=>{};
   const current=()=>E("code-cell")===input;
-  input.value=saved(draft,cnn?cnnCell:mlpCell);
-  if(cnn)E("ide-guide").innerHTML=guide;
+  input.value=saved(draft,resnet?resnetCell:cnn?cnnCell:mlpCell);
+  if(guide)E("ide-guide").innerHTML=guide;
   const safe=s=>s.replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
   function highlight(code){
     const re=/(#[^\n]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\b(?:import|from|class|def|return|pass|as|None|self|super)\b|\b\d+(?:\.\d+)?\b)/g;
@@ -1174,7 +1186,7 @@ function setupCoding(lesson){
     const source=tab==="source";
     E("ide-workarea").hidden=!source;E("ide-guide").hidden=tab!=="guide";
     E("ide-tab").hidden=!source;E("ide-examples").hidden=tab!=="examples";
-    E("ide-hints").hidden=tab==="examples";
+    E("ide-hints").hidden=resnet||tab==="examples";
     for(const name of ["source","guide","examples"]){
       if(name===tab)E("show-"+name).setAttribute("aria-current","true");else E("show-"+name).removeAttribute("aria-current");
     }
@@ -1209,7 +1221,7 @@ function setupCoding(lesson){
       if(!current())return;
       write(["Out ["+n+"]",...(Number.isInteger(data.line)?["第 "+data.line+" 行"]:[]),...(Array.isArray(data.lines)?data.lines:["无输出。"])],data.ok?"pass":"fail");
       if(Number.isInteger(data.line)){errorLine=data.line;E("go-line").hidden=false}
-      if(!data.ok&&input.value===submitted&&Object.hasOwn(cnn?cnnHints:hintRules,data.hint)){
+      if(!resnet&&!data.ok&&input.value===submitted&&Object.hasOwn(cnn?cnnHints:hintRules,data.hint)){
         recent={key:data.hint,line:errorLine};
       }
     }catch{
@@ -1251,16 +1263,21 @@ function setupCoding(lesson){
     }
     leaveTab=false;
   });
-  if(cnn)E("hint-question").placeholder="例如：怎么只平均空间维度？";
-  resetHints=cnn?initHints(input,cnnHints,decideCnnHint,()=>recent):initHints(input,hintRules,decideHint,()=>recent);
-  E("open-hints").onclick=()=>{show("source");E("ide-hints").open=true;E("hint-question").focus()};
+  if(resnet){
+    E("ide-hints").hidden=true;
+    E("open-hints").onclick=()=>{show("guide");E("ide-guide").querySelector("summary").focus()};
+  }else{
+    if(cnn)E("hint-question").placeholder="例如：怎么只平均空间维度？";
+    resetHints=cnn?initHints(input,cnnHints,decideCnnHint,()=>recent):initHints(input,hintRules,decideHint,()=>recent);
+    E("open-hints").onclick=()=>{show("source");E("ide-hints").open=true;E("hint-question").focus()};
+  }
   paintEditor();probe();
 }
 const names={mlp:"MLP",cnn:"CNN",resnet:"ResNet",densenet:"DenseNet",rnn:"RNN"};
 const tracks=[
   ["mlp","01","全连接",[["start","结构 · 线性层与 ReLU"],["lab","实验 · 前向、反向与 SGD"],["coding","代码 · 手写 nn.Module"]]],
   ["cnn","02","空间",[["start","结构 · 局部连接与权重共享"],["lab","实验 · 滑窗与梯度累加"],["coding","代码 · 手写 TinyCNN"]]],
-  ["resnet","03","残差",[["start","结构 · 恒等与投影"],["lab","实验 · 捷径上的梯度"],["examples","代码 · 结构示例"]]],
+  ["resnet","03","残差",[["start","结构 · 恒等与投影"],["lab","实验 · 捷径上的梯度"],["coding","代码 · 手写 BasicBlock"]]],
   ["densenet","04","密集连接",[["start","结构 · Concat 与通道来源"],[null,"实验 · 多层特征流和反向"],["examples","代码 · 结构示例"]]],
   ["rnn","05","序列",[["start","结构与实验 · 双向及深层 RNN"],["pyramid","实验 · 金字塔 RNN"],["examples","代码 · 结构示例"]]]
 ];
@@ -1295,7 +1312,7 @@ function route(){
     road();return;
   }
   const exampleTab=["examples","结构示例"];
-  const available=routeModel==="mlp"?chapters:routeModel==="rnn"?[chapters[0],["pyramid","02 金字塔 RNN"],exampleTab]:routeModel==="cnn"?[...chapters,exampleTab]:routeModel==="resnet"?[chapters[0],chapters[1],exampleTab]:[chapters[0],exampleTab];
+  const available=routeModel==="mlp"?chapters:routeModel==="rnn"?[chapters[0],["pyramid","02 金字塔 RNN"],exampleTab]:routeModel==="cnn"?[...chapters,exampleTab]:routeModel==="resnet"?[...chapters,exampleTab]:[chapters[0],exampleTab];
   routePage=available.some(([v])=>v===requestedPage)?requestedPage:"start";
   visited.add(routeModel+"/"+routePage);save("dl-atlas-visited",[...visited].join("|"));
   const chap=available.find(([k])=>k===routePage)[1];
@@ -1324,7 +1341,7 @@ function route(){
 }
 function installAtlasSearch(){
   const sheet=E("atlas-search"),button=E("search-open"),input=E("search-input"),list=E("search-list");
-  const extra={"mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","cnn/lab":"互相关 卷积核 共享 梯度 cnn convolution backward","cnn/coding":"cnn conv2d notebook 编辑器 torch pytorch 手写分类器","resnet/start":"捷径 残差 加法 shortcut","resnet/lab":"残差 恒等 投影 梯度 加法 projection shortcut","densenet/start":"concat 拼接 通道 growth","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度","rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell"};
+  const extra={"mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","cnn/lab":"互相关 卷积核 共享 梯度 cnn convolution backward","cnn/coding":"cnn conv2d notebook 编辑器 torch pytorch 手写分类器","resnet/start":"捷径 残差 加法 shortcut","resnet/lab":"残差 恒等 投影 梯度 加法 projection shortcut","resnet/coding":"手写 basicblock 残差 工作台 conv2d batchnorm2d","densenet/start":"concat 拼接 通道 growth","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度","rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell"};
   const index=tracks.flatMap(([model,,info,stops])=>stops.filter(([slug])=>slug).map(([slug,title])=>{
     const key=model+"/"+slug;
     return {path:"#"+key,name:names[model],title,terms:(title+" "+names[model]+" "+info+" "+(extra[key]??"")).toLowerCase()};

@@ -1,5 +1,5 @@
 import unittest
-from serve import LessonError, parse_model, run, run_cnn
+from serve import LessonError, parse_model, run, run_cnn, run_resnet
 
 MODEL = """import torch
 from torch import nn
@@ -29,6 +29,24 @@ class TinyCNN(nn.Module):
         feat = self.detector(x).relu()
         pooled = feat.mean(dim=(-2, -1))
         return self.readout(pooled)
+"""
+
+
+RES_BLOCK = """import torch
+from torch import nn
+
+class BasicBlock(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.first = nn.Conv2d(2, 2, 3, padding=1, bias=False)
+        self.norm_a = nn.BatchNorm2d(2)
+        self.second = nn.Conv2d(2, 2, kernel_size=3, padding=1, bias=False)
+        self.norm_b = nn.BatchNorm2d(2)
+
+    def forward(self, x):
+        h = self.norm_a(self.first(x)).relu()
+        r = self.norm_b(self.second(h))
+        return torch.relu(r + x)
 """
 
 
@@ -107,6 +125,29 @@ class CNNRunnerTest(unittest.TestCase):
             parse_model(CNN_MODEL, "resnet")
         with self.assertRaises(LessonError):
             parse_model(MODEL.replace("nn.Linear(2, 2)", "nn.Conv2d(1, 2, 3)"))
+
+
+class ResNetRunnerTest(unittest.TestCase):
+    def test_actual_cpu_basicblock_with_eval_batchnorm(self):
+        result = run_resnet(RES_BLOCK, True)
+        self.assertTrue(result["ok"])
+        self.assertIn("固定 BN", result["lines"][2])
+        self.assertIn("BN 参数的梯度一致", result["lines"][-1])
+
+    def test_omitted_skip_or_wrong_activation_detected(self):
+        for code in [RES_BLOCK.replace("r + x", "r"), RES_BLOCK.replace("torch.relu(r + x)", "r.relu() + x")]:
+            with self.subTest(code=code[-80:]):
+                self.assertFalse(run_resnet(code, True)["ok"])
+
+    def test_shape_and_supported_constructors(self):
+        with self.assertRaisesRegex(LessonError, "padding=1"):
+            run_resnet(RES_BLOCK.replace("padding=1", "padding=0"), False)
+        with self.assertRaisesRegex(LessonError, "2 个通道"):
+            run_resnet(RES_BLOCK.replace("BatchNorm2d(2)", "BatchNorm2d(4)"), False)
+        with self.assertRaises(LessonError):
+            parse_model(RES_BLOCK, "cnn")
+        with self.assertRaises(LessonError):
+            parse_model(RES_BLOCK, "densenet")
 
 
 if __name__ == "__main__":

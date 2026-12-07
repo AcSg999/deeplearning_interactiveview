@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parent
 LOCK = Lock()
 LIMIT = 16_384
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,31}\Z")
+MODEL_NAMES = {"mlp": "TinyMLP", "cnn": "TinyCNN", "resnet": "BasicBlock"}
 
 
 class LessonError(ValueError):
@@ -40,10 +41,10 @@ def path(node):
 
 def parse_model(source, lesson="mlp"):
     """Translate a bounded, lesson-specific subset into tensor operations."""
-    if lesson not in ("mlp", "cnn"):
+    if not isinstance(lesson, str) or lesson not in MODEL_NAMES:
         raise LessonError("这个章节还没有本地练习。")
-    cnn = lesson == "cnn"
-    model_name = "TinyCNN" if cnn else "TinyMLP"
+    cnn, resnet = lesson == "cnn", lesson == "resnet"
+    model_name = MODEL_NAMES[lesson]
     if not isinstance(source, str) or len(source.encode("utf-8", errors="replace")) > 12_000:
         raise LessonError("练习文件太长。")
     try:
@@ -104,6 +105,28 @@ def parse_model(source, lesson="mlp"):
             and where[1] not in layers, statement, "层名须唯一，不以下划线开头。")
         need(isinstance(value, ast.Call), statement, "请用本章节支持的 PyTorch 层。")
         fn = path(value.func)
+        if resnet and fn == ("nn", "Conv2d"):
+            # Read literal settings only; no allocation from user-chosen sizes.
+            args, opts = list(value.args), {}
+            for pair in value.keywords:
+                need(pair.arg in {"kernel_size", "padding", "bias"} and pair.arg not in opts
+                    and isinstance(pair.value, ast.Constant), pair, "BasicBlock 只支持指定的卷积参数。")
+                opts[pair.arg] = pair.value
+            if len(args) == 2 and "kernel_size" in opts:
+                args.append(opts.pop("kernel_size"))
+            pad, bias = opts.get("padding"), opts.get("bias")
+            need(len(args) == 3 and all(isinstance(v, ast.Constant) and type(v.value) is int for v in args)
+                and tuple(v.value for v in args) == (2, 2, 3)
+                and set(opts) == {"padding", "bias"} and type(pad.value) is int and pad.value == 1
+                and bias.value is False, value, "请保留 2 个通道、3×3 核、padding=1 且不设偏置。")
+            layers[where[1]] = ("resconv",)
+            continue
+        if resnet and fn == ("nn", "BatchNorm2d"):
+            need(not value.keywords and len(value.args) == 1 and isinstance(value.args[0], ast.Constant)
+                and type(value.args[0].value) is int and value.args[0].value == 2, value,
+                "这两层 BatchNorm2d 要和卷积输出的 2 个通道一致。")
+            layers[where[1]] = ("bn2d",)
+            continue
         if cnn and fn == ("nn", "Conv2d"):
             args = list(value.args)
             if value.keywords:
@@ -122,7 +145,7 @@ def parse_model(source, lesson="mlp"):
             layers[where[1]] = ("conv", 1, 2, 3)
             continue
         need(not value.keywords, value, "请使用位置参数定义 Linear 或 ReLU。")
-        if fn == ("nn", "Linear"):
+        if not resnet and fn == ("nn", "Linear"):
             need(len(value.args) == 2 and all(isinstance(x, ast.Constant) and type(x.value) is int
                 and 1 <= x.value <= 16 for x in value.args), statement, "Linear 需要两个 1 到 16 的整数维度。")
             layers[where[1]] = ("linear", *(x.value for x in value.args))
@@ -130,9 +153,16 @@ def parse_model(source, lesson="mlp"):
             need(not value.args, statement, "当前练习的 ReLU 不需要参数。")
             layers[where[1]] = ("relu",)
         else:
-            raise LessonError("CNN 支持 Conv2d、Linear 和 ReLU。" if cnn else "这节课的层支持 nn.Linear 和 nn.ReLU。", statement.lineno)
+            support = "BasicBlock 支持 Conv2d、BatchNorm2d 和 ReLU。" if resnet else (
+                "CNN 支持 Conv2d、Linear 和 ReLU。" if cnn else "这节课的层支持 nn.Linear 和 nn.ReLU。")
+            raise LessonError(support, statement.lineno)
     params = [shape for shape in layers.values() if shape[0] != "relu"]
-    if cnn:
+    if resnet:
+        # Declaration order may differ; grade verifies the actual connections.
+        need(len(layers) <= 6 and params.count(("resconv",)) == 2
+            and params.count(("bn2d",)) == 2 and len(params) == 4, init,
+            "请准备两层卷积和两层 BatchNorm2d，每层使用不同的名称。")
+    elif cnn:
         need(len(layers) <= 3 and params == [("conv", 1, 2, 3), ("linear", 2, 3)], init,
             "先声明 1→2 的卷积，再声明把 2 维映射到 3 类的 Linear。")
     else:
@@ -150,6 +180,8 @@ def parse_model(source, lesson="mlp"):
         need(depth <= 10, node, "请把过深的表达式拆成几行。")
         if isinstance(node, ast.Name) and node.id in local:
             return ("var", node.id)
+        if resnet and isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            return ("add", expression(node.left, depth + 1), expression(node.right, depth + 1), node.lineno)
         need(isinstance(node, ast.Call), node, "这里只支持变量和课程允许的张量运算。")
         if cnn and isinstance(node.func, ast.Attribute) and node.func.attr == "mean":
             if node.keywords:
@@ -189,7 +221,9 @@ class ParsedNetwork(nn.Module):
     def __init__(self, plan):
         super().__init__()
         specs, self.input_name, self.ops, self.result = plan
-        supported = {"linear": nn.Linear, "relu": nn.ReLU, "conv": nn.Conv2d}
+        supported = {"linear": nn.Linear, "relu": nn.ReLU, "conv": nn.Conv2d,
+                     "resconv": lambda: nn.Conv2d(2, 2, 3, padding=1, bias=False),
+                     "bn2d": lambda: nn.BatchNorm2d(2)}
         self.layers = nn.ModuleList(supported[s[0]](*s[1:]) for s in specs.values()).double()
         self.lookup = {name: i for i, name in enumerate(specs)}
         self.linear = [layer for layer in self.layers if isinstance(layer, nn.Linear)]
@@ -200,6 +234,11 @@ class ParsedNetwork(nn.Module):
         def visit(expr):
             if len(expr) == 2:
                 return env[expr[1]]
+            if expr[0] == "add" and len(expr) == 4:
+                a, b = visit(expr[1]), visit(expr[2])
+                if a.shape != b.shape:
+                    raise LessonError("残差相加要求两个张量形状完全相同，不做广播。", expr[3])
+                return a + b
             name, child, op = expr
             arg = visit(child)
             if op == "builtin":
@@ -321,6 +360,77 @@ def run_cnn(source, grade):
         raise LessonError("张量计算失败。检查通道顺序、空间平均和 Linear 的输入宽度。") from None
 
 
+def run_resnet(source, grade):
+    model = ParsedNetwork(parse_model(source, "resnet")).eval()
+    convs = [m for m in model.layers if isinstance(m, nn.Conv2d)]
+    norms = [m for m in model.layers if isinstance(m, nn.BatchNorm2d)]
+    f = nn.functional
+    with torch.no_grad():
+        for i, layer in enumerate(convs):
+            grid = torch.arange(layer.weight.numel(), dtype=torch.float64)
+            layer.weight.copy_((torch.sin(grid*.79+i*.51)*.18).reshape_as(layer.weight))
+        for i, norm in enumerate(norms):
+            norm.running_mean.copy_(torch.tensor([-.12+i*.047, .08-i*.019], dtype=torch.float64))
+            norm.running_var.copy_(torch.tensor([.59+i*.12, 1.23-i*.07], dtype=torch.float64))
+            norm.weight.copy_(torch.tensor([.86+i*.06, 1.17-i*.08], dtype=torch.float64))
+            norm.bias.copy_(torch.tensor([.045-i*.07, -.13+i*.033], dtype=torch.float64))
+
+    def samples(n, h, w):
+        ids = torch.arange(n * 2 * h * w, dtype=torch.float64).reshape(n, 2, h, w)
+        return torch.sin(ids*.56)*.64+torch.cos(ids*.17)*.24
+
+    def forward_checked(x):
+        y = model(x)
+        if y.shape != x.shape:
+            raise LessonError(f"恒等 BasicBlock 输出应保持 {tuple(x.shape)}，目前是 {tuple(y.shape)}。")
+        return y
+
+    try:
+        public = samples(1, 4, 4)
+        target = torch.full_like(public, .18)
+        pred = forward_checked(public)
+        fixed = [p.detach().clone() for p in model.parameters()]
+        loss = .5 * (pred - target).square().mean()
+        loss.backward()
+        torch.optim.SGD(model.parameters(), lr=.035).step()
+        with torch.no_grad():
+            updated = .5 * (forward_checked(public) - target).square().mean()
+        lines = [f"PyTorch {torch.__version__} · CPU",
+                 f"公开样例 {tuple(public.shape)} → {tuple(pred.shape)}；输出均值={pred.mean().item():.5f}",
+                 f"固定 BN 统计量；反传 + SGD  loss {loss.item():.5f} → {updated.item():.5f}"]
+        if grade:
+            with torch.no_grad():
+                for p, v in zip(model.parameters(), fixed):
+                    p.copy_(v)
+            for x in (samples(2, 4, 4), samples(2, 5, 7)):
+                model.zero_grad(set_to_none=True)
+                a = x.detach().clone().requires_grad_()
+                b = x.detach().clone().requires_grad_()
+                def clone(p):
+                    return p.detach().clone().requires_grad_()
+                cp = [(m.weight, clone(m.weight)) for m in convs]
+                n1, n2 = norms
+                bn = [[(n.weight, clone(n.weight)), (n.bias, clone(n.bias))] for n in norms]
+                def hop(value, i):
+                    n = (n1, n2)[i]
+                    return f.batch_norm(f.conv2d(value, cp[i][1], padding=1),
+                        n.running_mean, n.running_var, bn[i][0][1], bn[i][1][1],
+                        training=False, eps=n.eps)
+                expected = torch.relu(hop(torch.relu(hop(b, 0)), 1) + b)
+                actual = forward_checked(a)
+                if not torch.allclose(actual, expected, rtol=1e-7, atol=1e-10):
+                    return {"ok": False, "lines": lines + ["✗ 输出不符：核对主路两次卷积／BN、加法位置及两次激活。"]}
+                actual.square().sum().backward()
+                expected.square().sum().backward()
+                grads = [(a.grad, b.grad), *((p.grad,q.grad) for p,q in [*cp,*bn[0],*bn[1]])]
+                if not all(p is not None and q is not None and torch.allclose(p,q,rtol=1e-7,atol=1e-10) for p,q in grads):
+                    return {"ok": False, "lines": lines + ["✗ 梯度不符：检查捷径或主路是否绕开了输入。"]}
+            lines += ["✓ 两种空间尺寸的批量形状与预测一致。", "✓ 双路输入、卷积核和 BN 参数的梯度一致。"]
+        return {"ok": True, "lines": lines}
+    except RuntimeError:
+        raise LessonError("张量计算失败。检查卷积填充、BN 通道与残差相加前的形状。") from None
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "DLAtlas/1"
 
@@ -374,9 +484,9 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(request, dict) or request.get("mode") not in ("run", "grade"):
                 raise LessonError("无效的练习请求。")
             lesson = request.get("lesson", "mlp")
-            if lesson not in ("mlp", "cnn"):
+            if not isinstance(lesson, str) or lesson not in MODEL_NAMES:
                 raise LessonError("这个章节还没有本地练习。")
-            runner = run_cnn if lesson == "cnn" else run
+            runner = {"mlp": run, "cnn": run_cnn, "resnet": run_resnet}[lesson]
             result = runner(request.get("source"), request["mode"] == "grade")
             self.result(200, result)
         except LessonError as err:
