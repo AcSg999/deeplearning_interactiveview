@@ -403,6 +403,37 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .epoch-note{margin:8px 0 0}
 #lab [hidden]{display:none!important}
 @media(max-width:650px){.epoch-body{grid-template-columns:1fr;gap:9px}}
+#cnn-head-player{scroll-margin-block-start:66px}
+.head-controls{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.head-controls label{display:grid;align-content:end;gap:3px;color:var(--muted)}
+.head-stage{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin:8px 0}
+.head-stage button{padding:5px 4px;font-size:.79rem;border-radius:4px;white-space:nowrap}
+.head-stage [aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 2px var(--accent)}
+.head-stage b{margin-right:5px;color:var(--accent);font-family:var(--mono)}
+.head-board{display:grid;grid-template-columns:minmax(145px,.73fr) minmax(0,2fr);border:1px solid var(--line);border-radius:7px}
+.head-planes{padding:10px 12px;border-inline-end:1px solid var(--line);display:flex;align-items:center;gap:12px}
+.head-planes>div{flex:1;min-width:0}
+.head-planes small,.head-lane small{display:block;margin-bottom:3px;color:var(--muted);font-size:.73rem}
+.head-plane{display:grid;grid-template-columns:repeat(var(--cells),minmax(0,1fr));gap:2px;max-width:135px}
+.head-plane span{height:24px;display:grid;place-items:center;border:1px solid var(--line);border-radius:3px;background:var(--wash);font:700 .77rem var(--mono)}
+.head-plane .head-swapped{outline:1px solid var(--accent);background:color-mix(in srgb,var(--surface) 79%,var(--accent))}
+.head-lanes{display:grid;grid-template-rows:1fr 1fr;min-width:0}
+.head-lane{display:grid;grid-template-columns:minmax(85px,.68fr) minmax(0,1fr) minmax(110px,1fr);align-items:center;gap:7px;padding:10px 12px;min-height:72px}
+.head-lane+.head-lane{border-top:1px solid var(--line)}
+.head-lane>div{min-width:0}
+.head-lane>div:first-child strong{font-size:.87rem}
+.head-lane code{display:block;white-space:normal;overflow-wrap:anywhere;font-size:.72rem;line-height:1.44}
+.head-lane .head-diff{color:var(--accent)}
+.head-lane .head-incompatible{color:var(--muted);border-inline-start:2px solid var(--fine);padding-inline-start:5px}
+.head-detail{font-size:.82rem;min-height:2.65em;border-bottom:1px solid var(--line);margin-top:9px;padding-bottom:8px}
+.head-detail strong{color:var(--accent)}
+@media(min-width:701px) and (max-width:1100px){
+  .lesson:has(#cnn-head-player) .lesson-head h1{font-size:clamp(2rem,4.6vw,3rem);margin-bottom:7px}
+  .lesson:has(#cnn-head-player) .lesson-head p{margin-bottom:10px}
+  .lesson:has(#cnn-head-player){margin-top:21px}
+}
+@media(max-width:700px){.head-board{grid-template-columns:1fr}.head-planes{border-inline-end:0;border-bottom:1px solid var(--line)}.head-lane{grid-template-columns:1fr 1fr}.head-lane>div:first-child{grid-column:1/-1}}
+
 #cnn-stack{padding:0;border:0;background:none;box-shadow:none}
 .cnn-stack-sheet,.stack-code{padding:14px 16px;border:1px solid var(--line);background:var(--surface);border-radius:15px}
 .stack-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
@@ -1923,9 +1954,109 @@ function stackRun(poolStride=2){
   });
 }
 globalThis.NNlabStackRun=stackRun;
+const headWidth=12,headClasses=3;
+const headWeights=(width)=>Array.from({length:headClasses},(_,k)=>
+  Array.from({length:width},(_,i)=>(i*(k+1)+2*k)%7-3));
+const headBias=[1,0,-1];
+function traceCnnHead(size,sample,swap){
+  if(!["small","wide"].includes(size)||![0,1].includes(sample)||typeof swap!=="boolean")throw RangeError("CNN head demo");
+  const [h,w]=size==="small"?[2,3]:[3,4];
+  const input=Array.from({length:2},(_,n)=>Array.from({length:2},(_,c)=>
+    Array.from({length:h},(_,r)=>Array.from({length:w},(_,j)=>(n*5+c*4+r*3+j*2)%11-5))));
+  const flatWeight=headWeights(headWidth),avgWeight=headWeights(2);
+  function calc(x){
+    const vector=x.flat(2),avg=x.map(c=>c.flat().reduce((s,v)=>s+v,0)/(h*w));
+    const linear=(weight,q)=>weight.map((row,j)=>row.reduce((s,v,i)=>s+v*q[i],headBias[j]));
+    return {vector,avg,flatLogit:vector.length===headWidth?linear(flatWeight,vector):null,avgLogit:linear(avgWeight,avg)};
+  }
+  const before=calc(input[sample]);
+  if(swap){
+    const row=input[sample][0][0];
+    [row[0],row[1]]=[row[1],row[0]];
+  }
+  return {h,w,input,before,...calc(input[sample]),flatWeight,avgWeight,bias:headBias};
+}
+globalThis.NNlabHead=Object.freeze({trace:traceCnnHead});
+function stackLenses(mode){
+  return '<div class="spatial-lenses" role="group" aria-label="卷积后如何处理特征"><span class="micro">选择实验</span>'+
+    '<button id="lens-stack" aria-pressed="'+(mode==="stack")+'">层叠与感受野</button>'+
+    '<button id="lens-head" aria-pressed="'+(mode==="head")+'">分类头怎么接</button></div>';
+}
+function setupCnnHead(){
+  E("cnn-stack").innerHTML=stackLenses("head")+
+    '<section class="cnn-stack-sheet" id="cnn-head-player" aria-labelledby="head-demo-title">'+
+    '<header class="stack-head"><div><span class="micro">03 / FROM MAPS TO LOGITS</span><h2 id="head-demo-title">特征图怎么交给分类器？</h2></div>'+
+    '<div class="head-controls"><label>特征图 H × W<select id="head-shape"><option value="small">2 × 3</option><option value="wide">3 × 4</option></select></label>'+
+    '<label>查看样本<select id="head-batch"><option value="0">样本 0</option><option value="1">样本 1</option></select></label>'+
+    '<label>位置对照<select id="head-swap"><option value="0">原图</option><option value="1">交换 C₀ 左上两格</option></select></label></div></header>'+
+    '<p class="stack-note">两条路收到同一个特征张量。每个分类头的权重固定；只改特征图大小，或交换当前样本中两个值的位置。</p>'+
+    '<div id="head-steps" class="head-stage" role="group" aria-label="分类过程"></div>'+
+    '<div class="head-board"><div id="head-planes" class="head-planes"></div><div class="head-lanes">'+
+    '<div class="head-lane" id="head-flat"></div><div class="head-lane" id="head-avg"></div></div></div>'+
+    '<div class="head-detail" id="head-explain"></div>'+
+    '<div class="stack-transport"><button id="head-prev">上一步</button><button class="primary" id="head-play">连续播放</button><button id="head-next">下一步</button>'+timelineMarkup("head")+'</div>'+
+    '<p class="stack-note">这里只比较分类头。平均池化不保证整个卷积网络能接受任意输入大小，也不保留每个值的原位置。</p></section>'+
+    '<details class="stack-code"><summary>PyTorch 对照：用同一批特征跑两条路</summary><pre><code id="head-demo-code"></code></pre>'+
+    '<p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.AdaptiveAvgPool2d.html">PyTorch AdaptiveAvgPool2d</a> · <a href="#cnn/coding">去手写 CNN →</a></p></details>';
+  const steps=["读特征图","展平或平均","检查输入宽度","输出类别分数"];
+  E("head-steps").innerHTML=steps.map((l,i)=>'<button data-head-stage="'+i+'"><b>0'+(i+1)+'</b>'+l+'</button>').join("");
+  let frame=0,size="small",sample=0,swap=false,s=traceCnnHead(size,sample,swap);
+  const f=v=>Number(v.toFixed(3)).toString().replace("-","−"),list=q=>"["+q.map(f).join(", ")+"]";
+  function paint(i){
+    frame=i;
+    const width=s.vector.length;
+    E("head-steps").querySelectorAll("button").forEach((b,j)=>b.setAttribute("aria-pressed",String(i===j)));
+    E("head-planes").innerHTML=s.input[sample].map((channel,c)=>
+      '<div><small>样本 '+sample+' / C<sub>'+c+'</sub></small><div class="head-plane" style="--cells:'+s.w+'">'+
+      channel.flat().map((v,j)=>'<span class="'+(!c&&swap&&j<2?'head-swapped':'')+'">'+f(v)+'</span>').join("")+'</div></div>').join("");
+    const lane=(name,kind,line,detail,result,css)=>'<div><strong>'+name+'</strong><small>'+kind+'</small></div>'+
+      '<div><small>01 / 交给 Linear</small><code>'+line+'</code><code>'+detail+'</code></div>'+
+      '<div><small>02 / 各自固定的 Linear</small><code class="'+css+'">'+result+'</code></div>';
+    const check=width===headWidth?"12 → 3 · 39 个参数":"收到 "+width+"，需要 12";
+    const before=s.before.flatLogit,after=s.flatLogit;
+    E("head-flat").innerHTML=lane("直接展平","Flatten(1)",i<1?"—":"[2, "+width+"] · 每个值保留",
+      i<1?"":list(s.vector.slice(0,6))+" …",i<2?"Linear(12, 3)":i===2?check:
+      after?(swap?list(before)+" → ":"")+list(after):check+"；不执行 Linear。",
+      i>=2&&!after?"head-incompatible":i===3&&swap?"head-diff":"");
+    E("head-avg").innerHTML=lane("全局平均","AvgPool → Flatten",i<1?"—":"[2, 2, 1, 1] → [2, 2]",
+      i<1?"":list(s.avg),i<2?"Linear(2, 3)":i===2?"2 → 3 · 9 个参数":
+      (swap?list(s.before.avgLogit)+" → ":"")+list(s.avgLogit),i===3&&swap?"head-diff":"");
+    const explanation=[
+      "两张样本各有两个通道。切换样本只是换你正在看的数字；两条路都保留批次轴 N = 2。",
+      "展平按通道和行列顺序把值排成一行。全局平均把每个通道的 "+(s.h*s.w)+" 个值变成一个数。",
+      "展平把 H × W 写进了 Linear 的输入宽度；全局平均只留下通道数 C。"+
+        (width!==headWidth?"当前展平宽度为 "+width+"，固定的 12 列权重接不上。":"把特征图改成 3 × 4，再看哪条路接不上。"),
+      swap?"交换没有改变 C₀ 的均值，所以全局平均的分数不变。展平保留了位置；固定分类头只在宽度匹配时输出分数。":
+        "输出是三个类别的原始分数，不是概率。换成「交换 C₀ 左上两格」，对比两个分类头记不记得位置。"
+    ];
+    E("head-explain").innerHTML='<strong>'+steps[i]+'</strong>　'+explanation[i];
+  }
+  function code(){
+    E("head-demo-code").textContent="import torch\nfrom torch import nn\n\nx = torch.tensor("+JSON.stringify(s.input)+", dtype=torch.float64)\n"+
+      "flat_head, avg_head = nn.Linear(12, 3).double(), nn.Linear(2, 3).double()\n"+
+      "with torch.no_grad():\n    flat_head.weight.copy_(torch.tensor("+JSON.stringify(s.flatWeight)+"))\n"+
+      "    avg_head.weight.copy_(torch.tensor("+JSON.stringify(s.avgWeight)+"))\n"+
+      "    flat_head.bias.copy_(torch.tensor("+JSON.stringify(s.bias)+"))\n"+
+      "    avg_head.bias.copy_(flat_head.bias)\n"+
+      "flat = x.flatten(1)\navg = nn.AdaptiveAvgPool2d(1)(x).flatten(1)\n"+
+      "logits_flat = flat_head(flat) if flat.shape[-1] == flat_head.in_features else None\n"+
+      "logits_avg = avg_head(avg)\nprint(flat.shape, avg.shape)\nprint(logits_flat, logits_avg)";
+  }
+  const t=connectTimeline({prefix:"head",playId:"head-play",prevId:"head-prev",nextId:"head-next",
+    position:()=>frame,end:()=>3,render:paint,label:i=>steps[i],interval:1040,
+    onStart:()=>{if(E("cnn-head-player").getBoundingClientRect().bottom>innerHeight)framePlayback(E("cnn-head-player"))}});
+  E("head-steps").onclick=e=>{const b=e.target.closest("[data-head-stage]");if(b)t.seek(+b.dataset.headStage)};
+  for(const id of ["head-shape","head-batch","head-swap"])E(id).onchange=()=>{
+    size=E("head-shape").value;sample=Number(E("head-batch").value);swap=E("head-swap").value==="1";
+    s=traceCnnHead(size,sample,swap);t.seek(frame);code();
+  };
+  E("lens-stack").onclick=()=>{t.pause();setupCnnStack();E("lens-stack").focus()};
+  paint(0);code();
+}
+
 function setupCnnStack(){
   const host=E("cnn-stack");
-  host.innerHTML='<section class="cnn-stack-sheet" aria-labelledby="stack-title"><header class="stack-head">'+
+  host.innerHTML=stackLenses("stack")+'<section class="cnn-stack-sheet" aria-labelledby="stack-title"><header class="stack-head">'+
     '<div><span class="micro">空间实验 / FEATURE FLOW</span><h2 id="stack-title">从一个窗口，到三层特征</h2></div>'+
     '<label>池化步幅 <select id="stack-stride"><option value="2">2 · 减小特征图</option><option value="1">1 · 窗口重叠</option></select></label></header>'+
     '<p class="stack-note">播放整段前向。图上同时看输入、两次卷积和池化，再移动选中的输出像素，看它能读到原图的哪一块。</p>'+
@@ -1976,6 +2107,7 @@ function setupCnnStack(){
   grids.onclick=e=>{const b=e.target.closest("[data-stack-stage]");if(b)timeline.seek(+b.dataset.stackStage)};
   timeline=connectTimeline({prefix:"stack",playId:"stack-play",prevId:"stack-prev",nextId:"stack-next",position:()=>at,end:()=>trace.length-1,
     render:paint,label:i=>stackLayers[i].name,interval:1350});
+  E("lens-head").onclick=()=>{timeline.pause();setupCnnHead();E("lens-head").focus()};
   E("stack-stride").onchange=e=>{stride=+e.target.value;trace=stackRun(stride);timeline.seek(0)};
   E("stack-channel").onchange=e=>{timeline.pause();ch=+e.target.value;paint(at)};
   E("stack-row").oninput=e=>{timeline.pause();row=+e.target.value-1;paint(at)};
@@ -3788,8 +3920,8 @@ function route(){
     E("lesson-intro").textContent="先看边缘的零从哪来，再比较步幅和膨胀如何改变读图的位置。";
   }
   if(routePage==="stack"){
-    E("lesson-title").textContent="CNN：层叠如何扩大感受野？";
-    E("lesson-intro").textContent="沿着一张图看空间尺寸、通道数和感受野怎样分别变化。";
+    E("lesson-title").textContent="CNN：从卷积层叠到分类头";
+    E("lesson-intro").textContent="沿着一张图看空间尺寸、通道数和感受野，再看最后的特征图怎样接到分类头。";
   }
   if(routePage==="groups"){
     E("lesson-title").textContent="CNN：卷积怎样混合通道？";
@@ -3840,7 +3972,7 @@ function route(){
 }
 function installChapterSearch(){
   const sheet=E("nnlab-search"),button=E("search-open"),input=E("search-input"),list=E("search-list");
-  const extra={"mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","cnn/lab":"互相关 卷积核 共享 梯度 cnn convolution backward","cnn/padding":"padding same valid 填充 边界 补零 偶数核 张量尺寸 stride dilation 步幅 膨胀 空洞卷积", "cnn/stack":"感受野 层叠 stride pooling receptive field 尺寸 通道 maxpool","cnn/groups":"分组 通道 混合 groups depthwise 逐通道 点卷积 1x1", "cnn/lenet":"LeNet-5 1998 C3 C5 RBF 部分连接 早期卷积 分类","cnn/inception":"googlenet inception v1 bottleneck 3a 4a 4d concat 辅助头 降通道","cnn/coding":"cnn conv2d notebook 编辑器 torch pytorch 手写分类器","resnet/start":"捷径 残差 加法 shortcut","resnet/lab":"残差 恒等 投影 梯度 加法 projection shortcut","resnet/coding":"手写 basicblock 残差 工作台 conv2d batchnorm2d","densenet/start":"concat 拼接 通道 growth","densenet/lab":"梯度 汇总 增长率 denseblock concat","densenet/coding":"手写 denseblock concat 通道 pytorch 代码 工作台","densenet/transition":"压缩 过渡层 降采样 average pooling avgpool transition 1×1","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度","rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell","rnn/coding":"双向 RNN 手写 stackedbirnn 序列梯度 torch 工作台"};
+  const extra={"mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","cnn/lab":"互相关 卷积核 共享 梯度 cnn convolution backward","cnn/padding":"padding same valid 填充 边界 补零 偶数核 张量尺寸 stride dilation 步幅 膨胀 空洞卷积", "cnn/stack":"感受野 层叠 stride pooling receptive field 尺寸 通道 maxpool 分类头 全局平均池化 flatten logits","cnn/groups":"分组 通道 混合 groups depthwise 逐通道 点卷积 1x1", "cnn/lenet":"LeNet-5 1998 C3 C5 RBF 部分连接 早期卷积 分类","cnn/inception":"googlenet inception v1 bottleneck 3a 4a 4d concat 辅助头 降通道","cnn/coding":"cnn conv2d notebook 编辑器 torch pytorch 手写分类器","resnet/start":"捷径 残差 加法 shortcut","resnet/lab":"残差 恒等 投影 梯度 加法 projection shortcut","resnet/coding":"手写 basicblock 残差 工作台 conv2d batchnorm2d","densenet/start":"concat 拼接 通道 growth","densenet/lab":"梯度 汇总 增长率 denseblock concat","densenet/coding":"手写 denseblock concat 通道 pytorch 代码 工作台","densenet/transition":"压缩 过渡层 降采样 average pooling avgpool transition 1×1","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度","rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell","rnn/coding":"双向 RNN 手写 stackedbirnn 序列梯度 torch 工作台"};
   const index=tracks.flatMap(([model,,info,stops])=>stops.filter(([slug])=>slug).map(([slug,title])=>{
     const key=model+"/"+slug;
     return {path:"#"+key,name:names[model],title,terms:(title+" "+names[model]+" "+info+" "+(extra[key]??"")).toLowerCase()};
