@@ -15,3 +15,14 @@ reduced motion, and actual task completion in the offline HTML. NNlab's visual
 identity, independent hand-written exercise, and one-screen RNN playback take
 precedence over decorative suggestions. Only invoke local tools already approved
 for the task; do not transfer code, drafts or screenshots to external services.
+
+## Visual composition & motion
+
+Three MIT-licensed project-local [MengTo Skills](https://github.com/MengTo/Skills/tree/f66477f9e173bfb3b14af52dcbdb685298b86afb/agent-skills/web-design), pinned to `f66477f9e173bfb3b14af52dcbdb685298b86afb`:
+
+- `editorial-tech`: purposeful type hierarchy, fine rules, selectively applied accent.
+- `split-layout-technical`: separate the working surface from supporting context and keep each legible at responsive sizes.
+- `animation-systems`: purposeful movement, restrained feedback and reduced motion.
+
+Only the guides and their MIT license are imported. No demos, fonts, visual
+assets or third-party code are bundled or executed.
