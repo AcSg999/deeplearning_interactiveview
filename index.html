@@ -542,6 +542,13 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 #hint-broadcast-grid code{padding:.13rem .26rem;min-width:2.15em;text-align:center;overflow-wrap:anywhere;border:1px solid #8296b86b;border-radius:.24rem}
 #hint-broadcast-grid .hint-axis-conflict{border-color:#ffc5b2;color:#ffc5b2}
 #hint-broadcast-grid .hint-axis-expanded{border-color:#b8d5f4;color:#b8d5f4}
+#rnn-epoch-panel .res-mode{margin:.25rem 0}
+#rnn-epoch-panel .res-summary{margin:.35rem 0;gap:.26rem}
+#rnn-epoch-panel .res-summary>div{padding:.22rem .44rem}
+#rnn-epoch-panel .res-epoch-chart polyline{stroke:var(--accent)}
+#rnn-epoch-panel .res-epoch-chart circle{fill:var(--accent)}
+.rnn-epoch-values>div{display:grid;grid-template-columns:minmax(71px,.75fr) repeat(3,minmax(0,1fr));gap:.18rem;border-top:1px solid var(--line);font-size:.76rem}
+.rnn-epoch-values code{text-align:right;padding-inline:.2rem;font:600 .75rem var(--mono)}
 </style>
 </head>
 <body>
@@ -1034,8 +1041,8 @@ const recurrentLayers=[
 ];
 const sequence=[[.8],[-.4],[1]];
 const labels=[.2,-.1,.5], readout=[.7,-.5], rnnLR=.1;
-function rnnSample(layers,head=readout){
-  let input=sequence;
+function rnnSample(layers,head=readout,example=sequence,target=labels){
+  let input=example;
   const states=layers.map(layer=>{
     const rows=layer.map(({u,w},d)=>{
       const values=Array(3);let prev=0;
@@ -1044,10 +1051,10 @@ function rnnSample(layers,head=readout){
       }
       return values;
     });
-    const joined=sequence.map((_,t)=>[rows[0][t],rows[1][t]]);
+    const joined=example.map((_,t)=>[rows[0][t],rows[1][t]]);
     const trace={input,rows,joined};input=joined;return trace;
   });
-  const pred=input.map(v=>dot(v,head)), error=pred.map((y,t)=>y-labels[t]);
+  const pred=input.map(v=>dot(v,head)), error=pred.map((y,t)=>y-target[t]);
   const loss=dot(error,error)/6;
   const headGrad=head.map((_,d)=>input.reduce((sum,v,t)=>sum+v[d]*error[t]/3,0));
   let incoming=error.map(e=>head.map(w=>w*e/3));
@@ -1244,6 +1251,96 @@ function pyramidDemo(){
   paintPyramid();
 }
 
+const recurrentTrainData=[
+  {id:"A",sequence:[[.8],[-.4],[1]],target:[.2,-.1,.5]},
+  {id:"B",sequence:[[-.5],[.65],[.2]],target:[-.18,.22,.14]}
+];
+function rnnEpochTrace(depth=1){
+  const run=(q,layers,head)=>rnnSample(layers,head,q.sequence,q.target);
+  const mean=(layers,head)=>recurrentTrainData.reduce((s,q)=>s+run(q,layers,head).loss,0)/recurrentTrainData.length;
+  let layers=structuredClone(recurrentLayers.slice(0,depth)),head=[...readout];
+  const frames=[{epoch:0,n:0,phase:"eval",layers,head,mean:mean(layers,head)}];
+  for(let epoch=1;epoch<=5;epoch++){
+    for(const [i,q] of recurrentTrainData.entries()){
+      const n=2*(epoch-1)+i,t=run(q,layers,head);
+      for(const phase of ["forward","gradient"])frames.push({epoch,n,phase,layers,head,q,t});
+      const next=rnnUpdate(layers,head,t),after=run(q,next.layers,next.head);
+      frames.push({epoch,n:n+1,phase:"step",layers:next.layers,head:next.head,prior:{layers,head},q,t,after});
+      ({layers,head}=next);
+    }
+    frames.push({epoch,n:2*epoch,phase:"eval",layers,head,mean:mean(layers,head)});
+  }
+  return frames;
+}
+globalThis.NNlabBiRNNEpochTrace=rnnEpochTrace;
+function setupRecurrentEpochs(el){
+  const manual=E("rnn-player");
+  manual.insertAdjacentHTML("beforebegin",'<div class="mlp-lenses" role="group" aria-label="循环实验模式">'+
+    '<button id="rnn-lens-step" aria-pressed="true">拆解一步 · 双向时间图</button><button id="rnn-lens-epochs" aria-pressed="false">连续训练 · 5 个 epoch</button></div>'+
+    '<section id="rnn-epoch-panel" class="sim-card epoch-panel" hidden aria-label="双向 RNN 五轮训练">'+
+    '<div class="epoch-title"><div><span class="micro">训练实验 / BiRNN</span><h3>同一个 w，汇总三个时间位的梯度</h3></div><span class="phase-tag" id="rnn-epoch-badge"></span></div>'+
+    '<div class="controls res-mode" role="group" aria-label="循环网络层数"><button id="rnn-epoch-one" aria-pressed="true">单层双向</button><button id="rnn-epoch-two" aria-pressed="false">双层双向</button></div>'+
+    '<p class="epoch-intro">每轮依次训练两条序列 A、B。每条三位置，两端状态归零；只保留权重给下一条。每条做一次 SGD，轮末评估，不更新。</p>'+
+    '<div class="epoch-body"><figure><figcaption>训练集平均损失 · 轮末</figcaption><div class="res-epoch-chart" id="rnn-epoch-chart"></div>'+
+    '<div class="rnn-epoch-values" id="rnn-epoch-sequence"></div></figure>'+
+    '<div class="epoch-readout"><p class="micro" id="rnn-epoch-counter"></p><strong id="rnn-epoch-action"></strong>'+
+    '<div class="controls res-mode" role="group" aria-label="追踪顶层哪一方向的共享参数"><button id="rnn-epoch-arrow-forward" aria-pressed="true">顶层 →</button><button id="rnn-epoch-arrow-back" aria-pressed="false">顶层 ←</button></div>'+
+    '<div class="res-summary" id="rnn-epoch-detail"></div><p id="rnn-epoch-note"></p></div></div>'+
+    '<div class="epoch-control"><button id="rnn-epoch-prev">上一步</button><button id="rnn-epoch-play" class="primary">连续播放</button><button id="rnn-epoch-next">下一步</button><button id="rnn-epoch-reset">回到初始</button>'+timelineMarkup("rnn-epoch")+'</div>'+
+    '<p class="epoch-note">固定学习率 0.10，无动量。两次前向扫描都属于前向；反传才沿各自的依赖倒序走。每条序列完整可见，不是实时预测。</p></section>');
+  let depth=1,dir=0,at=0,trace=rnnEpochTrace(),timeline;
+  const dec=n=>n.toFixed(5),row=(label,value)=>'<div><b>'+label+'</b><code>'+value+'</code></div>';
+  function paint(i){
+    at=i;
+    const f=trace[i],g=f.t?.grads.at(-1)[dir],ev=f.phase==="eval",up=f.phase==="step",bw=f.phase==="gradient";
+    const p=f.layers.at(-1)[dir];
+    E("rnn-epoch-badge").textContent=i?"EPOCH "+f.epoch+" / 5":"训练前";
+    E("rnn-epoch-counter").textContent="SGD "+f.n+" / 10";
+    E("rnn-epoch-action").textContent=ev?(i?"轮末":"初始")+"平均损失："+dec(f.mean):
+      "序列 "+f.q.id+" · "+(up?"写入新参数":bw?"BPTT 汇总梯度":"双向前向后做逐位预测");
+    const state=(up?f.after:f.t)?.states.at(-1);
+    function sequenceRow(name,list){
+      return '<div><b>'+name+'</b>'+list.map(v=>'<code>'+v+'</code>').join("")+'</div>';
+    }
+    E("rnn-epoch-sequence").innerHTML=state?
+      sequenceRow("时间位",["1","2","3"])+sequenceRow("→ 状态",state.rows[0].map(dec))+
+      sequenceRow("← 状态",state.rows[1].map(dec))+sequenceRow("预测", (up?f.after:f.t).pred.map(dec)):
+      '<p class="sim-note">轮末只记录损失。拖到某条序列可查看三个时间位置。</p>';
+    E("rnn-epoch-detail").innerHTML=(bw||up?row("∂L/∂w 的分项",g.dw.map(dec).join(" + "))+row("三项之和",dec(g.w)):"")+
+      row("共享 w",up?dec(f.prior.layers.at(-1)[dir].w)+" → "+dec(p.w):dec(p.w));
+    E("rnn-epoch-note").textContent=ev?"固定本轮权重评估 A、B，两个序列仍各自从零状态开始。":
+      up?"梯度是更新前算的。用新权重重跑这条序列后，损失 "+dec(f.t.loss)+" → "+dec(f.after.loss)+"。":
+      bw?"所选方向的反传顺序是 "+(dir?"1 → 2 → 3":"3 → 2 → 1")+"；表里三项按原时间位 1、2、3 排列。":
+      (depth===2?"上层在每个位置只接收下层同一时刻的两路拼接，时间位还是三个。":"从两端各自扫描，同一时间位两组状态齐备后，才送给读出。");
+    const points=trace.filter(s=>s.phase==="eval"),scale=Math.max(1e-12,...points.map(s=>s.mean));
+    const xy=points.map((s,j)=>[48+59*j,112-80*s.mean/scale]),seen=xy.slice(0,1+Math.floor(i/7));
+    E("rnn-epoch-chart").innerHTML='<svg viewBox="0 0 374 138" role="img" aria-label="横轴 epoch，纵轴平均训练损失"><path d="M48 30V112H343"/><text x="3" y="34">'+dec(scale)+'</text><text x="32" y="115">0</text>'+
+      xy.map(([x],j)=>'<text x="'+x+'" y="133" text-anchor="middle">'+(j||"初始")+'</text>').join("")+
+      '<polyline points="'+seen.map(v=>v.join(",")).join(" ")+'"/>'+
+      seen.map(([x,y],j)=>'<circle cx="'+x+'" cy="'+y+'" r="3.6"><title>'+dec(points[j].mean)+'</title></circle>').join("")+'</svg>';
+    E("rnn-epoch-arrow-forward").setAttribute("aria-pressed",String(dir===0));
+    E("rnn-epoch-arrow-back").setAttribute("aria-pressed",String(dir===1));
+  }
+  timeline=connectTimeline({prefix:"rnn-epoch",playId:"rnn-epoch-play",prevId:"rnn-epoch-prev",nextId:"rnn-epoch-next",
+    position:()=>at,end:()=>trace.length-1,render:paint,interval:620,label:i=>{
+      const f=trace[i];return i?"第 "+f.epoch+" 轮，"+(f.phase==="eval"?"轮末评估":f.q.id+" "+{forward:"前向",gradient:"反传",step:"更新"}[f.phase]):"训练前";
+    },onStart:()=>framePlayback(E("rnn-epoch-panel"))});
+  function view(show){
+    activeTimeline?.();E("rnn-epoch-panel").hidden=!show;manual.hidden=show;
+    E("rnn-film").hidden=show;el.querySelector(".rnn-details").hidden=show;
+    E("rnn-lens-step").setAttribute("aria-pressed",String(!show));E("rnn-lens-epochs").setAttribute("aria-pressed",String(show));
+  }
+  function changeDepth(value){
+    depth=value;trace=rnnEpochTrace(depth);
+    E("rnn-epoch-one").setAttribute("aria-pressed",String(depth===1));E("rnn-epoch-two").setAttribute("aria-pressed",String(depth===2));
+    timeline.seek(0);
+  }
+  E("rnn-lens-step").onclick=()=>view(false);E("rnn-lens-epochs").onclick=()=>view(true);
+  E("rnn-epoch-one").onclick=()=>changeDepth(1);E("rnn-epoch-two").onclick=()=>changeDepth(2);
+  for(const [i,key] of ["rnn-epoch-arrow-forward","rnn-epoch-arrow-back"].entries())E(key).onclick=()=>{timeline.pause();dir=i;paint(at)};
+  E("rnn-epoch-reset").onclick=()=>timeline.seek(0);
+  paint(0);
+}
 function recurrentDemo(){
   const el=E("rnn-demo");if(!el)return;
   el.innerHTML='<div id="rnn-player" class="seq-player"><div class="seq-topline"><div class="sim-heading"><div><span class="micro">TRAINING TRACE / 训练时间线</span><h2>同一条序列，两种深度</h2></div><span class="phase-tag" id="rnn-count"></span></div>'+
@@ -1324,6 +1421,7 @@ function recurrentDemo(){
     timeline.pause();depth=+b.dataset.depth;timeline.seek(0);
   });
   redraw();
+  setupRecurrentEpochs(el);
 }
 
 // One image and one filter so every multiply and gradient term is visible.
