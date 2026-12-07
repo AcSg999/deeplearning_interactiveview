@@ -290,9 +290,35 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .ide[data-workbench] .ide-hints :is(input,select,button){background:var(--paper);color:var(--ink);border-color:var(--bench-edge);min-height:34px}
 .ide[data-workbench] .ide-hints :is(input,select,button):focus-visible,.ide[data-workbench] .ide-title button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .ide[data-workbench] .ide-hint-output{color:var(--ink)}
+/* BiRNN notebook: one meaningful diagram, dark only where code is edited/run. */
+.ide[data-lesson=rnn] .ide-grid{grid-template-columns:minmax(0,2fr) minmax(250px,1fr);gap:24px}
+.ide[data-lesson=rnn] .ide-side{padding:12px 8px 0 3px}
+.ide[data-lesson=rnn] .ide-side h3{font-size:1.29rem}
+.rnn-workflow{margin:15px 0 11px;padding:12px 9px 10px;background:var(--paper);border:1px solid var(--bench-edge);border-radius:5px}
+.rnn-workflow figcaption{padding-left:8px;font-size:.78rem;font-weight:700;color:var(--ink)}
+.rnn-workflow svg{display:block;width:100%;height:auto;margin:7px auto 0;max-width:350px}
+.rnn-workflow p{margin:6px 8px 0;padding-top:8px;border-top:1px solid var(--bench-edge);font-size:.77rem;color:var(--muted)}
+.rnn-wire{fill:none;stroke:var(--muted);stroke-width:1.35;stroke-linejoin:round}
+.rnn-wire .from-left,.rnn-chip.from-left{stroke:var(--teal)}
+.rnn-wire .from-right,.rnn-chip.from-right{stroke:var(--violet)}
+.rnn-dot.from-left{fill:var(--teal)}.rnn-dot.from-right{fill:var(--violet)}
+.rnn-chip.from-left{fill:color-mix(in srgb,var(--teal) 11%,var(--paper))}
+.rnn-chip.from-right{fill:color-mix(in srgb,var(--violet) 11%,var(--paper))}
+.rnn-layer{fill:var(--surface);stroke:var(--line)}
+.rnn-flow-label{fill:var(--muted);font:11.7px system-ui,sans-serif}
+.rnn-flow-state{fill:var(--ink);font:650 13px var(--mono)}
+.ide[data-lesson=rnn] .ide-readme{min-height:0;padding:21px 22px 16px}
+.rnn-brief h3{font-size:1.19rem;margin-bottom:9px}
+.rnn-write-steps{list-style:none;padding:0;margin:0 0 9px}
+.rnn-write-steps li{display:grid;grid-template-columns:5.3rem minmax(0,1fr);gap:9px;padding:7px 0;border-bottom:1px solid var(--bench-edge)}
+.rnn-write-steps span{color:var(--bench-muted)}
+.rnn-brief details{padding:6px 0 0}
+.rnn-brief summary{cursor:pointer;color:var(--ink)}
+.rnn-brief details p:first-of-type{margin-top:8px}
+.rnn-brief details p:last-child{margin-bottom:0}
 @media(max-width:780px){
   .ide[data-workbench] .ide-title{padding:13px 12px}
-  .ide[data-workbench] .ide-grid{grid-template-columns:minmax(0,1fr);gap:14px;padding:10px 11px 15px}
+  .ide[data-workbench] .ide-grid,.ide[data-lesson=rnn] .ide-grid{grid-template-columns:minmax(0,1fr);gap:14px;padding:10px 11px 15px}
   .ide[data-workbench] .ide-title .ide-actions{flex-wrap:wrap}
   .ide[data-workbench] .ide-title button,.ide[data-workbench] .ide-files button{min-height:42px}
   .ide[data-workbench] .ide-editing{grid-template-columns:34px minmax(0,1fr);height:305px}
@@ -1665,16 +1691,51 @@ function setupCoding(lesson){
   workbenchModel=lesson;
   const cnn=lesson==="cnn",resnet=lesson==="resnet",dense=lesson==="densenet",rnn=lesson==="rnn",file=lesson+".py",draft="nnlab-"+lesson+"-code";
   const [rules,resolve]=rnn?[{},null]:dense?[denseHints,decideDenseHint]:resnet?[resHints,decideResHint]:cnn?[cnnHints,decideCnnHint]:[hintRules,decideHint];
-  const intro=rnn?"双向会把每个时间位的特征拼宽；叠两层不会缩短时间轴。练习用默认 tanh、零初始状态、不加偏置，和金字塔的时间压缩分开。":dense?"每层只生成一个通道。旧特征留在原位，后面的卷积可以同时读取它们。这个小实验省去 BN、瓶颈层和池化，专注拼接。":resnet?"主路计算完再加上原输入。这个练习固定 BN 的运行统计量，只训练参数。":cnn?"写完整的 <code>TinyCNN</code>。输入是 [N, 1, H, W]，输出是三类分数 [N, 3]。先看结构示例，再手写复现。":"写完整的 <code>TinyMLP</code>。像 Notebook 一样运行一个代码单元，下面直接显示 PyTorch 输出。每次运行重建模型，互不污染。";
-  const guide=rnn?'<h3>写出两层双向 RNN</h3><p>输入为 <code>[B, T, 2]</code>，两层独立的 RNN 每个方向各有 2 个隐藏单元。默认 tanh，<code>batch_first=True</code>、<code>bidirectional=True</code>、<code>bias=False</code>。</p><p>第一层的逐位置输出宽 4。保留所有 T 个位置送入第二层，再用无偏置 Linear 把每个位置的 4 维读成 1 维。不把最终状态当成序列。</p><details><summary>提示：RNN 返回了什么？</summary><p>返回值有整条序列和两个方向的最终隐藏状态。只有前者给每个时间位留了一个位置，可解包或取返回值中的一项。</p></details><details><summary>提示：第二层从哪里读 4 个值？</summary><p>先画一个时间位，把两个方向的 2 个特征并列。下一层两条方向都读取完整的 4 个值。</p></details><p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.RNN.html">PyTorch：RNN 的返回形状</a>。先运行公开样例看三个位置的预测，再点检查比较两种序列长度和梯度。</p>':dense?'<h3>手写两层 DenseBlock</h3><p>输入为 <code>[N, 2, H, W]</code>。两次卷积都用 1×1 核且 <code>bias=False</code>，然后分别对各自新特征做 ReLU。第一个核读 2 个通道，第二个读 3 个。输出顺序是原始通道、第一层新通道、第二层新通道。</p><p>运行公开样例会重建模型、打印左上像素并演示一次 SGD。「检查」另测两种空间大小，以及输入和两个卷积核的梯度。</p><details><summary>提示：怎么保护已有通道？</summary><p>在结构图里给原始输入和两次新增各画一种颜色。合并后总共有 4 个通道，而不是把旧数值改掉。</p></details><details><summary>提示：怎么选拼接轴？</summary><p>把 N、C、H、W 标在纸上。检查每次拼接是否只改变 C；别让批次数或图片大小变了。</p></details>':resnet?'<h3>实现目标 · 恒等捷径</h3><p>两组卷积和 BatchNorm2d。卷积保持 2 个通道和原空间尺寸，使用 3×3 核、padding=1、bias=False。同一种层的两个实例按执行顺序声明。</p><p>保留原始输入作为捷径。采用相同形状的逐元素加法，不做广播。公开样例 4×4；检查还会用 5×7。</p><details><summary>提示：什么时候合并？</summary><p>比较哪一步保持了完整的残差支路输出。加号前不能把主路最后一次归一化的负值提前截断。</p></details><details><summary>提示：两处 ReLU</summary><p>先在结构图找出分别处于主路内部和合并节点之后的激活，标记它们各自读的是谁。</p></details>':cnn?'<h3>实现目标</h3><p>注册一层卷积和一个分类头。卷积用 3×3 核，不填充，输入 1 通道、输出 2 通道。分类头要输出三类分数，不先做 softmax。</p><p>公开样例是 [1, 1, 5, 5]；检查会再试另一种空间尺寸和两组梯度。每次运行从固定参数重建。</p><details><summary>提示：滑窗之后还剩什么？</summary><p>特征图有 2 个通道。保留 N、C，只聚合空间轴。</p></details><details><summary>提示：如何读出每个通道？</summary><p>用张量的 mean，指定末尾两个轴。检查分类头接收的特征维。</p></details>':'';
+  const intro=rnn?"「运行」先看 3 个预测值；「检查」再比较两种序列长度和梯度。":dense?"每层只生成一个通道。旧特征留在原位，后面的卷积可以同时读取它们。这个小实验省去 BN、瓶颈层和池化，专注拼接。":resnet?"主路计算完再加上原输入。这个练习固定 BN 的运行统计量，只训练参数。":cnn?"写完整的 <code>TinyCNN</code>。输入是 [N, 1, H, W]，输出是三类分数 [N, 3]。先看结构示例，再手写复现。":"写完整的 <code>TinyMLP</code>。像 Notebook 一样运行一个代码单元，下面直接显示 PyTorch 输出。每次运行重建模型，互不污染。";
+  const guide=rnn?`<div class="rnn-brief">
+  <h3>写两层，再逐位读出</h3>
+  <ol class="rnn-write-steps">
+    <li><b>第一层</b><span>每个时间位读 2 维，两路各产出 2 维。</span></li>
+    <li><b>第二层</b><span>接第一层的整条序列，每个时间位读 4 维。</span></li>
+    <li><b>读出层</b><span>把每个时间位从 4 维映射到 1 维。</span></li>
+  </ol>
+  <details><summary>层参数与返回值</summary>
+    <p>两层 RNN 用默认 tanh，打开 <code>batch_first</code> 和 <code>bidirectional</code>，关闭偏置；读出层也不加偏置。</p>
+    <p>每层都返回逐位序列和最终状态。下一层需要的是逐位序列。<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.RNN.html">看 PyTorch 的返回形状</a></p>
+  </details>
+</div>`:dense?'<h3>手写两层 DenseBlock</h3><p>输入为 <code>[N, 2, H, W]</code>。两次卷积都用 1×1 核且 <code>bias=False</code>，然后分别对各自新特征做 ReLU。第一个核读 2 个通道，第二个读 3 个。输出顺序是原始通道、第一层新通道、第二层新通道。</p><p>运行公开样例会重建模型、打印左上像素并演示一次 SGD。「检查」另测两种空间大小，以及输入和两个卷积核的梯度。</p><details><summary>提示：怎么保护已有通道？</summary><p>在结构图里给原始输入和两次新增各画一种颜色。合并后总共有 4 个通道，而不是把旧数值改掉。</p></details><details><summary>提示：怎么选拼接轴？</summary><p>把 N、C、H、W 标在纸上。检查每次拼接是否只改变 C；别让批次数或图片大小变了。</p></details>':resnet?'<h3>实现目标 · 恒等捷径</h3><p>两组卷积和 BatchNorm2d。卷积保持 2 个通道和原空间尺寸，使用 3×3 核、padding=1、bias=False。同一种层的两个实例按执行顺序声明。</p><p>保留原始输入作为捷径。采用相同形状的逐元素加法，不做广播。公开样例 4×4；检查还会用 5×7。</p><details><summary>提示：什么时候合并？</summary><p>比较哪一步保持了完整的残差支路输出。加号前不能把主路最后一次归一化的负值提前截断。</p></details><details><summary>提示：两处 ReLU</summary><p>先在结构图找出分别处于主路内部和合并节点之后的激活，标记它们各自读的是谁。</p></details>':cnn?'<h3>实现目标</h3><p>注册一层卷积和一个分类头。卷积用 3×3 核，不填充，输入 1 通道、输出 2 通道。分类头要输出三类分数，不先做 softmax。</p><p>公开样例是 [1, 1, 5, 5]；检查会再试另一种空间尺寸和两组梯度。每次运行从固定参数重建。</p><details><summary>提示：滑窗之后还剩什么？</summary><p>特征图有 2 个通道。保留 N、C，只聚合空间轴。</p></details><details><summary>提示：如何读出每个通道？</summary><p>用张量的 mean，指定末尾两个轴。检查分类头接收的特征维。</p></details>':'';
 
   const name=rnn?"StackedBiRNN":dense?"DenseBlock":resnet?"BasicBlock":cnn?"TinyCNN":"TinyMLP";
   const before=rnn?"[B, T, 2]":(resnet||dense)?"[N, 2, H, W]":cnn?"[N, 1, H, W]":"[N, 2]";
   const after=rnn?"[B, T, 1]":dense?"[N, 4, H, W]":resnet?"[N, 2, H, W]":cnn?"[N, 3]":"[N, 1]";
-  const diagram=rnn?'<div class="ide-mini"><svg viewBox="0 0 234 66" role="img" aria-label="上层和下层共享同一时间轴，每个时间位单独读出"><g fill="none" stroke="currentColor" stroke-width="1.4"><path d="M29 43H205M29 20H205M57 43V20M117 43V20M177 43V20" stroke-dasharray="3 3"/><path d="M53 24l4-4 4 4m52 0 4-4 4 4m52 0 4-4 4 4"/></g><g fill="currentColor" font-family="system-ui" font-size="11" text-anchor="middle"><text x="117" y="12">第 2 层：每位 4 个状态值</text><text x="117" y="60">第 1 层：同样 T 个位置</text></g></svg></div>':dense?'<div class="ide-mini"><svg viewBox="0 0 234 66" role="img" aria-label="输入 2 通道，第一层追加到 3，第二层追加到 4"><g fill="none" stroke="currentColor" stroke-width="1.4"><rect x="8" y="14" width="48" height="28" rx="4"/><rect x="93" y="14" width="48" height="28" rx="4"/><rect x="178" y="14" width="48" height="28" rx="4"/><path d="M61 28H87m-5-4 5 4-5 4M146 28H172m-5-4 5 4-5 4"/></g><g fill="currentColor" font-family="system-ui" font-size="12" text-anchor="middle"><text x="32" y="33">2</text><text x="117" y="33">3</text><text x="202" y="33">4</text><text x="117" y="60">逐次沿通道追加，不改变 H、W</text></g></svg></div>':resnet?'<div class="ide-mini"><svg viewBox="0 0 234 66" role="img" aria-label="主路 F(x) 与捷径 x 在加号汇合"><g fill="none" stroke="currentColor" stroke-width="1.4"><path d="M18 34H58M132 34H157M181 34H216M37 34V9H169V22"/><rect x="58" y="22" width="74" height="24" rx="4"/><circle cx="169" cy="34" r="12"/></g><g fill="currentColor" font-family="system-ui" font-size="12" text-anchor="middle"><text x="11" y="38">x</text><text x="95" y="38">F(x)</text><text x="169" y="38">+</text><text x="224" y="38">y</text><text x="102" y="61">主路计算变化，捷径传原值</text></g></svg></div>':"";
+  const diagram=rnn?`<figure class="rnn-workflow">
+  <figcaption>只看第 2 个时间位</figcaption>
+  <svg viewBox="0 0 312 175" role="img" aria-label="第一层的上行从右往左扫描，下行从左往右扫描。在同一时间位将 h₂ 和 g₂ 的各两个特征拼成四维，再送入第二层。">
+    <defs><marker id="bench-rnn-arrow" markerWidth="6" markerHeight="6" refX="5.25" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="context-stroke"/></marker></defs>
+    <g class="rnn-wire" marker-end="url(#bench-rnn-arrow)">
+      <path class="from-right" d="M118 34H34"/><path class="from-left" d="M34 89H118"/>
+      <path class="from-right" d="M76 34H140Q150 34 150 44V56H169"/>
+      <path class="from-left" d="M76 89H140Q150 89 150 79V56H169"/>
+      <path d="M226 71V126"/>
+    </g>
+    <circle class="rnn-dot from-right" cx="76" cy="34" r="3.6"/><circle class="rnn-dot from-left" cx="76" cy="89" r="3.6"/>
+    <text x="22" y="17" class="rnn-flow-label">上行 · 反向</text>
+    <text x="22" y="114" class="rnn-flow-label">下行 · 正向</text>
+    <text x="71" y="57" class="rnn-flow-state">g₂</text><text x="71" y="80" class="rnn-flow-state">h₂</text>
+    <text x="226" y="24" text-anchor="middle" class="rnn-flow-label">同位拼接</text>
+    <rect x="176" y="42" width="48" height="29" rx="3" class="rnn-chip from-left"/>
+    <rect x="227" y="42" width="48" height="29" rx="3" class="rnn-chip from-right"/>
+    <text x="200" y="61" text-anchor="middle" class="rnn-flow-state">h₂</text>
+    <text x="251" y="61" text-anchor="middle" class="rnn-flow-state">g₂</text>
+    <text x="234" y="103" class="rnn-flow-label">4 维</text>
+    <rect x="154" y="133" width="145" height="30" rx="4" class="rnn-layer"/>
+    <text x="226" y="152" text-anchor="middle" class="rnn-flow-label">第二层 · 第 2 个时间位</text>
+  </svg>
+  <p>每个时间位都这样接。特征变宽，<b>时间步不变</b>。</p>
+</figure>`:dense?'<div class="ide-mini"><svg viewBox="0 0 234 66" role="img" aria-label="输入 2 通道，第一层追加到 3，第二层追加到 4"><g fill="none" stroke="currentColor" stroke-width="1.4"><rect x="8" y="14" width="48" height="28" rx="4"/><rect x="93" y="14" width="48" height="28" rx="4"/><rect x="178" y="14" width="48" height="28" rx="4"/><path d="M61 28H87m-5-4 5 4-5 4M146 28H172m-5-4 5 4-5 4"/></g><g fill="currentColor" font-family="system-ui" font-size="12" text-anchor="middle"><text x="32" y="33">2</text><text x="117" y="33">3</text><text x="202" y="33">4</text><text x="117" y="60">逐次沿通道追加，不改变 H、W</text></g></svg></div>':resnet?'<div class="ide-mini"><svg viewBox="0 0 234 66" role="img" aria-label="主路 F(x) 与捷径 x 在加号汇合"><g fill="none" stroke="currentColor" stroke-width="1.4"><path d="M18 34H58M132 34H157M181 34H216M37 34V9H169V22"/><rect x="58" y="22" width="74" height="24" rx="4"/><circle cx="169" cy="34" r="12"/></g><g fill="currentColor" font-family="system-ui" font-size="12" text-anchor="middle"><text x="11" y="38">x</text><text x="95" y="38">F(x)</text><text x="169" y="38">+</text><text x="224" y="38">y</text><text x="102" y="61">主路计算变化，捷径传原值</text></g></svg></div>':"";
   const hints='<details id="ide-hints" class="ide-hints"><summary>离线提示 · 只帮你迈下一步</summary><form id="hint-form"><label>我卡在哪里？<input id="hint-question" maxlength="250" placeholder="例如：应该继承哪个类？"></label><label>或者选一个卡点<select id="hint-topic"></select></label><button type="submit">给我一点提示</button></form><div id="hint-result" class="ide-hint-output" role="status"></div><div id="hint-refine" class="hint-refine"></div><button type="button" id="hint-more" hidden>我试过了，再具体一点</button></details>';
   E("coding").innerHTML=
-    '<div class="ide" data-workbench><div class="ide-title"><div class="ide-mast"><p class="ide-mast-label">'+names[lesson]+' · PyTorch 实验</p><h2>手写 <code>'+name+'</code></h2></div><div class="ide-actions"><button type="button" id="open-hints" aria-controls="'+(rnn?"ide-guide":"ide-hints")+'">提示</button><button type="button" id="export-cell">导出</button><button type="button" id="grade-cell">检查</button><button type="button" id="run-cell" class="ide-run">▶ 运行单元</button></div></div>'+
+    '<div class="ide" data-workbench data-lesson="'+lesson+'"><div class="ide-title"><div class="ide-mast"><p class="ide-mast-label">'+names[lesson]+' · PyTorch 实验</p><h2>手写 <code>'+name+'</code></h2></div><div class="ide-actions"><button type="button" id="open-hints" aria-controls="'+(rnn?"ide-guide":"ide-hints")+'">提示</button><button type="button" id="export-cell">导出</button><button type="button" id="grade-cell">检查</button><button type="button" id="run-cell" class="ide-run">▶ 运行单元</button></div></div>'+
     '<div class="ide-grid"><div class="ide-editor-shell"><nav class="ide-files" aria-label="练习文件"><button type="button" id="show-source" aria-current="true"><span>PY</span>'+file+'</button><button type="button" id="show-guide"><span>MD</span>练习说明</button><button type="button" id="show-examples"><span>PY</span>结构示例</button></nav>'+
     '<div class="ide-editor-tab" id="ide-tab">编辑代码 <small><kbd>Shift</kbd> + <kbd>Enter</kbd> 运行</small></div><div id="ide-workarea" class="ide-editing"><pre class="lines" id="ide-lines" aria-hidden="true"></pre>'+
     '<div class="editor-layers"><div id="ide-current-line" class="ide-current-line" aria-hidden="true"></div><pre id="ide-colors" class="code-colors" aria-hidden="true"></pre><textarea id="code-cell" aria-label="'+file+' Python 代码编辑器" wrap="off" spellcheck="false" autocapitalize="off"></textarea></div></div>'+
@@ -1685,7 +1746,7 @@ function setupCoding(lesson){
     '<div id="ide-examples" hidden></div>'+
     '<div class="ide-panel-head"><b>终端 / Notebook 输出</b><div><button id="go-line" type="button" hidden>跳到报错行</button> <button id="clear-output" type="button">清空</button></div></div>'+
     '<pre id="cell-output" class="output" role="log" aria-live="polite">等待运行。</pre><div class="ide-bottom"><span id="cell-count">In [ ] · Python</span><span id="cursor-pos">行 1，列 1</span></div></div>'+
-    '<aside class="ide-side" aria-label="本次练习"><p class="ide-side-kicker">本次练习</p><h3>'+(rnn?"叠层，但不丢时间位":dense?"两次追加，保留原特征":resnet?"主路 + 恒等捷径":cnn?"从图像到类别":"从输入到预测")+'</h3>'+
+    '<aside class="ide-side" aria-label="本次练习"><p class="ide-side-kicker">'+(rnn?"结构速查":"本次练习")+'</p><h3>'+(rnn?"两层怎么接？":dense?"两次追加，保留原特征":resnet?"主路 + 恒等捷径":cnn?"从图像到类别":"从输入到预测")+'</h3>'+
     diagram+'<div class="ide-shape" aria-label="输入到输出形状"><code>'+before+'</code><span aria-hidden="true">→</span><code>'+after+'</code></div>'+
     '<p class="ide-intro">'+intro+'</p><span id="kernel" class="kernel" role="status">检查内核…</span>'+hints+'</aside></div></div>';
   const input=E("code-cell"),painted=E("ide-colors"),numbers=E("ide-lines"),output=E("cell-output");
