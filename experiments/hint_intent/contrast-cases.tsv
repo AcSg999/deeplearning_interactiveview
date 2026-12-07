@@ -31,3 +31,8 @@ control	abstain	forward 和 gradient 都需要一点提示。
 control	abstain	说不清，先帮我看整体。
 control	abstain	怎么查看明天的火车时刻？
 control	abstain	just tell me more.
+mixed-weight	abstain	nn is not defined；我不知道导入哪个库，也不确定该继承哪个类。
+mixed-weight	abstain	Which library should I import? nn is not defined, and I also need help with the input shape.
+mixed-weight	abstain	不知道怎么 import，nn 找不到。另外该把 ReLU 放在哪？
+mixed-weight	imports	nn is not defined. What should I import?
+mixed-weight	inherit	不是问怎么 import，nn is not defined 我已经解决了，而是现在该继承哪个类？

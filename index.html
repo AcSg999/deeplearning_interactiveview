@@ -1366,11 +1366,10 @@ function decideHint(question,choice,source,recent=null){
   if(Object.hasOwn(hintRules,choice))return {key:choice,why:"按你选的卡点"};
   const q=String(question??"").trim().slice(0,250);
   const corrected=correctedHintTopic(q),focus=corrected??q;
-  const match=Object.entries(hintRules).map(([key,rule])=>[key,rule.signals.filter(rx=>rx.test(focus)).length])
-    .filter(([,n])=>n>0).sort((a,b)=>b[1]-a[1]);
-  if(match.length===1||(corrected===null&&match.length>1&&match[0][1]>match[1][1]))
-    return {key:match[0][0],why:corrected===null?"根据你描述的卡点":"按你更正后的卡点"};
-  if(match.length>1)return {options:match.map(([key])=>key),why:"你提到了不止一个卡点。先选你想解决的那个。"};
+  // Signals overlap within a topic. Multiple matches are not extra votes.
+  const matched=Object.keys(hintRules).filter(key=>hintRules[key].signals.some(rx=>rx.test(focus)));
+  if(matched.length===1)return {key:matched[0],why:corrected===null?"根据你描述的卡点":"按你更正后的卡点"};
+  if(matched.length>1)return {options:matched,why:"你提到了不止一个卡点。先选你想解决的那个。"};
   const tied=hintFromRun(q,recent,hintRules);
   if(tied)return tied;
   const c=localCodeNotes(source),options=[];
