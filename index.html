@@ -3637,8 +3637,36 @@ function hintGradDiagnostic(raw){
       next:"先填同一个张量实际读到的三个值；检查器不运行你的草稿，不会改代码。"};
   return null;
 }
+// Only parse the observed operand shapes. Several losses emit this same
+// warning, so the warning text alone does not identify the API or sample axes.
+function hintLossBroadcastDiagnostic(raw){
+  const s=String(raw??"").trim();
+  if(s.length>1000)return null;
+  const lines=s.split(/\r?\n/);
+  if(lines.length>2||(lines.length===2&&!/^ {2,}\S/.test(lines[1])))return null;
+  let first=lines[0];
+  const prefixed=first.replace(/^(?:[^\r\n]{1,420}:\d{1,9}: )?UserWarning:[ \t]+/,"");
+  if(lines.length===2&&prefixed===first)return null;
+  first=prefixed.trim();
+  const match=/^Using a target size \((torch\.Size\(\[[\d, ]{0,70}\]\))\) that is different to the input size \((torch\.Size\(\[[\d, ]{0,70}\]\))\)\. This will likely lead to incorrect results due to broadcasting\. Please ensure they have the same size\.$/.exec(first);
+  if(!match)return null;
+  const target=hintShape(match[1]),input=hintShape(match[2]);
+  if(!input||!target||(input.length===target.length&&input.every((n,i)=>n===target[i])))return null;
+  const m=hintAlignAxes(input,target),title="逐元素损失的形状警告";
+  const shapes="预测 "+hintTuple(input)+"，目标 "+hintTuple(target)+"。";
+  if(!m.out)return {kind:"loss-broadcast",title,out:null,text:shapes+
+    "从右数第 "+m.fromRight+" 轴是 "+m.x+" 对 "+m.y+"，两者都不是 1，不能按这组形状广播。",
+    next:"先核对该轴在两边是什么含义。警告指出尺寸不同；如果后面还有异常，再以最后的异常核对实际失败位置。"};
+  const total=m.out.reduce((n,x)=>n*BigInt(x),1n);
+  const columnPair=(a,b)=>a.length===2&&b.length===1&&a[1]===1&&a[0]===b[0]&&b[0]>1;
+  const crossing=columnPair(input,target)||columnPair(target,input),empty=total===0n;
+  return {kind:"loss-broadcast",title,out:m.out,text:shapes+"按广播会在 "+hintTuple(m.out)+" 上逐元素比较（归约前共 "+total+" 项）。",
+    next:crossing?"如果两边本来是同一批样本的一对一预测，会比较每个预测与每个目标，不只比较同编号。先在送入损失的那一行定位多出的单例轴；别先改 reduction 或随便挤掉所有 1 轴。":
+      empty?"广播没有留下可比较的元素。先核对筛选或切片是否让批次/空间轴变成 0；这里只看形状，不判断损失的最终数值。":
+      "从右边对齐以后，先找哪个轴被复制或补上了。若你想一一对应，先核对这个轴是样本、通道还是空间；这个警告不能决定该改预测还是标签。"};
+}
 function hintPastedDiagnostic(raw){
-  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw);
+  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintLossBroadcastDiagnostic(raw);
   if(evidence)return evidence;
   const matrix=hintMatmulDiagnostic(raw);
   return matrix?{...matrix,kind:"matrix",title:"矩阵乘法报错"}:null;
