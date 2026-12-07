@@ -96,6 +96,16 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .seq-notation span{white-space:nowrap}
 .seq-note,.seq-layer-head{color:var(--muted);font-size:.85rem}
 .seq-layer-head{padding-inline:10px}
+
+.structure-code{min-width:0;max-width:100%;padding:14px;color:var(--ink);background:var(--surface)}
+.structure-code header p,.example-why{color:var(--muted);margin:5px 0 8px}
+.examples-nav{display:flex;gap:5px;flex-wrap:wrap;margin:12px 0}
+.examples-nav button{font-size:.8rem;min-height:32px;padding:4px 9px}
+.examples-nav button[aria-pressed=true]{border-color:var(--accent);background:var(--mint)}
+.example-shape{overflow-wrap:anywhere;font-size:.82rem;font-weight:700}
+.example-tail{margin:8px 0 0;display:flex;gap:8px;justify-content:space-between;align-items:center;flex-wrap:wrap}
+#architecture-examples,#ide-examples,.examples-panel{min-width:0}.structure-code pre{margin:8px 0;max-width:100%}
+@media(max-width:420px){.ide-files{flex-wrap:wrap}}
 </style>
 </head>
 <body>
@@ -738,17 +748,73 @@ function initHints(editor){
   follow.onclick=()=>{if(decision?.key&&level<hintRules[decision.key].steps.length-1){level++;show()}};
   question.oninput=reset;choice.onchange=reset;
 }
+// Ordered original micro-examples. Each line group maps to one architecture
+// block; no snippet is inserted into the student's workbench.
+const examples={
+ mlp:[
+  ["输入","[1, 3]","这一行是一个样本。三个数是特征，不是三个样本。", "import torch\nfrom torch import nn\n\nx = torch.tensor([[1., -2., 3.]])\nassert x.shape == (1, 3)"],
+  ["第一层 Linear","[1, 3] → [1, 4]","这一层的输入宽度取自 x 的最后一维。模型定义里应只创建一次层。","expand = nn.Linear(3, 4)\nz = expand(x)\nassert z.shape == (1, 4)"],
+  ["ReLU","[1, 4] → [1, 4]","激活只改变数值；负数变零，形状不变。","a = torch.relu(z)\nassert a.shape == z.shape\nassert torch.all(a >= 0)"],
+  ["第二层 Linear","[1, 4] → [1, 2]","它的输入宽度要接上前一步；输出宽度取决于任务。","readout = nn.Linear(4, 2)\nresult = readout(a)"],
+  ["预测","[1, 2]","检查批量轴有没有保留。示例用 3→4→2，练习仍用结构图上的 2→2→1。","assert result.shape == (1, 2)\nprint(result)"]
+ ],
+ cnn:[
+  ["输入","[N, C, H, W] = [1, 1, 5, 5]","先辨认通道轴。这个例子是单张单通道图。","import torch\nfrom torch import nn\n\nx = torch.arange(25, dtype=torch.float32).reshape(1, 1, 5, 5)"],
+  ["Conv2d","[1, 1, 5, 5] → [1, 2, 3, 3]","使用两个 3×3 核、步幅 1、无填充；为什么不是 5×5？","conv = nn.Conv2d(1, 2, kernel_size=3)\nz = conv(x)\nassert z.shape == (1, 2, 3, 3)"],
+  ["ReLU","[1, 2, 3, 3] 不变","激活不会调换空间坐标或通道。","a = z.relu()\nassert a.shape == z.shape"],
+  ["汇聚","[1, 2, 3, 3] → [1, 2]","只对最后两个空间轴取均值，不对通道轴取均值。","pooled = a.mean(dim=(-2, -1))\nassert pooled.shape == (1, 2)"],
+  ["Linear","[1, 2] → [1, 3]","取三个输出作分类分数；这里不先做 softmax。","classifier = nn.Linear(2, 3)\nlogits = classifier(pooled)\nassert logits.shape == (1, 3)"]
+ ],
+ resnet:[
+  ["输入 x","[2, 4, 6, 6]","保留输入 x；残差路的第一个卷积读它，捷径也读它。","import torch\nfrom torch import nn\n\nx = torch.randn(2, 4, 6, 6)"],
+  ["残差支路 F(x)","[2, 4, 6, 6] 不变","padding=1 保持空间尺寸；第二个 BN 后先不要 ReLU，要先相加。","branch = nn.Sequential(\n    nn.Conv2d(4, 4, 3, padding=1, bias=False),\n    nn.BatchNorm2d(4), nn.ReLU(),\n    nn.Conv2d(4, 4, 3, padding=1, bias=False),\n    nn.BatchNorm2d(4),\n)\nf = branch(x)"],
+  ["相加 ⊕","两条支路 shape 一致","恒等支路直接用 x。不靠广播去掩盖尺寸不匹配。","assert f.shape == x.shape\nsummed = f + x"],
+  ["ReLU","[2, 4, 6, 6]","激活施加在已经相加的结果上。","out = torch.relu(summed)\nassert out.shape == x.shape"],
+  ["投影对照","[2, 4, 6, 6] → [2, 8, 3, 3]","如果主路输出是 8 通道且下采样了，捷径也要匹配。以下只示范投影。","project = nn.Conv2d(4, 8, 1, stride=2, bias=False)\nassert project(x).shape == (2, 8, 3, 3)"]
+ ],
+ densenet:[
+  ["块输入 x₀","[1, 64, 5, 5]","Dense block 内连接沿通道轴，空间尺寸保持一致。","import torch\nfrom torch import nn\n\nx0 = torch.randn(1, 64, 5, 5)"],
+  ["第 1 层：读 x₀","64 → 新 16 通道","只用卷积演示增长率；完整 DenseNet 的归一化与激活在这里省略。","g1 = nn.Conv2d(64, 16, 3, padding=1)\nx1 = g1(x0)\nassert x1.shape == (1, 16, 5, 5)"],
+  ["第 2 层：读 [x₀, x₁]","80 → 新 16 通道","torch.cat 不做加法。第二层读全部 80 通道，仍只生成 16 个新通道。","features = torch.cat([x0, x1], dim=1)\ng2 = nn.Conv2d(80, 16, 3, padding=1)\nx2 = g2(features)"],
+  ["块输出","[1, 96, 5, 5]","保留三组。可用通道切片验证前 64 确实还是 x₀。","out = torch.cat([x0, x1, x2], dim=1)\nassert out.shape == (1, 96, 5, 5)\nassert torch.equal(out[:, :64], x0)"]
+ ],
+ rnn:[
+  ["输入序列","[B, T, D] = [1, 3, 2]","先区分位置数 T 和每个位置的特征维 D。","import torch\nfrom torch import nn\n\nx = torch.randn(1, 3, 2)"],
+  ["f₁ / f₂ 双向递推","[1, 3, 8]","每方向 H=4；两个方向串在同一个输出张量的最后一维。","bi = nn.RNN(2, 4, batch_first=True, bidirectional=True)\nc, _ = bi(x)\nassert c.shape == (1, 3, 8)"],
+  ["同刻的 y、z","两个 [1, 3, 4] → 一个 [1, 3, 8]","PyTorch 已将两方向拼好。拆开再并回只是为了观察，位置仍对齐。","y, z = c.split(4, dim=-1)\njoined = torch.cat([y, z], dim=-1)\nassert torch.equal(joined, c)"],
+  ["f₃ 预测头","[1, 3, 8] → [1, 3, 2]","Linear 只变最后一维，对每个位置单独读出。","head = nn.Linear(8, 2)\np = head(joined)\nassert p.shape == (1, 3, 2)"],
+  ["再叠一层","T 不变，下一层输入是 2H","上层两条链都读同位置下层的 8 维向量。","upper = nn.RNN(8, 4, batch_first=True, bidirectional=True)\nu, _ = upper(joined)\nassert u.shape == (1, 3, 8)"],
+  ["金字塔对照","8×8 → 4×16 → 2×16","与普通叠层不同，先在时间轴相邻配对。这里只示范配对，不实现论文里的 pBLSTM。","eight = torch.randn(1, 8, 8)\nfour = torch.cat([eight[:, 0::2], eight[:, 1::2]], dim=-1)\nassert four.shape == (1, 4, 16)\nlayer = nn.RNN(16, 4, batch_first=True, bidirectional=True)\nfour_states, _ = layer(four)\ntwo = torch.cat([four_states[:, 0::2], four_states[:, 1::2]], dim=-1)\nassert two.shape == (1, 2, 16)"]
+ ]
+};
+function structureExamples(el,key){
+ const steps=examples[key];
+ el.innerHTML='<section class="structure-code"><header><span class="micro">STRUCTURE → CODE</span><h3>按框看示例</h3><p>先选一个结构块，读几行代码并猜一下形状，再收起示例自己写。片段按顺序衔接，不会填进练习编辑器。</p></header>'+
+ '<div class="examples-nav" role="group" aria-label="结构块">'+steps.map(([name],i)=>'<button type="button" data-example="'+i+'">'+(i+1)+'. '+name+'</button>').join("")+'</div>'+
+ '<div class="examples-panel" aria-live="polite"><code class="example-shape"></code><p class="example-why"></p><pre><code class="example-snippet"></code></pre></div>'+
+ '<footer class="example-tail"><span>只读示例，不在此页运行。后续片段沿用前面的变量。</span>'+(key==="mlp"?'<button class="primary" id="examples-return" type="button">收起示例，开始手写</button>':'')+'</footer></section>';
+ function choose(i){
+  const [,shape,why,code]=steps[i];
+  for(const b of el.querySelectorAll("[data-example]"))b.setAttribute("aria-pressed",String(i===+b.dataset.example));
+  el.querySelector(".example-shape").textContent=shape;
+  el.querySelector(".example-why").textContent=why;
+  el.querySelector(".example-snippet").textContent=code;
+ }
+ el.querySelectorAll("[data-example]").forEach(b=>b.onclick=()=>choose(+b.dataset.example));
+ choose(0);
+}
+
 function setupCoding(){
   E("coding").innerHTML='<p class="ide-intro" style="margin:0">写完整的 <code>TinyMLP</code>。像 Notebook 一样运行一个代码单元，下面直接显示 PyTorch 输出。每次运行重建模型，互不污染。</p>'+
     '<div class="ide"><div class="ide-title"><b><i>DL</i> MLP 工作台</b><span id="kernel" class="kernel" role="status">检查内核…</span><div class="ide-actions"><button type="button" id="run-cell" class="ide-run">▶ 运行单元</button><button type="button" id="grade-cell">检查</button><button type="button" id="export-cell">导出</button> <button type="button" id="open-hints" aria-controls="ide-hints">提示</button></div></div>'+
-    '<div class="ide-grid"><aside class="ide-files" aria-label="练习文件"><h3>资源管理器</h3><button type="button" id="show-source" aria-current="true"><span>PY</span>mlp.py</button><button type="button" id="show-guide"><span>MD</span>练习说明</button></aside>'+
+    '<div class="ide-grid"><aside class="ide-files" aria-label="练习文件"><h3>资源管理器</h3><button type="button" id="show-source" aria-current="true"><span>PY</span>mlp.py</button><button type="button" id="show-guide"><span>MD</span>练习说明</button><button type="button" id="show-examples"><span>PY</span>结构示例</button></aside>'+
     '<div><div class="ide-editor-tab" id="ide-tab"><span>PY</span>mlp.py <small>Shift + Enter · 运行单元</small></div><div id="ide-workarea" class="ide-editing"><pre class="lines" id="ide-lines" aria-hidden="true"></pre>'+
     '<div class="editor-layers"><pre id="ide-colors" class="code-colors" aria-hidden="true"></pre><textarea id="code-cell" aria-label="mlp.py Python 代码编辑器" wrap="off" spellcheck="false" autocapitalize="off"></textarea></div></div>'+
     '<div id="ide-guide" class="ide-readme" hidden><h3>实现目标</h3><p>在 <code>__init__</code> 中调用 <code>super().__init__()</code> 后注册两个 Linear 层。在 <code>forward</code> 中按 Linear → ReLU → Linear 的顺序返回结果。</p>'+
     '<p>先运行公开样例，再用「检查」验证更多输入的前向和梯度。练习支持 Linear、ReLU、局部变量和 return，不是任意 Python 终端。后端负责设置权重、算损失和执行 SGD。</p>'+
     '<details><summary>提示：层的尺寸</summary><p><code>nn.Linear(in_features, out_features)</code>。隐藏层输入两维、输出两维，输出层只返回一维。</p></details>'+
     '<details><summary>提示：激活写在哪</summary><p>只在两层 Linear 之间用 ReLU，可写 <code>torch.relu(...)</code> 或张量的 <code>.relu()</code>。</p></details></div>'+
-    '<details id="ide-hints" class="ide-hints"><summary>离线提示 · 只帮你迈下一步</summary><form id="hint-form"><label>我卡在哪里？<input id="hint-question" maxlength="250" placeholder="例如：应该继承哪个类？"></label><label>或者选一个卡点<select id="hint-topic"></select></label><button type="submit">给我一点提示</button></form><div id="hint-result" class="ide-hint-output" role="status"></div><div id="hint-refine" class="hint-refine"></div><button type="button" id="hint-more" hidden>我试过了，再具体一点</button></details>'+
+    '<div id="ide-examples" hidden></div><details id="ide-hints" class="ide-hints"><summary>离线提示 · 只帮你迈下一步</summary><form id="hint-form"><label>我卡在哪里？<input id="hint-question" maxlength="250" placeholder="例如：应该继承哪个类？"></label><label>或者选一个卡点<select id="hint-topic"></select></label><button type="submit">给我一点提示</button></form><div id="hint-result" class="ide-hint-output" role="status"></div><div id="hint-refine" class="hint-refine"></div><button type="button" id="hint-more" hidden>我试过了，再具体一点</button></details>'+
     '<div class="ide-panel-head"><b>终端 / Notebook 输出</b><div><button id="go-line" type="button" hidden>跳到报错行</button> <button id="clear-output" type="button">清空</button></div></div>'+
     '<pre id="cell-output" class="output" role="log" aria-live="polite">等待运行。</pre><div class="ide-bottom"><span id="cell-count">In [ ] · Python</span><span id="cursor-pos">行 1，列 1</span></div></div></div></div>';
   const input=E("code-cell"),painted=E("ide-colors"),numbers=E("ide-lines"),output=E("cell-output");
@@ -783,10 +849,13 @@ function setupCoding(){
     if(result)output.dataset.result=result;else delete output.dataset.result;
     output.textContent=lines.join("\n");output.scrollTop=0;
   }
-  function show(source,focus=false){
-    E("ide-workarea").hidden=!source;E("ide-guide").hidden=source;E("ide-tab").hidden=!source;
-    for(const [id,value] of [["show-source",source],["show-guide",!source]]){
-      if(value)E(id).setAttribute("aria-current","true");else E(id).removeAttribute("aria-current");
+  function show(tab,focus=false){
+    const source=tab==="source";
+    E("ide-workarea").hidden=!source;E("ide-guide").hidden=tab!=="guide";
+    E("ide-tab").hidden=!source;E("ide-examples").hidden=tab!=="examples";
+    E("ide-hints").hidden=tab==="examples";
+    for(const name of ["source","guide","examples"]){
+      if(name===tab)E("show-"+name).setAttribute("aria-current","true");else E("show-"+name).removeAttribute("aria-current");
     }
     if(source){paintEditor();if(focus)input.focus()}
   }
@@ -828,12 +897,15 @@ function setupCoding(){
   E("run-cell").onclick=()=>execute("run");E("grade-cell").onclick=()=>execute("grade");
   E("clear-output").onclick=()=>{errorLine=null;E("go-line").hidden=true;write(["等待运行。"])};
   E("go-line").onclick=()=>{
-    if(errorLine===null)return;show(true,true);
+    if(errorLine===null)return;show("source",true);
     const lines=input.value.split("\n"),row=Math.max(0,Math.min(lines.length-1,errorLine-1));
     const start=lines.slice(0,row).reduce((sum,line)=>sum+line.length+1,0);
     input.setSelectionRange(start,start+lines[row].length);input.scrollTop=Math.max(0,20*(row-2));syncScroll();coords();
   };
-  E("show-source").onclick=()=>show(true,true);E("show-guide").onclick=()=>show(false);
+  structureExamples(E("ide-examples"),"mlp");
+  E("show-source").onclick=()=>show("source",true);E("show-guide").onclick=()=>show("guide");
+  E("show-examples").onclick=()=>show("examples");
+  E("examples-return").onclick=()=>show("source",true);
   E("export-cell").onclick=()=>{
     const a=document.createElement("a"),url=URL.createObjectURL(new Blob([input.value],{type:"text/plain;charset=utf-8"}));
     a.href=url;a.download="mlp.py";a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);
@@ -853,16 +925,16 @@ function setupCoding(){
     leaveTab=false;
   });
   initHints(input);
-  E("open-hints").onclick=()=>{E("ide-hints").open=true;E("hint-question").focus()};
+  E("open-hints").onclick=()=>{show("source");E("ide-hints").open=true;E("hint-question").focus()};
   paintEditor();probe();
 }
 const names={mlp:"MLP",cnn:"CNN",resnet:"ResNet",densenet:"DenseNet",rnn:"RNN"};
 const tracks=[
   ["mlp","01","全连接",[["start","结构 · 线性层与 ReLU"],["lab","实验 · 前向、反向与 SGD"],["coding","代码 · 手写 nn.Module"]]],
-  ["cnn","02","空间",[["start","结构 · 局部连接与权重共享"],[null,"实验 · 滑窗与梯度累加"],[null,"代码 · 手写 CNN"]]],
-  ["resnet","03","残差",[["start","结构 · 恒等与投影"],[null,"实验 · 捷径上的梯度"],[null,"代码 · 手写 BasicBlock"]]],
-  ["densenet","04","密集连接",[["start","结构 · Concat 与通道来源"],[null,"实验 · 多层特征流和反向"],[null,"代码 · 手写 Dense Block"]]],
-  ["rnn","05","序列",[["start","结构与实验 · 双向及深层 RNN"],["pyramid","实验 · 金字塔 RNN"],[null,"代码 · 手写堆叠 BiRNN"]]]
+  ["cnn","02","空间",[["start","结构 · 局部连接与权重共享"],[null,"实验 · 滑窗与梯度累加"],["examples","代码 · 结构示例"]]],
+  ["resnet","03","残差",[["start","结构 · 恒等与投影"],[null,"实验 · 捷径上的梯度"],["examples","代码 · 结构示例"]]],
+  ["densenet","04","密集连接",[["start","结构 · Concat 与通道来源"],[null,"实验 · 多层特征流和反向"],["examples","代码 · 结构示例"]]],
+  ["rnn","05","序列",[["start","结构与实验 · 双向及深层 RNN"],["pyramid","实验 · 金字塔 RNN"],["examples","代码 · 结构示例"]]]
 ];
 function saved(key,fallback){try{return localStorage.getItem(key)??fallback}catch{return fallback}}
 function save(key,val){try{localStorage.setItem(key,val)}catch{}}
@@ -894,7 +966,8 @@ function route(){
     E("crumbs").innerHTML=isSymbols?'<a href="#map">地图</a><span aria-hidden="true">›</span><b>图例</b>':'';
     road();return;
   }
-  const available=routeModel==="mlp"?chapters:routeModel==="rnn"?[chapters[0],["pyramid","02 金字塔 RNN"]]:chapters.slice(0,1);
+  const exampleTab=["examples","结构示例"];
+  const available=routeModel==="mlp"?chapters:routeModel==="rnn"?[chapters[0],["pyramid","02 金字塔 RNN"],exampleTab]:[chapters[0],exampleTab];
   routePage=available.some(([v])=>v===requestedPage)?requestedPage:"start";
   visited.add(routeModel+"/"+routePage);save("dl-atlas-visited",[...visited].join("|"));
   const chap=available.find(([k])=>k===routePage)[1];
@@ -909,10 +982,11 @@ function route(){
     E("lesson-title").textContent="Pyramid RNN：合并相邻时间步";
     E("lesson-intro").textContent="和普通深层 BiRNN 用同一个双向结构，区别在跨层时怎样组织序列。";
   }
-  E("overview").innerHTML=routePage==="pyramid"?'<section class="reader-card" id="rnn-pyramid"></section>':outline(routeModel);
+  E("overview").innerHTML=routePage==="examples"?'<div id="architecture-examples"></div>':routePage==="pyramid"?'<section class="reader-card" id="rnn-pyramid"></section>':outline(routeModel);
+  if(routePage==="examples")structureExamples(E("architecture-examples"),routeModel);
   if(routeModel==="densenet")denseDemo();
-  if(routePage==="pyramid")pyramidDemo();else if(routeModel==="rnn")recurrentDemo();
-  E("overview").hidden=routePage!=="start"&&routePage!=="pyramid";E("lab").hidden=routePage!=="lab";E("coding").hidden=routePage!=="coding";
+  if(routePage==="pyramid")pyramidDemo();else if(routeModel==="rnn"&&routePage==="start")recurrentDemo();
+  E("overview").hidden=routePage!=="start"&&routePage!=="pyramid"&&routePage!=="examples";E("lab").hidden=routePage!=="lab";E("coding").hidden=routePage!=="coding";
   if(routePage==="lab")paint();
 }
 function installAtlasSearch(){
