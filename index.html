@@ -1787,23 +1787,49 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
     anchor.onclick=()=>{if(isCurrent())jump(line)};
     refine.append(anchor);
   }
+  function presentEvidence(title,message,extra=""){
+    const heading=document.createElement("small"),p=document.createElement("p");
+    heading.textContent=title;p.textContent=message;
+    refine.replaceChildren();output.replaceChildren(heading,p);
+    if(extra){
+      const detail=document.createElement("small");detail.textContent=extra;output.append(detail);
+    }
+    output.setAttribute("tabindex","-1");output.focus({preventScroll:true});
+  }
+  function guideByObservation(){
+    const routes=[
+      ["start","还不知道在哪写","先定位第一个空白",
+        "在结构图找出第一个还没写的块。问自己：这是每次前向都会做的运算，还是模型创建时就要保存的一层？先选一个块，不必写完整模型。"],
+      ["error","运行时报错","先找出错的运算",
+        "在当前草稿运行一次，再看终端最后一句。如果它给了行号，先核对那一行和上一行；如果没有，就记下报错中点名的运算和它收到的值。"],
+      ["output","能运行，结果不对","先找第一次偏离",
+        "任选一条公开样本，先写下你预期的输出形状或数值。按结构图从前往后逐层比对，找到第一个不一致的位置，再问那一步。"]
+    ];
+    for(const [id,label,title,message] of routes){
+      const b=document.createElement("button");
+      b.type="button";b.dataset.hintObservation=id;b.textContent=label;
+      b.onclick=()=>{
+        presentEvidence(title,message);
+        const back=document.createElement("button");
+        back.type="button";back.id="hint-return-observations";back.textContent="换一个情况";
+        back.onclick=offerObservationChoice;refine.append(back);
+      };
+      refine.append(b);
+    }
+  }
+  function offerObservationChoice(){
+    presentEvidence("还缺一条信息","先选最符合你现在看到的情况。这里不会把题库外的问题硬归类。");
+    guideByObservation();
+  }
   function offerEvidence(){
     const action=document.createElement("button");
     action.type="button";action.id="hint-inspect-draft";action.textContent="检查当前草稿";
     action.onclick=()=>{
       const source=editor.value,run=context(),observation=run?.message?null:observeHintDraft(source);
       const line=run?.line??observation?.line;
-      const heading=document.createElement("small"),p=document.createElement("p");
-      heading.textContent=run?.message?"这份代码刚才的本地报错":observation?"当前草稿观察":"还缺一条信息";
-      p.textContent=run?.message||observation?.message||
-        "是运行时报错误，还是能运行但结果不对？告诉我出问题的那一行，或你预期看到的输出。";
-      refine.replaceChildren();output.replaceChildren(heading,p);
-      if(run?.message&&!run.line){
-        const detail=document.createElement("small");
-        detail.textContent="运行器没有定位到某一行。先在终端对照预期与实际，不猜哪一行写错。";
-        output.append(detail);
-      }
-      output.setAttribute("tabindex","-1");output.focus({preventScroll:true});
+      if(!run?.message&&!observation){offerObservationChoice();return;}
+      presentEvidence(run?.message?"这份代码刚才的本地报错":"当前草稿观察",run?.message||observation.message,
+        run?.message&&!run.line?"运行器没有定位到某一行。先在终端对照预期与实际，不猜哪一行写错。":"");
       addJump("hint-draft-line",line,()=>source===editor.value&&(!run||run===context()));
     };
     refine.append(action);
