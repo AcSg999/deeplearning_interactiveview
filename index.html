@@ -4176,8 +4176,33 @@ function hintTruthDiagnostic(raw){
     next:empty?"先看传进去的张量在这一步的形状，往前找第一个把元素清空的筛选、切片或批次。不要先把空张量自动当成假。":
       "先在出错的表达式前核对这个张量的形状和 numel。再确认你需要每个位置各有结果，还是要给整个条件一个真假值。"};
 }
+// In PyTorch 2.7.1 group_norm passes a rewritten list to the same guard.
+function hintNormStatsDiagnostic(raw){
+  const m=/^(?:ValueError:[ \t]*)?Expected more than 1 (value per channel|spatial element) when training, got input size (torch\.Size\(\[[\d, ]{1,65}\]\)|\[[\d, ]{1,65}\])\.?$/.exec(String(raw??"").trim());
+  if(!m)return null;
+  const spatial=m[1]==="spatial element",rewrite=m[2][0]==="[",dims=hintShape(m[2]);
+  if(!dims||dims.length<(spatial?3:2)||dims.length>5||dims[1]<1||dims.slice(2).some(x=>x!==1)||(!spatial&&dims[0]!==1)||(spatial&&rewrite))return null;
+  const evidence="报错记录的尺寸是 "+hintTuple(dims)+"。";
+  let title,text,next;
+  if(rewrite){
+    title="归一化检查只剩一个统计值";
+    text=evidence+"不要把这个列表直接当成原输入。比如 GroupNorm 会把一个中间形状传给同一条检查。";
+    next="先确认失败的是哪种归一化，并核对送入该层的实际形状。如果是 GroupNorm，再对照组数与每组通道数。";
+  }else if(spatial){
+    title="实例归一化的空间尺寸只剩 1";
+    text=evidence+"每个样本的每个通道只有一个空间位置。增加批量大小不会改变每个样本里的空间位置数。";
+    next="先找是哪一层把空间尺寸缩成 1，以及这个实例归一化是否本应发生在那一步之前。";
+  }else{
+    title="批统计每通道只剩一个值";
+    const axes=["N","N × L","N × H × W","N × D × H × W"][dims.length-2];
+    text=evidence+"这条检查用 "+axes+"，不把通道数 C 乘进去；本次结果是 1。batch size 是 1，并不必然报错。";
+    next=dims.length===2?"这是 N × C，没有空间轴。先对照普通批次和失败批次的 N，看看是最后一批太小，还是你这里原本就只送入一个样本。":
+      "先比较普通批次和失败批次的 N 与空间尺寸，看看是最后一批太小，还是前面的池化把空间轴缩成 1。";
+  }
+  return {kind:"norm-stats",mode:rewrite?"check-list":spatial?"instance":"batch",title,text,next};
+}
 function hintPastedDiagnostic(raw){
-  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw);
+  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw);
   if(evidence)return evidence;
   const matrix=hintMatmulDiagnostic(raw);
   return matrix?{...matrix,kind:"matrix",title:"矩阵乘法报错"}:null;
@@ -4332,6 +4357,13 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
     if(q.kind==="view"||q.kind==="element-count")offerReshapeCheck();
     if(q.kind==="broadcast-write")offerBroadcastCheck("inplace");
     if(q.kind==="grad-flags"||q.kind==="grad-observation")offerGradCheck();
+    if(q.kind==="norm-stats"&&q.mode==="batch"){
+      const details=document.createElement("details"),summary=document.createElement("summary"),detail=document.createElement("p");
+      details.className="hint-helper";details.id="hint-batch-statistics";
+      summary.textContent="为什么 eval 不一定解决？";
+      detail.textContent="这句提示说的是归一化用了当前输入的统计量，不证明整个模型在训练。比如当 BatchNorm 不保存 running statistics 时，eval 仍会用当前批次。先核对这一层实际用的统计量，再决定训练和推理该怎么处理。";
+      details.append(summary,detail);refine.append(details);
+    }
     if(q.kind==="tensor-truth"&&!q.empty){
       const details=document.createElement("details"),summary=document.createElement("summary"),list=document.createElement("ul");
       details.id="hint-tensor-truth";details.className="hint-helper";
