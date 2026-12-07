@@ -915,6 +915,20 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
   #lesson[data-layout="lab"] .epoch-body{padding-block:9px}
   #res-epoch-paths{margin-block:5px;gap:3px}
 }
+.rs-flow{display:flex;align-items:center;gap:8px;margin:8px 0 0;font-size:11px;color:var(--muted)}
+.rs-flow code{font:600 11px var(--mono);color:var(--accent)}
+.rs-board{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin:12px 0}
+.rs-tile{border:1px solid var(--line);border-radius:8px;padding:9px;display:grid;align-content:start;gap:3px;min-height:127px}
+.rs-tile.rs-live{border-top:2px solid var(--accent);padding-top:8px}
+.rs-tile>small{font-size:11px;color:var(--muted)}.rs-tile>code{font-size:12px}
+.rs-tile>p{font-size:12px;margin:8px 0 0}.rs-blocked>p{color:var(--accent)}
+.rs-cells{display:grid;grid-template-columns:repeat(var(--rs-cols),minmax(0,1fr));gap:2px;max-width:168px;margin-top:3px}
+.rs-cells>span{font:11px/17px monospace;text-align:center;background:color-mix(in srgb,var(--accent) 6%,transparent);border-radius:2px}
+.rs-cells>.rs-hot{background:color-mix(in srgb,var(--accent) 25%,transparent);outline:1px solid var(--accent)}
+.rs-caption{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:10px;min-height:60px;margin:6px 0;font-size:12px}
+.rs-caption p{margin:2px 0}.rs-caption fieldset{border:0;padding:0;margin:0}.rs-caption legend{padding:0 0 3px}
+#rs-coords{display:flex;gap:4px}#rs-coords button{padding:2px 5px;font-size:11px}
+#rs-coords button[aria-pressed=true]{outline:1px solid var(--accent)}
 </style>
 </head>
 <body>
@@ -3265,6 +3279,71 @@ function resEpochTrace(projected=false,rate=.15){
   return frames;
 }
 globalThis.NNlabResidualEpochTrace=resEpochTrace;
+// A small spatial BasicBlock, without BN. The shortcut runs on the same x.
+const resSpatialX=Array.from({length:2},(_,c)=>Array.from({length:4},(_,r)=>
+  Array.from({length:4},(_,j)=>c===0?4*r+j+1:2*j-r)));
+const resSpatialWeights=(out,inputs,k,offset)=>Array.from({length:out},(_,c)=>
+  Array.from({length:inputs},(_,i)=>Array.from({length:k},(_,r)=>
+    Array.from({length:k},(_,j)=>((c*3+i*2+r*k+j+offset)%5-2)/4))));
+function resSpatialTrace(stride){
+  if(stride!==1&&stride!==2)throw new RangeError("shortcut stride must be 1 or 2");
+  function conv(x,w,step,pad){
+    const k=w[0][0].length,n=Math.floor((x[0].length+2*pad-k)/step)+1;
+    return w.map(bank=>Array.from({length:n},(_,r)=>Array.from({length:n},(_,j)=>
+      bank.reduce((sum,ker,i)=>sum+ker.reduce((a,row,u)=>a+row.reduce((b,v,t)=>
+        b+v*(x[i][r*step+u-pad]?.[j*step+t-pad]??0),0),0),0))));
+  }
+  const w1=resSpatialWeights(3,2,3,1),w2=resSpatialWeights(3,3,3,3);
+  const p=[[[[.5]],[[-.25]]],[[[.25]],[[.5]]],[[[-.25]],[[.75]]]];
+  const h=conv(resSpatialX,w1,2,1).map(plane=>plane.map(row=>row.map(resRelu)));
+  const f=conv(h,w2,1,1),skip=conv(resSpatialX,p,stride,0);
+  const u=stride===2?f.map((plane,c)=>plane.map((row,r)=>row.map((v,j)=>v+skip[c][r][j]))):null;
+  return {x:resSpatialX,w1,w2,p,h,f,skip,u};
+}
+globalThis.NNlabResSpatialTrace=resSpatialTrace;
+function setupResSpatial(el){
+  E("res-lens-epochs").insertAdjacentHTML("afterend",'<button id="res-lens-spatial" aria-pressed="false">下采样 · 形状对齐</button>');
+  el.insertAdjacentHTML("beforeend",'<section id="res-spatial-panel" class="sim-card epoch-panel" hidden aria-label="残差块空间下采样">'+
+    '<div class="epoch-title"><div><span class="micro">RESNET / STRIDE</span><h3>通道对了，还不能相加？</h3></div><span class="phase-tag" id="rs-phase"></span></div>'+
+    '<div class="controls res-mode" role="group" aria-label="捷径的步幅"><button data-rs-stride="1">只改通道 · s=1</button><button data-rs-stride="2">通道和空间一起对齐 · s=2</button></div>'+
+    '<p class="rs-flow"><code>x → F(x)</code><span>与</span><code>x → P(x)</code><span>两路并行，再在加号会合</span></p><div class="rs-board" id="rs-board"></div>'+
+    '<div class="rs-caption"><div><b id="rs-caption-title"></b><p id="rs-caption-copy"></p></div><fieldset><legend>检查输出格（行, 列）</legend><div id="rs-coords">'+
+    Array.from({length:4},(_,i)=>'<button data-rs-cell="'+i+'">'+Math.floor(i/2)+', '+i%2+'</button>').join("")+'</div></fieldset></div>'+
+    '<div class="epoch-control"><button id="rs-prev">上一步</button><button id="rs-play" class="primary">播放</button><button id="rs-next">下一步</button>'+timelineMarkup("rs")+'</div>'+
+    '<p class="epoch-note">只画第一个通道，形状按 C×H×W 标注。网格从 0 开始；为便于核算省略 BN，最后展示 ReLU 前的和。<a href="https://docs.pytorch.org/vision/stable/_modules/torchvision/models/resnet.html#ResNet">参考 TorchVision ResNet →</a></p></section>');
+  const stages=["读入","两路变换","对齐后才能加"];
+  let at=0,stride=2,cell=0;
+  function paint(i){
+    at=i;
+    const {x,f,skip,u}=resSpatialTrace(stride),r=Math.floor(cell/2),c=cell%2;
+    const n=v=>Number(v.toFixed(4)).toString().replace("-","−");
+    const tile=(title,op,arr,hot,shown,min,blocked=false)=>{
+      const plane=arr?.[0],size=plane?.length??2;
+      return '<article class="rs-tile'+(at>=min?' rs-live':'')+(blocked&&shown?' rs-blocked':'')+'"><b>'+title+'</b><small>'+op+'</small>'+
+        '<code>'+(shown?(arr?arr.length+' × '+size+' × '+size:'—'):'·')+'</code>'+
+        (blocked?(shown?'<p>尺寸不匹配</p>':''):'<div class="rs-cells" style="--rs-cols:'+size+'">'+
+        plane.flatMap((row,y)=>row.map((v,x)=>'<span class="'+(hot(y,x)?'rs-hot':'')+'">'+(shown?n(v):'·')+'</span>')).join("")+'</div>')+'</article>';
+    };
+    E("rs-phase").textContent=(at+1)+" / "+stages.length;
+    E("rs-board").innerHTML=
+      tile("输入 x","同一个 x 送入两路",x,(y,j)=>y===stride*r&&j===stride*c,true,0)+
+      tile("主路 F(x)","3×3，s=2 → 3×3，s=1",f,(y,j)=>y===r&&j===c,at>=1,1)+
+      tile("捷径 P(x)","1×1，s="+stride,skip,(y,j)=>y===r&&j===c,at>=1,1)+
+      tile("逐格相加","F(x) + P(x)",u,(y,j)=>y===r&&j===c,at>=2,2,!u);
+    E("rs-caption-title").textContent=at===0?"两条路从同一个坐标系出发":at===1?"看这个捷径输出格读了哪里":u?"同一通道、同一个输出格相加":"通道相同，但 H 和 W 对不上";
+    E("rs-caption-copy").textContent=at===0?"选一个输出格，输入高亮是捷径 1×1 读取的位置。主路 3×3 会读它附近的一片。":
+      at===1?"P 的第 1 通道在 ("+r+", "+c+") 读取输入 ("+stride*r+", "+stride*c+")：0.5 × "+n(x[0][stride*r][stride*c])+" − 0.25 × "+n(x[1][stride*r][stride*c])+" = "+n(skip[0][r][c])+"。":
+      u?n(f[0][r][c])+" + "+n(skip[0][r][c])+" = "+n(u[0][r][c])+"。步幅对齐，捷径不需要模仿主路的 3×3 卷积。":"3×2×2 和 3×4×4 无法逐格相加。把捷径的步幅也改成 2，不要靠 reshape 补齐。";
+    el.querySelectorAll("[data-rs-stride]").forEach(b=>b.setAttribute("aria-pressed",String(+b.dataset.rsStride===stride)));
+    el.querySelectorAll("[data-rs-cell]").forEach(b=>b.setAttribute("aria-pressed",String(+b.dataset.rsCell===cell)));
+  }
+  const t=connectTimeline({prefix:"rs",playId:"rs-play",prevId:"rs-prev",nextId:"rs-next",position:()=>at,end:()=>2,render:paint,interval:1150,label:i=>stages[i]});
+  el.querySelectorAll("[data-rs-stride]").forEach(b=>b.onclick=()=>{stride=+b.dataset.rsStride;t.seek(at)});
+  el.querySelectorAll("[data-rs-cell]").forEach(b=>b.onclick=()=>{cell=+b.dataset.rsCell;t.seek(at)});
+  E("res-lens-spatial").onclick=()=>el.residualView("spatial");
+  paint(0);
+}
+
 function setupResEpochs(el){
   const manual=el.querySelector(".lab"),lead=el.querySelector(".lab-lead");
   lead.insertAdjacentHTML("beforebegin",'<div class="mlp-lenses" role="group" aria-label="残差实验模式">'+
@@ -3319,13 +3398,16 @@ function setupResEpochs(el){
     E("res-epoch-p").setAttribute("aria-pressed",String(value));
     timeline.seek(0);
   }
-  function view(show){
+  el.residualView=mode=>{
     activeTimeline?.();
-    E("res-epoch-panel").hidden=!show;manual.hidden=show;lead.hidden=show;
-    E("res-lens-step").setAttribute("aria-pressed",String(!show));E("res-lens-epochs").setAttribute("aria-pressed",String(show));
-  }
-  E("res-lens-step").onclick=()=>view(false);
-  E("res-lens-epochs").onclick=()=>view(true);
+    E("res-epoch-panel").hidden=mode!=="epochs";
+    E("res-spatial-panel").hidden=mode!=="spatial";
+    E("res-scope-note").hidden=mode==="spatial";
+    manual.hidden=mode!=="step";lead.hidden=mode!=="step";
+    ["step","epochs","spatial"].forEach(name=>E("res-lens-"+name).setAttribute("aria-pressed",String(mode===name)));
+  };
+  E("res-lens-step").onclick=()=>el.residualView("step");
+  E("res-lens-epochs").onclick=()=>el.residualView("epochs");
   E("res-epoch-i").onclick=()=>mode(false);
   E("res-epoch-p").onclick=()=>mode(true);
   E("res-epoch-reset").onclick=()=>timeline.seek(0);
@@ -3345,7 +3427,7 @@ function setupResidualLab(){
     '<div class="sim-card sim-film"><span class="micro">逐帧回看 / FILMSTRIP</span><div class="meter">'+stages.map((label,i)=>'<button data-res-step="'+i+'">'+label+'</button>').join("")+'</div></div></section>'+
     '<aside><div class="sim-card sim-caption"><span class="micro">这一拍 / THIS STEP</span><div id="res-current" class="step" aria-live="polite"></div><button id="res-apply" class="primary" hidden>应用一次 SGD</button></div>'+
     '<div class="sim-card sim-caption"><span class="micro">分路检查 / PATH CHECK</span><div id="res-paths"></div></div></aside></div>'+
-    '<p class="sim-note">直出只移除相加后的激活，不是完整的预激活块。<a href="https://arxiv.org/abs/1603.05027">Identity Mappings §2–4</a>；<a href="#resnet/examples">查看 BasicBlock 结构示例 →</a></p>';
+    '<p class="sim-note" id="res-scope-note">直出只移除相加后的激活，不是完整的预激活块。<a href="https://arxiv.org/abs/1603.05027">Identity Mappings §2–4</a>；<a href="#resnet/examples">查看 BasicBlock 结构示例 →</a></p>';
   function paint(){
     const target=residualTarget.slice(0,projected?3:2),s=residualTrace(residualX,target,p,finalRelu);
     const mask="["+s.mask.join(", ")+"]";
@@ -3387,6 +3469,7 @@ function setupResidualLab(){
   el.querySelectorAll("[data-res-step]").forEach((b,i)=>b.onclick=()=>go(i));
   paint();
   setupResEpochs(el);
+  setupResSpatial(el);
 }
 
 const epochExamples=[
