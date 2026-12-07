@@ -4284,8 +4284,18 @@ function hintNormStatsDiagnostic(raw){
   }
   return {kind:"norm-stats",mode:rewrite?"check-list":spatial?"instance":"batch",title,text,next};
 }
+// PyTorch SavedVariable version mismatch: the reporting node is not the writer.
+function hintSavedVersionDiagnostic(raw){
+  const line=String(raw??"").trim();
+  if(line.length>780)return null;
+  const m=/^(?:RuntimeError:[ \t]*)?one of the variables needed for gradient computation has been modified by an inplace operation: \[[^\r\n<>]{1,290}\](?:, which is output \d{1,8} of [\w:.]+,)? is at version (\d{1,10}); expected version (\d{1,10}) instead\.(?: Hint: (?:enable anomaly detection to find the operation that failed to compute its gradient, with torch\.autograd\.set_detect_anomaly\(True\)\.|the backtrace further above shows the operation that failed to compute its gradient\. The variable in question was changed in there or anywhere later\. Good luck!))?$/.exec(line);
+  if(!m||+m[1]===+m[2])return null;
+  return {kind:"saved-version",title:"反向需要的张量版本变了",
+    text:"反向传播需要的是前向时保存的版本 "+Number(m[2])+"，现在读到版本 "+Number(m[1])+"。报错指出的是使用该值时发现不一致，不能凭这行判断是哪条语句写了它。",
+    next:"先选一个失败批次，从前向开始开启 autograd 的异常检测，找到哪个前向运算留下了反向所需的张量。再沿这条张量及与它共享存储的视图，检查从前向到失败的反向之间有没有写回或参数更新。"};
+}
 function hintPastedDiagnostic(raw){
-  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw);
+  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintSavedVersionDiagnostic(raw);
   if(evidence)return evidence;
   const matrix=hintMatmulDiagnostic(raw);
   return matrix?{...matrix,kind:"matrix",title:"矩阵乘法报错"}:null;
@@ -4301,10 +4311,11 @@ function hintTraceback(raw){
   // mistaking it for an error or silently jumping to an earlier cause.
   const last=part.at(-1)??"",frames=part.slice(0,-1);
   const hasFrame=frames.some(s=>/^ {2}File ".+", line [1-9]\d{0,8}(?:, in .+)?$/.test(s));
-  const match=/^((?:[A-Za-z_][\w.]*\.)?[A-Za-z_]\w*)(?:: +.{1,250})?$/.exec(last);
+  const longVersion=last.length>250&&last.startsWith("RuntimeError:")?hintSavedVersionDiagnostic(last):null;
+  const match=longVersion?["","RuntimeError"]:/^((?:[A-Za-z_][\w.]*\.)?[A-Za-z_]\w*)(?:: +.{1,250})?$/.exec(last);
   if(!hasFrame||!frames.every(s=>!s.trim()||/^ +\S/.test(s))||!match||!/(?:Error|Exception)$/.test(match[1]))
     return {ambiguous:true};
-  const p=hintPastedDiagnostic(last);
+  const p=longVersion??hintPastedDiagnostic(last);
   const disclosure="只看粘贴堆栈的最后一条异常，不采用里面的文件路径或行号。";
   if(p)return {pasted:{...p,next:p.next+" "+disclosure}};
   // The exact exception type is useful; the body can contain paths, values
@@ -4446,6 +4457,13 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
       summary.textContent="为什么 eval 不一定解决？";
       detail.textContent="这句提示说的是归一化用了当前输入的统计量，不证明整个模型在训练。比如当 BatchNorm 不保存 running statistics 时，eval 仍会用当前批次。先核对这一层实际用的统计量，再决定训练和推理该怎么处理。";
       details.append(summary,detail);refine.append(details);
+    }
+    if(q.kind==="saved-version"){
+      const details=document.createElement("details"),summary=document.createElement("summary"),text=document.createElement("p");
+      details.id="hint-saved-version";details.className="hint-helper";
+      summary.textContent="哪些写入容易漏看？";
+      text.textContent="对照这一小段执行顺序：切片赋值会写原张量；视图或 detach 出来的别名也可能共享存储。如果同一张计算图还有一次反传，查两次之间是否调用了 optimizer.step。异常检测指向反向所依赖的前向运算，不保证指向实际写入行；不要一律加 clone 或 detach。";
+      details.append(summary,text);refine.append(details);
     }
     if(q.kind==="tensor-truth"&&!q.empty){
       const details=document.createElement("details"),summary=document.createElement("summary"),list=document.createElement("ul");
