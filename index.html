@@ -379,6 +379,30 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
   .torch-face-stack,.torch-card[data-flipped] .torch-face-stack,.torch-back{transform:none;transition:none}
   .torch-face[aria-hidden=true]{visibility:hidden}
 }
+.mlp-lenses{display:flex;gap:7px;margin:0 0 11px}
+.mlp-lenses button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent);box-shadow:inset 0 -2px var(--accent)}
+.epoch-panel{padding:14px 17px;margin-bottom:12px}
+.epoch-title{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.epoch-title h3{margin:2px 0;font-size:1.15rem}
+.epoch-intro,.epoch-note{margin:4px 0 10px;font-size:.82rem;color:var(--muted)}
+.epoch-body{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(225px,1fr);gap:20px;padding:12px 0;border-block:1px solid var(--line)}
+.epoch-body figure{min-width:0;margin:0}
+.epoch-body figcaption{font-size:.83rem;font-weight:650}
+#epoch-chart svg{display:block;width:100%;height:126px;overflow:visible}
+#epoch-chart text{font:11px var(--mono);fill:var(--muted)}
+#epoch-chart line{stroke:var(--line);stroke-width:1.4}
+#epoch-chart polyline{fill:none;stroke:var(--accent);stroke-width:2}
+#epoch-chart circle{fill:var(--accent)}
+.epoch-readout strong{display:block;margin:3px 0}
+.epoch-readout p{margin:3px 0;font-size:.82rem;min-height:2.7em;color:var(--muted)}
+.epoch-readout dl{margin:0;font:12px var(--mono)}
+.epoch-readout dl div{display:flex;justify-content:space-between;padding:2px 0;gap:5px;border-bottom:1px solid var(--line)}
+.epoch-readout dd{margin:0;text-align:right}
+.epoch-control{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.epoch-control .timeline{flex:1 1 230px}
+.epoch-note{margin:8px 0 0}
+#lab [hidden]{display:none!important}
+@media(max-width:650px){.epoch-body{grid-template-columns:1fr;gap:9px}}
 </style>
 </head>
 <body>
@@ -1282,6 +1306,84 @@ function setupResidualLab(){
   paint();
 }
 
+const epochExamples=[
+  {id:"A",x:[.7,-.2],y:.8},
+  {id:"B",x:[-.55,.75],y:-.34},
+  {id:"C",x:[.35,.55],y:.38}
+];
+function mlpEpochTrace(rate=.12){
+  const meanLoss=p=>epochExamples.reduce((a,b)=>a+differentiate(p,b.x,b.y).loss,0)/epochExamples.length;
+  let p=copy(initial);
+  const snapshots=[{epoch:0,n:0,p,mean:meanLoss(p)}];
+  for(let epoch=1;epoch<=5;epoch++){
+    for(const [i,sample] of epochExamples.entries()){
+      const act=differentiate(p,sample.x,sample.y),next=update(p,act.grad,rate);
+      snapshots.push({epoch,n:3*(epoch-1)+i+1,p:next,prior:p,sample,act});
+      p=next;
+    }
+    snapshots.push({epoch,n:3*epoch,p,mean:meanLoss(p)});
+  }
+  return snapshots;
+}
+globalThis.NNlabEpochTrace=mlpEpochTrace;
+let epochTimeline;
+function setupMlpEpochs(){
+  const lab=E("lab");
+  const manual=lab.querySelector(".lab");
+  const header=lab.querySelector(".lab-lead");
+  header.insertAdjacentHTML("afterend",'<div class="mlp-lenses" role="group" aria-label="选择实验">'+
+    '<button id="show-epochs" aria-pressed="true">连续训练 · 5 个 epoch</button><button id="show-step" aria-pressed="false">拆解一步 · 前向与反向</button></div>'+
+    '<section id="epoch-panel" class="sim-card epoch-panel" aria-label="MLP 五轮训练">'+
+    '<div class="epoch-title"><div><span class="micro">训练实验 / MLP</span><h3>同一组参数，五次遍历</h3></div><span class="phase-tag" id="epoch-badge"></span></div>'+
+    '<p class="epoch-intro">每轮按 A → B → C 遍历三条样本。每条样本更新一次；轮末用同一组参数对三条样本重新求平均损失，不更新。</p>'+
+    '<div class="epoch-body"><figure><figcaption>每轮训练后的平均损失</figcaption><div id="epoch-chart"></div></figure>'+
+    '<div class="epoch-readout"><span class="micro" id="epoch-counter"></span><strong id="epoch-action"></strong><p id="epoch-detail"></p>'+
+    '<dl><div><dt>W[0,0]</dt><dd id="epoch-w"></dd></div><div><dt>v₁</dt><dd id="epoch-v"></dd></div><div><dt>输出偏置 c</dt><dd id="epoch-c"></dd></div></dl></div></div>'+
+    '<div class="epoch-control"><button id="epoch-prev">上一步</button><button id="epoch-play" class="primary">连续播放</button><button id="epoch-next">下一步</button><button id="epoch-reset">回到初始</button>'+timelineMarkup("epoch")+'</div>'+
+    '<p class="epoch-note">固定学习率 η = 0.12 · 无动量 SGD · 损失为 ½(ŷ−y)²。这条曲线是训练集损失，不是验证结果。</p></section>');
+  header.textContent="先看参数怎样跨轮累积，再放慢，拆开一次更新。";
+  const trace=mlpEpochTrace(), points=trace.filter(f=>f.mean!==undefined);
+  const max=points[0].mean, fmt4=x=>x.toFixed(4);
+  let at=0;
+  function paintEpoch(i){
+    at=i;
+    const f=trace[i], evaluation=f.mean!==undefined;
+    E("epoch-badge").textContent=f.epoch?"EPOCH "+f.epoch+" / 5":"训练前";
+    E("epoch-counter").textContent="SGD 更新 "+f.n+" / 15";
+    E("epoch-action").textContent=evaluation?(i?"第 "+f.epoch+" 轮平均损失":"初始平均损失")+" · "+fmt4(f.mean):"样本 "+f.sample.id+"：前向 → 梯度 → SGD";
+    E("epoch-detail").textContent=evaluation?(i?"用更新后的同一组参数评估 A、B、C；下一轮从这组参数继续。":"这组初始权重尚未见到训练数据。"):"x = "+vec(f.sample.x)+"，目标 "+fmt(f.sample.y)+"，本次更新前样本损失 "+fmt4(f.act.loss);
+    const param=(before,after)=>before===null?fmt4(after):fmt4(before)+" → "+fmt4(after);
+    E("epoch-w").textContent=param(f.prior?.w[0][0]??null,f.p.w[0][0]);
+    E("epoch-v").textContent=param(f.prior?.v[0]??null,f.p.v[0]);
+    E("epoch-c").textContent=param(f.prior?.c??null,f.p.c);
+    const coords=points.map((pt,n)=>[43+n*64,122-92*pt.mean/max]);
+    const seen=coords.slice(0,1+points.slice(1).filter(b=>trace.indexOf(b)<=i).length);
+    const svg='<svg viewBox="0 0 400 151" role="img" aria-label="已完成轮次的平均训练损失，纵轴从零开始"><line x1="43" y1="122" x2="363" y2="122"/><line x1="43" y1="30" x2="43" y2="122"/>'+
+      '<text x="3" y="35">'+fmt4(max)+'</text><text x="29" y="125">0</text>'+
+      coords.map(([x],n)=>'<text x="'+x+'" y="143" text-anchor="middle">'+(n===0?"初始":n)+'</text>').join("")+
+      '<polyline points="'+seen.map(pt=>pt.join(",")).join(" ")+'"/>'+
+      seen.map(([x,y],n)=>'<circle cx="'+x+'" cy="'+y+'" r="'+(n===seen.length-1?4.5:3)+'"><title>'+fmt4(points[n].mean)+'</title></circle>').join("")+'</svg>';
+    E("epoch-chart").innerHTML=svg;
+  }
+  epochTimeline=connectTimeline({prefix:"epoch",playId:"epoch-play",prevId:"epoch-prev",nextId:"epoch-next",
+    position:()=>at,end:()=>trace.length-1,render:paintEpoch,interval:660,label:i=>{
+      const f=trace[i];
+      return f.epoch===0?"训练前":("第 "+f.epoch+" 轮，"+(f.sample?"样本 "+f.sample.id:"全量评估"));
+    }});
+  const panel=E("epoch-panel");
+  function select(epochs){
+    activeTimeline?.();
+    panel.hidden=!epochs;manual.hidden=epochs;
+    E("show-epochs").setAttribute("aria-pressed",epochs);
+    E("show-step").setAttribute("aria-pressed",!epochs);
+  }
+  E("epoch-reset").onclick=()=>epochTimeline.seek(0);
+  E("show-epochs").onclick=()=>select(true);
+  E("show-step").onclick=()=>select(false);
+  select(true);
+  paintEpoch(0);
+}
+
 function setupLab(){
   E("lab").innerHTML='<p class="lab-lead">把一轮训练拆成七拍。图里的节点、亮起的伪代码行和右侧的实数都对应同一步。</p>'+
     '<div class="lab"><section aria-label="可视化图解"><div class="sim-card sim-diagram"><div class="sim-heading"><div><span class="micro">图解 / MLP</span><h3>一条样本的计算路径</h3></div><span class="phase-tag" id="motion-phase">01 / 07</span></div>'+
@@ -1316,6 +1418,7 @@ function setupLab(){
     if(id==="lr")lr=n;
     last="";paint();
   };
+  setupMlpEpochs();
 }
 function dial(id,label,min,max,step,value){
   return '<label for="input-'+id+'"><span>'+label+'</span><input id="input-'+id+'" type="range" min="'+min+'" max="'+max+'" step="'+step+'" value="'+value+'"><output id="dial-'+id+'"></output></label>';
