@@ -67,6 +67,23 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 #rnn-demo [aria-pressed=true]{border-color:var(--teal);background:var(--mint)}
 @keyframes rnn-step{from{transform:translate(var(--rnn-from,0px),3px);opacity:.5}to{transform:none;opacity:1}}
 @media(prefers-reduced-motion:reduce){.rnn-row .rnn-active{animation:none}}
+
+.seq-graph{width:100%;max-width:100%;overflow-x:auto;padding:10px 8px 4px;border:1px solid var(--line);border-radius:12px;background:var(--paper);margin:10px 0}
+.seq-svg{width:100%;display:block;min-width:350px;max-height:470px;font:13px var(--mono);overflow:visible}
+.seq-wide{min-width:690px}
+.seq-row-label{font-weight:800;fill:var(--muted)}
+.seq-wire{fill:none;stroke:var(--fine);stroke-width:1.25;opacity:.33}
+.seq-wire.now{stroke:var(--accent);stroke-width:2.1;opacity:1}
+.seq-wire.right.now{stroke:var(--violet)}
+.seq-wire.left.now{stroke:var(--teal)}
+.seq-node{color:var(--muted)}.seq-node rect{fill:var(--wash);stroke:var(--line)}.seq-node text{fill:currentColor;text-anchor:middle}
+.seq-node:not(.ready){opacity:.46}.seq-node.ready{color:var(--ink)}.seq-node.ready rect{fill:var(--surface);stroke:var(--fine)}
+.seq-node.now rect{fill:var(--mint);stroke:var(--teal);stroke-width:2;animation:seq-ping .46s ease-out}
+.seq-node.right.now rect{stroke:var(--violet)}.seq-back .seq-wire{stroke:var(--backward);opacity:.85}
+#rnn-abstract-caption{color:var(--muted);font-size:.9rem;margin:7px 0 10px}
+#rnn-pyramid .sim-heading{margin-bottom:8px}
+@keyframes seq-ping{from{opacity:.35}to{opacity:1}}
+@media(prefers-reduced-motion:reduce){.seq-node.now rect{animation:none}}
 </style>
 </head>
 <body>
@@ -313,13 +330,127 @@ function rnnUpdate(layers,head,grad){
   };
 }
 globalThis.DLRecurrent=Object.freeze({sample:rnnSample,update:rnnUpdate,layers:structuredClone(recurrentLayers),head:[...readout]});
+// A display beat advances one cell on each direction. Positions stay aligned to
+// their original time intervals. The upper layer is scheduled after the lower.
+function sequenceBeats(widths,beat){
+  let passed=0;
+  return widths.map(n=>{
+    const scans=Math.max(0,Math.min(n,beat-passed));
+    const stepping=beat>passed&&beat<=passed+n;
+    passed+=n;
+    const ready=t=>scans>Math.max(t,n-1-t);
+    const fresh=t=>stepping&&scans===1+Math.max(t,n-1-t);
+    return {n,scans,stepping,ready,fresh};
+  });
+}
+function sequenceSchematic(widths,beat,phase="forward",id="seq"){
+  const trace=sequenceBeats(widths,beat),wide=widths[0]>4,W=wide?860:555;
+  const topToBottom=(widths.length-1)*124, height=topToBottom+152, bottom=topToBottom+120;
+  const x=(n,t)=>92+(W-105)*(t+.5)/n;
+  const panels=[],wires=[];
+  const link=(a,b,c,d,type="join",now=false,reverse=false)=>
+    '<path class="seq-wire '+type+(now?' now':'')+'" d="M'+a+' '+b+' L'+c+' '+d+'" '+(reverse?'marker-start':'marker-end')+'="url(#'+id+'-tip)"/>';
+  const box=(px,py,txt,kind,ready,fresh,layer,t)=>
+    '<g class="seq-node '+kind+(ready?' ready':'')+(fresh?' now':'')+'" data-layer="'+layer+'" data-t="'+(t+1)+'" data-kind="'+kind+'" data-ready="'+ready+'"><rect x="'+(px-26)+'" y="'+(py-10)+'" width="52" height="20" rx="5"/><text x="'+px+'" y="'+(py+4)+'">'+txt+'</text></g>';
+  const backward=phase==="back";
+  trace.forEach(({n,scans,stepping,ready,fresh},l)=>{
+    const y=topToBottom-124*l;
+    panels.push('<text class="seq-row-label" x="10" y="'+(y+23)+'">L'+(l+1)+' · '+n+' 步</text>');
+    for(let t=0;t<n;t++){
+      const px=x(n,t),left=t<scans,right=n-1-t<scans;
+      const f=stepping&&t===scans-1,g=stepping&&t===n-scans;
+      const inNow=(f||g);
+      if(t>0)wires.push(link(x(n,t-1)+27,y+78,px-28,y+78,"left",f,backward));
+      if(t<n-1)wires.push(link(x(n,t+1)-27,y+51,px+28,y+51,"right",g,backward));
+      const path=(d,type,now)=>'<path class="seq-wire '+type+(now?' now':'')+'" d="'+d+'" '+(backward?'marker-start':'marker-end')+'="url(#'+id+'-tip)"/>';
+      const fork=y+102;
+      if(l===0)wires.push(link(px,bottom-11,px,fork,"join",inNow,backward));
+      else {
+        const lower=widths[l-1],ratio=lower/n;
+        for(let k=0;k<ratio;k++){
+          const prev=x(lower,t*ratio+k);
+          wires.push(link(prev,y+124+12,px,fork,"join",inNow,backward));
+        }
+      }
+      wires.push(link(px,fork,px,y+89,"join",f,backward));
+      wires.push(path("M"+px+" "+fork+" h37 V"+(y+57)+" h-10","join",g));
+      // Take the lower direction's branch around (not through) the other cell.
+      wires.push(path("M"+(px-16)+" "+(y+68)+" v-4 h-20 V"+(y+2)+" h9","left",fresh(t)));
+      wires.push(link(px+16,y+40,px+16,y+13,"right",fresh(t),backward));
+      panels.push(box(px,y+78,"h→"+(t+1),"left",left,f,l,t),box(px,y+51,"h←"+(t+1),"right",right,g,l,t),
+        box(px,y+2,"c"+(t+1),"join",ready(t),fresh(t),l,t));
+    }
+  });
+  for(let t=0;t<widths[0];t++)panels.push(box(x(widths[0],t),bottom,"x"+(t+1),"input",true,beat===0,-1,t));
+  return '<svg class="seq-svg'+(wide?' seq-wide':'')+(backward?' seq-back':'')+'" viewBox="0 -17 '+W+' '+(height+17)+'" role="img" aria-label="展开的双向递推、同位置拼接以及跨层连接">'+
+    '<defs><marker id="'+id+'-tip" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto-start-reverse"><path d="M0 0L6 3L0 6Z" fill="context-stroke"/></marker></defs>'+
+    wires.join("")+panels.join("")+'</svg>';
+}
+function symbolicNew(trace){
+  const l=trace.findIndex(v=>v.stepping);
+  if(l<0)return null;
+  const {n,scans,fresh}=trace[l],i=scans,j=n+1-scans;
+  const joined=Array.from({length:n},(_,t)=>t).filter(fresh).map(t=>t+1);
+  return {l,i,j,joined};
+}
+function pyramidDemo(){
+  const el=E("rnn-pyramid");if(!el)return;
+  const widths=[8,4,2],end=14;
+  let beat=0,run=null;
+  el.innerHTML='<div class="sim-heading"><div><span class="micro">ARCHITECTURE / PYRAMID RNN</span><h2>层越高，时间轴越短</h2></div><span id="pyr-count" class="phase-tag"></span></div>'+
+    '<p>普通深层 BiRNN 对同一个时间位叠层；金字塔网络把下层相邻两个位置的输出拼接，作为上层的一个位置。这里模拟 8 帧，三层分别有 8、4、2 个位置。原论文用的是双向 LSTM。<a href="https://research.google.com/pubs/archive/44926.pdf#page=4">查看 LAS 论文 §3.1</a>。</p>'+
+    '<div class="controls" aria-label="金字塔播放控制"><button id="pyr-prev">上一步</button><button id="pyr-play" class="primary">播放</button><button id="pyr-next">下一步</button><button id="pyr-reset">回到输入</button></div>'+
+    '<div id="pyr-graph" class="seq-graph" tabindex="0" aria-label="金字塔框图，小屏可以横向滚动"></div>'+
+    '<div class="meter" id="pyr-film" aria-label="跳转层"></div>'+
+    '<div id="pyr-step" class="step" aria-live="polite"></div>'+
+    '<p class="sim-note">上层时间步较少，但每次拼接的输入更宽；速度取决于实现和数据。标注的 x 区间只是分组来源，不是双向状态能看到的全部上下文。</p>';
+  const schedule=[["输入",0],["第 1 层",1],["第 2 层",9],["第 3 层",13],["编码完成",14]];
+  stopRnn=()=>{clearInterval(run);run=null;if(el.isConnected)E("pyr-play").textContent="播放"};
+  function paintPyramid(){
+    const trace=sequenceBeats(widths,beat),s=symbolicNew(trace);
+    E("pyr-graph").innerHTML=sequenceSchematic(widths,beat,"forward","pyr");
+    E("pyr-count").textContent=String(beat+1).padStart(2,"0")+" / 15";
+    E("pyr-prev").disabled=beat===0;E("pyr-next").disabled=beat===end;
+    let title="输入就绪",msg="x₁ 至 x₈ 已读入；三层的方向状态都还没计算。",f="x₁ … x₈";
+    if(s){
+      const {l,i,j,joined}=s, count=widths[l], span=2**l;
+      const inputText=t=>l===0?"x"+t:"[c"+(2*t-1)+" ｜ c"+(2*t)+"]";
+      title="第 "+(l+1)+" 层 · 两条方向依赖";
+      msg="左路读位置 "+i+"；右路读位置 "+j+"。"+(l>0?" 两路分别取下层相邻位置的拼接。":" 从原始序列取输入。");
+      f="本拍读入："+inputText(i)+" 和 "+inputText(j)+"；"+(joined.length?"新拼接："+joined.map(t=>"c"+t+" (x"+((t-1)*span+1)+"–x"+(t*span)+")").join("、"):"还没有两路都到齐的位置。");
+      if(beat===end){title="编码完成 · 8 → 4 → 2";msg="顶层两个位置都已得到双向输出，可以交给后续注意力或预测头。"}
+      else if(trace[l].scans===count)msg+=" 本层结束，下一拍可以进入上层。";
+    }
+    E("pyr-step").innerHTML="<h3>"+title+"</h3><p>"+msg+"</p><code class=\"formula\">"+f+"</code>";
+    let active=0;
+    schedule.forEach(([,at],i)=>{if(at<=beat)active=i});
+    E("pyr-film").innerHTML=schedule.map(([label,at],i)=>'<button data-beat="'+at+'"'+(i===active?' aria-current="step"':'')+'>'+label+'</button>').join("");
+  }
+  function go(to){beat=Math.max(0,Math.min(end,to));paintPyramid()}
+  E("pyr-prev").onclick=()=>{stopRnn();go(beat-1)};
+  E("pyr-next").onclick=()=>{stopRnn();go(beat+1)};
+  E("pyr-reset").onclick=()=>{stopRnn();go(0)};
+  E("pyr-play").onclick=()=>{
+    if(run){stopRnn();return}
+    if(beat===end)go(0);
+    E("pyr-play").textContent="暂停";
+    run=setInterval(()=>{go(beat+1);if(beat===end)stopRnn()},900);
+  };
+  E("pyr-film").onclick=e=>{
+    const b=e.target.closest("[data-beat]");if(!b)return;
+    stopRnn();go(+b.dataset.beat);el.querySelector('[data-beat="'+beat+'"]').focus();
+  };
+  paintPyramid();
+}
+
 let stopRnn=()=>{};
 function recurrentDemo(){
   const el=E("rnn-demo");if(!el)return;
   el.innerHTML='<div class="sim-heading"><div><span class="micro">TRAINING TRACE / 训练时间线</span><h2>同一条序列，两种深度</h2></div><span class="phase-tag" id="rnn-count"></span></div>'+
     '<div class="controls" role="group" aria-label="循环层深度"><button data-depth="1">单层双向</button><button data-depth="2">双层双向</button></div>'+
-    '<div id="rnn-lanes" class="rnn-lanes" aria-label="按层和时间显示状态"></div>'+
     '<div class="controls" aria-label="时间线播放控制"><button id="rnn-prev">上一步</button><button id="rnn-play" class="primary">播放</button><button id="rnn-next">下一步</button><button id="rnn-reset">回到输入</button></div>'+
+    '<div id="rnn-scheme" class="seq-graph" tabindex="0"></div><p id="rnn-abstract-caption" aria-live="polite"></p>'+
+    '<div id="rnn-lanes" class="rnn-lanes" aria-label="按层和时间显示状态"></div>'+
     '<div class="meter" id="rnn-film" aria-label="跳转训练阶段"></div>'+
     '<div id="rnn-caption" class="step" aria-live="polite"></div>';
   let depth=1,frame=0,run=null;
@@ -349,6 +480,14 @@ function recurrentDemo(){
     });
     grid+=row("预测 pₜ",s.pred.map(v=>frame>end?fmt(v):"·"),()=>frame===end+1||after);
     E("rnn-lanes").innerHTML=grid;
+    const widths=layers.map(()=>3),shown=Math.min(end,frame),symbolic=symbolicNew(sequenceBeats(widths,shown));
+    E("rnn-scheme").innerHTML=sequenceSchematic(widths,shown,back?"back":"forward","bi");
+    const outputs=symbolic?.joined.map(t=>"c"+t+" = [h→"+t+"; h←"+t+"]").join("、");
+    E("rnn-abstract-caption").textContent=frame===0?"起点：x₁、x₂、x₃ 可用；两条链的边界状态从零开始。":
+      frame<=end?"第 "+(symbolic.l+1)+" 层这一拍：得到 h→"+symbolic.i+" 与 h←"+symbolic.j+"。"+(outputs?" 现在可拼接 "+outputs+"。":" 还没有同一时间位的两路状态到齐。"):
+      back?"橙色箭头反过来：梯度沿前向依赖图倒着走，不是再跑一次从右往左读输入。":
+      frame===end+1?"顶层 c₁、c₂、c₃ 已就绪 → 分别得到 p₁、p₂、p₃。":
+      after?"新参数已应用；用同一序列重新计算全部状态和预测。":"p₁、p₂、p₃ 与对应标签比较 → 得到损失 L。";
     const values=a.grads.at(-1)[0];
     let expl=["输入到位","整条序列可见。两个方向的边界状态都初始化为 0。","h₀→ = 0；末端 h← = 0"];
     if(frame>0&&frame<=end){
@@ -655,7 +794,7 @@ const tracks=[
   ["cnn","02","空间",[["start","结构 · 局部连接与权重共享"],[null,"实验 · 滑窗与梯度累加"],[null,"代码 · 手写 CNN"]]],
   ["resnet","03","残差",[["start","结构 · 恒等与投影"],[null,"实验 · 捷径上的梯度"],[null,"代码 · 手写 BasicBlock"]]],
   ["densenet","04","密集连接",[["start","结构 · Concat 与通道来源"],[null,"实验 · 多层特征流和反向"],[null,"代码 · 手写 Dense Block"]]],
-  ["rnn","05","序列",[["start","结构与实验 · 双向及深层 RNN"],[null,"代码 · 手写堆叠 BiRNN"]]]
+  ["rnn","05","序列",[["start","结构与实验 · 双向及深层 RNN"],["pyramid","实验 · 金字塔 RNN"],[null,"代码 · 手写堆叠 BiRNN"]]]
 ];
 function saved(key,fallback){try{return localStorage.getItem(key)??fallback}catch{return fallback}}
 function save(key,val){try{localStorage.setItem(key,val)}catch{}}
@@ -687,25 +826,30 @@ function route(){
     E("crumbs").innerHTML=isSymbols?'<a href="#map">地图</a><span aria-hidden="true">›</span><b>图例</b>':'';
     road();return;
   }
-  routePage=routeModel==="mlp"&&chapters.some(([v])=>v===requestedPage)?requestedPage:"start";
+  const available=routeModel==="mlp"?chapters:routeModel==="rnn"?[chapters[0],["pyramid","02 金字塔 RNN"]]:chapters.slice(0,1);
+  routePage=available.some(([v])=>v===requestedPage)?requestedPage:"start";
   visited.add(routeModel+"/"+routePage);save("dl-atlas-visited",[...visited].join("|"));
-  const chap=chapters.find(([k])=>k===routePage)[1];
+  const chap=available.find(([k])=>k===routePage)[1];
   document.documentElement.style.setProperty("--accent","var(--"+({mlp:"blue",cnn:"green",resnet:"violet",densenet:"amber",rnn:"teal"}[routeModel])+")");
   E("crumbs").innerHTML='<a href="#map">地图</a><span aria-hidden="true">›</span><a href="#'+routeModel+'/start">'+names[routeModel]+'</a><span aria-hidden="true">›</span><b>'+chap+'</b>';
   E("lesson-num").textContent=model[routeModel].n;
   E("lesson-title").textContent=model[routeModel].title;
   E("lesson-intro").textContent=model[routeModel].lead;
-  E("tabs").innerHTML=(routeModel==="mlp"?chapters:chapters.slice(0,1)).map(([v,l])=>
+  E("tabs").innerHTML=available.map(([v,l])=>
     '<a href="#'+routeModel+'/'+v+'"'+(v===routePage?' aria-current="page"':'')+'>'+l+'</a>').join("");
-  E("overview").innerHTML=outline(routeModel);
+  if(routePage==="pyramid"){
+    E("lesson-title").textContent="Pyramid RNN：合并相邻时间步";
+    E("lesson-intro").textContent="和普通深层 BiRNN 用同一个双向结构，区别在跨层时怎样组织序列。";
+  }
+  E("overview").innerHTML=routePage==="pyramid"?'<section class="reader-card" id="rnn-pyramid"></section>':outline(routeModel);
   if(routeModel==="densenet")denseDemo();
-  if(routeModel==="rnn")recurrentDemo();
-  E("overview").hidden=routePage!=="start";E("lab").hidden=routePage!=="lab";E("coding").hidden=routePage!=="coding";
+  if(routePage==="pyramid")pyramidDemo();else if(routeModel==="rnn")recurrentDemo();
+  E("overview").hidden=routePage!=="start"&&routePage!=="pyramid";E("lab").hidden=routePage!=="lab";E("coding").hidden=routePage!=="coding";
   if(routePage==="lab")paint();
 }
 function installAtlasSearch(){
   const sheet=E("atlas-search"),button=E("search-open"),input=E("search-input"),list=E("search-list");
-  const extra={"mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","resnet/start":"捷径 残差 加法 shortcut","densenet/start":"concat 拼接 通道 growth","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度"};
+  const extra={"mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","resnet/start":"捷径 残差 加法 shortcut","densenet/start":"concat 拼接 通道 growth","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度","rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell"};
   const index=tracks.flatMap(([model,,info,stops])=>stops.filter(([slug])=>slug).map(([slug,title])=>{
     const key=model+"/"+slug;
     return {path:"#"+key,name:names[model],title,terms:(title+" "+names[model]+" "+info+" "+(extra[key]??"")).toLowerCase()};
