@@ -683,6 +683,31 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
   .lesson:has(#cnn-lenet:not([hidden])) .lesson-head h1{font-size:clamp(2rem,4.6vw,3rem);margin-bottom:7px}
   .lesson:has(#cnn-lenet:not([hidden])) .lesson-head p{margin-bottom:9px}
 }
+#lr-player{padding-top:12px;scroll-margin-top:66px}
+#lr-player h2{font-size:1.19rem;margin:3px 0}
+#lr-player input{accent-color:var(--accent)}
+.lenet-rbf-board{display:grid;grid-template-columns:minmax(220px,1fr) minmax(230px,1.35fr);gap:16px;align-items:center;border-block:1px solid var(--line);padding:8px 0}
+.lenet-rbf-board figure{margin:0;min-width:0}
+.lenet-rbf-board figcaption{font-size:.77rem;color:var(--muted);text-align:center}
+#lr-plot svg{width:100%;height:174px;display:block}
+#lr-plot svg text{fill:var(--ink);font:11px var(--mono)}
+.lr-axis,.lr-grid,.lr-link{stroke:var(--line);fill:none;stroke-width:1}
+.lr-link{stroke-dasharray:4 3}
+.lr-mark{fill:var(--surface);stroke:var(--muted);stroke-width:1.3}
+.lr-link.lr-picked,.lr-mark.lr-picked{stroke:var(--accent);stroke-width:2}
+.lr-actual{fill:var(--accent);stroke:var(--surface);stroke-width:1.35}
+.lr-dials{display:flex;justify-content:center;flex-wrap:wrap;gap:4px 10px}
+.lr-dials label{display:flex;align-items:center;gap:4px;font:12px var(--mono)}
+.lr-dials input{width:80px}
+.lr-dials output{min-width:34px}
+.lr-report table{width:100%;border-collapse:collapse;text-align:right;font:12px var(--mono)}
+.lr-report :is(th,td){padding:7px 5px;border-bottom:1px solid var(--line)}
+.lr-report th:first-child{text-align:left}
+.lr-report thead th{font:650 .78rem system-ui;color:var(--muted)}
+.lr-report small{color:var(--muted)}
+.lr-report tr[data-winner]{background:var(--wash);color:var(--accent)}
+.lr-report code{font:12px var(--mono);color:var(--muted)}
+@media(max-width:690px){.lenet-rbf-board{grid-template-columns:1fr}}
 #cnn-inception{padding:0;border:0;background:none;box-shadow:none}
 .inception-sheet{padding:14px 17px;border:1px solid var(--line);background:var(--surface);border-radius:14px}
 .in-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
@@ -2535,7 +2560,61 @@ function lenetField(size,layer,row,col){
   const box=(r,c)=>[r*jump,c*jump,r*jump+stage.rf-1,c*jump+stage.rf-1];
   return {jump,bounds:box(row,col),neighbor:stage.w>1?box(row,col+1<stage.w?col+1:col-1):null};
 }
-globalThis.NNlabLeNet=Object.freeze({shape:lenetShape,field:lenetField,connections:lenetC3.map(row=>Object.freeze(row.slice()))});
+const lenetPrototypes=[[-1,-1],[1,-1],[-1,1]];
+function lenetReadout(x,y){
+  if(![x,y].every(v=>Number.isFinite(v)&&Math.abs(v)<=2))throw RangeError("LeNet toy features");
+  const h=[x,y],norm=dot(h,h);
+  const rows=lenetPrototypes.map((p,i)=>{
+    const square=h.map((v,j)=>(v-p[j])**2),distance=square[0]+square[1];
+    return {label:"ABC"[i],p:p.slice(),square,distance,score:2*dot(p,h)-dot(p,p)};
+  });
+  const best=Math.min(...rows.map(r=>r.distance));
+  return {h,norm,rows,winners:rows.filter(r=>Math.abs(r.distance-best)<1e-10).map(r=>r.label)};
+}
+globalThis.NNlabLeNet=Object.freeze({shape:lenetShape,field:lenetField,readout:lenetReadout,
+  connections:lenetC3.map(row=>Object.freeze(row.slice()))});
+function setupLeNetReadout(){
+  const sheet=E("lr-player"),steps=["读取特征","平方距离","比较类别","同序线性分数"];
+  sheet.innerHTML='<header><span class="micro">LENET-5 / EUCLIDEAN RBF</span><h2>原版为什么选分数最小的类？</h2></header>'+
+    '<p class="stack-note">论文的 F6 有 84 个输出，每类有一个 84 维原型。这里缩成两个特征和三个虚构原型，只演示读出，不读取图像或预训练权重。</p>'+
+    '<div class="lenet-rbf-board"><figure><div id="lr-plot"></div><figcaption>拖动 h₁、h₂，观察特征点和固定原型的位置。</figcaption>'+
+    '<div class="lr-dials"><label for="lr-x">h₁ <input id="lr-x" type="range" min="-1.4" max="1.4" step=".1" value=".4"><output id="lr-xv"></output></label>'+
+    '<label for="lr-y">h₂ <input id="lr-y" type="range" min="-1.4" max="1.4" step=".1" value="-.5"><output id="lr-yv"></output></label></div></figure>'+
+    '<div class="lr-report"><table><thead><tr><th scope="col">原型 p</th><th scope="col">距离² ↓</th><th scope="col">线性分数 ↑</th></tr></thead><tbody id="lr-rows"></tbody></table>'+
+    '<p id="lr-choice"></p><code>距离² = ‖h‖² − (2p·h − ‖p‖²)</code></div></div>'+
+    '<p class="in-caption" id="lr-caption"></p>'+
+    '<div class="in-transport"><button id="lr-prev">上一步</button><button id="lr-play" class="primary">连续播放</button><button id="lr-next">下一步</button>'+timelineMarkup("lr")+'</div>'+
+    '<p class="stack-note">去掉每个类别共有的 ‖h‖² 再反转符号，只保留排序；这个受约束的线性分数不是概率，也不等于任意训练得到的线性分类头。<a href="https://bottou.org/papers/lecun-98h">原论文公式 (7)</a>。</p>';
+  let at=0;
+  const num=x=>Math.abs(x)<.0005?"0.00":x.toFixed(2),sx=x=>123+67*x,sy=y=>108-62*y;
+  function paint(i){
+    at=i;sheet.dataset.phase=String(i);
+    const [x,y]=[+E("lr-x").value,+E("lr-y").value],t=lenetReadout(x,y);
+    E("lr-xv").textContent=num(x);E("lr-yv").textContent=num(y);
+    E("lr-plot").innerHTML='<svg viewBox="0 0 246 216" role="img" aria-label="当前特征和三个固定类别原型的位置">'+
+      '<rect class="lr-grid" x="22.5" y="15" width="201" height="186"/><path class="lr-axis" d="M22.5 108H223.5M123 15V201"/>'+
+      '<text x="226" y="112">h₁</text><text x="128" y="12">h₂</text>'+
+      t.rows.map(r=>{const px=sx(r.p[0]),py=sy(r.p[1]),picked=i>=2&&t.winners.includes(r.label);
+        return (i?'<line class="lr-link'+(picked?' lr-picked':'')+'" x1="'+sx(x)+'" y1="'+sy(y)+'" x2="'+px+'" y2="'+py+'"/>':'')+
+          '<rect class="lr-mark'+(picked?' lr-picked':'')+'" x="'+(px-4)+'" y="'+(py-4)+'" width="8" height="8"/><text x="'+(px+8)+'" y="'+(py-8)+'">'+r.label+'</text>';
+      }).join("")+'<circle class="lr-actual" cx="'+sx(x)+'" cy="'+sy(y)+'" r="5"/><text x="'+(sx(x)+7)+'" y="'+(sy(y)+12)+'">h</text></svg>';
+    E("lr-rows").innerHTML=t.rows.map(r=>'<tr'+(i>=2&&t.winners.includes(r.label)?' data-winner':'')+'><th scope="row">'+r.label+
+      ' <small>('+r.p.join(", ")+')</small></th><td>'+(i?num(r.square[0])+" + "+num(r.square[1])+" = "+num(r.distance):"—")+
+      '</td><td>'+(i===3?num(r.score):"—")+'</td></tr>').join("");
+    E("lr-choice").textContent=i<2?"等距离算完，再比较。":t.winners.length>1?"并列最近："+t.winners.join(" / "):"最近原型："+t.winners[0];
+    E("lr-caption").textContent=[
+      "圆点是 F6 给出的特征，不是像素坐标。A、B、C 是固定原型。先拖一拖，猜哪一个更近。",
+      "每个特征分别算差值平方，再把两项相加。不会把三个类别的距离做归一化。",
+      "距离²越小越像该原型。移动特征可改变赢家，也可能出现并列。",
+      "每个类的共同项 ‖h‖² = "+num(t.norm)+"。无论是最小距离还是最大线性分数，排序相同；数值本身不同。"
+    ][i];
+  }
+  const clock=connectTimeline({prefix:"lr",playId:"lr-play",prevId:"lr-prev",nextId:"lr-next",
+    position:()=>at,end:()=>3,render:paint,label:i=>steps[i],interval:1400,onStart:()=>framePlayback(sheet)});
+  for(const id of ["lr-x","lr-y"])E(id).oninput=()=>clock.seek(at);
+  E("lr-detail").ontoggle=e=>{if(!e.target.open)clock.pause()};
+  paint(0);
+}
 function setupLeNet(){
   const host=E("cnn-lenet");
   host.innerHTML='<section class="lenet-sheet" aria-labelledby="lenet-title"><header class="lenet-head">'+
@@ -2552,6 +2631,7 @@ function setupLeNet(){
     '<label>输出列 <select id="lenet-column" aria-label="输出单元所在列"></select></label>'+
     '<p id="lenet-field-text"></p><p id="lenet-field-jump"></p></div></div>'+
     '<p class="stack-note">结构动画只演示尺寸与连接，不显示训练过程。显示格式：通道数 × 高 × 宽（省略批次）。<a href="https://bottou.org/papers/lecun-98h">原论文：第 II-B 节、图 2、表 I</a></p></section>'+
+    '<details class="stack-code" id="lr-detail"><summary>输出实验 · 比较原型距离</summary><section id="lr-player"></section></details>'+
     '<details class="stack-code"><summary>跑一下现代教学变体：保持尺寸，不冒充原版</summary>'+
     '<pre id="lenet-torch"><code>import torch\nfrom torch import nn\n\nfeatures = nn.Sequential(\n    nn.Conv2d(1, 6, 5), nn.Tanh(), nn.AvgPool2d(2),\n    nn.Conv2d(6, 16, 5), nn.Tanh(), nn.AvgPool2d(2),\n    nn.Conv2d(16, 120, 5), nn.Tanh(),\n)\nhead = nn.Sequential(nn.Flatten(), nn.Linear(120, 84),\n                     nn.Tanh(), nn.Linear(84, 10))\nfor width in (32, 36):\n    with torch.no_grad():\n        y = features(torch.ones(1, 1, width, width))\n        print(width, tuple(y.shape))\n        if width == 32:\n            print(&quot;logits:&quot;, tuple(head(y).shape))</code></pre>'+
     '<p>这个代码是形状练习：C3 全连接通道、池化无可学习参数，末端改成线性 logits。<a href="#cnn/coding">先手写更小的 CNN →</a></p></details>';
@@ -2632,7 +2712,7 @@ function setupLeNet(){
     trace=lenetShape(+e.target.value);
     timeline.seek(0);
   };
-  paint(0);
+  paint(0);setupLeNetReadout();
 }
 
 // The original paper's two consecutive 28×28 modules. Counts exclude bias.
