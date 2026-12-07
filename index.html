@@ -2434,6 +2434,18 @@ function hintMatmul(left,right){
   return {inner,out,message:"矩阵乘法输出形状是 "+hintTuple(out)+"。参与求和的轴长为 "+inner[0]+"，不出现在输出中。"+
     (leftVector||rightVector?"临时补给一维输入的轴也会去掉。":"批次轴只在左侧广播，最后两轴按矩阵乘法计算。")};
 }
+// The diagnostic names the matrices that reached one operation. They are
+// not necessarily the original tensor shapes, and don't identify a layer.
+function hintMatmulDiagnostic(raw){
+  const s=String(raw??"").trim();
+  if(s.length>200)return null;
+  const match=/^(?:RuntimeError:[ \t]*)?mat1 and mat2 shapes cannot be multiplied \(([0-9]{1,9})x([0-9]{1,9}) and ([0-9]{1,9})x([0-9]{1,9})\)$/i.exec(s);
+  if(!match)return null;
+  const [m,k,j,n]=match.slice(1).map(Number);
+  if(k===j)return null;
+  return {text:"左矩阵 "+hintTuple([m,k])+" 的最后一轴是 "+k+"，右矩阵 "+hintTuple([j,n])+" 的第一轴是 "+j+"，无法按这两个轴求和。",
+    next:"先看报错那一步的两个输入。如果那一步确实是 Linear，就核对它收到的特征宽度和该层的 in_features。报错中的行数可能已合并批次轴，不能据此推断原张量形状。"};
+}
 // Compare one explicitly reported scalar from the same input and output index.
 function hintScalar(raw){
   const s=String(raw??"").trim().normalize("NFKC");
@@ -2604,6 +2616,12 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
       const source=editor.value,run=context(),observation=run?.message?null:observeHintDraft(source);
       const line=run?.line??observation?.line;
       if(!run?.message&&!observation){offerObservationChoice();return;}
+      const matrix=hintMatmulDiagnostic(run?.message);
+      if(matrix){
+        presentEvidence("当前运行的矩阵乘法报错",matrix.text,matrix.next);
+        addJump("hint-draft-line",line,()=>source===editor.value&&run===context());
+        return;
+      }
       presentEvidence(run?.message?"这份代码刚才的本地报错":"当前草稿观察",run?.message||observation.message,
         run?.message&&!run.line?"运行器没有定位到某一行。先在终端对照预期与实际，不猜哪一行写错。":"");
       addJump("hint-draft-line",line,()=>source===editor.value&&(!run||run===context()));
@@ -2613,6 +2631,10 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
   function show(){
     output.replaceChildren();refine.replaceChildren();follow.hidden=true;
     if(!decision)return;
+    if(decision.matrix){
+      presentEvidence("你贴出的矩阵乘法报错",decision.matrix.text,decision.matrix.next);
+      return;
+    }
     if(!decision.key){
       output.textContent=decision.why;
       if(decision.unresolved)offerEvidence();
@@ -2640,7 +2662,12 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
     if(!decision)return;
     decision=null;level=0;show();
   }
-  E("hint-form").onsubmit=e=>{e.preventDefault();decision=resolve(question.value,choice.value,editor.value,context());level=0;show()};
+  E("hint-form").onsubmit=e=>{
+    e.preventDefault();
+    const matrix=choice.value?null:hintMatmulDiagnostic(question.value);
+    decision=matrix?{matrix}:resolve(question.value,choice.value,editor.value,context());
+    level=0;show();
+  };
   follow.onclick=()=>{if(decision?.key&&level<rules[decision.key].steps.length-1){level++;show()}};
   question.oninput=reset;choice.onchange=reset;
   return reset;
