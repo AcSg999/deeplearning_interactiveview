@@ -847,23 +847,23 @@ function decideHint(question,choice,source){
   return {options:[...new Set(options.concat(["inherit","syntax"]))].slice(0,6),why:"我还没定位到你卡在哪。先选一类，或说得更具体一点。"};
 }
 globalThis.DLHint=Object.freeze({decide:decideHint,topics:Object.freeze(Object.keys(hintRules))});
-function initHints(editor){
+function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null){
   let decision=null,level=0;
   const question=E("hint-question"),choice=E("hint-topic"),output=E("hint-result"),follow=E("hint-more"),refine=E("hint-refine");
-  choice.innerHTML='<option value="">我用自己的话描述</option>'+Object.entries(hintRules).map(([key,item])=>'<option value="'+key+'">'+item.label+'</option>').join("");
+  choice.innerHTML='<option value="">我用自己的话描述</option>'+Object.entries(rules).map(([key,item])=>'<option value="'+key+'">'+item.label+'</option>').join("");
   function show(){
     output.replaceChildren();refine.replaceChildren();follow.hidden=true;
     if(!decision)return;
     if(!decision.key){
       output.textContent=decision.why;
       for(const key of decision.options){
-        const b=document.createElement("button");b.type="button";b.textContent=hintRules[key].label;
-        b.onclick=()=>{choice.value=key;decision=decideHint(question.value,key,editor.value);level=0;show()};
+        const b=document.createElement("button");b.type="button";b.textContent=rules[key].label;
+        b.onclick=()=>{choice.value=key;decision=resolve(question.value,key,editor.value,context());level=0;show()};
         refine.append(b);
       }
       return;
     }
-    const rule=hintRules[decision.key],tag=document.createElement("small"),p=document.createElement("p");
+    const rule=rules[decision.key],tag=document.createElement("small"),p=document.createElement("p");
     tag.textContent=decision.why+" · "+rule.label+" · 第 "+(level+1)+" 层";
     p.textContent=rule.steps[level];output.append(tag,p);
     follow.hidden=level>=rule.steps.length-1;
@@ -873,10 +873,54 @@ function initHints(editor){
     if(!decision)return;
     decision=null;level=0;show();
   }
-  E("hint-form").onsubmit=e=>{e.preventDefault();decision=decideHint(question.value,choice.value,editor.value);level=0;show()};
-  follow.onclick=()=>{if(decision?.key&&level<hintRules[decision.key].steps.length-1){level++;show()}};
+  E("hint-form").onsubmit=e=>{e.preventDefault();decision=resolve(question.value,choice.value,editor.value,context());level=0;show()};
+  follow.onclick=()=>{if(decision?.key&&level<rules[decision.key].steps.length-1){level++;show()}};
   question.oninput=reset;choice.onchange=reset;
+  return reset;
 }
+const cnnHints={
+  channels:{label:"输入与输出通道",signal:/通道|nchw|in_channels|out_channels|channel(?:s)?\b/i,steps:[
+    "先把输入形状写成 N、C、H、W，指出哪一个轴描述每个像素有几组值。先别用图片宽度填卷积参数。",
+    "卷积的输入通道取自输入张量的 C；每组核产生一张输出特征图，输出通道数就是核的组数。",
+    "对照这题的说明：先圈输入 C，再数结构图里希望得到几张输出特征图。最后才确定空间核大小。"]},
+  kernel:{label:"卷积核、步幅或边界",signal:/卷积核|核大小|步幅|填充|kernel(?:_size)?\b|padding|stride|滤波器/i,steps:[
+    "把决定通道数的问题和决定窗口大小的问题拆开。先数一个窗口沿高和宽各覆盖几个像素。",
+    "问自己：核一格格移动时，窗口能完全放在图里多少次？本题不在边缘补像素。",
+    "在五格长的一行上画三个格宽的框。把框从左向右逐格挪，核对第一次和最后一次能完整放下的位置。"]},
+  pool:{label:"空间平均汇聚",signal:/平均|池化|汇聚|spatial|pool|\bmean\b|维度.*聚合|聚合.*维度/i,steps:[
+    "先用记号写出卷积后的四个轴。分类头前要给每个通道留下一个值；先圈出必须保留的轴。",
+    "你只需要让每张特征图的高和宽消失，批量轴和通道轴不能参加平均。",
+    "从最后一维往前数：哪两个负索引分别指向高和宽？先预测平均后形状有几维，再写调用。"]},
+  head:{label:"分类层与输出形状",signal:/分类头|分类层|类别|\blogits\b|\bclassifier\b|\blinear\b|输出形状|返回.*形状/i,steps:[
+    "在分类头前停一下：一条样本现在有几个特征？不要再乘图的宽和高。",
+    "分类层的输入宽度取池化后的通道数，输出宽度取类的数量。它输出分数，不要求和是 1。",
+    "用两条样本在纸上检查一次：第一维跟着样本数走，最后一维跟着类别数走。对照实际返回的是不是分类头之后的张量。"]},
+  activation:{label:"激活放在哪里",signal:/激活|relu|非线性/i,steps:[
+    "先分清这一步作用于哪张特征图。输入和最后的类别分数都不等于中间特征。",
+    "在卷积后、对空间做平均前想一下负值会怎么变。交换两步的顺序通常会改变结果。",
+    "挑一张含负值的特征图，分别算先截断再平均和先平均再截断，对照两次得到的数。"]},
+  syntax:{label:"语法或缩进",signal:/语法|冒号|缩进|括号|syntax|indent|parenthes/i,steps:[
+    "先看报错那一行和正上方一行，只检查声明是否结束、括号是否配对。",
+    "类方法的缩进比类多一层，方法体比方法声明再多一层。不要一次改几个地方。",
+    "只修第一处看得见的语法问题后重新运行，确认新的报错是否消失或移动。"]},
+  gradients:{label:"梯度或参数更新",signal:/梯度|反向|backward|gradient|权重更新|损失不降/i,steps:[
+    "先判断你看到的是输出、损失，还是参数更新之后的值。三个阶段不要混在一起。",
+    "同一个核滑到不同位置时重复使用。想想这些位置算出来的梯度应该如何汇到同一个参数。",
+    "回到 CNN 数值实验，选一个核格，对照九个位置的贡献。先确认单个符号，再看相加后的符号。"]}
+};
+function decideCnnHint(question,choice,_source,recent=null){
+  if(Object.hasOwn(cnnHints,choice))return {key:choice,why:"按你选的卡点"};
+  const q=String(question??"").trim().slice(0,250),corrected=correctedHintTopic(q);
+  const focus=corrected??q;
+  const options=Object.keys(cnnHints).filter(key=>cnnHints[key].signal.test(focus));
+  if(options.length===1)return {key:options[0],why:corrected===null?"根据你描述的卡点":"按你更正后的卡点"};
+  if(options.length>1)return {options,why:"这句话可以指几个不同的卡点。先挑你要解决的那个。"};
+  if(recent&&Object.hasOwn(cnnHints,recent.key)&&(/^(?:为什么报错[？?]?|怎么报错了[？?]?|这个错误[？?]?|why (?:this|the) error[?]?)$/i.test(q)||!q)){
+    return {key:recent.key,why:"按当前这份代码的运行提示"+(recent.line?"（第 "+recent.line+" 行）":"")};
+  }
+  return {options:Object.keys(cnnHints),why:"我还没定位到当前卡点。选一个结构，或描述你看到的输入、输出和错误。"};
+}
+globalThis.DLCnnHint=Object.freeze({decide:decideCnnHint});
 // Ordered original micro-examples. Each line group maps to one architecture
 // block; no snippet is inserted into the student's workbench.
 const examples={
@@ -965,7 +1009,7 @@ function setupCoding(lesson){
     '<div class="ide-panel-head"><b>终端 / Notebook 输出</b><div><button id="go-line" type="button" hidden>跳到报错行</button> <button id="clear-output" type="button">清空</button></div></div>'+
     '<pre id="cell-output" class="output" role="log" aria-live="polite">等待运行。</pre><div class="ide-bottom"><span id="cell-count">In [ ] · Python</span><span id="cursor-pos">行 1，列 1</span></div></div></div></div>';
   const input=E("code-cell"),painted=E("ide-colors"),numbers=E("ide-lines"),output=E("cell-output");
-  let ready=false,running=false,runCount=0,errorLine=null,leaveTab=false;
+  let ready=false,running=false,runCount=0,errorLine=null,leaveTab=false,recent=null,resetHints=()=>{};
   const current=()=>E("code-cell")===input;
   input.value=saved(draft,cnn?cnnCell:mlpCell);
   if(cnn)E("ide-guide").innerHTML=guide;
@@ -1002,7 +1046,7 @@ function setupCoding(lesson){
     const source=tab==="source";
     E("ide-workarea").hidden=!source;E("ide-guide").hidden=tab!=="guide";
     E("ide-tab").hidden=!source;E("ide-examples").hidden=tab!=="examples";
-    E("ide-hints").hidden=cnn||tab==="examples";
+    E("ide-hints").hidden=tab==="examples";
     for(const name of ["source","guide","examples"]){
       if(name===tab)E("show-"+name).setAttribute("aria-current","true");else E("show-"+name).removeAttribute("aria-current");
     }
@@ -1025,18 +1069,21 @@ function setupCoding(lesson){
     if(!ready)await probe();
     if(!current())return;
     if(!ready){write(["后端未连接。请启动 python serve.py 并从 localhost 打开工作台。"],"fail");return}
-    running=true;const n=++runCount;errorLine=null;E("go-line").hidden=true;
+    running=true;const n=++runCount,submitted=input.value;errorLine=null;recent=null;resetHints();E("go-line").hidden=true;
     E("cell-count").textContent="In ["+n+"] · 正在执行";
     E("run-cell").disabled=E("grade-cell").disabled=true;
     status("PyTorch CPU · 忙碌",true);
     write(["In ["+n+"]: "+(mode==="grade"?"检查模型与梯度":"运行公开样例")+"…"]);
     try{
       const r=await fetch("/api/run",{method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({mode,lesson,source:input.value}),signal:AbortSignal.timeout(10000)});
+        body:JSON.stringify({mode,lesson,source:submitted}),signal:AbortSignal.timeout(10000)});
       const data=await r.json();
       if(!current())return;
       write(["Out ["+n+"]",...(Number.isInteger(data.line)?["第 "+data.line+" 行"]:[]),...(Array.isArray(data.lines)?data.lines:["无输出。"])],data.ok?"pass":"fail");
       if(Number.isInteger(data.line)){errorLine=data.line;E("go-line").hidden=false}
+      if(cnn&&!data.ok&&input.value===submitted&&Object.hasOwn(cnnHints,data.hint)){
+        recent={key:data.hint,line:errorLine};
+      }
     }catch{
       ready=false;if(current())write(["运行未完成。请确认 localhost 后端仍在运行，再试一次。"],"fail");
     }finally{
@@ -1047,7 +1094,7 @@ function setupCoding(lesson){
     }
   }
   E("run-cell").onclick=()=>execute("run");E("grade-cell").onclick=()=>execute("grade");
-  E("clear-output").onclick=()=>{errorLine=null;E("go-line").hidden=true;write(["等待运行。"])};
+  E("clear-output").onclick=()=>{errorLine=null;recent=null;resetHints();E("go-line").hidden=true;write(["等待运行。"])};
   E("go-line").onclick=()=>{
     if(errorLine===null)return;show("source",true);
     const lines=input.value.split("\n"),row=Math.max(0,Math.min(lines.length-1,errorLine-1));
@@ -1062,7 +1109,7 @@ function setupCoding(lesson){
     const a=document.createElement("a"),url=URL.createObjectURL(new Blob([input.value],{type:"text/plain;charset=utf-8"}));
     a.href=url;a.download=file;a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);
   };
-  input.oninput=()=>{save(draft,input.value);paintEditor()};
+  input.oninput=()=>{recent=null;if(cnn)resetHints();save(draft,input.value);paintEditor()};
   input.onscroll=syncScroll;
   for(const type of ["click","keyup","select"])input.addEventListener(type,coords);
   input.addEventListener("keydown",e=>{
@@ -1076,13 +1123,9 @@ function setupCoding(lesson){
     }
     leaveTab=false;
   });
-  if(cnn){
-    E("ide-hints").hidden=true;
-    E("open-hints").onclick=()=>{show("guide");E("ide-guide").querySelector("summary").focus()};
-  }else{
-    initHints(input);
-    E("open-hints").onclick=()=>{show("source");E("ide-hints").open=true;E("hint-question").focus()};
-  }
+  if(cnn)E("hint-question").placeholder="例如：怎么只平均空间维度？";
+  resetHints=cnn?initHints(input,cnnHints,decideCnnHint,()=>recent):initHints(input);
+  E("open-hints").onclick=()=>{show("source");E("ide-hints").open=true;E("hint-question").focus()};
   paintEditor();probe();
 }
 const names={mlp:"MLP",cnn:"CNN",resnet:"ResNet",densenet:"DenseNet",rnn:"RNN"};

@@ -80,9 +80,17 @@ class CNNRunnerTest(unittest.TestCase):
     def test_only_supports_the_expected_spatial_axes(self):
         with self.assertRaises(LessonError) as failure:
             run_cnn(CNN_MODEL.replace("dim=(-2, -1)", "dim=(-2, -3)"), False)
+        self.assertEqual(failure.exception.hint, "pool")
         self.assertTrue(failure.exception.line)
-        with self.assertRaisesRegex(LessonError, "卷积层"):
+        with self.assertRaisesRegex(LessonError, "卷积层") as failure:
             run_cnn(CNN_MODEL.replace("kernel_size=3", "kernel_size=7"), False)
+        self.assertEqual(failure.exception.hint, "kernel")
+        with self.assertRaises(LessonError) as failure:
+            run_cnn(CNN_MODEL.replace("nn.Conv2d(1, 2", "nn.Conv2d(2, 2"), False)
+        self.assertEqual(failure.exception.hint, "channels")
+        with self.assertRaises(LessonError) as failure:
+            run_cnn(CNN_MODEL.replace("1, 2, kernel_size=3", "2, 4, kernel_size=5"), False)
+        self.assertIsNone(failure.exception.hint)
 
     def test_positional_forms_and_exercise_specific_layer_boundary(self):
         alt = CNN_MODEL.replace("kernel_size=3", "3").replace("dim=(-2, -1)", "(-1, -2)")

@@ -19,14 +19,15 @@ NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,31}\Z")
 
 
 class LessonError(ValueError):
-    def __init__(self, message, line=None):
+    def __init__(self, message, line=None, hint=None):
         super().__init__(message)
         self.line = line
+        self.hint = hint
 
 
-def need(condition, node, message):
+def need(condition, node, message, hint=None):
     if not condition:
-        raise LessonError(message, getattr(node, "lineno", None))
+        raise LessonError(message, getattr(node, "lineno", None), hint)
 
 
 def path(node):
@@ -48,7 +49,7 @@ def parse_model(source, lesson="mlp"):
     try:
         tree = ast.parse(source)
     except (SyntaxError, ValueError, RecursionError) as err:
-        raise LessonError("语法错误：请检查冒号、括号和缩进。", getattr(err, "lineno", None)) from None
+        raise LessonError("语法错误：请检查冒号、括号和缩进。", getattr(err, "lineno", None), "syntax" if cnn else None) from None
     need(sum(1 for _ in ast.walk(tree)) <= 360, tree, "练习仅支持一个小模型。")
     classes = []
     for node in tree.body:
@@ -109,9 +110,15 @@ def parse_model(source, lesson="mlp"):
                 need(len(args) == 2 and len(value.keywords) == 1
                     and value.keywords[0].arg == "kernel_size", value, "这里只支持 kernel_size 作为关键字参数。")
                 args.append(value.keywords[0].value)
-            need(len(args) == 3 and all(isinstance(v, ast.Constant) and type(v.value) is int
-                for v in args) and tuple(v.value for v in args) == (1, 2, 3), value,
-                "卷积层要求 1 个输入通道、2 个输出通道和 3×3 核。")
+            sizes = tuple(v.value for v in args) if all(
+                isinstance(v, ast.Constant) and type(v.value) is int for v in args) else ()
+            detail = None
+            if sizes == (1, 2) or len(sizes) == 3 and sizes[:2] == (1, 2):
+                detail = "kernel"
+            elif len(sizes) == 3 and sizes[2] == 3:
+                detail = "channels"
+            need(sizes == (1, 2, 3), value,
+                "卷积层要求 1 个输入通道、2 个输出通道和 3×3 核。", detail)
             layers[where[1]] = ("conv", 1, 2, 3)
             continue
         need(not value.keywords, value, "请使用位置参数定义 Linear 或 ReLU。")
@@ -147,17 +154,17 @@ def parse_model(source, lesson="mlp"):
         if cnn and isinstance(node.func, ast.Attribute) and node.func.attr == "mean":
             if node.keywords:
                 need(not node.args and len(node.keywords) == 1 and node.keywords[0].arg == "dim",
-                    node, "平均汇聚只接受空间轴 dim=(-2, -1)。")
+                    node, "平均汇聚只接受空间轴 dim=(-2, -1)。", "pool")
                 dims = node.keywords[0].value
             else:
-                need(len(node.args) == 1, node, "请指定平均汇聚的两个空间轴。")
+                need(len(node.args) == 1, node, "请指定平均汇聚的两个空间轴。", "pool")
                 dims = node.args[0]
             def is_neg_dim(n, expected):
                 return isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.USub) and isinstance(n.operand, ast.Constant) and type(n.operand.value) is int and n.operand.value == expected
             need(isinstance(dims, (ast.Tuple, ast.List)) and len(dims.elts) == 2
                 and (all(is_neg_dim(n,d) for n,d in zip(dims.elts,[2,1]))
                     or all(is_neg_dim(n,d) for n,d in zip(dims.elts,[1,2]))),
-                node, "平均汇聚只接受空间轴 dim=(-2, -1)。")
+                node, "平均汇聚只接受空间轴 dim=(-2, -1)。", "pool")
             return ("spatial_mean", expression(node.func.value, depth + 1), "builtin")
         need(not node.keywords, node, "这里的层调用请使用位置参数。")
         fn = path(node.func)
@@ -198,7 +205,7 @@ class ParsedNetwork(nn.Module):
             if op == "builtin":
                 if name == "spatial_mean":
                     if arg.ndim != 4:
-                        raise LessonError("空间平均要接收形状 [N, C, H, W] 的四维特征图。")
+                        raise LessonError("空间平均要接收形状 [N, C, H, W] 的四维特征图。", hint="pool")
                     return arg.mean(dim=(-2, -1))
                 return torch.relu(arg)
             return self.layers[self.lookup[name]](arg)
@@ -271,7 +278,7 @@ def run_cnn(source, grade):
     def check_input(batch):
         actual = model(batch)
         if actual.shape != (batch.shape[0], 3):
-            raise LessonError(f"输出形状应为 ({batch.shape[0]}, 3)，当前是 {tuple(actual.shape)}。")
+            raise LessonError(f"输出形状应为 ({batch.shape[0]}, 3)，当前是 {tuple(actual.shape)}。", hint="head")
         return actual
     try:
         x, target = samples[:1], targets[:1]
@@ -373,7 +380,7 @@ class Handler(BaseHTTPRequestHandler):
             result = runner(request.get("source"), request["mode"] == "grade")
             self.result(200, result)
         except LessonError as err:
-            self.result(422, {"ok": False, "line": err.line, "lines": [str(err)]})
+            self.result(422, {"ok": False, "line": err.line, "lines": [str(err)], "hint": err.hint})
         except (ValueError, OSError, RecursionError):
             self.result(400, {"ok": False, "lines": ["请求无法读取。"]})
         finally:
