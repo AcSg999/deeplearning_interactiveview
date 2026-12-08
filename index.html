@@ -1210,6 +1210,17 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .dg-slot{fill:none;stroke:var(--line);stroke-width:1;stroke-dasharray:2 3}
 #dg-paths path{fill:none;stroke-width:1.45;stroke:var(--rm-hue);stroke-dasharray:3 3}
 .dense-growth-fresh{--rm-hue:var(--teal)}
+#res-stack-panel[hidden]{display:none}
+#rx-board{display:block;width:min(100%,880px);margin:auto}
+.rx-compare{margin:.2em 0 .5em}
+.rx-wire{fill:none;stroke:var(--rm-hue);stroke-width:1.3;stroke-dasharray:2.5 3}
+.rx-slot rect{fill:var(--surface);stroke:var(--line)}
+.rx-slot text,.rx-token text{text-anchor:middle;fill:var(--ink)}
+.rx-slot text,.rx-hint{font-size:11px}
+.rx-hint{fill:var(--muted)}
+.rx-row{font-size:14px;font-weight:740;fill:var(--ink)}
+.rx-slot .rx-value,.rx-token text{font:11px ui-monospace,monospace}
+.rx-token rect{fill:var(--surface);stroke:var(--rm-hue);stroke-width:1.45}
 .dr-modes{margin:0 0 10px}
 .dr-modes [aria-pressed=true]{border-color:var(--teal);color:var(--teal)}
 #dg-forward-view[hidden],#dg-reverse-view[hidden]{display:none}
@@ -6140,6 +6151,110 @@ function setupResOrder(el){
   paint(0);
 }
 
+function resStackTrace(depth=4,variant="base",residual=true){
+  if(![2,4].includes(depth)||!["base","closed","cancel"].includes(variant))
+    throw RangeError("Invalid stack example");
+  let x=1;
+  const layers=Array.from({length:depth},(_,i)=>{
+    const gate=i===1&&variant==="closed",cancel=i===1&&variant==="cancel";
+    const f=gate?.4*Math.max(0,x-4):cancel?2-x:.4*x;
+    const d=gate?(x>4?.4:0):cancel?-1:.4;
+    const y=f+(residual?x:0);
+    const step={x,y,f,d};x=y;return step;
+  });
+  let upstream=1;
+  for(let i=depth-1;i>=0;i--){
+    const a=layers[i],main=upstream*a.d,direct=residual?upstream:0,down=main+direct;
+    Object.assign(a,{upstream,main,direct,down});
+    upstream=down;
+  }
+  return {layers,output:x,inputGrad:upstream};
+}
+function setupResStack(el){
+  E("res-lens-bottleneck").insertAdjacentHTML("afterend",'<button id="res-lens-stack" aria-pressed="false">多块堆叠 · 梯度</button>');
+  el.insertAdjacentHTML("beforeend",`<section id="res-stack-panel" class="merge-sheet" hidden aria-labelledby="rx-title">
+    <header class="merge-head"><div><span class="micro">RESNET / CHAIN RULE</span><h2 id="rx-title">叠多层之后，捷径能保住梯度吗？</h2></div>
+      <label>深度 <select id="rx-depth"><option value="4">4 块</option><option value="2">2 块</option></select></label></header>
+    <div class="merge-readout rx-compare"><label>第 2 块 <select id="rx-case"><option value="base">主路斜率 0.4</option><option value="closed">主路 ReLU 关闭 · 0</option><option value="cancel">主路斜率 −1</option></select></label><output id="rx-summary"></output></div>
+    <svg id="rx-board" viewBox="0 0 880 237" role="img" aria-label="两行对照，从输出向输入逐块反传">
+      <path d="M20 120H860" class="merge-divider"/><g id="rx-layout"></g>
+    </svg>
+    <div class="merge-controls in-transport"><button id="rx-play" type="button" class="primary">播放</button><button id="rx-next" type="button">回传一块</button>
+      <label class="timeline"><span>播放进度</span><input id="rx-seek" type="range" min="0" max="100" value="0"><span id="rx-time"></span></label></div>
+    <p class="stack-note" id="rx-detail" aria-live="polite"></p>
+    <p class="stack-note">两行使用相同的标量 F，输出端梯度固定为 1；不含 BN、投影或相加后的激活。演示链式法则，不更新权重。<a href="https://arxiv.org/abs/1603.05027">Identity Mappings §2</a></p>
+  </section>`);
+  const play=E("rx-play"),svg=E("rx-layout"),slider=E("rx-seek"),select=E("rx-case"),dsel=E("rx-depth");
+  let n=4,position=0,replay=0,playing=false,start=0,layout=[],data=[];
+  const num=x=>Number(x.toFixed(4)).toString().replace("-","−");
+  const node=(id,x,y,caption)=>`<g class="rx-slot"><rect x="${x-37}" y="${y-15}" width="74" height="30" rx="4"/><text x="${x}" y="${y-25}">${caption}</text><text id="${id}" class="rx-value" x="${x}" y="${y+4}">·</text></g>`;
+  const token=(id,kind)=>`<g id="${id}" class="rx-token ${kind}" visibility="hidden"><rect x="-30" y="-11" width="60" height="22" rx="4"/><text y="4"></text></g>`;
+  function build(){
+    n=+dsel.value;
+    data=[true,false].map(r=>resStackTrace(n,select.value,r));
+    const left=171,right=804;
+    layout=Array.from({length:n+1},(_,k)=>left+(right-left)*k/n);
+    svg.innerHTML=[69,181].map((y,r)=>{
+      const color=r?"merge-main":"merge-skip";
+      return `<g class="${color}"><text x="25" y="${y-3}" class="rx-row">${r?"无捷径":"恒等捷径"}</text>
+        <text x="25" y="${y+19}" class="rx-hint">${r?"只乘 F′":"主路 + 直达"}</text>
+        <path class="rx-wire" d="M${right} ${y}H${left}"/>
+        ${layout.map((x,k)=>node(`rx-g-${r}-${k}`,x,y,k===n?"输出梯度":k===0?"输入梯度":"过第 "+(k+1)+" 块")).join("")}
+        ${data[r].layers.map((a,k)=>`<text class="rx-hint" x="${(layout[k]+layout[k+1])/2}" y="${y+33}" text-anchor="middle">${r?"× "+num(a.d):"× (1 "+(a.d<0?"− ":"+ ")+num(Math.abs(a.d))+")"}</text>`).join("")}
+        ${token("rx-moving-"+r,r?color:"merge-result")}${r===0?token("rx-direct","merge-skip"):""}</g>`;
+    }).join("");
+  }
+  function place(key,x,y,label,visible){
+    const p=E(key),t=p.querySelector("text");
+    p.setAttribute("visibility",visible?"visible":"hidden");
+    p.setAttribute("transform",`translate(${x} ${y})`);
+    if(t.textContent!==label)t.textContent=label;
+  }
+  function draw(){
+    const f=position*n/100,done=Math.min(n,Math.floor(f+1e-8));
+    const k=n-done-1,t=f-done,details=[];
+    data.forEach((s,r)=>{
+      const y=r?181:69;
+      for(let j=0;j<=n;j++){
+        const show=j>=n-done;
+        E(`rx-g-${r}-${j}`).textContent=show?num(j===n?1:s.layers[j].down):"·";
+      }
+      const a=s.layers[k],visible=!!a&&t>.018&&t<.983;
+      const x=a?layout[k+1]+(layout[k]-layout[k+1])*t:layout[0],bend=Math.sin(Math.PI*t);
+      place("rx-moving-"+r,x,y+(r?0:17*bend),a?num(a.main):"",visible);
+      if(!r)place("rx-direct",x,y-24*bend,a?num(a.direct):"",visible);
+      if(a)details.push(a);
+    });
+    const a=details[0],b=details[1];
+    const note=a?`第 ${k+1} 块：有捷径 ${num(a.direct)} + (${num(a.main)}) ≈ ${num(a.down)}；无捷径只传 ${num(b.down)}。`:
+      select.value==="cancel"?"第 2 块的捷径项与主路项抵消。存在一条恒等路径，并不保证总梯度非零。":
+      select.value==="closed"?"第 2 块的主路梯度归零；只有带恒等捷径的这行仍能穿过这一块。":
+      "每过一块，两行分别乘以 1.4 和 0.4；恒等捷径也不保证梯度大小总是稳定。";
+    if(E("rx-detail").textContent!==note)E("rx-detail").textContent=note;
+    E("rx-summary").textContent=done===n?"输入梯度  "+data.map(v=>num(v.inputGrad)).join(" / "):"已回传 "+done+" / "+n+" 块";
+    play.textContent=playing?"暂停":position>=100?"重播":"播放";
+    slider.value=Math.round(position);slider.setAttribute("aria-valuetext",`已回传 ${done} / ${n} 块`);
+    E("rx-time").textContent=Math.round(position)+"%";
+  }
+  function stop(){playing=false;cancelAnimationFrame(replay);draw();}
+  function seek(v){position=v;stop();}
+  function tick(now){
+    position=Math.min(100,(now-start)/32);draw();
+    if(position>=100)stop();else replay=requestAnimationFrame(tick);
+  }
+  play.onclick=()=>{
+    if(playing){stop();return;}
+    if(reducedMotion.matches){seek(100);return;}
+    if(position>=100)position=0;
+    playing=true;start=performance.now()-position*32;activeTimeline=stop;draw();replay=requestAnimationFrame(tick);
+  };
+  slider.oninput=()=>seek(+slider.value);
+  E("rx-next").onclick=()=>seek(position>=100?0:Math.min(100,(Math.floor(position*n/100)+1)*100/n));
+  select.onchange=dsel.onchange=()=>{build();seek(0)};
+  E("res-lens-stack").onclick=()=>el.residualView("stack");
+  build();draw();
+}
+
 function setupResEpochs(el){
   const manual=el.querySelector(".lab"),lead=el.querySelector(".lab-lead");
   lead.insertAdjacentHTML("beforebegin",'<div class="mlp-lenses" role="group" aria-label="残差实验模式">'+
@@ -6200,9 +6315,10 @@ function setupResEpochs(el){
     E("res-spatial-panel").hidden=mode!=="spatial";
     E("res-order-panel").hidden=mode!=="order";
     E("res-bottleneck-panel").hidden=mode!=="bottleneck";
-    E("res-scope-note").hidden=mode==="spatial"||mode==="order"||mode==="bottleneck";
+    E("res-stack-panel").hidden=mode!=="stack";
+    E("res-scope-note").hidden=mode==="spatial"||mode==="order"||mode==="bottleneck"||mode==="stack";
     manual.hidden=mode!=="step";lead.hidden=mode!=="step";
-    ["step","epochs","spatial","order","bottleneck"].forEach(name=>E("res-lens-"+name).setAttribute("aria-pressed",String(mode===name)));
+    ["step","epochs","spatial","order","bottleneck","stack"].forEach(name=>E("res-lens-"+name).setAttribute("aria-pressed",String(mode===name)));
   };
   E("res-lens-step").onclick=()=>el.residualView("step");
   E("res-lens-epochs").onclick=()=>el.residualView("epochs");
@@ -6702,6 +6818,7 @@ function setupResidualLab(){
   setupResSpatial(el);
   setupResOrder(el);
   setupResBottleneck(el);
+  setupResStack(el);
 }
 
 const epochExamples=[
