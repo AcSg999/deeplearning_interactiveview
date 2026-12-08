@@ -5779,6 +5779,21 @@ function hintGradFlags(needs,leaf,fn){
   return {kind:"unknown",text:"这一组属性不属于这里覆盖的常见张量。请核对三个值是否都来自同一个对象、同一次运行；先不猜原因。"};
 }
 globalThis.NNlabGradEvidence=Object.freeze({inspect:hintGradFlags});
+function hintInferenceTensor(raw){
+  const s=String(raw??"").trim().replace(/^RuntimeError:[ \t]*/,"");
+  const saved=/^Inference tensors cannot be saved for backward(?:\.(?: To work around you can make a clone to get a normal tensor and use it in autograd\.)?)?$/.test(s);
+  const requires=/^Setting requires_grad=True on inference tensor outside InferenceMode is not allowed\.?$/.test(s);
+  if(!saved&&!requires)return null;
+  return {kind:"inference-tensor",title:saved?"推理张量进了需要保存输入的反向路径":"退出推理模式，不会把旧张量变成普通张量",
+    text:saved?"反向计算可能需要保存某个输入，即使那个输入本身不用梯度。报错通常发生在前向保存时，不是反向过了很多步才出错。":
+      "这个张量是在 inference_mode 下产生的。出了作用域后，直接打开 requires_grad 不会把它变回能记录历史的张量。",
+    next:"在失败操作前看各输入的 is_inference()，找到哪个值来自推理或缓存。再确认要训练的是后续层，还是也要穿过产生它的那段计算。"};
+}
+function hintInferencePurpose(purpose){
+  if(purpose==="frozen")return "若这份值只是固定特征、数据或目标，后面的模型仍可求导。先核对是否只需在推理作用域之外得到同值的普通张量；在推理作用域之内复制不解决这条边界。";
+  if(purpose==="origin")return "如果梯度要回到产生该值的模型，复制已算出的值也接不回旧计算图。先找生成它的那一步，检查为什么被放在 inference_mode 或 no_grad 里。";
+  return "同一个报错不能回答你要训练哪一段。先确认产生这个值的模型这轮要不要更新。";
+}
 function hintGradDiagnostic(raw){
   const s=String(raw??"").trim();
   if(/^(?:RuntimeError: )?element 0 of tensors does not require grad and does not have a grad_fn\.?$/.test(s))
@@ -6284,7 +6299,7 @@ function hintNumpyPurpose(mode,use){
   return "先选下一步要拿这个值做什么，线索才不会把训练和读数混在一起。";
 }
 function hintPastedDiagnostic(raw){
-  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintPool2dExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintNumpyBoundary(raw)??hintSoftLoss(raw)??hintEmptyOptimizer(raw)??hintOptimizerOverlap(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintLayerNormSuffix(raw)??hintGroupNormDiagnostic(raw)??hintClipNonfinite(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintPackDiagnostic(raw)??hintGatherDiagnostic(raw)??hintStackDiagnostic(raw)??hintGradientShapeDiagnostic(raw)??hintComplexBackward(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
+  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintPool2dExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintInferenceTensor(raw)??hintGradDiagnostic(raw)??hintNumpyBoundary(raw)??hintSoftLoss(raw)??hintEmptyOptimizer(raw)??hintOptimizerOverlap(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintLayerNormSuffix(raw)??hintGroupNormDiagnostic(raw)??hintClipNonfinite(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintPackDiagnostic(raw)??hintGatherDiagnostic(raw)??hintStackDiagnostic(raw)??hintGradientShapeDiagnostic(raw)??hintComplexBackward(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
   if(evidence)return evidence;
   const matrix=hintMatmulDiagnostic(raw);
   return matrix?{...matrix,kind:"matrix",title:"矩阵乘法报错"}:null;
@@ -6660,6 +6675,18 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
       summary.textContent="核对失败调用的两份实际形状";
       details.append(summary);refine.append(details);
       offerComparison("gradient-shape","核对对应轴",["完整起始梯度 shape","对应输出 shape"],"(2, 3)",(a,b)=>hintGradientShapeClue(a,b,q),details);
+    }
+    if(q.kind==="inference-tensor"){
+      const details=document.createElement("details"),summary=document.createElement("summary"),label=document.createElement("label");
+      const select=document.createElement("select"),body=document.createElement("p");
+      details.id="hint-inference";details.className="hint-helper";
+      summary.textContent="按训练边界给下一步";
+      select.id="hint-inference-purpose";body.id="hint-inference-clue";body.setAttribute("role","status");
+      label.append("这份值 ",select);
+      select.append(new Option("用途还没确定",""),new Option("固定，只有后续模型要训练","frozen"),
+        new Option("梯度也要回到生成它的模型","origin"));
+      const paint=()=>{body.textContent=hintInferencePurpose(select.value)};
+      select.onchange=paint;paint();details.append(summary,label,body);refine.append(details);
     }
     if(q.kind==="complex-backward"){
       const details=document.createElement("details"),summary=document.createElement("summary"),label=document.createElement("label");
