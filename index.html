@@ -4616,8 +4616,15 @@ function hintFreedGraphClue(observed){
     inspect:"如果失败行只是读保存量，先核对它是否可以在释放前观测，或用一次独立前向重新取得。此时不必假设模型还要多反传一次。"
   })[observed]??"先抄下失败行，并标出产生它所需张量的那次 forward 和第一次梯度调用；没有这三处，不能区分上面的情形。";
 }
+function hintImplicitGradDiagnostic(raw){
+  // Distinct from a complex scalar, a mismatching supplied gradient, or a detached tensor.
+  if(!/^(?:RuntimeError:[ \t]*)?grad can be implicitly created only for scalar outputs\.?$/.test(String(raw??"").trim()))return null;
+  return {kind:"implicit-grad",title:"反向需要为非单元素输出指定起始梯度",
+    text:"至少有一个要反传的输出不是恰好一个元素，且没有给它对应的起始梯度。报错不说明你算的是逐样本损失还是模型输出。",
+    next:"先查看传给 backward 或 autograd.grad 的输出 shape 和 numel()，再确认你要优化一个总目标，还是按权重从若干输出回传。先别随意加 mean()。"};
+}
 function hintPastedDiagnostic(raw){
-  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw);
+  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintImplicitGradDiagnostic(raw);
   if(evidence)return evidence;
   const matrix=hintMatmulDiagnostic(raw);
   return matrix?{...matrix,kind:"matrix",title:"矩阵乘法报错"}:null;
@@ -4779,6 +4786,18 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
       summary.textContent="为什么 eval 不一定解决？";
       detail.textContent="这句提示说的是归一化用了当前输入的统计量，不证明整个模型在训练。比如当 BatchNorm 不保存 running statistics 时，eval 仍会用当前批次。先核对这一层实际用的统计量，再决定训练和推理该怎么处理。";
       details.append(summary,detail);refine.append(details);
+    }
+    if(q.kind==="implicit-grad"){
+      const details=document.createElement("details"),summary=document.createElement("summary"),list=document.createElement("ul");
+      details.id="hint-implicit-grad";details.className="hint-helper";
+      summary.textContent="确认你的目标再选下一步";
+      for(const text of [
+        "如果是训练用的逐样本损失，先核对题目要总和、均值还是带权归约；这三种选法决定样本怎样贡献梯度。",
+        "如果是模型的多元素输出，先确定每个位置要多大的权重，再核对给单个输出的起始梯度形状。全 1 只会得到所有位置梯度的和，不会分别给出每个输出的梯度。"
+      ]){
+        const item=document.createElement("li");item.textContent=text;list.append(item);
+      }
+      details.append(summary,list);refine.append(details);
     }
     if(q.kind==="freed-graph"){
       const details=document.createElement("details"),summary=document.createElement("summary"),label=document.createElement("label");
