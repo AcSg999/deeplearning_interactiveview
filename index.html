@@ -4031,6 +4031,40 @@ function correctedHintTopic(q){
   // Do not guess when the second clause itself makes another correction.
   return /而是|,\s*but\b/i.test(m[1])?"":m[1];
 }
+// Scope only when the learner explicitly introduces the current question.
+// Mask quotations for marker detection; their contents are not instructions.
+function hintCurrentQuestion(raw,rules){
+  const s=String(raw??"").trim();
+  if(!s||s.length>1800)return null;
+  const pairs={'"':'"',"'":"'",'“':'”','‘':'’','「':'」','『':'』','`':'`'};
+  let end="",visible="";
+  for(let i=0;i<s.length;i++){
+    const c=s[i];
+    if(end){
+      if(c==="\\"&&i+1<s.length){visible+="  ";i++;continue;}
+      if(c===end)end="";
+      visible+=" ";
+    }else if(Object.hasOwn(pairs,c)&&!((c==="'"||c==="‘")&&/[A-Za-z0-9]/.test(s[i-1]??""))){
+      end=pairs[c];visible+=" ";
+    }else visible+=c;
+  }
+  if(end)return null;
+  const re=/(?:^|[。；;？?!！\n]|[.,](?=\s)|[，])[ \t]*(?:(?:但[ \t]*)?我(?:现在|真正|实际)?(?:想问的是|的问题是)[ \t]*[:：]?|(?:but[ \t]+)?my[ \t]+(?:actual[ \t]+|real[ \t]+|current[ \t]+)?question[ \t]+is\b[ \t]*[:,]?)/giu;
+  const matches=[...visible.matchAll(re)];
+  if(!matches.length)return null;
+  const unknown=why=>({options:[],unresolved:true,why});
+  if(matches.length!==1)return unknown("你标出了不止一个当前问题。先挑其中一个，不猜你的优先级。");
+  const m=matches[0],at=m.index+m[0].trimEnd().length;
+  const focus=s.slice(at).trim();
+  if(!focus)return unknown("还缺你现在想问的内容。只写一个卡点；如果报错，就贴最后一行。");
+  const inactive=pauseHintRequest(focus)??orderedHintRequest(focus,rules)??hintScopedContext(focus,rules)??hintMissingObservation(focus);
+  if(inactive)return inactive;
+  const corrected=correctedHintTopic(focus)??focus;
+  const hits=Object.keys(rules).filter(k=>(rules[k].signals??[rules[k].signal]).some(re=>re.test(corrected)));
+  if(hits.length===1)return {key:hits[0],why:"按你标出的当前问题，不用前面的背景猜卡点"};
+  if(hits.length>1)return {options:hits,why:"你标出的当前问题有几个卡点。先选一个。"};
+  return unknown("只看你标出的当前问题，现有提示还不能确定卡点。如果运行失败，请贴最后一行报错；如果结果不对，请给出第一个不符的输出和你预期的结果。");
+}
 function hintFromRun(question,recent,rules){
   if(!recent||!Object.hasOwn(rules,recent.key))return null;
   if(question&&!/^(?:为什么报错[？?]?|怎么报错了[？?]?|这个错误[？?]?|why (?:this|the) error[?]?)$/i.test(question))return null;
@@ -4041,6 +4075,7 @@ function decideHint(question,choice,source,recent=null){
   if(Object.hasOwn(hintRules,choice))return {key:choice,why:"按你选的卡点"};
   const q=String(question??"").trim().slice(0,250);
   const paused=pauseHintRequest(String(question??"").trim());if(paused)return paused;
+  const current=hintCurrentQuestion(question,hintRules);if(current)return current;
   const ordered=orderedHintRequest(question,hintRules);if(ordered)return ordered;
   const contextual=hintScopedContext(question,hintRules);if(contextual)return contextual;
   const observation=hintMissingObservation(question);if(observation)return observation;
@@ -4848,6 +4883,7 @@ function decideCnnHint(question,choice,_source,recent=null){
   if(Object.hasOwn(cnnHints,choice))return {key:choice,why:"按你选的卡点"};
   const q=String(question??"").trim().slice(0,250);
   const paused=pauseHintRequest(String(question??"").trim());if(paused)return paused;
+  const current=hintCurrentQuestion(question,cnnHints);if(current)return current;
   const ordered=orderedHintRequest(question,cnnHints);if(ordered)return ordered;
   const contextual=hintScopedContext(question,cnnHints);if(contextual)return contextual;
   const observation=hintMissingObservation(question);if(observation)return observation;
@@ -4907,6 +4943,7 @@ function decideResHint(question,choice,_source,recent=null){
   if(Object.hasOwn(resHints,choice))return {key:choice,why:"按你选的卡点"};
   const q=String(question??"").trim().slice(0,250);
   const paused=pauseHintRequest(String(question??"").trim());if(paused)return paused;
+  const current=hintCurrentQuestion(question,resHints);if(current)return current;
   const ordered=orderedHintRequest(question,resHints);if(ordered)return ordered;
   const contextual=hintScopedContext(question,resHints);if(contextual)return contextual;
   const observation=hintMissingObservation(question);if(observation)return observation;
@@ -4951,6 +4988,7 @@ function decideDenseHint(question,choice,_source,recent=null){
   if(Object.hasOwn(denseHints,choice))return {key:choice,why:"按你选的卡点"};
   const q=String(question??"").trim().slice(0,250);
   const paused=pauseHintRequest(String(question??"").trim());if(paused)return paused;
+  const current=hintCurrentQuestion(question,denseHints);if(current)return current;
   const ordered=orderedHintRequest(question,denseHints);if(ordered)return ordered;
   const contextual=hintScopedContext(question,denseHints);if(contextual)return contextual;
   const observation=hintMissingObservation(question);if(observation)return observation;
