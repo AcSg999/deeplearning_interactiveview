@@ -2799,17 +2799,18 @@ function stackLenses(mode){
     '<button id="lens-stable" aria-pressed="'+(mode==="stable")+'">交叉熵数值稳定</button>'+
     '<button id="lens-mean" aria-pressed="'+(mode==="mean")+'">损失的分母</button></div>';
 }
-// Class-index CrossEntropyLoss; no label smoothing. Do not extend the
-// denominator rule to probability targets, which have a different contract.
-function traceLossMean(mode,weighted){
+// Compare integer centres with the equivalent one-hot distributions.
+// One-hot samples are filtered before the probability-target operation.
+function traceLossMean(mode,weighted,probability=false){
   const labels={all:[0,1,2],some:[0,-100,2],none:[-100,-100,-100]}[mode];
   const z=[[2,-1,0],[1,0,-1],[1,2,0]], w=weighted?[1,2,4]:[1,1,1];
   const pre=labels.map((y,i)=>y===-100?null:traceHeadLoss(z[i],y));
-  const used=labels.map(y=>y===-100?0:w[y]),den=used.reduce((a,b)=>a+b,0);
+  const used=labels.map(y=>y===-100?0:w[y]),weightedDen=used.reduce((a,b)=>a+b,0);
+  const counted=labels.filter(y=>y!==-100).length,den=probability?counted:weightedDen;
   const losses=pre.map((p,i)=>p?used[i]*p.loss:0),sum=losses.reduce((a,b)=>a+b,0);
   const mean=den?sum/den:null;
   const grads=pre.map((p,i)=>p?p.grad.map(g=>g*used[i]/den):[0,0,0]);
-  return {labels,z,w,used,den,losses,sum,mean,grads};
+  return {labels,z,w,used,den,losses,sum,mean,grads,counted,weightedDen,probability};
 }
 globalThis.NNlabLossMean=traceLossMean;
 function setupLossMean(){
@@ -2817,8 +2818,8 @@ function setupLossMean(){
 <section class="cnn-stack-sheet" id="mean-player" aria-labelledby="mean-title">
 <header class="stack-head"><div><span class="micro">05 / LOSS REDUCTION</span><h2 id="mean-title">交叉熵的平均，到底除以谁？</h2></div>
 <div class="head-controls"><label>参与的样本<select id="mean-mask"><option value="all">全部参加</option><option value="some" selected>忽略样本 1</option><option value="none">全部忽略</option></select></label>
-<label>类别权重<select id="mean-weight"><option value="0">等权</option><option value="1" selected>[1, 2, 4]</option></select></label></div></header>
-<p class="stack-note">固定三个样本，标签为整数类别编号。−100 是默认忽略标记，不是类别；不做标签平滑。</p>
+<label>目标格式<select id="mean-path"><option value="0">整数编号</option><option value="1">one-hot 概率</option></select></label><label>类别权重<select id="mean-weight"><option value="0">等权</option><option value="1" selected>[1, 2, 4]</option></select></label></div></header>
+<p class="stack-note">固定三个样本，对照同一批标签的两种表示。概率路径先显式筛掉被忽略的样本，不传 ignore_index。</p>
 <div id="mean-stages" class="head-stage" role="group" aria-label="损失计算步骤"></div>
 <table class="stable-board mean-board" aria-label="交叉熵逐样本贡献"><thead><tr><th>样本 / logits</th><th>标签</th><th>权重</th><th>加权损失</th><th>平均损失回传到 logits</th></tr></thead><tbody id="mean-values"></tbody></table>
 <p class="head-detail" id="mean-summary" aria-live="polite"></p>
@@ -2830,24 +2831,32 @@ function setupLossMean(){
   let step=0;
   function view(i){
     step=i;
-    const on=E("mean-weight").value==="1",d=traceLossMean(E("mean-mask").value,on);
+    const on=E("mean-weight").value==="1",prob=E("mean-path").value==="1",d=traceLossMean(E("mean-mask").value,on,prob);
+    const target=y=>y===-100?(prob?"已筛除":"−100（忽略）"):prob?vec(d.w.map((_,i)=>Number(i===y))):y;
     E("mean-stages").querySelectorAll("button").forEach((b,j)=>b.setAttribute("aria-pressed",String(i===j)));
     E("mean-values").innerHTML=d.labels.map((y,j)=>'<tr><th scope="row">'+j+' · <code>'+vec(d.z[j])+
-      '</code></th><td>'+(y===-100?'−100（忽略）':y)+'</td><td>'+(i>=1?d.used[j]:"—")+
+      '</code></th><td>'+target(y)+'</td><td>'+(i>=1?d.used[j]:"—")+
       '</td><td>'+(i>=2?fmt(d.losses[j]):"—")+'</td><td>'+(i===4?'<code>'+vec(d.grads[j])+'</code>':"—")+'</td></tr>').join("");
     E("mean-summary").textContent=[
-      "先找标成 −100 的样本。它的三类 logits 仍然存在，但不参与本次目标。",
-      "分母只加未忽略样本的目标类权重："+d.used.join(" + ")+"。",
+      prob?"保留的整数标签变成 one-hot 概率；筛掉的行不传入概率版本的损失函数。":"先找标成 −100 的样本。它的 logits 仍然存在，但不参与本次目标。",
+      prob?"one-hot 不改变分子中的样本权重。概率路径平均时除以筛选后的行数 "+d.counted+"。":"分母只加未忽略样本的目标类权重："+d.used.join(" + ")+"。",
       "未忽略样本做 −log p[y] × w[y]；忽略位置对总和贡献 0。",
-      d.den?"sum = "+fmt(d.sum)+"；mean = "+fmt(d.sum)+" ÷ "+d.den+" = "+fmt(d.mean)+"，不是固定除以 3。":"sum = 0；分母也是 0，因此 mean = NaN，不是 0。",
+      d.den?"同一分子 "+fmt(d.sum)+"。整数 ÷ "+d.weightedDen+" = "+fmt(d.sum/d.weightedDen)+"；one-hot ÷ "+d.counted+" = "+fmt(d.sum/d.counted)+"。":"sum = 0；分母也是 0，因此 mean = NaN，不是 0。",
       d.den?"平均损失的梯度 = 每行 (p − one_hot) × 有效权重 ÷ "+d.den+"；被忽略的整行梯度是 0。":"均值未定义；在本例中三个忽略行的 logits 梯度仍都是 0。训练应先识别空监督批次。"
     ][i];
-    E("mean-code").textContent="import torch\nfrom torch.nn import functional as F\n\nz = torch.tensor("+JSON.stringify(d.z)+", dtype=torch.float64, requires_grad=True)\ny = torch.tensor("+JSON.stringify(d.labels)+")\nw = "+(on?"torch.tensor([1., 2., 4.], dtype=z.dtype)":"None")+"\nfor mode in ('none', 'sum', 'mean'):\n    loss = F.cross_entropy(z, y, weight=w, reduction=mode)\n    print(mode, loss)\nloss.backward()\nprint(z.grad)";
+    E("mean-code").textContent=prob?probSnippet(d,on):"import torch\nfrom torch.nn import functional as F\n\nz = torch.tensor("+JSON.stringify(d.z)+", dtype=torch.float64, requires_grad=True)\ny = torch.tensor("+JSON.stringify(d.labels)+")\nw = "+(on?"torch.tensor([1., 2., 4.], dtype=z.dtype)":"None")+"\nfor mode in ('none', 'sum', 'mean'):\n    loss = F.cross_entropy(z, y, weight=w, reduction=mode)\n    print(mode, loss)\nloss.backward()\nprint(z.grad)";
+  }
+  function probSnippet(d,on){
+    return "import torch\nfrom torch.nn import functional as F\n\nz = torch.tensor("+JSON.stringify(d.z)+
+      ", dtype=torch.float64, requires_grad=True)\ny = torch.tensor("+JSON.stringify(d.labels)+
+      ")\nw = "+(on?"torch.tensor([1., 2., 4.], dtype=z.dtype)":"None")+
+      "\nvalid = y.ne(-100)\ntarget = F.one_hot(y[valid], num_classes=3).to(z.dtype)"+
+      "\nfor mode in ('none', 'sum', 'mean'):\n    loss = F.cross_entropy(z[valid], target, weight=w, reduction=mode)\n    print(mode, loss)\nloss.backward()\nprint(z.grad)";
   }
   const t=connectTimeline({prefix:"mean",playId:"mean-play",prevId:"mean-prev",nextId:"mean-next",position:()=>step,end:()=>4,render:view,interval:700,label:i=>steps[i],
     onStart:()=>{if(E("mean-player").getBoundingClientRect().bottom>innerHeight)framePlayback(E("mean-player"))}});
   E("mean-stages").querySelectorAll("button").forEach((b,i)=>b.onclick=()=>t.seek(i));
-  E("mean-mask").onchange=E("mean-weight").onchange=()=>{t.pause();t.seek(step)};
+  E("mean-mask").onchange=E("mean-path").onchange=E("mean-weight").onchange=()=>{t.pause();t.seek(step)};
   for(const [key,setup] of [["stack",setupCnnStack],["head",setupCnnHead],["pool",setupPoolGrad],["stable",setupCnnStable]])
     E("lens-"+key).onclick=()=>{t.pause();setup();E("lens-"+key).focus()};
   view(0);
