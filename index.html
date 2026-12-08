@@ -903,6 +903,7 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .res-epoch-chart svg{display:block;width:100%;max-height:170px}
 .res-epoch-chart path{fill:none;stroke:var(--line)}
 .res-epoch-chart polyline{fill:none;stroke:var(--violet);stroke-width:2.5}
+#lre-space svg{height:172px}#lre-loss svg{height:78px}
 .res-epoch-chart circle{fill:var(--violet)}
 .res-epoch-chart text{font:11px var(--mono);fill:var(--muted)}
 #hint-compare-error{flex:1 0 100%;font-size:.84rem}
@@ -3622,6 +3623,73 @@ function setupLeNetSubsample(){
   E("ls-detail").ontoggle=e=>{if(!e.target.open)clock.pause()};
   paint(0);snippet();
 }
+const lenetProtoSamples=[{x:[-.8,-.7],y:0},{x:[.78,-.68],y:1},{x:[-.66,.85],y:2}];
+function lenetProtoEpochTrace(){
+  let w=[.20,.25],b=[.20,-.03];
+  function evaluate(w,b){
+    const samples=lenetProtoSamples.map(({x,y})=>{
+      const h=x.map((v,j)=>v*w[j]+b[j]);
+      const distances=lenetPrototypes.map(p=>p.reduce((s,v,j)=>s+(h[j]-v)**2,0));
+      const m=Math.min(...distances),exps=distances.map(d=>Math.exp(m-d)),total=exps.reduce((s,v)=>s+v,0),p=exps.map(v=>v/total);
+      const mix=h.map((_,j)=>p.reduce((s,v,k)=>s+v*lenetPrototypes[k][j],0));
+      const dh=mix.map((v,j)=>2*(v-lenetPrototypes[y][j]));
+      return {x,y,h,p,distances,dh,loss:distances[y]-m+Math.log(total)};
+    });
+    const mean=f=>samples.reduce((s,q)=>s+f(q),0)/samples.length;
+    return {samples,mean:mean(q=>q.loss),dw:w.map((_,j)=>mean(q=>q.dh[j]*q.x[j])),db:b.map((_,j)=>mean(q=>q.dh[j]))};
+  }
+  const seq=[{w,b,...evaluate(w,b)}];
+  for(let epoch=1;epoch<=5;epoch++){
+    const prev=seq.at(-1);
+    w=w.map((v,j)=>v-.24*prev.dw[j]);b=b.map((v,j)=>v-.24*prev.db[j]);
+    seq.push({epoch,w,b,...evaluate(w,b)});
+  }
+  return seq;
+}
+globalThis.NNlabLeNetProtoEpochs=Object.freeze({trace:lenetProtoEpochTrace,examples:()=>structuredClone(lenetProtoSamples),prototypes:()=>structuredClone(lenetPrototypes)});
+function setupLeNetProtoEpochs(){
+  const detail=E("lre-detail"),el=E("lre-player"),trace=lenetProtoEpochTrace();
+  let at=0,id=1;
+  el.innerHTML='<header class="epoch-title"><div><span class="micro">LENET-5 / FIXED PROTOTYPES</span><h3>原型不动，特征怎么学？</h3></div><span id="lre-badge" class="phase-tag"></span></header>'+
+    '<div class="controls res-mode"><label>追踪样本 <select id="lre-sample"><option value="0">A · 左下</option><option value="1" selected>B · 右下</option><option value="2">C · 左上</option></select></label></div>'+
+    '<div class="epoch-body"><figure><figcaption>特征 h 的轨迹 · 方框是固定原型</figcaption><div class="res-epoch-chart" id="lre-space"></div></figure>'+
+    '<div class="epoch-readout"><p class="micro">PARAMETERS / LOSS</p><strong id="lre-lead"></strong><div class="res-summary" id="lre-readout"></div><div class="res-epoch-chart" id="lre-loss"></div></div></div>'+
+    '<div class="epoch-control"><button id="lre-prev">上一步</button><button id="lre-play" class="primary">连续播放</button><button id="lre-next">下一步</button>'+timelineMarkup("lre")+'</div>'+
+    '<p class="epoch-note">仿论文固定类别原型，但这里只用 2 维仿射特征、负平方距离作 logits，再用交叉熵；不是原论文训练准则。每轮遍历 3 条样本后一次全批量 SGD（η = 0.24）。<a href="https://leon.bottou.org/papers/lecun-98h">原论文 §II-B →</a></p>';
+  const fmt=x=>x.toFixed(3),X=x=>130+66*x,Y=y=>91-58*y;
+  function paint(i){
+    at=i;const s=trace[i],q=s.samples[id],pr=i?trace[i-1]:null;
+    const pts=trace.slice(0,i+1).map(t=>t.samples[id].h);
+    E("lre-space").innerHTML='<svg viewBox="0 0 260 177" role="img" aria-label="特征点与固定原型坐标">'+
+      '<path d="M31 91H229M130 16V165"/><text x="231" y="95">h₁</text><text x="134" y="19">h₂</text>'+
+      lenetPrototypes.map(([x,y],j)=>'<rect x="'+(X(x)-4)+'" y="'+(Y(y)-4)+'" width="8" height="8" style="fill:none;stroke:'+(id===j?'var(--accent)':'var(--ink)')+'"/><text x="'+(X(x)+9)+'" y="'+(Y(y)+4)+'">'+ "ABC"[j]+'</text>').join("")+
+      '<polyline points="'+pts.map(([x,y])=>[X(x),Y(y)].join(",")).join(" ")+'" style="fill:none;stroke:var(--accent)"/>'+
+      pts.map(([x,y],j)=>'<circle cx="'+X(x)+'" cy="'+Y(y)+'" r="'+(j===i?4:2.6)+'" style="fill:var(--accent)"/>').join("")+'</svg>';
+    const pchart=trace.slice(0,i+1).map((t,k)=>[32+k*44,50-31*t.mean/trace[0].mean]);
+    E("lre-loss").innerHTML='<svg viewBox="0 0 264 67" role="img" aria-label="每轮后的平均交叉熵曲线">'+
+      '<line x1="32" y1="50" x2="252" y2="50"/><text x="1" y="24">'+fmt(trace[0].mean)+'</text><text x="19" y="54">0</text>'+
+      '<polyline points="'+pchart.map(x=>x.join(",")).join(" ")+'" style="fill:none;stroke:var(--accent)"/>'+
+      pchart.map(([x,y])=>'<circle cx="'+x+'" cy="'+y+'" r="2.5" style="fill:var(--accent)"/>').join("")+
+      Array.from({length:6},(_,k)=>'<text x="'+(32+k*44)+'" y="64" text-anchor="middle">'+(k||"初始")+'</text>').join("")+'</svg>';
+    E("lre-badge").textContent=i?"EPOCH "+i+" / 5":"INITIAL";
+    E("lre-lead").textContent="平均交叉熵："+fmt(s.mean);
+    const rows=[["特征 h₁ / h₂",q.h.map(fmt).join(" / ")],["目标原型距离²",fmt(q.distances[q.y])],
+      ["样本反向 ∂L / ∂h",pr?pr.samples[id].dh.map(fmt).join(" / "):"—"],
+      ["共享参数 w₁",pr?fmt(pr.w[0])+" → "+fmt(s.w[0]):fmt(s.w[0])]];
+    E("lre-readout").innerHTML=rows.map(([label,v])=>'<div><b>'+label+'</b><code>'+v+'</code></div>').join("");
+  }
+  const tl=connectTimeline({prefix:"lre",playId:"lre-play",prevId:"lre-prev",nextId:"lre-next",
+    position:()=>at,end:()=>5,render:paint,interval:1050,label:i=>i?"第 "+i+" 轮":"开始前",onStart:()=>framePlayback(detail)});
+  E("lre-sample").onchange=e=>{id=+e.target.value;paint(at)};
+  detail.querySelector("summary").onclick=()=>{
+    if(!detail.open){
+      activeTimeline?.();
+      requestAnimationFrame(()=>{if(detail.open&&detail.getBoundingClientRect().bottom>innerHeight)framePlayback(detail)});
+    }
+  };
+  detail.ontoggle=()=>{if(!detail.open)tl.pause()};
+  paint(0);
+}
 function setupLeNet(){
   const host=E("cnn-lenet");
   host.innerHTML='<section class="lenet-sheet" aria-labelledby="lenet-title"><header class="lenet-head">'+
@@ -3640,6 +3708,7 @@ function setupLeNet(){
     '<p class="stack-note">结构动画只演示尺寸与连接，不显示训练过程。显示格式：通道数 × 高 × 宽（省略批次）。<a href="https://bottou.org/papers/lecun-98h">原论文：第 II-B 节、图 2、表 I</a></p></section>'+
     '<details class="stack-code" id="ls-detail"><summary>S2 实验 · 同尺寸，有参数还是无参数？</summary><section class="cnn-stack-sheet" id="ls-player"></section></details>'+
     '<details class="stack-code" id="lr-detail"><summary>输出实验 · 比较原型距离</summary><section id="lr-player"></section></details>'+
+    '<details class="stack-code" id="lre-detail"><summary>五轮训练 · 固定原型，学出特征</summary><section id="lre-player" class="epoch-panel"></section></details>'+
     '<details class="stack-code"><summary>跑一下现代教学变体：保持尺寸，不冒充原版</summary>'+
     '<pre id="lenet-torch"><code>import torch\nfrom torch import nn\n\nfeatures = nn.Sequential(\n    nn.Conv2d(1, 6, 5), nn.Tanh(), nn.AvgPool2d(2),\n    nn.Conv2d(6, 16, 5), nn.Tanh(), nn.AvgPool2d(2),\n    nn.Conv2d(16, 120, 5), nn.Tanh(),\n)\nhead = nn.Sequential(nn.Flatten(), nn.Linear(120, 84),\n                     nn.Tanh(), nn.Linear(84, 10))\nfor width in (32, 36):\n    with torch.no_grad():\n        y = features(torch.ones(1, 1, width, width))\n        print(width, tuple(y.shape))\n        if width == 32:\n            print(&quot;logits:&quot;, tuple(head(y).shape))</code></pre>'+
     '<p>这个代码是形状练习：C3 全连接通道、池化无可学习参数，末端改成线性 logits。<a href="#cnn/coding">先手写更小的 CNN →</a></p></details>';
@@ -3720,7 +3789,7 @@ function setupLeNet(){
     trace=lenetShape(+e.target.value);
     timeline.seek(0);
   };
-  paint(0);setupLeNetReadout();setupLeNetSubsample();
+  paint(0);setupLeNetReadout();setupLeNetSubsample();setupLeNetProtoEpochs();
 }
 
 // The original paper's two consecutive 28×28 modules. Counts exclude bias.
