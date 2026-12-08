@@ -4956,8 +4956,22 @@ function hintSoftLossClue(intent){
     masked:"保留软分布时，先拿到逐位置损失，再用独立掩码选择有效位置。分母按你的有效位置和权重约定定，单独处理全掩码；不要照搬整数标签的权重分母。"
   })[intent]??"先说一下标签的含义：编号、概率分布，还是本来打算忽略部分位置？";
 }
+function hintEmptyOptimizer(raw){
+  if(!/^(?:ValueError:[ \t]*)?optimizer got an empty parameter list$/.test(String(raw??"").trim()))return null;
+  return {kind:"empty-optimizer",title:"优化器初始化时拿到空参数列表",
+    text:"报错只说明传给优化器的顶层参数序列为空，不等于模型没有参数，也不等于反向传播失败。",
+    next:"对同一个模型实例，重新查看 named_parameters() 是否能列出名称；别遍历准备交给优化器的同一个迭代器来检查。"};
+}
+function hintEmptyOptimizerClue(registered,source){
+  if(registered==="none")return "此刻模型没有注册参数。若模型本来有可学习权重，先定位一个预期的权重：它所属的层是否在建优化器前就已注册？普通 Python 列表中的层、forward 里的局部层或普通 Tensor 不会自动出现在这里。若模型本来只有无参数操作，则不需要给它建优化器。";
+  if(registered!=="some")return "先对同一个模型实例重新查看 named_parameters()，区分没有注册参数和传给优化器的序列被清空。";
+  if(source==="filtered")return "模型有已注册参数。先数一遍从头构造的筛选结果：实际保留了几个？如果按 requires_grad 过滤，分开看哪些本来就该冻结；不要为了通过检查而解冻全部层。";
+  if(source==="reused")return "模型有已注册参数。检查交给优化器的那次迭代是否已被打印、list、遍历或另一个优化器消耗；用重新构造的迭代对照，不要重复检查原来的迭代对象。";
+  if(source==="direct")return "若是当场传同一实例的新鲜 parameters()，且同一时刻确有注册参数，这两个观察对不上。重新核对报错是哪次运行、哪个实例，以及两处之间是否更换了模型。";
+  return "模型有已注册参数。沿优化器实参回溯：是当场取出参数，还是经过筛选、手工选择或复用了迭代器？先别改模型结构。";
+}
 function hintPastedDiagnostic(raw){
-  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintSoftLoss(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
+  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintSoftLoss(raw)??hintEmptyOptimizer(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
   if(evidence)return evidence;
   const matrix=hintMatmulDiagnostic(raw);
   return matrix?{...matrix,kind:"matrix",title:"矩阵乘法报错"}:null;
@@ -5110,6 +5124,22 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
   function showPasted(q,fromDraft=false){
     presentEvidence(q.kind==="grad-observation"?q.title:(fromDraft?"当前运行的":"你贴出的")+q.title,q.text,q.next);
     if(q.kind==="cat")offerConcatCheck(q);
+    if(q.kind==="empty-optimizer"){
+      const details=document.createElement("details"),summary=document.createElement("summary"),body=document.createElement("p");
+      details.id="hint-empty-optimizer";details.className="hint-helper";
+      summary.textContent="用实际观察区分参数注册和取参";
+      const fields=[["registered","重新查看参数名称",[["","没查看"],["some","有注册名称"],["none","没有注册名称"]]],
+        ["source","优化器收到的参数",[["","还不确定"],["direct","当场从同一模型取参"],["filtered","筛选或手工选择后传入"],["reused","复用之前访问过的迭代器"]]]].map(([key,title,opts])=>{
+        const label=document.createElement("label"),select=document.createElement("select");
+        select.id="hint-empty-optimizer-"+key;
+        select.append(...opts.map(([value,text])=>new Option(text,value)));
+        label.append(title+" ",select);return [label,select];
+      });
+      body.id="hint-empty-optimizer-clue";body.setAttribute("role","status");
+      const refresh=()=>{body.textContent=hintEmptyOptimizerClue(...fields.map(([,select])=>select.value))};
+      for(const [,select] of fields)select.onchange=refresh;
+      refresh();details.append(summary,...fields.map(([label])=>label),body);refine.append(details);
+    }
     if(q.kind==="soft-loss"){
       const details=document.createElement("details"),summary=document.createElement("summary"),label=document.createElement("label");
       const select=document.createElement("select"),body=document.createElement("p");
