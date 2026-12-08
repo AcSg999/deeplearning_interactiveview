@@ -6143,6 +6143,20 @@ function hintLossBroadcastDiagnostic(raw){
 }
 // Detached from inference on API names: an internal operand label is not
 // usually the same as the variable in a learner's notebook.
+function hintEmbeddingDiagnostic(raw){
+  const s=String(raw??"").trim();
+  const m=/^(?:RuntimeError:[ \t]*)?Expected tensor for argument #1 'indices' to have one of the following scalar types: Long, Int; but got (?:torch\.(?:cuda\.)?(Float|Double|Half|BFloat16|Short|Byte|Char|Bool|ComplexFloat|ComplexDouble)Tensor|(CPU|CUDA)BoolType) instead \(while checking arguments for embedding\)\.?$/.exec(s);
+  if(!m)return null;
+  const dtype=m[1]?m[1]+"Tensor":m[2]+"BoolType";
+  return {kind:"embedding-index",title:"Embedding 收到的不是可用的索引类型",
+    text:"报错检查的是查表输入 indices，不是权重类型。它接受 int32 或 int64；这次收到 "+dtype+"。",
+    next:"先看这份张量里装的是词元／类别编号，还是概率、连续特征或掩码。只改 dtype 不会改变它本来代表的东西。"};
+}
+function hintEmbeddingInput(intent){
+  if(intent==="ids")return "从进入 Embedding 的实际输入往上找，确认哪一步把离散编号变成了其他类型，并核对编号范围 0 到表的行数减 1。只在证实数字原本就是合法编号后恢复索引类型；不要把带小数的值强转成编号。";
+  if(intent==="features")return "Embedding 是拿编号查表，不是把连续特征投影到新向量。先找到原始编号，或确认这里原本需要的是特征变换。布尔掩码也不是词元编号；先看它是否应当作为另一路掩码使用。";
+  return "找一个失败位置，看它原本从哪来：分词／编码、概率输出，还是掩码。只凭报错里的 dtype 无法知道。";
+}
 function hintDtypeDiagnostic(raw){
   const s=String(raw??"").trim().replace(/^RuntimeError:[ \t]*/,"");
   if(s.length>160)return null;
@@ -6657,7 +6671,7 @@ function hintNumpyPurpose(mode,use){
   return "先选下一步要拿这个值做什么，线索才不会把训练和读数混在一起。";
 }
 function hintPastedDiagnostic(raw){
-  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintPool2dExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintInferenceTensor(raw)??hintGradDiagnostic(raw)??hintNumpyBoundary(raw)??hintSoftLoss(raw)??hintEmptyOptimizer(raw)??hintOptimizerOverlap(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintRunningNormDiagnostic(raw)??hintLayerNormSuffix(raw)??hintGroupNormDiagnostic(raw)??hintClipNonfinite(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintPackDiagnostic(raw)??hintUnpackLengthDiagnostic(raw)??hintCollateDiagnostic(raw)??hintGatherDiagnostic(raw)??hintStackDiagnostic(raw)??hintGradientShapeDiagnostic(raw)??hintComplexBackward(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
+  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintPool2dExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintInferenceTensor(raw)??hintGradDiagnostic(raw)??hintNumpyBoundary(raw)??hintSoftLoss(raw)??hintEmptyOptimizer(raw)??hintOptimizerOverlap(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintEmbeddingDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintRunningNormDiagnostic(raw)??hintLayerNormSuffix(raw)??hintGroupNormDiagnostic(raw)??hintClipNonfinite(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintPackDiagnostic(raw)??hintUnpackLengthDiagnostic(raw)??hintCollateDiagnostic(raw)??hintGatherDiagnostic(raw)??hintStackDiagnostic(raw)??hintGradientShapeDiagnostic(raw)??hintComplexBackward(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
   if(evidence)return evidence;
   const matrix=hintMatmulDiagnostic(raw);
   return matrix?{...matrix,kind:"matrix",title:"矩阵乘法报错"}:null;
@@ -7022,6 +7036,16 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
       form.append(button,body);details.append(summary,form);refine.append(details);
       form.onsubmit=e=>{e.preventDefault();body.textContent=hintPackEvidence(shape.value,lengths.value,layout.value,sorted.value)};
       form.oninput=()=>{body.textContent=""};
+    }
+    if(q.kind==="embedding-index"){
+      const details=document.createElement("details"),summary=document.createElement("summary"),label=document.createElement("label");
+      const select=document.createElement("select"),body=document.createElement("p");
+      details.id="hint-embed";details.className="hint-helper";summary.textContent="按输入实际代表的东西继续查";
+      select.id="hint-embed-intent";body.id="hint-embed-clue";body.setAttribute("role","status");
+      select.append(new Option("还不确定",""),new Option("离散词元或类别编号","ids"),new Option("连续值、概率或掩码","features"));
+      label.append("这里传入的是 ",select);
+      const paint=()=>{body.textContent=hintEmbeddingInput(select.value)};
+      select.onchange=paint;paint();details.append(summary,label,body);refine.append(details);
     }
     if(q.kind==="running-norm"){
       const details=document.createElement("details"),summary=document.createElement("summary"),form=document.createElement("form");
