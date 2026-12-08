@@ -346,6 +346,11 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .tr-ablation button{width:100%}
 .tr-ablation output{display:block;color:var(--muted);font:.78rem/1.6 var(--mono);min-height:3.2em;margin-top:8px;white-space:pre-line}
 .tr-ablation [aria-pressed=true]{border-color:var(--accent);background:var(--mint)}
+.rnn-clip-cells{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;margin:10px 0}
+.rnn-clip-cells>div{display:grid;gap:4px;padding:8px;border:1px solid var(--line);border-radius:5px;font:.73rem var(--mono)}
+.rnn-clip-cells>div.rc-now{border-color:var(--accent);box-shadow:inset 0 -2px var(--accent)}
+.rnn-clip-cells small{color:var(--muted)}
+@media(max-width:760px){.rnn-clip-cells{grid-template-columns:repeat(3,minmax(0,1fr))}}
 #na-grids{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 #na-grids h4{margin:6px 0;font-size:.86rem}
 #na-grids .conv-grid button{min-height:36px;aspect-ratio:auto;display:flex;align-items:center;justify-content:space-between;padding:5px 8px;gap:3px}
@@ -2188,10 +2193,63 @@ function setupLstmMemory(host){
   paint(0);
 }
 
+// Deliberately linear, scalar recurrence: this isolates the product of local Jacobians.
+function rnnClipTrace(w=1.45,maxNorm=1){
+  const v=.8,h=[1],g=Array(7);
+  for(let i=1;i<=6;i++)h.push(w*h[i-1]);
+  const pred=v*h[6],loss=pred**2/2;
+  g[6]=pred*v;
+  for(let i=5;i>=0;i--)g[i]=w*g[i+1];
+  const contributions=g.slice(1).map((x,i)=>x*h[i]);
+  const raw=[contributions.reduce((a,x)=>a+x,0),pred*h[6]],norm=Math.hypot(...raw);
+  const scale=Math.min(1,maxNorm/(norm+1e-6));
+  const used=raw.map(x=>x*scale);
+  return {h,g,w,v,pred,loss,contributions,raw,norm,scale,used,next:[w-.1*used[0],v-.1*used[1]]};
+}
+globalThis.NNlabRnnClip=Object.freeze({trace:rnnClipTrace});
+function setupRnnClip(host){
+  const labels=["前向与损失","末端梯度","传到 t₅","传到 t₄","传到 t₃","传到 t₂","传到 t₁","全局裁剪"];
+  let at=0,w=1.45,maxNorm=1;
+  host.innerHTML='<div class="epoch-title"><div><span class="micro">RNN / GRADIENT NORM</span><h3>反向逐步乘，更新前一起缩放</h3></div><span id="rc-badge" class="phase-tag"></span></div>'+
+    '<div class="controls res-mode"><label>共享循环权重 w <select id="rc-weight"><option value="1.45">1.45 · 放大</option><option value=".55">0.55 · 衰减</option><option value="1">1 · 不变</option></select></label>'+
+    '<label>全局阈值 <select id="rc-max"><option value="1">1</option><option value=".25">0.25</option><option value="1e6">不裁剪</option></select></label></div>'+
+    '<div class="rnn-clip-cells" id="rc-grid"></div>'+
+    '<div class="epoch-body"><div class="res-summary" id="rc-param"></div><div class="epoch-readout"><p class="micro">THIS STEP</p><strong id="rc-label"></strong><p id="rc-note" aria-live="polite"></p></div></div>'+
+    '<div class="epoch-control"><button id="rc-prev">上一步</button><button id="rc-play" class="primary">连续播放</button><button id="rc-next">下一步</button><button id="rc-reset">复位</button>'+timelineMarkup("rc")+'</div>'+
+    '<p class="epoch-note">只做一次线性 RNN 的反传与更新预览，不是完整训练；h₀=1，hₜ=w hₜ₋₁，ŷ=0.8h₆。<a href="https://proceedings.mlr.press/v28/pascanu13.html">Pascanu et al.</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.utils.clip_grad_norm_.html">PyTorch 全局范数裁剪</a></p>';
+  const num=x=>Math.abs(x)<.001&&x!==0?x.toExponential(2):Number(x.toFixed(3)).toString();
+  const vector=x=>x.map(num).join(" · ");
+  const sub="₀₁₂₃₄₅₆";
+  function paint(step){
+    at=step;
+    const d=rnnClipTrace(w,maxNorm),edge=Math.max(1,7-step);
+    E("rc-badge").textContent=step===0?"FORWARD":step===7?"CLIP":"BPTT ← t"+sub[edge];
+    E("rc-grid").innerHTML=d.h.slice(1).map((x,i)=>{
+      const t=i+1,live=step>0&&t>=edge;
+      const glow=live&&step<7&&t===edge;
+      return '<div'+(glow?' class="rc-now"':'')+'><small>t'+sub[t]+'</small><span>h'+sub[t]+' '+num(x)+'</span><b>∂L/∂h'+sub[t]+' '+(live?num(d.g[t]):"·")+'</b></div>';
+    }).join("");
+    const lookup=step===0?[["预测 ŷ",num(d.pred)],["损失 L = ½ŷ²",num(d.loss)]]:
+      step===7?[["原梯度 (w, v)",vector(d.raw)],["原 ‖g‖₂",num(d.norm)],["统一乘系数",num(d.scale)],["更新用梯度",vector(d.used)],["SGD 后 (w, v)",vector(d.next)]]:
+      [["本步 w 的贡献",num(d.contributions[edge-1])],["已汇总 ∂L/∂w",num(d.contributions.slice(edge-1).reduce((a,x)=>a+x,0))]];
+    E("rc-param").innerHTML=lookup.map(([k,x])=>'<div><b>'+k+'</b><code>'+x+'</code></div>').join("");
+    E("rc-label").textContent=labels[step];
+    E("rc-note").textContent=step===0?"这里只有末端损失。看梯度如何从 t₆ 反传，走过同一个 w。":
+      step===1?"从读出反传得到 ∂L/∂h₆ = ŷ × 0.8 = "+num(d.g[6])+"。":
+      step<7?"上一时间步的梯度 = "+num(d.g[edge+1])+" × "+num(w)+" ≈ "+num(d.g[edge])+"。w 在各时刻共享，所以它的梯度要累加。":
+      (d.scale<1?"w、v 两个参数的梯度一起缩小，方向不变。它不改这条链上已算出的隐藏状态梯度。":"范数未超过阈值，梯度不变。把 w 换成 0.55：梯度裁剪不会把已衰减的梯度放大。");
+  }
+  const tl=connectTimeline({prefix:"rc",playId:"rc-play",prevId:"rc-prev",nextId:"rc-next",
+    position:()=>at,end:()=>7,render:paint,interval:1000,label:i=>labels[i],onStart:()=>framePlayback(host)});
+  E("rc-weight").onchange=e=>{w=+e.target.value;tl.seek(at)};
+  E("rc-max").onchange=e=>{maxNorm=+e.target.value;tl.seek(at)};
+  E("rc-reset").onclick=()=>{w=1.45;maxNorm=1;E("rc-weight").value="1.45";E("rc-max").value="1";tl.seek(0)};
+  paint(0);
+}
 function setupRecurrentEpochs(el){
   const manual=E("rnn-player");
   manual.insertAdjacentHTML("beforebegin",'<div class="mlp-lenses" role="group" aria-label="循环实验模式">'+
-    '<button id="rnn-lens-step" aria-pressed="true">拆解一步 · 双向时间图</button><button id="rnn-lens-epochs" aria-pressed="false">连续训练 · 5 个 epoch</button><button id="rnn-lens-future" aria-pressed="false">对照 · 未来输入</button><button id="rnn-lens-lstm" aria-pressed="false">LSTM · 记忆与读出</button></div>'+
+    '<button id="rnn-lens-step" aria-pressed="true">拆解一步 · 双向时间图</button><button id="rnn-lens-epochs" aria-pressed="false">连续训练 · 5 个 epoch</button><button id="rnn-lens-future" aria-pressed="false">对照 · 未来输入</button><button id="rnn-lens-lstm" aria-pressed="false">LSTM · 记忆与读出</button><button id="rnn-lens-clip" aria-pressed="false">梯度放大与裁剪</button></div>'+
     '<section id="rnn-epoch-panel" class="sim-card epoch-panel" hidden aria-label="双向 RNN 五轮训练">'+
     '<div class="epoch-title"><div><span class="micro">训练实验 / BiRNN</span><h3>同一个 w，汇总三个时间位的梯度</h3></div><span class="phase-tag" id="rnn-epoch-badge"></span></div>'+
     '<div class="controls res-mode" role="group" aria-label="循环网络层数"><button id="rnn-epoch-one" aria-pressed="true">单层双向</button><button id="rnn-epoch-two" aria-pressed="false">双层双向</button></div>'+
@@ -2207,6 +2265,8 @@ function setupRecurrentEpochs(el){
   setupRnnFuture(E("rnn-future-panel"));
   E("rnn-future-panel").insertAdjacentHTML("afterend",'<section id="lstm-panel" class="sim-card epoch-panel" hidden aria-label="LSTM 记忆与读出"></section>');
   setupLstmMemory(E("lstm-panel"));
+  E("lstm-panel").insertAdjacentHTML("afterend",'<section id="rnn-clip-panel" class="sim-card epoch-panel" hidden aria-label="梯度放大与裁剪"></section>');
+  setupRnnClip(E("rnn-clip-panel"));
   let depth=1,dir=0,at=0,trace=rnnEpochTrace(),timeline;
   const dec=n=>n.toFixed(5),row=(label,value)=>'<div><b>'+label+'</b><code>'+value+'</code></div>';
   function paint(i){
@@ -2248,8 +2308,8 @@ function setupRecurrentEpochs(el){
     activeTimeline?.();manual.hidden=mode!=="step";
     E("rnn-epoch-panel").hidden=mode!=="epochs";E("rnn-future-panel").hidden=mode!=="future";
     E("rnn-film").hidden=manual.hidden;el.querySelector(".rnn-details").hidden=manual.hidden;
-    E("lstm-panel").hidden=mode!=="lstm";
-    for(const key of ["step","epochs","future","lstm"])E("rnn-lens-"+key).setAttribute("aria-pressed",String(key===mode));
+    E("lstm-panel").hidden=mode!=="lstm";E("rnn-clip-panel").hidden=mode!=="clip";
+    for(const key of ["step","epochs","future","lstm","clip"])E("rnn-lens-"+key).setAttribute("aria-pressed",String(key===mode));
   }
   function changeDepth(value){
     depth=value;trace=rnnEpochTrace(depth);
@@ -2257,7 +2317,7 @@ function setupRecurrentEpochs(el){
     timeline.seek(0);
   }
   E("rnn-lens-step").onclick=()=>view("step");E("rnn-lens-epochs").onclick=()=>view("epochs");
-  E("rnn-lens-future").onclick=()=>view("future");E("rnn-lens-lstm").onclick=()=>view("lstm");
+  E("rnn-lens-future").onclick=()=>view("future");E("rnn-lens-lstm").onclick=()=>view("lstm");E("rnn-lens-clip").onclick=()=>view("clip");
   E("rnn-epoch-one").onclick=()=>changeDepth(1);E("rnn-epoch-two").onclick=()=>changeDepth(2);
   for(const [i,key] of ["rnn-epoch-arrow-forward","rnn-epoch-arrow-back"].entries())E(key).onclick=()=>{timeline.pause();dir=i;paint(at)};
   E("rnn-epoch-reset").onclick=()=>timeline.seek(0);
@@ -6953,7 +7013,7 @@ function route(){
 }
 function installChapterSearch(){
   const sheet=E("nnlab-search"),button=E("search-open"),input=E("search-input"),list=E("search-list");
-  const extra={"mlp/xor":"异或 XOR ReLU 非线性 线性不可分","rnn/length":"变长 序列 补齐 掩码 padding pack_padded_sequence batch_sizes","mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","cnn/lab":"互相关 卷积核 共享 梯度 cnn convolution backward","cnn/padding":"padding same valid 填充 边界 补零 偶数核 张量尺寸 stride dilation 步幅 膨胀 空洞卷积", "cnn/stack":"感受野 层叠 stride pooling receptive field 尺寸 通道 maxpool 池化反向 argmax 梯度累加 分类头 全局平均池化 flatten logits","cnn/groups":"分组 通道 混合 groups depthwise 逐通道 点卷积 1x1", "cnn/lenet":"LeNet-5 1998 C3 C5 RBF 部分连接 早期卷积 分类","cnn/inception":"googlenet inception v1 bottleneck 3a 4a 4d concat 辅助头 降通道","cnn/coding":"cnn conv2d notebook 编辑器 torch pytorch 手写分类器","resnet/start":"捷径 残差 加法 shortcut","resnet/lab":"残差 恒等 投影 梯度 加法 projection shortcut","resnet/bn":"BatchNorm BN 归一化 训练评估 方差 running_var 运行均值 momentum train eval","resnet/coding":"手写 basicblock 残差 工作台 conv2d batchnorm2d","densenet/start":"concat 拼接 通道 growth","densenet/lab":"梯度 汇总 增长率 denseblock concat","densenet/coding":"手写 denseblock concat 通道 pytorch 代码 工作台","densenet/transition":"压缩 过渡层 降采样 average pooling avgpool transition 1×1 反向传播 权重共享 倒流 梯度","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度","rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell","rnn/coding":"双向 RNN 手写 stackedbirnn 序列梯度 torch 工作台"};
+  const extra={"mlp/xor":"异或 XOR ReLU 非线性 线性不可分","rnn/length":"变长 序列 补齐 掩码 padding pack_padded_sequence batch_sizes","mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","cnn/lab":"互相关 卷积核 共享 梯度 cnn convolution backward","cnn/padding":"padding same valid 填充 边界 补零 偶数核 张量尺寸 stride dilation 步幅 膨胀 空洞卷积", "cnn/stack":"感受野 层叠 stride pooling receptive field 尺寸 通道 maxpool 池化反向 argmax 梯度累加 分类头 全局平均池化 flatten logits","cnn/groups":"分组 通道 混合 groups depthwise 逐通道 点卷积 1x1", "cnn/lenet":"LeNet-5 1998 C3 C5 RBF 部分连接 早期卷积 分类","cnn/inception":"googlenet inception v1 bottleneck 3a 4a 4d concat 辅助头 降通道","cnn/coding":"cnn conv2d notebook 编辑器 torch pytorch 手写分类器","resnet/start":"捷径 残差 加法 shortcut","resnet/lab":"残差 恒等 投影 梯度 加法 projection shortcut","resnet/bn":"BatchNorm BN 归一化 训练评估 方差 running_var 运行均值 momentum train eval","resnet/coding":"手写 basicblock 残差 工作台 conv2d batchnorm2d","densenet/start":"concat 拼接 通道 growth","densenet/lab":"梯度 汇总 增长率 denseblock concat","densenet/coding":"手写 denseblock concat 通道 pytorch 代码 工作台","densenet/transition":"压缩 过渡层 降采样 average pooling avgpool transition 1×1 反向传播 权重共享 倒流 梯度","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度爆炸 梯度裁剪 clip_grad_norm","rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell","rnn/coding":"双向 RNN 手写 stackedbirnn 序列梯度 torch 工作台"};
   const index=tracks.flatMap(([model,,info,stops])=>stops.filter(([slug])=>slug).map(([slug,title])=>{
     const key=model+"/"+slug;
     return {path:"#"+key,name:names[model],title,terms:(title+" "+names[model]+" "+info+" "+(extra[key]??"")).toLowerCase()};
