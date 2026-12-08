@@ -903,6 +903,14 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .res-epoch-chart svg{display:block;width:100%;max-height:170px}
 .res-epoch-chart path{fill:none;stroke:var(--line)}
 .res-epoch-chart polyline{fill:none;stroke:var(--violet);stroke-width:2.5}
+.lc3-grid{display:grid;grid-template-columns:minmax(0,1.24fr) minmax(0,1fr);gap:14px;margin:6px 0}
+.lc3-choices{display:flex;flex-wrap:wrap;gap:8px;font-size:.82rem;margin-bottom:5px}
+.lc3-table{border-collapse:collapse;width:100%;font:12px/1.2 var(--mono)}
+.lc3-table th,.lc3-table td{padding:5px 7px;text-align:left;border-bottom:1px solid var(--line)}
+.lc3-table thead th{color:var(--muted);font-weight:400}.lc3-table .measured{background:var(--wash);box-shadow:inset 2px 0 var(--accent)}
+.lc3-read{border-left:1px solid var(--line);padding-left:13px;font-size:.84rem}.lc3-read h3,.lc3-read p{margin:0 0 7px}
+#lc3-value{display:block;color:var(--accent);font:700 .8rem/1.45 var(--mono);margin:8px 0}
+@media(max-width:670px){.lc3-grid{grid-template-columns:1fr}.lc3-read{border-left:0;padding-left:0}}
 #lse-loss svg{height:146px}#lse-caption,#lse-update{font-size:.84rem;margin:5px 0}#lse-values{margin:5px 0}
 #lre-space svg{height:172px}#lre-loss svg{height:78px}
 .res-epoch-chart circle{fill:var(--violet)}
@@ -3811,6 +3819,59 @@ function setupLeNetProtoEpochs(){
   detail.ontoggle=()=>{if(!detail.open)tl.pause()};
   paint(0);
 }
+// C3 partial channel wiring at a single spatial output; no nonlinearity or update.
+function lenetC3Local(output,source){
+  const connected=lenetC3[output],bias=.06+output*.005,shift=.25;
+  const inputs=Array.from({length:6},(_,c)=>Array.from({length:25},(_,k)=>((c*7+k*3)%19-9)*.10));
+  const kernels=inputs.map((_,c)=>connected.includes(c)?Array.from({length:25},(_,k)=>((output*3+c*5+k*7)%17+1)*.013*((k+c)%2?1:-1)):null);
+  const partial=inputs.map((plane,c)=>plane.reduce((a,x,k)=>a+x*(kernels[c]?.[k]??0),0));
+  const before=partial.reduce((a,v)=>a+v,bias);
+  const probe=inputs.map((a,c)=>a.map((v,k)=>v+(c===source&&k===12?shift:0)));
+  const after=probe.reduce((a,plane,c)=>a+plane.reduce((sum,v,k)=>sum+v*(kernels[c]?.[k]??0),0),bias);
+  return {connected:connected.slice(),bias,shift,inputs,kernels,partial,before,after,
+    gradient:kernels.map(w=>w?.[12]??0),count:25*connected.length+1};
+}
+function setupLeNetC3Local(){
+  const detail=E("lc3-detail"),el=E("lc3-player"),steps=["看接线","算卷积和","改一个输入点","沿接线反传"];
+  let at=0,out=0,src=4;
+  el.innerHTML=`<header class="epoch-title"><div><span class="micro">LENET-5 / C3</span><h3>没有接线，改输入会怎样？</h3></div><span class="phase-tag" id="lc3-badge"></span></header>
+    <div class="lc3-grid"><div><div class="lc3-choices"><label>输出 <select id="lc3-out">${lenetC3.map((_,i)=>'<option value="'+i+'">C3 · '+(i+1)+'</option>').join("")}</select></label>
+    <label>改动 <select id="lc3-src">${Array.from({length:6},(_,i)=>'<option value="'+i+'"'+(i===4?' selected':'')+'>S2 · '+(i+1)+'</option>').join("")}</select></label></div>
+    <table class="lc3-table"><thead><tr><th>S2 通道</th><th>5×5 核</th><th>卷积贡献</th><th>中心梯度</th></tr></thead><tbody id="lc3-rows"></tbody></table></div>
+    <div class="lc3-read"><h3 id="lc3-title"></h3><p id="lc3-copy"></p><output id="lc3-value" aria-live="polite"></output><p id="lc3-count"></p></div></div>
+    <div class="epoch-control"><button id="lc3-prev">上一步</button><button id="lc3-play" class="primary">连续播放</button><button id="lc3-next">下一步</button>${timelineMarkup("lc3")}</div>
+    <p class="epoch-note">按 LeNet-5 的实际接线，只取同一空间位置的六个 5×5 输入窗。数值为教学权重；看激活前 z，反向令上游 ∂L/∂z = 1。不训练。<a href="https://leon.bottou.org/papers/lecun-98h">原论文 §II-B、表 I →</a></p>`;
+  const n=v=>String(Number(v.toFixed(4))).replace("-","−");
+  function paint(i){
+    at=i;const q=lenetC3Local(out,src),on=q.connected.includes(src),g=q.gradient[src];
+    E("lc3-badge").textContent="0"+(i+1)+" / 04";
+    E("lc3-rows").innerHTML=q.kernels.map((k,c)=>'<tr'+(src===c?' class="measured"':'')+'><th scope="row">S2 · '+(c+1)+'</th><td>'+
+      (k?"连接":"未接")+'</td><td>'+(i<1?"—":n(q.partial[c]))+'</td><td>'+(i<3?"—":n(q.gradient[c]))+'</td></tr>').join("");
+    E("lc3-title").textContent=steps[i];
+    E("lc3-copy").textContent=[
+      "选一个 C3 输出，只点亮它真正读取的通道。未接不是权重碰巧为零，而是这一组没有权重。",
+      "已连接的窗口分别做 25 项乘加。表中列出各通道的贡献；最后把它们加起来，再加一个偏置。",
+      "给所选 S2 窗口的中心格加 0.25，其他输入不动。"+(on?"这是已连接的通道。":"这是未连接的通道，选任意数都不会改变这个输出。"),
+      "在这个空间位置，中心格的梯度等于中心权重。未接通道梯度为零，但其他 C3 输出可能读取它。"
+    ][i];
+    E("lc3-value").textContent=[
+      "连接 "+q.connected.length+" / 6 个通道",
+      "z = 偏置 "+n(q.bias)+" + 各通道贡献 = "+n(q.before),
+      "z： "+n(q.before)+" → "+n(q.after)+"，Δ = "+n(q.after-q.before),
+      "所选中心 ∂z/∂x = "+n(g)+"，验证：Δz = 0.25 × "+n(g)+" = "+n(q.after-q.before)
+    ][i];
+    E("lc3-count").textContent="本输出 "+q.count+" 个参数；整个 C3 为 1,516 个，全连接通道则是 2,416 个。";
+  }
+  const clock=connectTimeline({prefix:"lc3",playId:"lc3-play",prevId:"lc3-prev",nextId:"lc3-next",
+    position:()=>at,end:()=>3,render:paint,interval:1250,label:i=>steps[i],onStart:()=>framePlayback(detail)});
+  E("lc3-out").onchange=e=>{out=+e.target.value;clock.seek(at)};
+  E("lc3-src").onchange=e=>{src=+e.target.value;clock.seek(at)};
+  detail.querySelector("summary").onclick=()=>{if(!detail.open){activeTimeline?.();requestAnimationFrame(()=>{
+    if(detail.open&&detail.getBoundingClientRect().bottom>innerHeight)framePlayback(detail);
+  })}};
+  detail.ontoggle=()=>{if(!detail.open)clock.pause()};
+  paint(0);
+}
 function setupLeNet(){
   const host=E("cnn-lenet");
   host.innerHTML='<section class="lenet-sheet" aria-labelledby="lenet-title"><header class="lenet-head">'+
@@ -3829,6 +3890,7 @@ function setupLeNet(){
     '<p class="stack-note">结构动画只演示尺寸与连接，不显示训练过程。显示格式：通道数 × 高 × 宽（省略批次）。<a href="https://bottou.org/papers/lecun-98h">原论文：第 II-B 节、图 2、表 I</a></p></section>'+
     '<details class="stack-code" id="ls-detail"><summary>S2 实验 · 同尺寸，有参数还是无参数？</summary><section class="cnn-stack-sheet" id="ls-player"></section></details>'+
     '<details class="stack-code" id="lse-detail"><summary>S2 五轮训练 · 两个参数怎样学？</summary><section id="lse-player" class="epoch-panel"></section></details>'+
+    '<details class="stack-code" id="lc3-detail"><summary>C3 实验 · 改一格，哪些输出受影响？</summary><section id="lc3-player" class="epoch-panel"></section></details>'+
     '<details class="stack-code" id="lr-detail"><summary>输出实验 · 比较原型距离</summary><section id="lr-player"></section></details>'+
     '<details class="stack-code" id="lre-detail"><summary>五轮训练 · 固定原型，学出特征</summary><section id="lre-player" class="epoch-panel"></section></details>'+
     '<details class="stack-code"><summary>跑一下现代教学变体：保持尺寸，不冒充原版</summary>'+
@@ -3911,7 +3973,7 @@ function setupLeNet(){
     trace=lenetShape(+e.target.value);
     timeline.seek(0);
   };
-  paint(0);setupLeNetReadout();setupLeNetSubsample();setupLeNetS2Epochs();setupLeNetProtoEpochs();
+  paint(0);setupLeNetReadout();setupLeNetSubsample();setupLeNetS2Epochs();setupLeNetC3Local();setupLeNetProtoEpochs();
 }
 
 // The original paper's two consecutive 28×28 modules. Counts exclude bias.
