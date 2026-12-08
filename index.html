@@ -1476,16 +1476,26 @@ function transitionTrace(input,weights,muted=-1){
   const mixed=weights.map(w=>effective[0].map((_,j)=>dot(w,effective.map(plane=>plane[j]))));
   return {mixed,pooled:mixed.map(plane=>Array.from({length:4},(_,i)=>poolWindow(i).reduce((a,j)=>a+plane[j],0)/4))};
 }
-globalThis.NNlabTransition=Object.freeze({trace:transitionTrace,window:poolWindow,example:()=>({input:structuredClone(transitionPlanes),weights:structuredClone(transitionWeights)})});
+// Reverse one selected pooled value. The upstream derivative at that cell is 1.
+function transitionReverse(input,weights,out,cell){
+  const window=poolWindow(cell);
+  const mixed=weights.map((_,c)=>input[0].map((_,i)=>c===out&&window.includes(i)?.25:0));
+  const gradInput=input.map((plane,c)=>plane.map((_,i)=>weights.reduce((a,row,o)=>a+row[c]*mixed[o][i],0)));
+  const gradWeights=weights.map((row,o)=>row.map((_,c)=>input[c].reduce((a,v,i)=>a+v*mixed[o][i],0)));
+  return {mixed,gradInput,gradWeights};
+}
+globalThis.NNlabTransition=Object.freeze({trace:transitionTrace,reverse:transitionReverse,window:poolWindow,example:()=>({input:structuredClone(transitionPlanes),weights:structuredClone(transitionWeights)})});
 function setupTransitionLab(){
-  const el=E("densenet-transition"),labels=["输入","混合通道","选择窗口","池化完成"];
+  const el=E("densenet-transition"),forwardLabels=["输入","混合通道","选择窗口","池化完成"];
+  const reverseLabels=["从池化格出发","梯度分给四格","沿卷积权重回到输入","核梯度跨位置相加"];
   const baseline=transitionTrace(transitionPlanes,transitionWeights);
-  let step=0,source=0,out=0,cell=0,muted=-1;
+  let step=0,source=0,out=0,cell=0,muted=-1,reverse=false;
   el.innerHTML='<p class="lab-lead">Dense Block 的 concat 把特征分通道保留下来。到了过渡层，卷积会重新混合它们。选一个输入通道暂时置零，看看变化能传到哪里。此处从 BN 后开始，只演示卷积和池化。</p>'+
-    '<div class="lab"><section><div class="sim-card transition-board"><span class="micro">TRANSITION / 1×1 CONV → AVGPOOL</span>'+
+    '<div class="mlp-lenses" role="group" aria-label="过渡层方向"><button id="tr-forward" aria-pressed="true">前向 · 压缩</button><button id="tr-reverse" aria-pressed="false">反向 · 梯度</button></div>'+
+    '<div class="lab"><section><div class="sim-card transition-board"><span class="micro" id="tr-direction">TRANSITION / 1×1 CONV → AVGPOOL</span>'+
     '<div class="transition-panels"><div><h3>输入通道 <small>4 × 4 × 4</small></h3><div id="tr-in-choices" class="controls" role="group" aria-label="查看输入通道"></div><div id="tr-input" class="conv-grid" style="--n:4"></div></div>'+
     '<div><h3>1×1 卷积 <small>2 × 4 × 4</small></h3><div id="tr-out-choices" class="controls" role="group" aria-label="选择输出通道"></div><div id="tr-mixed" class="conv-grid" style="--n:4"></div></div>'+
-    '<div><h3>2×2 池化 <small>2 × 2 × 2</small></h3><p>点格子选窗口</p><div id="tr-pool" class="conv-grid" style="--n:2" aria-label="选择池化窗口"></div></div></div></div>'+
+    '<div><h3>2×2 池化 <small>2 × 2 × 2</small></h3><p id="tr-select">点格子选窗口</p><div id="tr-pool" class="conv-grid" style="--n:2" aria-label="选择池化窗口"></div></div></div></div>'+
     '<div class="sim-card sim-controls"><button id="tr-prev">上一步</button><button id="tr-play" class="primary">连续播放</button><button id="tr-next">下一步</button><button id="tr-reset">复位</button>'+timelineMarkup("tr")+'</div></section>'+
     '<aside><div class="sim-card sim-caption"><div class="step" id="tr-explanation" aria-live="polite"></div><div class="tr-ablation"><button id="tr-mute" aria-pressed="false">将所选通道置零</button><output id="tr-delta" aria-live="polite"></output></div></div>'+
     '<p class="sim-note">别混淆：1×1 不看邻格；2×2 平均只在各自通道内看邻格。</p></aside></div>'+
@@ -1499,6 +1509,27 @@ function setupTransitionLab(){
     const trace=muted<0?baseline:transitionTrace(transitionPlanes,transitionWeights,muted);
     const mark=(i,phase)=>step>=phase&&window.includes(i);
     const grid=(values,visible,phase)=>values.map((v,i)=>'<span'+(mark(i,phase)?' class="window'+(i===window[0]?' anchor':'')+'"':'')+'>'+ (visible?num(v):"·") +'</span>').join("");
+    if(reverse){
+      const g=transitionReverse(transitionPlanes,transitionWeights,out,cell);
+      E("tr-input").innerHTML=grid(g.gradInput[source],step>=2,2);
+      E("tr-mixed").innerHTML=grid(g.mixed[out],step>=1,1);
+      E("tr-pool").querySelectorAll("button").forEach((b,i)=>{
+        b.textContent=i===cell?"1":"0";b.setAttribute("aria-pressed",String(i===cell));
+      });
+      el.querySelectorAll("[data-input-plane]").forEach(b=>{
+        b.textContent="C"+(+b.dataset.inputPlane+1);b.setAttribute("aria-pressed",String(+b.dataset.inputPlane===source));
+      });
+      el.querySelectorAll("[data-output-plane]").forEach(b=>b.setAttribute("aria-pressed",String(+b.dataset.outputPlane===out)));
+      const x=transitionPlanes[source], w=transitionWeights[out][source];
+      const gW=g.gradWeights[out][source],win=window.map(i=>num(x[i]));
+      show([
+        ["从一个池化格出发","把选中的输出当损失 L：这一格的梯度是 1，其他格是 0。行列与前向不变，三个面板现在显示梯度。","L = Y[C"+(out+1)+", "+(cell>>1)+", "+(cell%2)+"]"],
+        ["平均池化：同一通道内平均分配","前向的四格各乘 ¼ 再相加，反向就各接收 ¼。其他位置、未选中的输出通道都收不到梯度。","∂L/∂Z = 1 ÷ 4 = 0.25（窗口内每格）"],
+        ["1×1：原路乘以各自的权重","同一位置的卷积梯度会传给四个输入通道，系数各不相同。点输入 C1–C4 看正负变化。","∂L/∂X[C"+(source+1)+"] = 0.25 × "+num(w)+" = "+num(w/4)+"（窗口内每格）"],
+        ["同一个权重被多次使用，梯度相加","共享权重在多个位置都做了乘法，所以核梯度不是某一格，而是四格贡献之和。输入梯度与核梯度是两件事。","∂L/∂W["+(out+1)+", "+(source+1)+"] = 0.25 × ("+win.join(" + ")+") = "+num(gW)]
+      ][step]);
+      return;
+    }
     E("tr-input").innerHTML=grid(muted===source?transitionPlanes[source].map(()=>0):transitionPlanes[source],true,2);
     E("tr-mixed").innerHTML=grid(trace.mixed[out],step>=1,2);
     E("tr-pool").querySelectorAll("button").forEach((b,i)=>{
@@ -1529,6 +1560,9 @@ function setupTransitionLab(){
       ["2×2：只平均这一张图的四格","高亮重合的位置。点击池化结果中的任一格，换到另一个不重叠的窗口；两个输出通道分别做。","("+terms.map(num).join(" + ")+") ÷ 4 = "+num(trace.pooled[out][cell])],
       ["现在通道和空间都压缩了","通道由 1×1 卷积从 4 减到 2；高度和宽度由 stride=2 的平均池化各减半。","[4, 4, 4] → [2, 4, 4] → [2, 2, 2]"]
     ][step];
+    show(detail);
+  }
+  function show(detail){
     const explanation=E("tr-explanation");explanation.replaceChildren();
     for(const [tag,msg] of [["h3",detail[0]],["p",detail[1]],["code",detail[2]]]){
       const n=document.createElement(tag);n.textContent=msg;
@@ -1537,12 +1571,23 @@ function setupTransitionLab(){
     }
   }
   const timeline=connectTimeline({prefix:"tr",playId:"tr-play",prevId:"tr-prev",nextId:"tr-next",
-    position:()=>step,end:()=>labels.length-1,render:i=>{step=i;paint()},interval:1350,label:i=>labels[i]});
+    position:()=>step,end:()=>3,render:i=>{step=i;paint()},interval:1350,label:i=>(reverse?reverseLabels:forwardLabels)[i]});
+  function direction(back){
+    reverse=back;muted=-1;
+    E("tr-forward").setAttribute("aria-pressed",String(!back));
+    E("tr-reverse").setAttribute("aria-pressed",String(back));
+    E("tr-direction").textContent=back?"GRADIENT / INPUT ← 1×1 ← AVGPOOL":"TRANSITION / 1×1 CONV → AVGPOOL";
+    E("tr-select").textContent=back?"点格子设置梯度 1":"点格子选窗口";
+    E("tr-mute").parentElement.hidden=back;
+    timeline.seek(0);
+  }
+  E("tr-forward").onclick=()=>direction(false);
+  E("tr-reverse").onclick=()=>direction(true);
   E("tr-reset").onclick=()=>{source=out=cell=0;muted=-1;timeline.seek(0)};
   E("tr-mute").onclick=()=>{muted=muted===source?-1:source;timeline.seek(Math.max(2,step))};
   E("tr-in-choices").onclick=e=>{const b=e.target.closest("[data-input-plane]");if(b){source=+b.dataset.inputPlane;timeline.seek(step)}};
-  E("tr-out-choices").onclick=e=>{const b=e.target.closest("[data-output-plane]");if(b){out=+b.dataset.outputPlane;timeline.seek(Math.max(1,step))}};
-  E("tr-pool").onclick=e=>{const b=e.target.closest("[data-pool-cell]");if(b){cell=+b.dataset.poolCell;timeline.seek(2)}};
+  E("tr-out-choices").onclick=e=>{const b=e.target.closest("[data-output-plane]");if(b){out=+b.dataset.outputPlane;timeline.seek(reverse?step:Math.max(1,step))}};
+  E("tr-pool").onclick=e=>{const b=e.target.closest("[data-pool-cell]");if(b){cell=+b.dataset.poolCell;timeline.seek(reverse?step:2)}};
   paint();
 }
 // Each row is [left → right, right → left] with independent parameters.
@@ -6676,7 +6721,7 @@ function route(){
 }
 function installChapterSearch(){
   const sheet=E("nnlab-search"),button=E("search-open"),input=E("search-input"),list=E("search-list");
-  const extra={"mlp/xor":"异或 XOR ReLU 非线性 线性不可分","rnn/length":"变长 序列 补齐 掩码 padding pack_padded_sequence batch_sizes","mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","cnn/lab":"互相关 卷积核 共享 梯度 cnn convolution backward","cnn/padding":"padding same valid 填充 边界 补零 偶数核 张量尺寸 stride dilation 步幅 膨胀 空洞卷积", "cnn/stack":"感受野 层叠 stride pooling receptive field 尺寸 通道 maxpool 池化反向 argmax 梯度累加 分类头 全局平均池化 flatten logits","cnn/groups":"分组 通道 混合 groups depthwise 逐通道 点卷积 1x1", "cnn/lenet":"LeNet-5 1998 C3 C5 RBF 部分连接 早期卷积 分类","cnn/inception":"googlenet inception v1 bottleneck 3a 4a 4d concat 辅助头 降通道","cnn/coding":"cnn conv2d notebook 编辑器 torch pytorch 手写分类器","resnet/start":"捷径 残差 加法 shortcut","resnet/lab":"残差 恒等 投影 梯度 加法 projection shortcut","resnet/coding":"手写 basicblock 残差 工作台 conv2d batchnorm2d","densenet/start":"concat 拼接 通道 growth","densenet/lab":"梯度 汇总 增长率 denseblock concat","densenet/coding":"手写 denseblock concat 通道 pytorch 代码 工作台","densenet/transition":"压缩 过渡层 降采样 average pooling avgpool transition 1×1","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度","rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell","rnn/coding":"双向 RNN 手写 stackedbirnn 序列梯度 torch 工作台"};
+  const extra={"mlp/xor":"异或 XOR ReLU 非线性 线性不可分","rnn/length":"变长 序列 补齐 掩码 padding pack_padded_sequence batch_sizes","mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","cnn/lab":"互相关 卷积核 共享 梯度 cnn convolution backward","cnn/padding":"padding same valid 填充 边界 补零 偶数核 张量尺寸 stride dilation 步幅 膨胀 空洞卷积", "cnn/stack":"感受野 层叠 stride pooling receptive field 尺寸 通道 maxpool 池化反向 argmax 梯度累加 分类头 全局平均池化 flatten logits","cnn/groups":"分组 通道 混合 groups depthwise 逐通道 点卷积 1x1", "cnn/lenet":"LeNet-5 1998 C3 C5 RBF 部分连接 早期卷积 分类","cnn/inception":"googlenet inception v1 bottleneck 3a 4a 4d concat 辅助头 降通道","cnn/coding":"cnn conv2d notebook 编辑器 torch pytorch 手写分类器","resnet/start":"捷径 残差 加法 shortcut","resnet/lab":"残差 恒等 投影 梯度 加法 projection shortcut","resnet/coding":"手写 basicblock 残差 工作台 conv2d batchnorm2d","densenet/start":"concat 拼接 通道 growth","densenet/lab":"梯度 汇总 增长率 denseblock concat","densenet/coding":"手写 denseblock concat 通道 pytorch 代码 工作台","densenet/transition":"压缩 过渡层 降采样 average pooling avgpool transition 1×1 反向传播 权重共享 倒流 梯度","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度","rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell","rnn/coding":"双向 RNN 手写 stackedbirnn 序列梯度 torch 工作台"};
   const index=tracks.flatMap(([model,,info,stops])=>stops.filter(([slug])=>slug).map(([slug,title])=>{
     const key=model+"/"+slug;
     return {path:"#"+key,name:names[model],title,terms:(title+" "+names[model]+" "+info+" "+(extra[key]??"")).toLowerCase()};
