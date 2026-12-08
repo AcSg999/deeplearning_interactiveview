@@ -4833,7 +4833,24 @@ function compareReshapeCounts(before,after){
   return {kind:"compatible",shape:resolved,text:unknown?"元素数上可行：-1 推断为 "+actual/fixed+"，得到 "+hintTuple(resolved)+"。"+tail:
     "两边都是 "+actual+" 个元素，目标 "+hintTuple(resolved)+" 在元素数上可行。"+tail};
 }
-globalThis.NNlabReshapeEvidence=Object.freeze({compare:compareReshapeCounts});
+// Narrow check: only collapsing consecutive axes into one view dimension.
+function hintFlattenLayout(shapeRaw,strideRaw,rangeRaw){
+  const shape=hintShape(shapeRaw),stride=hintShape(strideRaw),range=hintShape(rangeRaw);
+  const report=(kind,text)=>({kind,text});
+  if(!shape||!stride||!range||shape.length!==stride.length||range.length!==2||
+     range[0]>range[1]||range[1]>=shape.length)
+    return report("format","填同一个张量的实际 shape 和 stride()，再填要合并的起止轴（均从 0 数，例如 (1, 2)）。");
+  if(shape.includes(0))return report("empty","这个张量没有元素。此处的相邻步幅检查不适用于空张量，先核对目标形状和 -1 是否可推断。");
+  const [first,last]=range;
+  const axes=shape.flatMap((v,i)=>i>=first&&i<=last&&v>1?[i]:[]);
+  for(let j=axes.length-2;j>=0;j--){
+    const i=axes[j],k=axes[j+1],required=BigInt(stride[k])*BigInt(shape[k]);
+    if(BigInt(stride[i])!==required)return report("blocked",
+      "这次合并跨过了轴 "+i+" 和轴 "+k+"：前者实际步幅 "+stride[i]+"，但要把它们连成一个轴，需要 "+stride[k]+" × "+shape[k]+" = "+required+"。先核对转轴或切片是否就发生在这两维，不要只看元素个数。");
+  }
+  return report("fits","按所填步幅，这段轴可以直接合并；长度为 1 的轴不限制合并。这只核对这段轴。若同一次 view 仍报错，看它是否还拆分或合并了别的轴。");
+}
+globalThis.NNlabReshapeEvidence=Object.freeze({compare:compareReshapeCounts,flatten:hintFlattenLayout});
 // View's stride rejection is distinct from an impossible element count.
 // The latter may come from view or reshape; do not guess the API from it.
 function hintReshapeDiagnostic(raw){
@@ -5251,6 +5268,23 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
     offerComparison("reshape","核对元素数",["改变前的实际形状","目标形状（可含一个 -1）"],"(2, 3, 4)",
       (input,target)=>compareReshapeCounts(input,target).text,details);
   }
+  function offerFlattenLayout(){
+    const details=document.createElement("details"),summary=document.createElement("summary"),form=document.createElement("form");
+    details.id="hint-flatten-layout";details.className="hint-helper";
+    summary.textContent="要合并相邻轴？核对实际步幅";
+    form.className="hint-compare hint-grad-compare";
+    const fields=[["shape","实际 shape","(2, 4, 3)"],["stride","实际 stride()","(12, 1, 4)"],["range","起止轴（从 0 数）","(1, 2)"]].map(([key,title,example])=>{
+      const label=document.createElement("label"),input=document.createElement("input");
+      input.id="hint-flatten-"+key;input.maxLength=90;input.autocomplete="off";input.placeholder=example;
+      label.append(title,input);form.append(label);return input;
+    });
+    const run=document.createElement("button"),out=document.createElement("p");
+    run.type="submit";run.textContent="核对轴能否合并";
+    out.id="hint-flatten-clue";out.setAttribute("role","status");
+    form.append(run,out);details.append(summary,form);refine.append(details);
+    form.onsubmit=e=>{e.preventDefault();out.textContent=hintFlattenLayout(...fields.map(x=>x.value)).text};
+    form.oninput=()=>{out.textContent=""};
+  }
   function offerGradCheck(){
     const details=document.createElement("details"),summary=document.createElement("summary"),form=document.createElement("form");
     details.id="hint-grad-details";details.className="hint-helper";
@@ -5326,6 +5360,7 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
     }
 
     if(q.kind==="view"||q.kind==="element-count")offerReshapeCheck();
+    if(q.kind==="view")offerFlattenLayout();
     if(q.kind==="broadcast-write")offerBroadcastCheck("inplace");
     if(q.kind==="grad-flags"||q.kind==="grad-observation")offerGradCheck();
     if(q.kind==="norm-stats"&&q.mode==="batch"){
