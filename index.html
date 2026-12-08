@@ -967,6 +967,14 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .rs-tile>p{font-size:12px;margin:8px 0 0}.rs-blocked>p{color:var(--accent)}
 #res-order-panel .res-mode{gap:14px;margin-bottom:5px}
 #res-order-panel select{font:inherit;font-size:12px;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:4px 7px}
+
+.lstm-flow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin:7px 0 9px}
+.lstm-flow>.rs-tile{min-height:62px;padding:6px 8px}
+.lstm-flow>.rs-live{padding-top:5px}
+#lstm-panel .future-row{grid-template-columns:minmax(114px,1.12fr) repeat(3,minmax(0,1fr))}
+#lstm-panel .future-row b,#lstm-panel .future-row span{padding-top:5px;padding-bottom:5px}
+#lstm-panel .rs-flow{margin:7px 0 9px}
+@media(max-width:660px){.lstm-flow{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .ra-lane{margin:7px 0 7px}.ra-lane h4{margin:0 0 6px;font-size:13px;font-weight:650}
 .ra-flow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
 .ra-flow>.rs-tile{min-height:65px;padding:7px 8px}.ra-flow>.rs-live{padding-top:6px}
@@ -2002,10 +2010,60 @@ function setupRnnFuture(host){
   E("future-reset").onclick=()=>{value=1;freeze=false;E("future-x").value=value;timeline.seek(0)};
   paint();
 }
+function lstmMemoryTrace(intervene=false){
+  const xs=[.8,-.50,.40],wx=[.85,-.62,1.15,.76],wh=[.43,.25,-.48,.57],b=[-.15,.85,.02,.18],
+    sig=v=>1/(1+Math.exp(-v));
+  let h=.10,c=.53;
+  return xs.map((x,t)=>{
+    const z=wx.map((w,j)=>w*x+wh[j]*h+b[j]+(intervene&&j===3&&t===1?-3:0));
+    const i=sig(z[0]),f=sig(z[1]),g=Math.tanh(z[2]),o=sig(z[3]),
+      kept=f*c,written=i*g,cell=kept+written,hidden=o*Math.tanh(cell);
+    const row={x,prevH:h,prevC:c,i,f,g,o,kept,written,cell,hidden};
+    c=cell;h=hidden;return row;
+  });
+}
+function setupLstmMemory(host){
+  host.innerHTML='<div class="epoch-title"><div><span class="micro">LSTM / CELL STATE</span><h3>记忆与读出是两回事</h3></div><span class="phase-tag" id="lstm-beat"></span></div>'+
+    '<label class="future-freeze"><input type="checkbox" id="lstm-intervene"> 只在 t = 2 压低输出门（logit − 3）</label>'+
+    '<div class="lstm-flow" id="lstm-flow"></div><div id="lstm-grid" aria-label="逐时间步的记忆和隐藏状态"></div>'+
+    '<p class="rs-flow" id="lstm-note" aria-live="polite"></p>'+
+    '<div class="epoch-control"><button id="lstm-prev">上一步</button><button class="primary" id="lstm-play">播放</button><button id="lstm-next">下一步</button>'+timelineMarkup("lstm")+'</div>'+
+    '<p class="epoch-note">示意 1 维 LSTMCell，三步前向，不是训练。参考 <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.LSTMCell.html">PyTorch LSTMCell</a>。</p>';
+  let at=0;
+  const words=["算门","更新记忆","读出隐藏状态"],fmt=n=>n.toFixed(3).replace("-","−");
+  function paint(j){
+    at=j;
+    const chosen=E("lstm-intervene").checked,base=lstmMemoryTrace(),data=lstmMemoryTrace(chosen),t=Math.floor(at/3),phase=at%3,m=data[t];
+    const tile=(title,op,n,x)=>'<section class="rs-tile'+(x?' rs-live':'')+'"><b>'+title+'</b><small>'+op+'</small><code>'+n+'</code></section>';
+    E("lstm-beat").textContent="t = "+(t+1)+" / 3 · "+words[phase];
+    E("lstm-flow").innerHTML=
+      tile("读取输入", "x 与上步 h, c", [m.x,m.prevH,m.prevC].map(fmt).join(" / "),phase===0)+
+      tile("三个门与候选", "i / f / g（候选）/ o", [m.i,m.f,m.g,m.o].map(fmt).join(" / "),phase===0)+
+      tile("更新 c","f × 旧 c + i × g",phase>=1?[m.kept,m.written].map(fmt).join(" + "):"·",phase===1)+
+      tile("读出 h","o × tanh(c)",phase===2?fmt(m.o)+" × "+fmt(Math.tanh(m.cell)):"·",phase===2);
+    const row=(title,key,step)=>'<div class="future-row"><b>'+title+'</b>'+data.map((q,k)=>{
+      if(at<3*k+step)return "<span>·</span>";
+      const changed=Math.abs(q[key]-base[k][key])>1e-9;
+      return '<span'+(changed?' data-different="true"':'')+'><code>'+(changed?fmt(base[k][key])+' → ':"")+fmt(q[key])+'</code></span>';
+    }).join("")+'</div>';
+    E("lstm-grid").innerHTML='<div class="future-row future-axis"><b>时间位</b><span>t = 1</span><span>t = 2</span><span>t = 3</span></div>'+
+      row("记忆 c","cell",1)+row("隐藏状态 h","hidden",2);
+    E("lstm-note").textContent=phase===0?"三个 sigmoid 门在 0 到 1 之间；候选 g 用 tanh，能带正或负的内容。":
+      phase===1?(t===1&&chosen?"只改输出门，不改这一步的保留项和写入项，因此 c₂ 不变。":"更新 c 先做两次逐元素乘法，再相加；输出门没有参与。"):
+      t===1&&chosen?"同一个 c₂，输出门变小，h₂ 也变小。下一步会用到新 h₂，c₃ 不保证不变。":
+      t===2&&chosen?"t = 3 的门又按原参数算，但收到不同的 h₂，所以这一步的 c 也可能变化。":
+      "h 是经过输出门的读出，c 才是递推的记忆；两者一起传给下一步。";
+  }
+  const t=connectTimeline({prefix:"lstm",playId:"lstm-play",prevId:"lstm-prev",nextId:"lstm-next",
+    position:()=>at,end:()=>8,render:paint,interval:850,label:j=>"t = "+(Math.floor(j/3)+1)+"，"+words[j%3]});
+  E("lstm-intervene").onchange=()=>t.seek(at);
+  paint(0);
+}
+
 function setupRecurrentEpochs(el){
   const manual=E("rnn-player");
   manual.insertAdjacentHTML("beforebegin",'<div class="mlp-lenses" role="group" aria-label="循环实验模式">'+
-    '<button id="rnn-lens-step" aria-pressed="true">拆解一步 · 双向时间图</button><button id="rnn-lens-epochs" aria-pressed="false">连续训练 · 5 个 epoch</button><button id="rnn-lens-future" aria-pressed="false">对照 · 未来输入</button></div>'+
+    '<button id="rnn-lens-step" aria-pressed="true">拆解一步 · 双向时间图</button><button id="rnn-lens-epochs" aria-pressed="false">连续训练 · 5 个 epoch</button><button id="rnn-lens-future" aria-pressed="false">对照 · 未来输入</button><button id="rnn-lens-lstm" aria-pressed="false">LSTM · 记忆与读出</button></div>'+
     '<section id="rnn-epoch-panel" class="sim-card epoch-panel" hidden aria-label="双向 RNN 五轮训练">'+
     '<div class="epoch-title"><div><span class="micro">训练实验 / BiRNN</span><h3>同一个 w，汇总三个时间位的梯度</h3></div><span class="phase-tag" id="rnn-epoch-badge"></span></div>'+
     '<div class="controls res-mode" role="group" aria-label="循环网络层数"><button id="rnn-epoch-one" aria-pressed="true">单层双向</button><button id="rnn-epoch-two" aria-pressed="false">双层双向</button></div>'+
@@ -2019,6 +2077,8 @@ function setupRecurrentEpochs(el){
     '<p class="epoch-note">固定学习率 0.10，无动量。两次前向扫描都属于前向；反传才沿各自的依赖倒序走。每条序列完整可见，不是实时预测。</p></section>');
   E("rnn-epoch-panel").insertAdjacentHTML("afterend",'<section id="rnn-future-panel" class="sim-card epoch-panel" hidden aria-label="未来输入对照"></section>');
   setupRnnFuture(E("rnn-future-panel"));
+  E("rnn-future-panel").insertAdjacentHTML("afterend",'<section id="lstm-panel" class="sim-card epoch-panel" hidden aria-label="LSTM 记忆与读出"></section>');
+  setupLstmMemory(E("lstm-panel"));
   let depth=1,dir=0,at=0,trace=rnnEpochTrace(),timeline;
   const dec=n=>n.toFixed(5),row=(label,value)=>'<div><b>'+label+'</b><code>'+value+'</code></div>';
   function paint(i){
@@ -2060,7 +2120,8 @@ function setupRecurrentEpochs(el){
     activeTimeline?.();manual.hidden=mode!=="step";
     E("rnn-epoch-panel").hidden=mode!=="epochs";E("rnn-future-panel").hidden=mode!=="future";
     E("rnn-film").hidden=manual.hidden;el.querySelector(".rnn-details").hidden=manual.hidden;
-    for(const key of ["step","epochs","future"])E("rnn-lens-"+key).setAttribute("aria-pressed",String(key===mode));
+    E("lstm-panel").hidden=mode!=="lstm";
+    for(const key of ["step","epochs","future","lstm"])E("rnn-lens-"+key).setAttribute("aria-pressed",String(key===mode));
   }
   function changeDepth(value){
     depth=value;trace=rnnEpochTrace(depth);
@@ -2068,7 +2129,7 @@ function setupRecurrentEpochs(el){
     timeline.seek(0);
   }
   E("rnn-lens-step").onclick=()=>view("step");E("rnn-lens-epochs").onclick=()=>view("epochs");
-  E("rnn-lens-future").onclick=()=>view("future");
+  E("rnn-lens-future").onclick=()=>view("future");E("rnn-lens-lstm").onclick=()=>view("lstm");
   E("rnn-epoch-one").onclick=()=>changeDepth(1);E("rnn-epoch-two").onclick=()=>changeDepth(2);
   for(const [i,key] of ["rnn-epoch-arrow-forward","rnn-epoch-arrow-back"].entries())E(key).onclick=()=>{timeline.pause();dir=i;paint(at)};
   E("rnn-epoch-reset").onclick=()=>timeline.seek(0);
