@@ -736,6 +736,9 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .dw-maps td{height:23px;border:1px solid var(--line);border-radius:2px;background:var(--surface);color:var(--muted)}
 .dw-maps td[data-changed]{color:var(--ink);font-weight:700;background:color-mix(in srgb,var(--accent) 18%,var(--surface))}
 .dw-maps td[data-center]{outline:1px solid var(--accent);outline-offset:-1px}
+.dr-board .dw-maps{grid-template-columns:repeat(2,minmax(0,78px));gap:12px}
+.dr-empty{display:grid;place-content:center;text-align:center;min-height:72px;border:1px dashed var(--line);font-size:.69rem;color:var(--muted)}
+#dr-cost{border-inline-start:1px solid var(--line);padding-inline-start:11px;color:var(--ink);font:700 .76rem var(--mono)}
 .dw-caption{display:flex;gap:10px;align-items:baseline;margin:9px 0 4px;min-height:1.5em;font-size:.79rem;color:var(--muted)}
 .dw-caption b{color:var(--ink);white-space:nowrap}
 @media(max-width:700px){.dw-board{grid-template-columns:1fr}.dw-stage+.dw-stage{border-inline-start:0;border-block-start:1px solid var(--line)}.dw-caption{display:grid;gap:2px}}
@@ -2892,7 +2895,7 @@ function setupDepthwiseLab(host){
   host.innerHTML='<section id="dw-player" class="pad-sheet" aria-labelledby="dw-title">'+
     '<header class="pad-head"><div><span class="micro">02 / CHANNEL MIXING</span><h2 id="dw-title">先扫空间，再混通道</h2></div>'+
     '<div class="group-toggle" role="group" aria-label="通道实验"><button id="dw-back">分组矩阵</button>'+
-    '<span class="dw-selected" aria-current="true">深度可分卷积</span></div></header>'+
+    '<span class="dw-selected" aria-current="true">深度可分卷积</span><button id="dw-rank">表达限制</button></div></header>'+
     '<p class="pad-subtitle">只改一张输入图的中心像素。看变化何时留在原通道，又何时传到两张输出图。</p>'+
     '<div class="dw-config"><label for="dw-channel">扰动通道 <select id="dw-channel"><option value="0">X₁</option><option value="1">X₂</option></select></label>'+
     '<label class="dw-delta" for="dw-delta">变化量 <input id="dw-delta" type="range" min="-3" max="3" step="1" value="2"><output id="dw-amount"></output></label>'+
@@ -2955,12 +2958,93 @@ function setupDepthwiseLab(host){
   const time=connectTimeline({prefix:"dw",playId:"dw-play",prevId:"dw-prev",nextId:"dw-next",
     position:()=>i,end:()=>3,render,interval:1150,label:j=>beats[j],
     onStart:()=>{if(E("dw-player").getBoundingClientRect().bottom>innerHeight)framePlayback(E("dw-player"))}});
+  E("dw-rank").onclick=()=>{time.pause();setupDepthwiseRank(host);E("dr-play").focus()};
   E("dw-back").onclick=()=>{time.pause();setupGroupLab();E("group-depthwise").focus()};
   E("dw-channel").onchange=E("dw-delta").oninput=()=>{
     ch=+E("dw-channel").value;delta=+E("dw-delta").value;read=traceDepthwise(ch,delta);
     time.seek(i);snippet();
   };
   host.querySelectorAll('[name="dw-view"]').forEach(r=>r.onchange=()=>{mode=r.value;time.seek(i)});
+  render(0);snippet();
+}
+// Inspect effective 3×3 kernels from X₁. With M=1 both are scalar multiples
+// of one spatial kernel. A center and a left pickup are linearly independent.
+function traceDepthwiseRank(multiplier,primary){
+  if(![1,2].includes(multiplier)||![0,1].includes(primary))throw RangeError("depthwise rank");
+  const unit=(at)=>Array.from({length:9},(_,i)=>+(at===i));
+  const targets=[unit(4),unit(3)],basis=[targets[primary]];
+  if(multiplier===2)basis.push(targets[1-primary]);
+  const mix=targets.map((_,out)=>basis.map((_,j)=>+(out===(j===0?primary:1-primary))));
+  const effective=mix.map(row=>targets[0].map((_,k)=>row.reduce((s,p,j)=>s+p*basis[j][k],0)));
+  const error=targets.map((row,i)=>row.map((x,j)=>x-effective[i][j]));
+  const kernelCount=2*multiplier*9,mixCount=2*multiplier*2;
+  return {targets,basis,mix,effective,error,kernelCount,mixCount};
+}
+globalThis.NNlabDepthwiseRank=Object.freeze({trace:traceDepthwiseRank});
+function setupDepthwiseRank(host){
+  host.innerHTML='<section id="dr-player" class="pad-sheet" aria-labelledby="dr-title">'+
+    '<header class="pad-head"><div><span class="micro">03 / SPATIAL BASIS</span><h2 id="dr-title">同一通道，两种取样</h2></div>'+
+    '<div class="group-toggle"><button id="dr-back">返回通道路由</button></div></header>'+
+    '<p class="pad-subtitle">只看 X₁ 对两个输出的影响。目标是让 Y₁ 取中心，Y₂ 取左邻格；X₂ 的贡献固定为 0。</p>'+
+    '<div class="dw-config"><label for="dr-m">每个输入的空间核 <select id="dr-m"><option value="1">M = 1</option><option value="2">M = 2</option></select></label>'+
+    '<label for="dr-first">先保留哪个核 <select id="dr-first"><option value="0">中心</option><option value="1">左邻</option></select></label>'+
+    '<output id="dr-cost" aria-label="不计偏置权重数"></output></div>'+
+    '<div class="dw-board dr-board" id="dr-board"></div>'+
+    '<div class="dw-caption"><b id="dr-beat"></b><span id="dr-caption"></span></div>'+
+    '<div class="pad-transport" aria-label="有效卷积核播放控制"><button id="dr-prev">上一步</button><button class="primary" id="dr-play">连续播放</button><button id="dr-next">下一步</button>'+timelineMarkup("dr")+'</div>'+
+    '<p class="pad-foot">此处只比较两个线性卷积，不加偏置或激活。权重个数不等于实测延迟。</p></section>'+
+    '<details class="stack-code"><summary>PyTorch 对照：改变每个输入的核数</summary><pre><code id="dr-code"></code></pre>'+
+    '<p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Conv2d.html">PyTorch：depthwise multiplier</a> · '+
+    '<a href="https://arxiv.org/abs/1704.04861">MobileNets：depthwise + pointwise</a></p></details>';
+  const beats=["指定两个目标核","逐通道保留空间形状","用 1×1 组合","对照缺了什么"];
+  let i=0,m=1,first=0;
+  const tokens=["中心","左邻"];
+  function map(name,vals,reached){
+    return '<figure><figcaption>'+name+'</figcaption><table aria-label="'+name+(reached?'':'，待计算')+'"><tbody>'+
+      [0,1,2].map(r=>'<tr>'+vals.slice(r*3,r*3+3).map(v=>'<td'+(v&&reached?' data-changed="true"':'')+'>'+
+        (reached?(v<0?'−'+-v:v):"·")+'</td>').join("")+'</tr>').join("")+'</tbody></table></figure>';
+  }
+  function stage(name,note,maps,k){
+    return '<section class="dw-stage"'+(i===k?' data-current="true"':'')+'><h3>'+name+'</h3><p>'+note+'</p>'+
+      '<div class="dw-maps">'+maps+'</div></section>';
+  }
+  function render(step){
+    i=step;
+    const s=traceDepthwiseRank(m,first);
+    const diff=i===3;
+    const shared=m===1?'任意 1×1 系数只能缩放同一张空间核，不能挪动非零格。':
+      '1×1 用不同系数给 Y₁ 和 Y₂ 各选一个空间核。';
+    E("dr-board").innerHTML=stage("目标","两个输出各要一种取样",map("Y₁ · 中心",s.targets[0],true)+map("Y₂ · 左邻",s.targets[1],true),0)+
+      stage("可用空间核","只看分给 X₁ 的核",map("D₁ · "+tokens[first],s.basis[0],i>=1)+
+        (m===2?map("D₂ · "+tokens[1-first],s.basis[1],i>=1):'<figure><figcaption>D₂ · 无</figcaption><div class="dr-empty">M = 1<br>没有第二个核</div></figure>'),1)+
+      stage(diff?"误差＝目标 − 实际":"实际有效核",diff?"看哪一格还没对上":"每个输出各做一次 1×1 组合",
+        map("Y₁",(diff?s.error:s.effective)[0],i>=2)+map("Y₂",(diff?s.error:s.effective)[1],i>=2),diff?3:2);
+    E("dr-beat").textContent=beats[i];
+    E("dr-caption").textContent=[
+      "两张目标核的 1 在不同格，不能靠乘一个数把其中一张变成另一张。",
+      m===1?"先用唯一的空间核保留"+tokens[first]+"；只能把另一种取样留给后面的比较。":"保留中心和左邻两种独立空间取样，之后都能读到。",
+      shared+" 系数行：Y₁ ["+s.mix[0].join(", ")+"]，Y₂ ["+s.mix[1].join(", ")+"]。",
+      m===1?"此例先精确匹配"+tokens[first]+"，另一输出少了一个 1。改系数也不可能让两个目标同时精确成立。":
+        "两个目标都匹配；但这组尺寸下 44 个权重反而多于普通卷积的 36 个。"
+    ][i];
+    E("dr-cost").textContent=s.kernelCount+" + "+s.mixCount+" = "+(s.kernelCount+s.mixCount)+"；普通 36";
+  }
+  function snippet(){
+    const s=traceDepthwiseRank(m,first),zeros=Array(9).fill(0);
+    const k=[...s.basis,...Array.from({length:m},()=>zeros)];
+    const pw=s.mix.map(row=>[...row,...Array(m).fill(0)]);
+    E("dr-code").textContent="import torch\nfrom torch import nn\n\nM = "+m+
+      "\ndw = nn.Conv2d(2, 2*M, 3, padding=1, groups=2, bias=False)\n"+
+      "pw = nn.Conv2d(2*M, 2, 1, bias=False)\nwith torch.no_grad():\n"+
+      "    dw.weight.copy_(torch.tensor("+JSON.stringify(k)+").reshape(2*M, 1, 3, 3))\n"+
+      "    pw.weight.copy_(torch.tensor("+JSON.stringify(pw)+").reshape(2, 2*M, 1, 1))\n"+
+      "    x = torch.arange(18, dtype=torch.float32).reshape(1, 2, 3, 3)\n"+
+      "    print(pw(dw(x))[0])";
+  }
+  const time=connectTimeline({prefix:"dr",playId:"dr-play",prevId:"dr-prev",nextId:"dr-next",position:()=>i,end:()=>3,
+    render,interval:1150,label:j=>beats[j],onStart:()=>{if(E("dr-player").getBoundingClientRect().bottom>innerHeight)framePlayback(E("dr-player"))}});
+  E("dr-back").onclick=()=>{time.pause();setupDepthwiseLab(host);E("dw-rank").focus()};
+  E("dr-m").onchange=E("dr-first").onchange=()=>{m=+E("dr-m").value;first=+E("dr-first").value;time.seek(i);snippet()};
   render(0);snippet();
 }
 const stackLayers=[
