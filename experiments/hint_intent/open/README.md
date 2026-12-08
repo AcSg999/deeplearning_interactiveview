@@ -26,3 +26,5 @@ Include no-exception bugs, negated premises, code/context counterfactuals and un
 Reference: [Automating Human Tutor-Style Programming Feedback](https://www.microsoft.com/en-us/research/publication/automating-human-tutor-style-programming-feedback-leveraging-gpt-4-tutor-model-for-hint-generation-and-gpt-3-5-student-model-for-hint-validation/) motivates conditioning educational feedback on symbolic evidence and validating the usefulness of hints. Its model, prompts and data are not used here.
 
 For a focused UI regression, run `python experiments/hint_intent/open/test_workbench_locations.py --chromium /path/to/chromium`. It checks location-based clarification across the five desktop workbenches and RNN free-text access with the browser offline. This is a behavioral test, not a score for open-ended reasoning.
+
+Run `python experiments/hint_intent/open/test_draft_evidence.py --chromium /path/to/chromium` for development coverage of exact local names, repeated bindings, string/comment masking and stale-draft invalidation. It exercises only syntax evidence, not Python execution, runtime types, or the held-out open-ended benchmark.
