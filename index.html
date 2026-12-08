@@ -6241,6 +6241,46 @@ function hintLossBroadcastDiagnostic(raw){
 }
 // Detached from inference on API names: an internal operand label is not
 // usually the same as the variable in a learner's notebook.
+// Interpret only PyTorch's concrete state diagnostic, not arbitrary tuple text.
+function hintRecurrentState(raw){
+  const s=String(raw??"").trim();
+  const rank=/^(?:RuntimeError: +)?For (batched 3|unbatched 2)-D input, hx should also be ([23])-D but got ([0-9]|[1-5][0-9]|6[0-4])-D tensor$/.exec(s);
+  if(rank){
+    const batched=rank[1]==="batched 3",want=batched?3:2;
+    if(+rank[2]!==want||+rank[3]===want)return null;
+    return {kind:"recurrent-rank",title:"循环层输入和初始状态的维数没对齐",
+      text:(batched?"输入是三维批次，hx 应有三个轴：层×方向、批次、状态宽度。":"输入是二维单序列，hx 应只有两个轴：层×方向、状态宽度。")+"当前 hx 有 "+rank[3]+" 个轴。",
+      next:"先确认想传的是一条序列还是一批序列。batch_first 不会改变 hx 的轴顺序，也不会给二维输入增加批次。"};
+  }
+  const m=/^(?:RuntimeError: +)?Expected hidden(\[[01]\])? size (\([0-9]{1,9}, [0-9]{1,9}, [0-9]{1,9}\)), got (\[[0-9]{1,9}, [0-9]{1,9}, [0-9]{1,9}\])$/.exec(s);
+  if(!m)return null;
+  const wanted=hintShape(m[2]),got=hintShape(m[3]),axis=wanted.map((n,i)=>n!==got[i]),which=m[1]||"";
+  if(!axis.includes(true)||!wanted[0]||!wanted[2])return null;
+  const name=which==="[0]"?"LSTM 的 h₀":which==="[1]"?"LSTM 的 c₀":"初始状态 hx";
+  return {kind:"recurrent-state",title:"初始循环状态尺寸和这一批输入不一致",wanted,got,axis,which,
+    text:name+"：期望 "+hintTuple(wanted)+"，实际 "+hintTuple(got)+"。不同的轴："+["层×方向","批次","状态宽度"].filter((_,i)=>axis[i]).join("、")+"。",
+    next:"先在出错那一行核对输入和状态的来源；不要把时间长度当批次，也不要靠 reshape 让旧状态的元素数凑出新形状。若实际输入为二维，报错的中间 1 可能是内部补的轴。"};
+}
+function hintRecurrentStateEvidence(q,mode,raw){
+  if(!mode)return "先确认这次传入的是普通批次、二维单序列还是 PackedSequence；单靠报错无法区分中间的 1 来自哪里。";
+  let batch,axisNote;
+  if(mode==="packed"){
+    const sizes=hintShape(raw);
+    if(!sizes?.length||!sizes[0]||sizes.some((n,j)=>!n||(j>0&&n>sizes[j-1])))return "填这一份 PackedSequence 的 batch_sizes，例如 [3, 2, 1]；不是各样本的 lengths。";
+    batch=sizes[0];axisNote="PackedSequence 起始活跃数 = "+batch+"。";
+  }else{
+    const x=hintShape(raw),single=mode==="single";
+    if(x?.length!==(single?2:3))return single?"填出错时二维输入的实际 shape (T, F)。":"填出错时三维输入的实际 shape。";
+    batch=single?1:x[mode==="bt"?0:1];axisNote=single?"二维输入没有批次轴；报错使用内部批次 1，传入的状态仍是二维。":"当前输入的批次 B = "+batch+"；时间轴不能用来初始化状态。";
+  }
+  if(batch!==q.wanted[1])return axisNote+" 这与报错期望的批次 "+q.wanted[1]+" 不同；先核对是否是同一次调用、布局是否填反。";
+  const hints=[axisNote];
+  if(q.axis[0])hints.push("首轴核对 num_layers × 方向数（双向为 2），不是时间步或样本数。");
+  if(q.axis[1])hints.push("检查 hx 是否沿用了上一批的大小；需要跨批保留时先核对每一行是否仍对应同一条序列，别只截短状态。");
+  if(q.axis[2])hints.push(q.which==="[0]"?"检查 LSTM 是否设置 proj_size：投影时 h₀ 的宽度是 proj_size，不是 hidden_size。":q.which==="[1]"?"c₀ 的宽度仍是 hidden_size，即使 h₀ 用了投影。":"这里的宽度来自循环层状态，不是输入特征数。");
+  return hints.join(" ");
+}
+
 function hintEmbeddingDiagnostic(raw){
   const s=String(raw??"").trim();
   const m=/^(?:RuntimeError:[ \t]*)?Expected tensor for argument #1 'indices' to have one of the following scalar types: Long, Int; but got (?:torch\.(?:cuda\.)?(Float|Double|Half|BFloat16|Short|Byte|Char|Bool|ComplexFloat|ComplexDouble)Tensor|(CPU|CUDA)BoolType) instead \(while checking arguments for embedding\)\.?$/.exec(s);
@@ -6769,7 +6809,7 @@ function hintNumpyPurpose(mode,use){
   return "先选下一步要拿这个值做什么，线索才不会把训练和读数混在一起。";
 }
 function hintPastedDiagnostic(raw){
-  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintPool2dExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintInferenceTensor(raw)??hintGradDiagnostic(raw)??hintNumpyBoundary(raw)??hintSoftLoss(raw)??hintEmptyOptimizer(raw)??hintOptimizerOverlap(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintEmbeddingDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintRunningNormDiagnostic(raw)??hintLayerNormSuffix(raw)??hintGroupNormDiagnostic(raw)??hintClipNonfinite(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintPackDiagnostic(raw)??hintUnpackLengthDiagnostic(raw)??hintCollateDiagnostic(raw)??hintGatherDiagnostic(raw)??hintStackDiagnostic(raw)??hintGradientShapeDiagnostic(raw)??hintComplexBackward(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
+  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintPool2dExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintInferenceTensor(raw)??hintGradDiagnostic(raw)??hintNumpyBoundary(raw)??hintSoftLoss(raw)??hintEmptyOptimizer(raw)??hintOptimizerOverlap(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintEmbeddingDiagnostic(raw)??hintRecurrentState(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintRunningNormDiagnostic(raw)??hintLayerNormSuffix(raw)??hintGroupNormDiagnostic(raw)??hintClipNonfinite(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintPackDiagnostic(raw)??hintUnpackLengthDiagnostic(raw)??hintCollateDiagnostic(raw)??hintGatherDiagnostic(raw)??hintStackDiagnostic(raw)??hintGradientShapeDiagnostic(raw)??hintComplexBackward(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
   if(evidence)return evidence;
   const matrix=hintMatmulDiagnostic(raw);
   return matrix?{...matrix,kind:"matrix",title:"矩阵乘法报错"}:null;
@@ -7134,6 +7174,27 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
       form.append(button,body);details.append(summary,form);refine.append(details);
       form.onsubmit=e=>{e.preventDefault();body.textContent=hintPackEvidence(shape.value,lengths.value,layout.value,sorted.value)};
       form.oninput=()=>{body.textContent=""};
+    }
+    if(q.kind==="recurrent-state"){
+      const details=document.createElement("details"),summary=document.createElement("summary"),form=document.createElement("form");
+      details.id="hint-state";details.className="hint-helper";summary.textContent="拿同一次调用的输入核对";
+      form.className="hint-compare";
+      const layoutLabel=document.createElement("label"),rawLabel=document.createElement("label");
+      const layout=document.createElement("select"),raw=document.createElement("input"),caption=document.createElement("span");
+      layout.id="hint-state-layout";raw.id="hint-state-shape";raw.maxLength=90;
+      layout.append(new Option("未确认",""),new Option("普通批次 B,T,F","bt"),new Option("普通批次 T,B,F","tb"),new Option("单序列 T,F","single"),new Option("PackedSequence","packed"));
+      layoutLabel.append("输入形式 ",layout);rawLabel.append(caption,raw);
+      const button=document.createElement("button"),clue=document.createElement("p");
+      button.type="submit";button.textContent="核对这次调用";clue.id="hint-state-clue";clue.setAttribute("role","status");
+      function reset(){
+        rawLabel.hidden=!layout.value;
+        caption.textContent=layout.value==="packed"?"batch_sizes ":"实际输入 shape ";
+        raw.placeholder=layout.value==="packed"?"[3, 2, 1]":layout.value==="single"?"(5, 3)":"(4, 5, 3)";
+        clue.textContent=layout.value?"":hintRecurrentStateEvidence(q,"","");
+      }
+      layout.onchange=()=>{raw.value="";reset()};raw.oninput=()=>{clue.textContent=""};
+      form.onsubmit=e=>{e.preventDefault();clue.textContent=hintRecurrentStateEvidence(q,layout.value,raw.value)};
+      reset();form.append(layoutLabel,rawLabel,button,clue);details.append(summary,form);refine.append(details);
     }
     if(q.kind==="embedding-index"){
       const details=document.createElement("details"),summary=document.createElement("summary"),label=document.createElement("label");
