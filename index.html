@@ -346,6 +346,13 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .tr-ablation button{width:100%}
 .tr-ablation output{display:block;color:var(--muted);font:.78rem/1.6 var(--mono);min-height:3.2em;margin-top:8px;white-space:pre-line}
 .tr-ablation [aria-pressed=true]{border-color:var(--accent);background:var(--mint)}
+#na-grids{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+#na-grids h4{margin:6px 0;font-size:.86rem}
+#na-grids .conv-grid button{min-height:36px;aspect-ratio:auto;display:flex;align-items:center;justify-content:space-between;padding:5px 8px;gap:3px}
+#na-grids small{font:500 .64rem var(--mono);color:var(--muted);white-space:nowrap}
+#na-grids .na-member{border-color:var(--accent);box-shadow:inset 0 -2px color-mix(in srgb,var(--accent) 45%,transparent)}
+#na-grids [aria-pressed=true]{background:var(--accent);color:var(--paper);box-shadow:none}
+#na-grids [aria-pressed=true] small{color:inherit}
 #bn-panels{grid-template-columns:1fr 1fr 1fr}
 #bn-panels .res-summary>div{align-items:start;gap:8px}
 #bn-panels code{font-size:.77rem;text-align:right}
@@ -4316,8 +4323,14 @@ function bnDemoTrace(momentum=.1,track=true){
   return {training,compare,affine};
 }
 globalThis.NNlabBatchNorm=Object.freeze({trace:bnDemoTrace});
-function setupBatchNorm(){
-  const el=E("resnet-bn"),labels=["初始状态","第 1 批","第 2 批","第 3 批","第 4 批","第 5 批","换同伴再评估"];
+function setupBatchNorm(mode="running"){
+  const root=E("resnet-bn");
+  root.innerHTML='<div class="mlp-lenses" role="group" aria-label="归一化实验"><button id="bn-lens-running" aria-pressed="'+(mode==="running")+'">运行统计</button><button id="bn-lens-axes" aria-pressed="'+(mode==="axes")+'">统计范围</button></div><div id="bn-lesson"></div>';
+  E("bn-lens-running").onclick=()=>{if(mode!=="running"){setupBatchNorm("running");E("bn-lens-running").focus()}};
+  E("bn-lens-axes").onclick=()=>{if(mode!=="axes"){setupBatchNorm("axes");E("bn-lens-axes").focus()}};
+  const el=E("bn-lesson");
+  if(mode==="axes"){setupNormAxes(el);return}
+  const labels=["初始状态","第 1 批","第 2 批","第 3 批","第 4 批","第 5 批","换同伴再评估"];
   let step=0,ch=0,track=true,momentum=.1,trace=bnDemoTrace(momentum,track);
   el.innerHTML='<div class="lab"><section><div class="sim-card transition-board"><div class="sim-heading"><div><span class="micro">BATCHNORM / TRAIN → EVAL</span><h3>同一个样本，换个同批伙伴</h3></div><span id="bn-state" class="phase-tag"></span></div>'+
     '<div class="res-mode res-ablation controls"><span role="group" aria-label="通道"><button data-bn-ch="0">C1</button><button data-bn-ch="1">C2</button></span><label>momentum <select id="bn-momentum"><option value=".1">0.1</option><option value=".5">0.5</option></select></label><label><input id="bn-track" type="checkbox" checked> 跟踪统计量</label></div>'+
@@ -4374,6 +4387,64 @@ function setupBatchNorm(){
   paint();
 }
 
+// N=2, C=4, H=1, W=2. Each pixel stays in place; only its statistical group changes.
+const normAxesInput=[1,5,2,6,7,9,4,12,11,13,15,19,25,26,29,34];
+function normAxesTrace(mode,index=2,input=normAxesInput){
+  const key=i=>{
+    const n=i>>3,c=(i>>1)%4;
+    return mode==="bn"?c:mode==="gn2"?n*2+(c>>1):mode==="lnw"?n*4+c:n;
+  };
+  const entries=input.map((_,i)=>key(i)),members=entries.flatMap((k,i)=>k===entries[index]?[i]:[]);
+  const stats=bnStats(members.map(i=>input[i]));
+  const out=input.map((x,i)=>{
+    const q=bnStats(input.filter((_,j)=>entries[j]===entries[i]));
+    return (x-q.mean)/Math.sqrt(q.pop+1e-5);
+  });
+  return {input:[...input],members,stats,out};
+}
+globalThis.NNlabNormAxes=Object.freeze({trace:normAxesTrace});
+function setupNormAxes(el){
+  const rules={
+    bn:["BatchNorm · 训练态","同一通道跨样本 A/B，把 N × H × W 放在一起。","4 个数；共 4 组（每通道一组）"],
+    gn2:["GroupNorm · 两组","只看当前样本，相邻两个通道及其空间位置合为一组。","4 个数；共 4 组（每样本两组）"],
+    gn1:["GroupNorm · 一组","只看当前样本的全部 C × H × W。","无仿射时和归一化全 C × H × W 的 LayerNorm 一样；可学习仿射是每通道一组参数。"],
+    lnw:["LayerNorm · 末轴 W","固定样本、通道和行，只在最后一轴取值。","2 个数；共 8 组（每样本每通道一组）"],
+    lnchw:["LayerNorm · 末三轴","只看当前样本的全部 C × H × W。","这例无仿射时和 GroupNorm 一组一样；开启仿射后每个 C × H × W 位置可有独立参数。"]
+  };
+  let mode="bn",index=2,step=0;
+  const labels=["固定输入","标记同组","计算统计量","标准化输出"];
+  el.innerHTML='<div class="lab"><section><div class="sim-card transition-board"><div class="sim-heading"><div><span class="micro">NORMALIZATION / AXES</span><h3>谁和这一个格子共用统计量？</h3></div></div>'+
+    '<label class="controls">方法 <select id="na-mode">'+Object.entries(rules).map(([key,r])=>'<option value="'+key+'">'+r[0]+'</option>').join("")+'</select></label>'+
+    '<div id="na-grids"></div></div>'+
+    '<div class="sim-card sim-controls"><button id="na-prev">上一步</button><button id="na-play" class="primary">连续播放</button><button id="na-next">下一步</button><button id="na-reset">复位</button>'+timelineMarkup("na")+'</div></section>'+
+    '<aside><div class="sim-card sim-caption"><span class="micro">THIS STEP</span><div class="step" id="na-note" aria-live="polite"></div></div>'+
+    '<p class="sim-note">示例 [2, 4, 1, 2]。所有仿射参数关闭，ε = 10⁻⁵；这里只比统计范围。<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.GroupNorm.html">GroupNorm</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.LayerNorm.html">LayerNorm</a></p></aside></div>';
+  const num=x=>Number(x.toFixed(3)).toString();
+  E("na-grids").innerHTML=["样本 A","样本 B"].map((name,n)=>'<div><h4>'+name+'</h4><div class="conv-grid" style="--n:2">'+Array.from({length:8},(_,i)=>'<button data-na-cell="'+(n*8+i)+'"></button>').join("")+'</div></div>').join("");
+  function paint(){
+    const d=normAxesTrace(mode,index),[name,desc,caveat]=rules[mode];
+    E("na-grids").querySelectorAll("button").forEach((b,i)=>{
+      const selected=i===index,member=step>=1&&d.members.includes(i);
+      b.classList.toggle("na-member",member);b.setAttribute("aria-pressed",String(selected));
+      const coord="C"+((i>>1)%4+1)+" · W"+(i%2+1);
+      b.setAttribute("aria-label",(i<8?"样本 A":"样本 B")+" "+coord+"，"+(step===3?"输出 "+num(d.out[i]):"输入 "+d.input[i]));
+      b.innerHTML='<small>'+coord+'</small><b>'+(step===3?num(d.out[i]):d.input[i])+'</b>';
+    });
+    const text=[
+      ["先固定同一组输入","点一个格子，之后会高亮跟它共用均值和方差的所有位置。","保持 [N, C, H, W] = [2, 4, 1, 2]"],
+      [name,desc,caveat],
+      ["只用高亮的格子计算",desc,"μ = "+num(d.stats.mean)+"；σ² = "+num(d.stats.pop)+"（除以 "+d.members.length+"）"],
+      ["输出位置不变，数值改变",caveat,"选中格：("+d.input[index]+" − "+num(d.stats.mean)+") ÷ √("+num(d.stats.pop)+" + ε) ≈ "+num(d.out[index])]
+    ][step];
+    E("na-note").innerHTML='<h3>'+text[0]+'</h3><p>'+text[1]+'</p><code class="formula">'+text[2]+'</code>';
+  }
+  const timeline=connectTimeline({prefix:"na",playId:"na-play",prevId:"na-prev",nextId:"na-next",
+    position:()=>step,end:()=>3,render:i=>{step=i;paint()},interval:1100,label:i=>labels[i]});
+  E("na-grids").onclick=e=>{const b=e.target.closest("[data-na-cell]");if(b){index=+b.dataset.naCell;timeline.seek(Math.max(1,step))}};
+  E("na-mode").onchange=e=>{mode=e.target.value;timeline.seek(Math.max(1,step))};
+  E("na-reset").onclick=()=>{mode="bn";index=2;E("na-mode").value=mode;timeline.seek(0)};
+  paint();
+}
 function setupResidualLab(){
   const el=E("resnet-lab");
   const stages=["输入","两条支路","相加","激活与损失","拆开梯度","梯度汇总","参数更新"];
