@@ -491,6 +491,12 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .stable-board{width:100%;border-collapse:collapse;table-layout:fixed;font-size:.81rem}
 .stable-board :is(th,td){text-align:left;padding:6px 9px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 .stable-board th:first-child{width:26%}
+.mean-board th:first-child{width:22%}
+.mean-board thead th:nth-child(2){width:18%}
+.mean-board thead th:nth-child(3){width:10%}
+.mean-board thead th:nth-child(4){width:15%}
+.mean-board tbody th{font-weight:500}
+
 .stable-board thead{color:var(--muted)}
 .stable-board tr[data-current=true]{background:var(--wash)}
 .stable-board tr[data-current=true] th{box-shadow:inset 2px 0 var(--accent)}
@@ -2780,6 +2786,7 @@ function setupPoolGrad(){
   };
   E("lens-stack").onclick=()=>{t.pause();setupCnnStack();E("lens-stack").focus()};
   E("lens-head").onclick=()=>{t.pause();setupCnnHead();E("lens-head").focus()};
+  E("lens-mean").onclick=()=>{t.pause();setupLossMean();E("lens-mean").focus()};
   E("lens-stable").onclick=()=>{t.pause();setupCnnStable();E("lens-stable").focus()};
   render(0);snippet();
 }
@@ -2789,8 +2796,63 @@ function stackLenses(mode){
     '<button id="lens-stack" aria-pressed="'+(mode==="stack")+'">层叠与感受野</button>'+
     '<button id="lens-head" aria-pressed="'+(mode==="head")+'">分类头怎么接</button>'+
     '<button id="lens-pool" aria-pressed="'+(mode==="pool")+'">池化反向</button>'+
-    '<button id="lens-stable" aria-pressed="'+(mode==="stable")+'">交叉熵数值稳定</button></div>';
+    '<button id="lens-stable" aria-pressed="'+(mode==="stable")+'">交叉熵数值稳定</button>'+
+    '<button id="lens-mean" aria-pressed="'+(mode==="mean")+'">损失的分母</button></div>';
 }
+// Class-index CrossEntropyLoss; no label smoothing. Do not extend the
+// denominator rule to probability targets, which have a different contract.
+function traceLossMean(mode,weighted){
+  const labels={all:[0,1,2],some:[0,-100,2],none:[-100,-100,-100]}[mode];
+  const z=[[2,-1,0],[1,0,-1],[1,2,0]], w=weighted?[1,2,4]:[1,1,1];
+  const pre=labels.map((y,i)=>y===-100?null:traceHeadLoss(z[i],y));
+  const used=labels.map(y=>y===-100?0:w[y]),den=used.reduce((a,b)=>a+b,0);
+  const losses=pre.map((p,i)=>p?used[i]*p.loss:0),sum=losses.reduce((a,b)=>a+b,0);
+  const mean=den?sum/den:null;
+  const grads=pre.map((p,i)=>p?p.grad.map(g=>g*used[i]/den):[0,0,0]);
+  return {labels,z,w,used,den,losses,sum,mean,grads};
+}
+globalThis.NNlabLossMean=traceLossMean;
+function setupLossMean(){
+  E("cnn-stack").innerHTML=stackLenses("mean")+`
+<section class="cnn-stack-sheet" id="mean-player" aria-labelledby="mean-title">
+<header class="stack-head"><div><span class="micro">05 / LOSS REDUCTION</span><h2 id="mean-title">交叉熵的平均，到底除以谁？</h2></div>
+<div class="head-controls"><label>参与的样本<select id="mean-mask"><option value="all">全部参加</option><option value="some" selected>忽略样本 1</option><option value="none">全部忽略</option></select></label>
+<label>类别权重<select id="mean-weight"><option value="0">等权</option><option value="1" selected>[1, 2, 4]</option></select></label></div></header>
+<p class="stack-note">固定三个样本，标签为整数类别编号。−100 是默认忽略标记，不是类别；不做标签平滑。</p>
+<div id="mean-stages" class="head-stage" role="group" aria-label="损失计算步骤"></div>
+<table class="stable-board mean-board" aria-label="交叉熵逐样本贡献"><thead><tr><th>样本 / logits</th><th>标签</th><th>权重</th><th>加权损失</th><th>平均损失回传到 logits</th></tr></thead><tbody id="mean-values"></tbody></table>
+<p class="head-detail" id="mean-summary" aria-live="polite"></p>
+<div class="stack-transport"><button id="mean-prev">上一步</button><button class="primary" id="mean-play">连续播放</button><button id="mean-next">下一步</button>${timelineMarkup("mean")}</div></section>
+<details class="stack-code"><summary>PyTorch 对照：逐样本、求和、平均和梯度</summary><pre><code id="mean-code"></code></pre><p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.CrossEntropyLoss.html">CrossEntropyLoss 官方文档</a></p></details>`;
+  const steps=["读 logits 与标签","标出有效权重","逐样本损失","计算分母与均值","查看梯度"];
+  E("mean-stages").innerHTML=steps.map((v,i)=>'<button data-mean-stage="'+i+'"><b>0'+(i+1)+'</b>'+v+'</button>').join("");
+  const fmt=x=>Number(x.toFixed(4)).toString(),vec=xs=>"["+xs.map(fmt).join(", ")+"]";
+  let step=0;
+  function view(i){
+    step=i;
+    const on=E("mean-weight").value==="1",d=traceLossMean(E("mean-mask").value,on);
+    E("mean-stages").querySelectorAll("button").forEach((b,j)=>b.setAttribute("aria-pressed",String(i===j)));
+    E("mean-values").innerHTML=d.labels.map((y,j)=>'<tr><th scope="row">'+j+' · <code>'+vec(d.z[j])+
+      '</code></th><td>'+(y===-100?'−100（忽略）':y)+'</td><td>'+(i>=1?d.used[j]:"—")+
+      '</td><td>'+(i>=2?fmt(d.losses[j]):"—")+'</td><td>'+(i===4?'<code>'+vec(d.grads[j])+'</code>':"—")+'</td></tr>').join("");
+    E("mean-summary").textContent=[
+      "先找标成 −100 的样本。它的三类 logits 仍然存在，但不参与本次目标。",
+      "分母只加未忽略样本的目标类权重："+d.used.join(" + ")+"。",
+      "未忽略样本做 −log p[y] × w[y]；忽略位置对总和贡献 0。",
+      d.den?"sum = "+fmt(d.sum)+"；mean = "+fmt(d.sum)+" ÷ "+d.den+" = "+fmt(d.mean)+"，不是固定除以 3。":"sum = 0；分母也是 0，因此 mean = NaN，不是 0。",
+      d.den?"平均损失的梯度 = 每行 (p − one_hot) × 有效权重 ÷ "+d.den+"；被忽略的整行梯度是 0。":"均值未定义；在本例中三个忽略行的 logits 梯度仍都是 0。训练应先识别空监督批次。"
+    ][i];
+    E("mean-code").textContent="import torch\nfrom torch.nn import functional as F\n\nz = torch.tensor("+JSON.stringify(d.z)+", dtype=torch.float64, requires_grad=True)\ny = torch.tensor("+JSON.stringify(d.labels)+")\nw = "+(on?"torch.tensor([1., 2., 4.], dtype=z.dtype)":"None")+"\nfor mode in ('none', 'sum', 'mean'):\n    loss = F.cross_entropy(z, y, weight=w, reduction=mode)\n    print(mode, loss)\nloss.backward()\nprint(z.grad)";
+  }
+  const t=connectTimeline({prefix:"mean",playId:"mean-play",prevId:"mean-prev",nextId:"mean-next",position:()=>step,end:()=>4,render:view,interval:700,label:i=>steps[i],
+    onStart:()=>{if(E("mean-player").getBoundingClientRect().bottom>innerHeight)framePlayback(E("mean-player"))}});
+  E("mean-stages").querySelectorAll("button").forEach((b,i)=>b.onclick=()=>t.seek(i));
+  E("mean-mask").onchange=E("mean-weight").onchange=()=>{t.pause();t.seek(step)};
+  for(const [key,setup] of [["stack",setupCnnStack],["head",setupCnnHead],["pool",setupPoolGrad],["stable",setupCnnStable]])
+    E("lens-"+key).onclick=()=>{t.pause();setup();E("lens-"+key).focus()};
+  view(0);
+}
+
 function setupCnnHead(){
   E("cnn-stack").innerHTML=stackLenses("head")+
     '<section class="cnn-stack-sheet" id="cnn-head-player" aria-labelledby="head-demo-title">'+
@@ -2884,6 +2946,7 @@ function setupCnnHead(){
   };
   E("lens-stack").onclick=()=>{t.pause();setupCnnStack();E("lens-stack").focus()};
   E("lens-pool").onclick=()=>{t.pause();setupPoolGrad();E("lens-pool").focus()};
+  E("lens-mean").onclick=()=>{t.pause();setupLossMean();E("lens-mean").focus()};
   E("lens-stable").onclick=()=>{t.pause();setupCnnStable();E("lens-stable").focus()};
   paint(0);code();
 }
@@ -3023,6 +3086,7 @@ function setupCnnStable(){
   E("stable-stages").onclick=e=>{const b=e.target.closest("[data-stable-stage]");if(b)t.seek(+b.dataset.stableStage)};
   for(const id of ["stable-case","stable-target"])E(id).onchange=()=>{sync();t.seek(at)};
   E("lens-stack").onclick=()=>{t.pause();setupCnnStack();E("lens-stack").focus()};
+  E("lens-mean").onclick=()=>{t.pause();setupLossMean();E("lens-mean").focus()};
   E("lens-pool").onclick=()=>{t.pause();setupPoolGrad();E("lens-pool").focus()};
   E("lens-head").onclick=()=>{t.pause();setupCnnHead();E("lens-head").focus()};
   sync();render(0);
@@ -3083,6 +3147,7 @@ function setupCnnStack(){
     render:paint,label:i=>stackLayers[i].name,interval:1350});
   E("lens-head").onclick=()=>{timeline.pause();setupCnnHead();E("lens-head").focus()};
   E("lens-pool").onclick=()=>{timeline.pause();setupPoolGrad();E("lens-pool").focus()};
+  E("lens-mean").onclick=()=>{timeline.pause();setupLossMean();E("lens-mean").focus()};
   E("lens-stable").onclick=()=>{timeline.pause();setupCnnStable();E("lens-stable").focus()};
   E("stack-stride").onchange=e=>{stride=+e.target.value;trace=stackRun(stride);timeline.seek(0)};
   E("stack-channel").onchange=e=>{timeline.pause();ch=+e.target.value;paint(at)};
