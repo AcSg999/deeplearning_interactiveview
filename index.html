@@ -469,6 +469,22 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 }
 
 #cnn-head-player{scroll-margin-block-start:66px}
+#xor-sheet{scroll-margin-block-start:66px}
+.xor-plots{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.xor-plots figure{margin:0;padding:7px 12px;border:1px solid var(--line);border-radius:7px;background:var(--wash);min-width:0}
+.xor-plots figcaption{font-size:.78rem;color:var(--muted)}
+.xor-plots svg{display:block;width:100%;height:162px;overflow:visible}
+.xor-plots text{fill:var(--muted);font:700 9px var(--mono)}
+.xor-plots .xor-axis{stroke:var(--fine);stroke-width:1;fill:none}
+.xor-plots .xor-guide{fill:none;stroke:var(--muted);stroke-dasharray:4 3}
+.xor-plots .xor-positive{fill:var(--accent);stroke:var(--accent)}
+.xor-plots .xor-negative{fill:var(--surface);stroke:var(--muted);stroke-width:1.3}
+.xor-point{transition:transform .36s ease-out}
+.xor-point .xor-pick{fill:none;stroke:var(--ink);stroke-width:1.2}
+#xor-stages{grid-template-columns:repeat(5,minmax(0,1fr))}
+#xor-stages button{white-space:normal}
+#xor-readout{font:.77rem var(--mono);line-height:1.4;padding:5px 9px;background:var(--wash);border-radius:4px}
+@media(prefers-reduced-motion:reduce){.xor-point{transition:none}}
 #cnn-stable-player{scroll-margin-block-start:66px}
 #cnn-stable-player .head-stage{grid-template-columns:repeat(5,minmax(0,1fr))}
 #cnn-stable-player .head-stage button{white-space:normal;line-height:1.25}
@@ -2775,6 +2791,80 @@ function setupCnnHead(){
   E("lens-pool").onclick=()=>{t.pause();setupPoolGrad();E("lens-pool").focus()};
   E("lens-stable").onclick=()=>{t.pause();setupCnnStable();E("lens-stable").focus()};
   paint(0);code();
+}
+
+const xorSamples=[[0,0],[1,0],[0,1],[1,1]];
+function traceXor(useRelu){
+  return xorSamples.map(([a,b])=>{
+    const z=[a-b,b-a],h=useRelu?z.map(x=>Math.max(0,x)):z.slice();
+    return {x:[a,b],z,h,score:h[0]+h[1],y:Number(a!==b)};
+  });
+}
+globalThis.NNlabXorTrace=traceXor;
+function setupXorLesson(){
+  const host=E("mlp-xor"),steps=["看四个点","找共同中点","线性变换","应用激活","画出分界"];
+  host.innerHTML='<section class="cnn-stack-sheet" id="xor-sheet" aria-labelledby="xor-title">'+
+    '<header class="stack-head"><div><span class="micro">01 / FEATURE SPACE</span><h2 id="xor-title">用两个隐藏单元做异或</h2></div>'+
+    '<div class="head-controls"><label>选中输入<select id="xor-input"><option value="0">(0, 0)</option><option value="1" selected>(1, 0)</option><option value="2">(0, 1)</option><option value="3">(1, 1)</option></select></label>'+
+    '<label>隐藏激活<select id="xor-activation"><option value="relu">保留 ReLU</option><option value="linear">拿掉 ReLU</option></select></label></div></header>'+
+    '<div id="xor-stages" class="head-stage" role="group" aria-label="异或实验计算阶段"></div>'+
+    '<div class="xor-plots"><figure><figcaption>输入空间 · 横 x₁ / 纵 x₂</figcaption><svg id="xor-left" viewBox="0 0 200 150" role="img" aria-label="四个输入点"></svg></figure>'+
+    '<figure><figcaption id="xor-right-label">变换空间</figcaption><svg id="xor-right" viewBox="0 0 200 150" role="img" aria-label="变换后的四个点">'+
+    '<path class="xor-axis" d="M34 78 H167 M100 10 V143"/><path class="xor-guide" id="xor-boundary" d="M75 27 L151 103" visibility="hidden"/>'+
+    xorSamples.map((_,j)=>'<g class="xor-point" data-xor-point="'+j+'"><circle class="xor-pick" r="9" visibility="hidden"/><circle class="'+(j===1||j===2?'xor-positive':'xor-negative')+'" r="5"/><text x="10" y="'+(j===3?14:-7)+'"></text></g>').join("")+'</svg></figure></div>'+
+    '<p class="head-detail" id="xor-explain"></p><p id="xor-readout"></p>'+
+    '<div class="stack-transport"><button id="xor-prev">上一步</button><button class="primary" id="xor-play">连续播放</button><button id="xor-next">下一步</button>'+timelineMarkup("xor")+'</div>'+
+    '<p class="stack-note">实点＝类 1，空点＝类 0；同坐标的点会重合。这是手设权重的前向对照，不是训练。</p></section>'+
+    '<details class="stack-code"><summary>PyTorch 对照：同样的两组权重，开关 ReLU</summary><pre><code id="xor-code"></code></pre>'+
+    '<p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.ReLU.html">PyTorch ReLU</a> · <a href="https://www.teach.cs.toronto.edu/~csc311notes/neural_networks/expressiveness.html">Toronto CSC311：表达能力与 XOR</a> · <a href="#mlp/coding">去手写 MLP →</a></p></details>';
+  let at=0;
+  const pair=xs=>"("+xs.join(", ")+")";
+  const loc=([x,y])=>[100+51*x,78-51*y];
+  E("xor-stages").innerHTML=steps.map((v,i)=>'<button type="button" data-xor-stage="'+i+'"><b>0'+(i+1)+'</b>'+v+'</button>').join("");
+  E("xor-code").textContent=`import torch
+from torch import nn
+
+x = torch.tensor([[0., 0.], [1., 0.], [0., 1.], [1., 1.]])
+layer = nn.Linear(2, 2, bias=False)
+with torch.no_grad():
+    layer.weight.copy_(torch.tensor([[1., -1.], [-1., 1.]]))
+z = layer(x)
+print(z.sum(dim=1))                  # 不用 ReLU：四个输入全为 0
+print(nn.ReLU()(z).sum(dim=1))       # [0, 1, 1, 0]`;
+  function render(i){
+    at=i;
+    const relu=E("xor-activation").value==="relu",selected=+E("xor-input").value;
+    const rows=traceXor(relu),q=rows[selected];
+    E("xor-stages").querySelectorAll("button").forEach((b,j)=>b.setAttribute("aria-pressed",String(i===j)));
+    E("xor-left").innerHTML='<path class="xor-axis" d="M34 78 H167 M100 10 V143"/>'+
+      (i===1?'<path class="xor-guide" d="M100 78 L151 27 M100 27 L151 78"/><circle cx="125.5" cy="52.5" r="4" fill="var(--ink)"/>':"")+
+      rows.map(({x,y},j)=>{const [a,b]=loc(x);return '<g transform="translate('+a+' '+b+')"><circle r="5" class="'+(y?'xor-positive':'xor-negative')+'"/>'+
+        (j===selected?'<circle class="xor-guide" r="9"/>':'')+'<text x="10" y="-7">'+x.join("")+'</text></g>'}).join("");
+    E("xor-right-label").textContent=i<2?"还没变换 · x₁ / x₂":i===2?"线性变换 · z₁ / z₂":"隐藏特征 · h₁ / h₂";
+    E("xor-boundary").setAttribute("visibility",i===4&&relu?"visible":"hidden");
+    E("xor-right").querySelectorAll("[data-xor-point]").forEach((node,j)=>{
+      const x=i<2?rows[j].x:i===2?rows[j].z:rows[j].h,[a,b]=loc(x);
+      node.style.transform="translate("+a+"px, "+b+"px)";
+      node.querySelector("text").textContent=rows[j].x.join("");
+      node.querySelector(".xor-pick").setAttribute("visibility",j===selected?"visible":"hidden");
+    });
+    const notes=[
+      "在输入空间，类 1 是 (1,0) 和 (0,1)；它们恰好占据对角。类 0 占据另一条对角。",
+      "两类各自的两个点连线，共用中点 (0.5,0.5)。一条直线若把两类分到两侧，两条连线也得分到两侧，这个共同中点做不到。",
+      "第一层算 z₁ = x₁ − x₂，z₂ = x₂ − x₁。此时类 1 的两点仍夹着类 0，光是线性变换并没有解决问题。",
+      relu?"ReLU 把负数截成 0。类 1 的两点移到坐标轴的正半轴，类 0 仍在原点。":"拿掉 ReLU 后，一正一负相互抵消；两个线性层叠在一起仍只相当于一个线性层。",
+      relu?"最后一层读 h₁ + h₂。虚线是 h₁ + h₂ = 0.5，正好把原点和两颗实点分开。":"四个分数都是 0，这组权重不能分开两类。回到输入图的共同中点，任何单一直线也不能做到。"
+    ];
+    E("xor-explain").textContent=notes[i];
+    E("xor-readout").textContent="输入 "+pair(q.x)+" · 目标 "+q.y+
+      (i>=2?"  →  z = "+pair(q.z):"")+(i>=3?"  →  h = "+pair(q.h):"")+(i===4?"  →  分数 "+q.score:"");
+  }
+  const t=connectTimeline({prefix:"xor",playId:"xor-play",prevId:"xor-prev",nextId:"xor-next",
+    position:()=>at,end:()=>steps.length-1,render,label:i=>steps[i],interval:1100,
+    onStart:()=>{if(E("xor-sheet").getBoundingClientRect().bottom>innerHeight)framePlayback(E("xor-sheet"))}});
+  E("xor-stages").onclick=e=>{const b=e.target.closest("[data-xor-stage]");if(b)t.seek(+b.dataset.xorStage)};
+  for(const id of ["xor-input","xor-activation"])E(id).onchange=()=>t.seek(at);
+  render(0);
 }
 
 function traceStableLogits(scenario,target){
@@ -5499,7 +5589,7 @@ function setupCoding(lesson){
 }
 const names={mlp:"MLP",cnn:"CNN",resnet:"ResNet",densenet:"DenseNet",rnn:"RNN"};
 const tracks=[
-  ["mlp","01","全连接",[["start","结构 · 线性层与 ReLU"],["lab","实验 · 前向、反向与 SGD"],["coding","代码 · 手写 nn.Module"]]],
+  ["mlp","01","全连接",[["start","结构 · 线性层与 ReLU"],["lab","实验 · 前向、反向与 SGD"],["xor","实验 · 异或与非线性"],["coding","代码 · 手写 nn.Module"]]],
   ["cnn","02","空间",[["start","结构 · 局部连接与权重共享"],["lab","实验 · 滑窗与梯度累加"],["padding","实验 · 空间采样"],["stack","实验 · 层叠与感受野"],["groups","实验 · 卷积通道分组"],["lenet","结构 · LeNet-5"],["inception","结构 · GoogLeNet / Inception v1"],["coding","代码 · 手写 TinyCNN"]]],
   ["resnet","03","残差",[["start","结构 · 恒等与投影"],["lab","实验 · 捷径上的梯度"],["coding","代码 · 手写 BasicBlock"]]],
   ["densenet","04","密集连接",[["start","结构 · Concat 与通道来源"],["lab","实验 · 多层特征流和反向"],["transition","实验 · 压通道与降采样"],["coding","代码 · 手写 DenseBlock"],["examples","代码 · 结构示例"]]],
@@ -5704,7 +5794,7 @@ function route(){
     return;
   }
   const exampleTab=["examples","结构示例"];
-  const available=routeModel==="mlp"?chapters:routeModel==="rnn"?[chapters[0],["pyramid","02 金字塔 RNN"],["length","03 变长序列"],["coding","04 手写 PyTorch"],exampleTab]:routeModel==="cnn"?[chapters[0],chapters[1],["padding","03 空间采样"],["stack","04 层叠与感受野"],["groups","05 通道分组"],["lenet","06 LeNet-5"],["inception","07 Inception"],["coding","08 手写 PyTorch"],exampleTab]:routeModel==="resnet"?[...chapters,exampleTab]:[chapters[0],chapters[1],["transition","03 过渡层"],["coding","04 手写 PyTorch"],exampleTab];
+  const available=routeModel==="mlp"?[chapters[0],chapters[1],["xor","03 异或与非线性"],["coding","04 手写 PyTorch"]]:routeModel==="rnn"?[chapters[0],["pyramid","02 金字塔 RNN"],["length","03 变长序列"],["coding","04 手写 PyTorch"],exampleTab]:routeModel==="cnn"?[chapters[0],chapters[1],["padding","03 空间采样"],["stack","04 层叠与感受野"],["groups","05 通道分组"],["lenet","06 LeNet-5"],["inception","07 Inception"],["coding","08 手写 PyTorch"],exampleTab]:routeModel==="resnet"?[...chapters,exampleTab]:[chapters[0],chapters[1],["transition","03 过渡层"],["coding","04 手写 PyTorch"],exampleTab];
   routePage=available.some(([v])=>v===requestedPage)?requestedPage:"start";
   E("lesson").dataset.layout=["start","coding","examples"].includes(routePage)?"reading":"lab";
   visited.add(routeModel+"/"+routePage);save("nnlab-visited",[...visited].join("|"));
@@ -5716,6 +5806,10 @@ function route(){
   E("lesson-intro").textContent=model[routeModel].lead;
   tabs.innerHTML='<span class="chapter-indicator" aria-hidden="true"></span>'+available.map(([v,l])=>
     '<a href="#'+routeModel+'/'+v+'"'+(v===routePage?' aria-current="page"':'')+'>'+l+'</a>').join("");
+  if(routePage==="xor"){
+    E("lesson-title").textContent="MLP：一条线为什么分不开异或？";
+    E("lesson-intro").textContent="四个输入点不变，让它们经过线性层和 ReLU，看看什么时候能用直线分开。";
+  }
   if(routePage==="padding"){
     E("lesson-title").textContent="CNN：卷积在哪里读图？";
     E("lesson-intro").textContent="先看边缘的零从哪来，再比较步幅和膨胀如何改变读图的位置。";
@@ -5756,12 +5850,13 @@ function route(){
     if(dx||dy||ratio!==1)finishUiMotion("chapter-indicator",marker,
       [{transform:"translate("+dx+"px,"+dy+"px) scaleX("+ratio+")"},{transform:"none"}],250);
   }
-  E("overview").innerHTML=routePage==="examples"?'<div id="architecture-examples"></div>':routePage==="pyramid"?'<section class="reader-card" id="rnn-pyramid"></section>':routePage==="length"?'<section class="sim-card epoch-panel" id="rnn-length"></section>':outline(routeModel);
+  E("overview").innerHTML=routePage==="examples"?'<div id="architecture-examples"></div>':routePage==="pyramid"?'<section class="reader-card" id="rnn-pyramid"></section>':routePage==="length"?'<section class="sim-card epoch-panel" id="rnn-length"></section>':routePage==="xor"?'<div id="mlp-xor"></div>':outline(routeModel);
+  if(routePage==="xor")setupXorLesson();
   if(routePage==="examples")structureExamples(E("architecture-examples"),routeModel);
   if(routeModel==="densenet")denseDemo();
   if(routePage==="length")setupRnnLength();
   if(routePage==="pyramid")pyramidDemo();else if(routeModel==="rnn"&&routePage==="start")recurrentDemo();
-  E("overview").hidden=routePage!=="start"&&routePage!=="pyramid"&&routePage!=="length"&&routePage!=="examples";E("lab").hidden=routePage!=="lab"||routeModel!=="mlp";E("coding").hidden=routePage!=="coding";
+  E("overview").hidden=routePage!=="start"&&routePage!=="pyramid"&&routePage!=="length"&&routePage!=="xor"&&routePage!=="examples";E("lab").hidden=routePage!=="lab"||routeModel!=="mlp";E("coding").hidden=routePage!=="coding";
   E("cnn-lab").hidden=routePage!=="lab"||routeModel!=="cnn";
   if(routePage==="coding"&&workbenchModel!==routeModel)setupCoding(routeModel);
   if(!E("lab").hidden)paint();
@@ -5790,7 +5885,7 @@ function route(){
 }
 function installChapterSearch(){
   const sheet=E("nnlab-search"),button=E("search-open"),input=E("search-input"),list=E("search-list");
-  const extra={"rnn/length":"变长 序列 补齐 掩码 padding pack_padded_sequence batch_sizes","mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","cnn/lab":"互相关 卷积核 共享 梯度 cnn convolution backward","cnn/padding":"padding same valid 填充 边界 补零 偶数核 张量尺寸 stride dilation 步幅 膨胀 空洞卷积", "cnn/stack":"感受野 层叠 stride pooling receptive field 尺寸 通道 maxpool 池化反向 argmax 梯度累加 分类头 全局平均池化 flatten logits","cnn/groups":"分组 通道 混合 groups depthwise 逐通道 点卷积 1x1", "cnn/lenet":"LeNet-5 1998 C3 C5 RBF 部分连接 早期卷积 分类","cnn/inception":"googlenet inception v1 bottleneck 3a 4a 4d concat 辅助头 降通道","cnn/coding":"cnn conv2d notebook 编辑器 torch pytorch 手写分类器","resnet/start":"捷径 残差 加法 shortcut","resnet/lab":"残差 恒等 投影 梯度 加法 projection shortcut","resnet/coding":"手写 basicblock 残差 工作台 conv2d batchnorm2d","densenet/start":"concat 拼接 通道 growth","densenet/lab":"梯度 汇总 增长率 denseblock concat","densenet/coding":"手写 denseblock concat 通道 pytorch 代码 工作台","densenet/transition":"压缩 过渡层 降采样 average pooling avgpool transition 1×1","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度","rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell","rnn/coding":"双向 RNN 手写 stackedbirnn 序列梯度 torch 工作台"};
+  const extra={"mlp/xor":"异或 XOR ReLU 非线性 线性不可分","rnn/length":"变长 序列 补齐 掩码 padding pack_padded_sequence batch_sizes","mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","cnn/lab":"互相关 卷积核 共享 梯度 cnn convolution backward","cnn/padding":"padding same valid 填充 边界 补零 偶数核 张量尺寸 stride dilation 步幅 膨胀 空洞卷积", "cnn/stack":"感受野 层叠 stride pooling receptive field 尺寸 通道 maxpool 池化反向 argmax 梯度累加 分类头 全局平均池化 flatten logits","cnn/groups":"分组 通道 混合 groups depthwise 逐通道 点卷积 1x1", "cnn/lenet":"LeNet-5 1998 C3 C5 RBF 部分连接 早期卷积 分类","cnn/inception":"googlenet inception v1 bottleneck 3a 4a 4d concat 辅助头 降通道","cnn/coding":"cnn conv2d notebook 编辑器 torch pytorch 手写分类器","resnet/start":"捷径 残差 加法 shortcut","resnet/lab":"残差 恒等 投影 梯度 加法 projection shortcut","resnet/coding":"手写 basicblock 残差 工作台 conv2d batchnorm2d","densenet/start":"concat 拼接 通道 growth","densenet/lab":"梯度 汇总 增长率 denseblock concat","densenet/coding":"手写 denseblock concat 通道 pytorch 代码 工作台","densenet/transition":"压缩 过渡层 降采样 average pooling avgpool transition 1×1","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度","rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell","rnn/coding":"双向 RNN 手写 stackedbirnn 序列梯度 torch 工作台"};
   const index=tracks.flatMap(([model,,info,stops])=>stops.filter(([slug])=>slug).map(([slug,title])=>{
     const key=model+"/"+slug;
     return {path:"#"+key,name:names[model],title,terms:(title+" "+names[model]+" "+info+" "+(extra[key]??"")).toLowerCase()};
