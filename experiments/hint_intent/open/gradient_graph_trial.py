@@ -132,6 +132,10 @@ def candidate(question,code):
     out=observe(code,next(iter(names),None),next(iter(lines),None))
     if not out:
         return None
+    return explain(out)
+
+
+def explain(out):
     state,why=out['decision'].split(':')
     clue={
         'cut:argmax':'Inspect the tensor immediately after argmax: it is an integer index. Casting it back to float changes the dtype, not its link to the scores.',

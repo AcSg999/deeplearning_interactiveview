@@ -220,3 +220,20 @@ existing offline implementation. This is not a claim of general question
 understanding. PyTorch references: [argmax](https://docs.pytorch.org/docs/stable/generated/torch.argmax.html),
 [requires_grad_](https://docs.pytorch.org/docs/stable/generated/torch.Tensor.requires_grad_.html),
 and [round derivatives at 2.7.1](https://github.com/pytorch/pytorch/blob/v2.7.1/tools/autograd/derivatives.yaml).
+
+### Choose the actual backward target
+
+`backward_target_trial.py` anchors a gradient question to one unambiguous
+terminal scalar `name.backward()` on the current draft. Changing that
+receiver alone can change the answer while all operators above it stay the
+same. An earlier, conditional or second invocation, explicit arguments,
+irrelevant API questions, and mismatched user-named targets defer instead.
+It does not execute any learner code.
+
+Frozen comparison: nine newly grounded answers and 13 retained
+clarifications in 22 examples; 144 prior probes stayed identical. Real
+PyTorch ran 24 separate authored calls to validate what happens when the
+receiver switches. The existing offline page does not use this prototype.
+The tests use the [PyTorch backward contract](https://docs.pytorch.org/docs/stable/generated/torch.Tensor.backward.html)
+and the minimal-pair method from [CheckList](https://aclanthology.org/2020.acl-main.442/),
+not either project's implementation.
