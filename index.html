@@ -1220,6 +1220,16 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .stack-map-stage{position:relative}#stack-packets{position:absolute;inset:0;pointer-events:none}
 #stack-packets i{position:absolute;left:-4px;top:-4px;width:8px;height:8px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 1px var(--surface);opacity:0}
 #stack-packets i.negative{background:var(--violet)}
+#torch-accum{margin:12px 0 18px;scroll-margin-top:73px}
+#torch-accum h2{margin:4px 0}#ta-epoch{font:700 .78rem var(--mono);color:var(--accent)}
+#ta-stage{display:block;width:100%;max-height:280px;border:1px solid var(--line);border-radius:7px;background:var(--wash)}
+.ta-tile rect{fill:var(--surface);stroke:var(--line)}.ta-tile.sink rect{stroke:var(--accent)}.ta-tile.warn rect{stroke:var(--amber)}
+.ta-label{fill:var(--muted);font:700 11px system-ui}.ta-value{fill:var(--ink);font:700 15px var(--mono)}
+.ta-guide{stroke:var(--line);stroke-dasharray:4 2}
+.ta-loss{fill:none;stroke:var(--accent);stroke-width:1.4}.ta-loss-point{fill:var(--accent)}.ta-loss.fault{stroke:var(--amber)}.ta-loss-point.fault{fill:var(--amber)}
+.ta-token rect{fill:var(--accent)}.ta-token.minus rect{fill:var(--violet)}.ta-token.drop rect{fill:var(--amber)}
+.ta-token text{fill:var(--surface);font:700 11px var(--mono);text-anchor:middle}
+.ta-caption{min-height:30px;margin:8px 0 2px;font-size:.86rem;color:var(--ink)}
 </style>
 </head>
 <body>
@@ -1233,6 +1243,7 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 <section id="torch-start" class="lesson" aria-labelledby="torch-title" hidden>
 <header class="lesson-head torch-heading"><div class="micro">00 / 路线起点</div><h1 id="torch-title" tabindex="-1">PyTorch：先把一个模型跑起来</h1><p>从张量、批次到训练和保存。每张卡正面讲概念，翻面看一个可以独立运行的小例子。</p></header>
 <div class="torch-syllabus" aria-label="学习顺序"><span>01 准备数据</span><span>02 定义模型</span><span>03 训练模型</span><span>04 使用模型</span></div>
+<section class="reader-card" id="torch-accum" aria-label="五轮梯度累加实验"></section>
 <div id="torch-cards" class="torch-cards"></div>
 <footer class="torch-next"><p>卡片和代码可离线阅读；运行示例请使用你自己安装了 PyTorch 的 Python 环境。<br>章节顺序参考 <a href="https://docs.pytorch.org/tutorials/beginner/basics/intro.html">PyTorch Learn the Basics</a>。</p><a class="button primary" href="#mlp/start">下一站：MLP →</a></footer>
 </section>
@@ -9676,9 +9687,78 @@ x = torch.ones(1, 2)
 print(torch.equal(model(x), restored(x)))`}
 ];
 globalThis.NNlabTorchCards=Object.freeze(torchCards.map(c=>Object.freeze({title:c.title,code:c.code})));
+// A and B are the whole dataset. Each contributes half its item gradient
+// at the same weight, and each pass ends with exactly one plain SGD step.
+function torchAccumulate(clearBetween=false){
+  let w=.5;
+  const lr=.24, pairs=[[1,1],[2,4]];
+  const loss=w=>pairs.reduce((s,[x,y])=>s+(w*x-y)**2/4,0);
+  return Array.from({length:5},(_,i)=>{
+    const start=w,before=loss(w),parts=pairs.map(([x,y])=>(w*x-y)*x/2);
+    const grad=clearBetween?parts[1]:parts[0]+parts[1];
+    w-=lr*grad;
+    return {epoch:i+1,start,before,parts,grad,afterWeight:w,afterLoss:loss(w)};
+  });
+}
+globalThis.NNlabTorchAccumulate=torchAccumulate;
+function setupTorchAccumulation(){
+  const host=E("torch-accum");
+  const lanes=[torchAccumulate(false),torchAccumulate(true)],last=15;
+  const labels=["清零，开始新一轮","A 的 backward","B 的 backward","SGD.step"];
+  host.innerHTML='<header class="epoch-title"><div><span class="micro">PYTORCH / GRADIENT BUFFER</span><h2>两批梯度，什么时候清零？</h2></div><b id="ta-epoch"></b></header>'+
+    '<p class="stack-note">两个微批 A=(1,1)、B=(2,4)，模型 ŷ = wx。每轮用两条样本的平均半平方损失；每条反传前各除以 2。两路都只在本轮结束更新一次。</p>'+
+    '<svg id="ta-stage" viewBox="0 0 820 226" role="img" aria-label="两种清零时机在五轮训练中的梯度缓冲与参数对比"></svg>'+
+    '<p class="ta-caption" id="ta-message"></p><div class="epoch-control"><button id="ta-prev">上一步</button><button class="primary" id="ta-play">连续播放</button><button id="ta-next">下一步</button>'+timelineMarkup("ta")+'</div>'+
+    '<p class="stack-note">对照组问题是同一轮中误清梯度，不是每个批次都做一次独立优化。此处无动量、无权重衰减；梯度缓冲清零与重置权重无关。</p>'+
+    '<p class="stack-note"><a href="https://docs.pytorch.org/tutorials/recipes/recipes/zeroing_out_gradients.html">PyTorch 官方梯度累加说明 ↗</a></p>';
+  const num=v=>String(Number(v.toFixed(3))), position=i=>i?[(i-1)/3|0,(i-1)%3+1]:[0,0];
+  let at=0;
+  const tile=(x,y,w,title,value,cls="")=>'<g class="ta-tile '+cls+'"><rect x="'+x+'" y="'+y+'" width="'+w+'" height="47" rx="5"/><text x="'+(x+9)+'" y="'+(y+15)+'" class="ta-label">'+title+'</text><text x="'+(x+9)+'" y="'+(y+34)+'" class="ta-value">'+value+'</text></g>';
+  function packet(from,to,y,cls,n){
+    const anim=reducedMotion.matches?"":'<animateTransform begin="indefinite" attributeName="transform" type="translate" from="'+from+' '+y+'" to="'+to+' '+y+'" dur=".64s" fill="freeze"/>';
+    if(!anim)return "";
+    return '<g transform="translate('+from+' '+y+')" class="ta-token '+cls+'"><rect x="-28" y="-10" width="56" height="20" rx="4"/><text y="4">'+num(n)+'</text>'+anim+(cls==="drop"?'<animate begin="indefinite" attributeName="opacity" values="1;1;0" dur=".64s" fill="freeze"/>':"")+'</g>';
+  }
+  function paint(i){
+    const old=at;at=i;
+    const [e,k]=position(i);
+    E("ta-epoch").textContent="第 "+(e+1)+" / 5 轮 · "+labels[k];
+    E("ta-stage").innerHTML=lanes.map((rows,j)=>{
+      const v=rows[e],y=15+j*96,grad=k===0?0:k===1?v.parts[0]:v.grad;
+      const delta=-.24*v.grad,w=k===3?v.afterWeight:v.start,loss=k===3?v.afterLoss:v.before;
+      const title=j?"两批之间误清一次":"每轮只在开头清零";
+      let m='<text x="14" y="'+(y+21)+'" class="ta-label">'+title+'</text>';
+      m+=tile(171,y,106,k===3?"SGD 更新":k===2?"B 本批贡献":"A 本批贡献",k===0?"—":k===1?num(v.parts[0]):k===2?num(v.parts[1]):num(delta));
+      m+=tile(327,y,119,"w.grad",num(grad),k===2&&j?"warn":"sink");
+      m+=tile(495,y,112,"权重 w",num(w),k===3?"sink":"");
+      m+=tile(659,y,132,"全数据平均损失",num(loss));
+      const series=[rows[0].before,...rows.slice(0,e+(k===3?1:0)).map(q=>q.afterLoss)];
+      const chart=series.map((d,t)=>[674+t*19,y+82-d/2.32*25]);
+      m+='<polyline class="ta-loss '+(j?"fault":"")+'" points="'+chart.map(a=>a.join(",")).join(" ")+'"/>'+
+        chart.map(([x,y])=>'<circle class="ta-loss-point '+(j?"fault":"")+'" cx="'+x+'" cy="'+y+'" r="2.4"/>').join("")+
+        '<path class="ta-guide" d="M14 '+(y+91)+'H796"/>';
+      if(i!==old&&k){
+        const from=k===3?413:214,to=k===3?550:383,val=k===3?delta:v.parts[k-1];
+        m+=packet(from,to,y+57,val<0?"minus":"",val);
+        if(j&&k===2)m+=packet(384,449,y+57,"drop",v.parts[0]);
+      }
+      return m;
+    }).join("");
+    E("ta-stage").querySelectorAll("animate, animateTransform").forEach(el=>el.beginElement());
+    E("ta-message").textContent=k===0?"从相同的 w = 0.5 开始，先把梯度缓冲置零。":
+      k===1?"新一轮先清旧梯度。A 的 backward 写入当前贡献；权重没有变。":
+      k===2?"上面把 B 加到已有的 A 上；下面清掉 A 后只剩 B。两路的权重都尚未更新。":
+      "用各自缓冲中的梯度更新 w。step 不会自动清除缓冲；损失用同一整份数据重算。";
+  }
+  const t=connectTimeline({prefix:"ta",playId:"ta-play",prevId:"ta-prev",nextId:"ta-next",position:()=>at,
+    end:()=>last,render:paint,label:i=>labels[position(i)[1]],interval:890,onStart:()=>framePlayback(host),
+    onPause:()=>E("ta-stage").querySelectorAll(".ta-token").forEach(n=>n.remove())});
+  paint(0);
+}
 function setupTorchStart(){
   const board=E("torch-cards");
   if(board.children.length)return;
+  setupTorchAccumulation();
   torchCards.forEach((card,i)=>{
     const id="torch-card-"+i,article=document.createElement("article");
     article.className="torch-card";
