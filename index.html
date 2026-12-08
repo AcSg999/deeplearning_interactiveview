@@ -6108,6 +6108,32 @@ function hintPackEvidence(shapeRaw,lengthsRaw,layout,sorted){
   if(!sorted&&rise>0)return "长度不是从长到短。先核对这次调用是否启用了 enforce_sorted，再判断是否相关。";
   return "这组数据的尺寸和长度检查未发现冲突。仍需核对 lengths 是否对应同一批样本、位于 CPU，以及各长度是否正确排除了填充。";
 }
+function hintCollateDiagnostic(raw){
+  const s=String(raw??"").trim();
+  if(/^(?:RuntimeError:[ \t]*)?each element in list of batch should be of equal size\.?$/.test(s))
+    return {kind:"collate",issue:"length",title:"默认组批遇到长度不同的序列",
+      text:"失败的是逐项对齐一组列表或元组，不一定是 Tensor 的 shape 不同。问题也可能在某个嵌套字段中。",
+      next:"先并排看失败批次里两个原始样本的结构，找到哪一项长度不同，再判断长度是否应该固定。"};
+  const m=/^(?:TypeError:[ \t]*)?default_collate: batch must contain tensors, numpy arrays, numbers, dicts or lists; found (?:<class '([A-Za-z_]\w*(?:\.[A-Za-z_]\w*){0,5})'>|(object))\.?$/.exec(s);
+  if(!m||s.length>230)return null;
+  const issue=m[1]==="NoneType"?"none":m[1]?.startsWith("PIL.")?"image":m[2]?"object":"type";
+  const titles={none:"默认组批收到 None",image:"默认组批收到未转换的 PIL 图像",object:"默认组批收到 object 类型数组",type:"默认组批碰到不支持的字段类型"};
+  const texts={none:"缺值可能在整个样本，也可能只在字典或元组里的一项。错误不证明是忘写 return。",
+    image:"报错来自组批，不是卷积的输入通道。可能是图像字段的转换未走到，或者转换在组批之后。",
+    object:"外层虽然是 NumPy 数组，但数据元素可能是不同类型或不同尺寸的对象，不能按普通数值数组直接组批。",
+    type:"默认组批递归处理样本字段。一个不支持的值可以藏在字典或序列内部，不一定是整条样本。"};
+  return {kind:"collate",issue,title:titles[issue],text:texts[issue],
+    next:"先看失败批次的原始样本和对应字段。标记它是数据本来就有的结构，还是某条读取／转换路径多出来的结果。"};
+}
+function hintCollateIntent(issue,purpose){
+  if(purpose==="fixed"){
+    if(issue==="image")return "如果模型要的是同型图像张量，找到训练样本从 PIL 到张量的转换点。核对失败那条样本是否也走了转换；先验证转换后的原始尺寸和类型，再调组批。";
+    if(issue==="none")return "逐项追踪这个字段的读取与返回。先辨认是读取失败、漏返回，还是某个转换分支返回空；不要拿 0 冒充缺失的真实标签。";
+    return "先找出两个样本中第一个对不齐的字段，核对数据集是否应该输出同一结构。不要只改 batch_size 来躲开它。";
+  }
+  if(purpose==="var")return "如果缺失值或变长是任务的一部分，先决定接收方如何分辨真实值与占位（例如有效长度或掩码），再决定需要自定义组批还是保留列表；别默认删掉样本。";
+  return "先确认预期：这一项应该统一，还是允许每条样本不同？这条报错没有给出字段名。";
+}
 // Gather's input-rank/extent messages differ from scatter's self/src checks.
 function hintGatherDiagnostic(raw){
   const s=String(raw??"").trim().replace(/^RuntimeError:[ \t]*/,"");
@@ -6361,18 +6387,29 @@ function hintNumpyPurpose(mode,use){
   return "先选下一步要拿这个值做什么，线索才不会把训练和读数混在一起。";
 }
 function hintPastedDiagnostic(raw){
-  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintPool2dExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintInferenceTensor(raw)??hintGradDiagnostic(raw)??hintNumpyBoundary(raw)??hintSoftLoss(raw)??hintEmptyOptimizer(raw)??hintOptimizerOverlap(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintLayerNormSuffix(raw)??hintGroupNormDiagnostic(raw)??hintClipNonfinite(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintPackDiagnostic(raw)??hintGatherDiagnostic(raw)??hintStackDiagnostic(raw)??hintGradientShapeDiagnostic(raw)??hintComplexBackward(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
+  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintPool2dExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintInferenceTensor(raw)??hintGradDiagnostic(raw)??hintNumpyBoundary(raw)??hintSoftLoss(raw)??hintEmptyOptimizer(raw)??hintOptimizerOverlap(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintLayerNormSuffix(raw)??hintGroupNormDiagnostic(raw)??hintClipNonfinite(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintPackDiagnostic(raw)??hintCollateDiagnostic(raw)??hintGatherDiagnostic(raw)??hintStackDiagnostic(raw)??hintGradientShapeDiagnostic(raw)??hintComplexBackward(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
   if(evidence)return evidence;
   const matrix=hintMatmulDiagnostic(raw);
   return matrix?{...matrix,kind:"matrix",title:"矩阵乘法报错"}:null;
 }
 // Prefer the final, single-line exception in ordinary CPython tracebacks.
 // A file/line from pasted output is not verified against today's editor.
-function hintTraceback(raw){
+function hintTraceback(raw,allowWorker=true){
   const text=String(raw??"").trim().replace(/\r\n/g,"\n");
   if(text.length>12000||!text.startsWith("Traceback (most recent call last):\n"))return null;
   const lines=text.split("\n"),header="Traceback (most recent call last):";
   const start=lines.lastIndexOf(header),part=lines.slice(start+1);
+  // Limit wrapper handling to a structurally valid outer worker exception.
+  const worker=allowWorker?lines.findIndex(row=>/^(TypeError|RuntimeError): Caught \1 in DataLoader worker process \d{1,6}\.$/.test(row)):-1;
+  if(worker>1&&lines[worker+1]==="Original Traceback (most recent call last):"){
+    const outer=lines.slice(1,worker),cause=lines.at(-1)??"";
+    if(outer.some(row=>/^ {2}File ".+", line [1-9]\d{0,8}(?:, in .+)?$/.test(row))&&
+       outer.every(row=>!row.trim()||/^ +\S/.test(row))&&cause.startsWith(lines[worker].split(":")[0]+":")){
+      // The worker cause can itself have an ordinary Python exception chain.
+      const q=hintTraceback([header,...lines.slice(worker+2)].join("\n"),false)?.pasted;
+      if(q?.kind==="collate")return {pasted:{...q,next:q.next+" 已核对 worker 内最后一条异常。"}};
+    }
+  }
   // Reject extra top-level text (including exception notes) instead of
   // mistaking it for an error or silently jumping to an earlier cause.
   const last=part.at(-1)??"",frames=part.slice(0,-1);
@@ -6704,6 +6741,16 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
       form.append(button,body);details.append(summary,form);refine.append(details);
       form.onsubmit=e=>{e.preventDefault();body.textContent=hintPackEvidence(shape.value,lengths.value,layout.value,sorted.value)};
       form.oninput=()=>{body.textContent=""};
+    }
+    if(q.kind==="collate"){
+      const details=document.createElement("details"),summary=document.createElement("summary"),label=document.createElement("label");
+      const select=document.createElement("select"),body=document.createElement("p");
+      details.id="hint-collate";details.className="hint-helper";summary.textContent="按数据字段的预期继续排查";
+      select.id="hint-collate-intent";body.id="hint-collate-clue";body.setAttribute("role","status");
+      label.append("这一项 ",select);
+      select.append(new Option("还不确定",""),new Option("本来应该是统一的输入","fixed"),new Option("允许缺值或变长","var"));
+      const paint=()=>{body.textContent=hintCollateIntent(q.issue,select.value)};
+      select.onchange=paint;paint();details.append(summary,label,body);refine.append(details);
     }
     if(q.kind==="gather"&&q.issue!=="dtype"){
       const details=document.createElement("details"),summary=document.createElement("summary"),form=document.createElement("form");
