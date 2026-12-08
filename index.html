@@ -1143,6 +1143,8 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .lenet-morph figcaption{border-top:1px solid var(--line);font-size:.76rem;color:var(--muted);padding:6px 10px}
 .lenet-sheet:has(.lenet-morph) .lenet-strip .lenet-mini{display:none}
 .lenet-sheet:has(.lenet-morph) .lenet-reading{padding-block:7px}
+.lenet-head-toolbar:not([hidden]){display:grid;grid-template-columns:max-content minmax(0,1fr);gap:12px;align-items:center;padding:4px 0}
+.lenet-head-toolbar select{max-width:120px}.lenet-head-toolbar .timeline{padding:2px 8px}.lenet-head-toolbar output{font: .75rem var(--mono);min-width:96px}
 </style>
 </head>
 <body>
@@ -1323,7 +1325,7 @@ let activeTimeline=null,mlpTimeline=null;
 function timelineMarkup(prefix){
   return '<label class="timeline" for="'+prefix+'-seek"><span>播放进度</span><input id="'+prefix+'-seek" type="range" min="0" max="1" step="1" value="0"><span class="timeline-position" aria-hidden="true"></span></label>';
 }
-function connectTimeline({prefix,playId,prevId,nextId,position,end,render,interval,label,onStart,onPause}){
+function connectTimeline({prefix,playId,prevId,nextId,position,end,render,interval,label,onStart,onPause,holdLast=false}){
   const button=E(playId),range=E(prefix+"-seek"),counter=range.nextElementSibling;
   let timer=null;
   function sync(){
@@ -1352,8 +1354,9 @@ function connectTimeline({prefix,playId,prevId,nextId,position,end,render,interv
     onStart?.();
     timer=setInterval(()=>{
       if(!range.isConnected||range.closest("[hidden]")){pause();return}
+      if(holdLast&&position()>=end()){pause();return;}
       render(Math.min(end(),position()+1));
-      if(position()>=end())pause();else sync();
+      if(!holdLast&&position()>=end())pause();else sync();
     },interval);
     sync();
   };
@@ -4326,12 +4329,30 @@ function lenetActivationFlow(n=32){
   layer("C5",120,5,1,all(16),(o,s,r,c)=>kern(o,s,r,c)*.28,o=>((o%7)-3)*.015);
   return layers;
 }
-globalThis.NNlabLeNetMorph=Object.freeze({flow:lenetActivationFlow});
+// 120 spatial singleton maps → 84 features → ten fixed-prototype distances.
+// The segment display aggregates exact terms; it never subsamples the dot product.
+function lenetVectorHead(planes){
+  if(planes.length!==120||planes.some(x=>x.length!==1))return null;
+  const input=planes.map(x=>x[0]),ids=n=>Array.from({length:n},(_,i)=>i);
+  const w=(o,i)=>(((o*17+i*11+o*i)%53)-26)*.011;
+  const biases=ids(84).map(o=>(((o*7)%13)-6)*.07);
+  const weighted=ids(84).map(o=>input.map((x,i)=>x*w(o,i)));
+  const sums=weighted.map((r,o)=>r.reduce((s,x)=>s+x,biases[o]));
+  const features=sums.map(x=>1.7159*Math.tanh((2/3)*x));
+  // Deterministic illustrative +/-1 prototypes, not the paper's glyphs.
+  const prototypes=ids(10).map(k=>ids(84).map(i=>((i*19+k*23+i*k*7+3)%37)<18?-1:1));
+  const squares=prototypes.map(p=>p.map((x,i)=>(features[i]-x)**2));
+  const distances=squares.map(row=>row.reduce((a,b)=>a+b,0));
+  return {input,biases,weighted,sums,features,prototypes,squares,distances};
+}
+globalThis.NNlabLeNetMorph=Object.freeze({flow:lenetActivationFlow,head:lenetVectorHead});
 function mountLeNetMorph(){
   const out=E("lenet-morph"),cv=E("lenet-morph-canvas"),cx=cv.getContext("2d");
   const ease=x=>x*x*(3-2*x),lerp=(a,b,x)=>a+(b-a)*x;
   const clamp=x=>Math.max(0,Math.min(1,x));
-  let layers=lenetActivationFlow(),size=32,index=0,ch=0,t=1,raf=0;
+  let layers=lenetActivationFlow(),head=lenetVectorHead(layers.at(-1).planes),size=32,index=0,ch=0,t=1,raf=0,unit=0,klass=0;
+  const seek=E("lenet-head-seek"),pick=E("lenet-head-pick"),status=E("lenet-head-status"),toolbar=E("lenet-head-toolbar");
+  const duration=()=>index>=6?2450:1780;
   const box=(x,y,w,h)=>{cx.strokeRect(x+.5,y+.5,w,h)};
   function draw(){
     const cs=getComputedStyle(out),ink=cs.getPropertyValue("--ink").trim(),line=cs.getPropertyValue("--line").trim(),
@@ -4355,11 +4376,77 @@ function mountLeNetMorph(){
         cx.moveTo(x+i*q,y);cx.lineTo(x+i*q,y+d);cx.moveTo(x,y+i*q);cx.lineTo(x+d,y+i*q);
       }cx.stroke();cx.globalAlpha=1;}
     }
-    if(index===0||index>5){
-      const a=layers[index===0?0:5];
+    if(index>5&&head){
+      const rbf=index===7,terms=rbf?head.squares[klass]:head.weighted[unit],
+        xs=rbf?head.features:head.input,
+        ys=rbf?head.distances:head.features,
+        chosen=rbf?klass:unit, bias=rbf?0:head.biases[unit];
+      const groups=rbf?7:8,m=terms.length/groups;
+      const sums=Array.from({length:groups},(_,i)=>terms.slice(i*m,(i+1)*m).reduce((a,b)=>a+b,0));
+      const start=68,width=800,srcY=33,srcW=width/xs.length;
+      const toY=218,toW=width/ys.length,goal=start+(chosen+.5)*toW;
+      const parts=t*groups,arrived=Math.min(groups,Math.floor(parts+1e-8));
+      const acc=sums.slice(0,arrived).reduce((a,b)=>a+b,bias);
+      const f2=n=>n.toFixed(3);
+      text(rbf?"F6 · 84 维特征 h":"C5 · 120 个 1×1 特征图拉成一排",start,17,muted);
+      function strip(x,y,w,h,data,color,max){
+        const gap=Math.min(1,w/data.length*.12),delta=w/data.length;
+        data.forEach((v,i)=>{
+          cx.fillStyle=color(v);cx.globalAlpha=.22+.77*Math.min(1,Math.abs(v)/max);
+          cx.fillRect(x+delta*i,y,delta-gap,h);
+        });
+        cx.globalAlpha=1;
+      }
+      const sign=v=>v<0?"#bc6b49":accent;
+      strip(start,srcY,width,19,xs,sign,rbf?.38:.28);
+      if(rbf){
+        strip(start,64,width,10,head.prototypes[klass],sign,1);
+        text("固定原型 p["+klass+"]（±1）",start,89,muted);
+      }else{
+        text("每组 15 个乘积 xᵢ·wᵢ；每条连线携带这一组的部分和",start,76,muted);
+      }
+      const gy=rbf?110:99;
+      sums.forEach((v,i)=>{
+        const gx=start+(i+.5)*m*srcW;
+        const done=i<arrived, active=i===arrived;
+        cx.strokeStyle=sign(v);cx.lineWidth=done?1.55:1;
+        cx.globalAlpha=done?.38:active?.54:.16;
+        cx.beginPath();cx.moveTo(gx,gy+14);
+        cx.bezierCurveTo(gx,gy+61,goal,toY-29,goal,toY);
+        cx.stroke();cx.globalAlpha=1;
+        text(f2(v),gx-22,gy,done||active?sign(v):muted);
+        if(active){
+          // Same subtotal token, from input group to its output: interpolation along the curve.
+          const q=ease(clamp(parts-i)),z=1-q;
+          const px=z*z*z*gx+3*z*z*q*gx+3*z*q*q*goal+q*q*q*goal,
+            py=z*z*z*(gy+14)+3*z*z*q*(gy+61)+3*z*q*q*(toY-29)+q*q*q*toY;
+          cx.fillStyle=sign(v);cx.beginPath();cx.arc(px,py,lerp(7,3.5,q),0,Math.PI*2);cx.fill();
+          cx.strokeStyle=sign(v);cx.lineWidth=1.7;
+          box(start+i*m*srcW-1,srcY-3,m*srcW+1,rbf?46:25);
+        }
+      });
+      strip(start,toY,width,15,ys,rbf?()=>accent:sign,rbf?Math.max(...ys):.35);
+      if(arrived<groups){cx.fillStyle=wash;cx.fillRect(start+chosen*toW,toY,toW,15)}
+      cx.strokeStyle=accent;cx.lineWidth=2;box(start+chosen*toW,toY-2,toW-1,19);cx.lineWidth=1;
+      if(rbf){
+        const winner=ys.indexOf(Math.min(...ys));
+        ys.forEach((v,i)=>{
+          const label=String(i)+" · "+(arrived===groups||i!==chosen?v.toFixed(1):"…");
+          const center=start+(i+.5)*toW;
+          text(label,center-cx.measureText(label).width*.5,246,arrived===groups&&i===winner?accent:muted);
+          if(arrived===groups&&i===winner){cx.fillStyle=accent;cx.fillRect(center-11,255,22,2)}
+        });
+        text("类 "+klass+"：Σ(hᵢ−pᵢ)² = "+f2(acc)+(arrived===groups?"  ｜  最近原型："+winner+"（本示例，不是识别结果）":"  ｜  已汇入 "+arrived+" / "+groups+" 组"),start,274);
+      }else{
+        text("F6 · 84 个输出  ｜  第 "+(unit+1)+" 维：b + Σxᵢwᵢ = "+f2(acc)+(arrived===groups?" → 缩放 tanh → "+f2(ys[unit]):"   ·   "+arrived+" / "+groups+" 组"),start,274);
+      }
+      return;
+    }
+    if(index===0){
+      const a=layers[0];
       heat(a.planes[0],a.n,377,30,180);
       text(a.name+" · "+a.planes.length+" × "+a.n+" × "+a.n,377,231);
-      text(index===0?"输入像素｜播放看窗口如何生成下一层。":"空间切片到 C5 为止；后续 F6 / RBF 用下方原有向量说明。",92,265,muted);
+      text("输入像素｜播放看窗口如何生成下一层。",92,265,muted);
       return;
     }
     const a=layers[index-1],b=layers[index],conn=b.links[ch]??b.links[0],sample=conn.slice(0,6),dst=b.planes[ch]??b.planes[0];
@@ -4398,21 +4485,38 @@ function mountLeNetMorph(){
   }
   function stop(){if(raf)cancelAnimationFrame(raf);raf=0}
   function resume(){
-    if(!index||index>5||t>=1||reducedMotion.matches)return;
+    if(!index||t>=1||reducedMotion.matches)return;
     stop();
-    const start=performance.now()-t*1780;
+    const d=duration(),start=performance.now()-t*d;
     const tick=now=>{
       if(!cv.isConnected||cv.closest("[hidden]")){raf=0;return;}
-      t=clamp((now-start)/1780);draw();if(t<1)raf=requestAnimationFrame(tick);else raf=0;
+      t=clamp((now-start)/d);refresh();if(t<1)raf=requestAnimationFrame(tick);else raf=0;
     };
     raf=requestAnimationFrame(tick);
   }
-  function show(next,n,c,animate){
-    stop();if(n!==size){size=n;layers=lenetActivationFlow(n);}
-    index=next;ch=next===3?c:0;
-    t=index&&index<=5&&animate&&!reducedMotion.matches?0:1;
-    draw();resume();
+  function refresh(announce=false){
+    seek.value=Math.round(t*100);
+    const completed=Math.floor(t*(index===7?7:8)+1e-8);
+    const label=index===7?"距离项："+completed+" / 7 组":"点积项："+completed+" / 8 组";
+    if(status.textContent!==label)status.textContent=label;
+    if(announce)seek.setAttribute("aria-valuetext",label+"；"+Math.round(t*100)+"%");
+    else seek.removeAttribute("aria-valuetext");
+    draw();
   }
+  function show(next,n,c,animate){
+    stop();if(n!==size){size=n;layers=lenetActivationFlow(n);head=lenetVectorHead(layers.at(-1).planes);}
+    const previous=index;
+    index=next;ch=next===3?c:0;toolbar.hidden=index<6||!head;
+    if(index>=6&&index!==previous){
+      pick.setAttribute("aria-label",index===6?"F6 输出维度":"RBF 比较类别");
+      pick.innerHTML=Array.from({length:index===6?84:10},(_,i)=>'<option value="'+i+'">'+(index===6?"第 "+(i+1)+" 维":"类别 "+i)+'</option>').join("");
+      pick.value=index===6?unit:klass;
+    }
+    t=index&&animate&&!reducedMotion.matches?0:1;
+    refresh(true);resume();
+  }
+  seek.oninput=()=>{activeTimeline?.();stop();t=+seek.value/100;refresh(true)};
+  pick.onchange=()=>{activeTimeline?.();if(index===6)unit=+pick.value;else klass=+pick.value;stop();t=reducedMotion.matches?1:0;refresh(true);resume()};
   return {show,stop,resume};
 }
 
@@ -4422,7 +4526,8 @@ function setupLeNet(){
     '<div><span class="micro">LeCun et al. / 1998</span><h2 id="lenet-title">从像素到类别</h2></div>'+
     '<label>输入边长 <select id="lenet-input"><option value="32">32 · 论文输入</option><option value="36">36 · 看 C5 滑动</option></select></label></header>'+
     '<div class="lenet-strip" id="lenet-strip" aria-label="逐层选择"></div>'+
-    '<figure class="lenet-morph" id="lenet-morph"><canvas id="lenet-morph-canvas" width="940" height="286" role="img" aria-label="上层真实特征图与下层输出；窗口移动后，贡献流向对应的输出格"></canvas><figcaption>方块沿路径落到输出格；上方各通道标注部分和（橙色负、主题色正）。仅慢放少量取样位置；示例权重非训练权重。</figcaption></figure>'+
+    '<figure class="lenet-morph" id="lenet-morph"><canvas id="lenet-morph-canvas" width="940" height="286" role="img" aria-label="上层真实特征图与下层输出；窗口移动后，贡献流向对应的输出格"></canvas><figcaption>看每组计算结果怎样汇进下层（橙色负、主题色正）。空间层慢放取样位置；向量层展开所选输出，其余输出同时计算。权重为示例。</figcaption></figure>'+
+    '<div id="lenet-head-toolbar" class="lenet-head-toolbar" hidden><label>追踪 <select id="lenet-head-pick"></select></label><label class="timeline"><span>层内进度</span><input type="range" min="0" max="100" step="1" id="lenet-head-seek" value="100"><output id="lenet-head-status"></output></label></div>'+
     '<div class="lenet-transport"><button id="lenet-prev">上一步</button><button class="primary" id="lenet-play">连续播放</button><button id="lenet-next">下一步</button>'+timelineMarkup("lenet")+'</div>'+
     '<div class="lenet-reading"><div><span id="lenet-step" class="micro"></span><p id="lenet-summary"></p><p id="lenet-stats"></p></div>'+
     '<figure class="lenet-wires"><figcaption>第 <select id="lenet-output" aria-label="C3 输出通道">'+lenetC3.map((_,i)=>'<option value="'+i+'">'+(i+1)+'</option>').join("")+'</select> 个 C3 输出读取哪些 S2 通道？</figcaption>'+
@@ -4508,7 +4613,7 @@ function setupLeNet(){
     morph.show(i,trace[0].w,selected,changed||i===3);
   }
   timeline=connectTimeline({prefix:"lenet",playId:"lenet-play",prevId:"lenet-prev",nextId:"lenet-next",
-    position:()=>at,end:()=>trace[6].ready?7:5,render:paint,label:i=>lenetOps[i].name,interval:1900,onPause:morph.stop,onStart:()=>{
+    position:()=>at,end:()=>trace[6].ready?7:5,render:paint,label:i=>lenetOps[i].name,interval:2650,holdLast:true,onPause:morph.stop,onStart:()=>{
       morph.resume();
       if(E("lenet-seek").getBoundingClientRect().bottom>innerHeight)framePlayback(host.firstElementChild);
     }});
