@@ -89,3 +89,28 @@ development experiment does not silently absorb it.
 
 Test design reference: [Ribeiro et al., CheckList, ACL 2020](https://aclanthology.org/2020.acl-main.442/).
 This uses the idea of contrast pairs, not its dataset, templates or code.
+
+A fifth, experimental `focus` variant ranks only the one explicit question
+clause and retains the same source-evidence rule. It abstains if multiple
+explicit questions compete. This is an intentionally strict comparison, not
+a model that reconstructs what a pronoun means. In two separately frozen
+author-written challenge sets:
+
+| Set | Approach | Grounded | Correct abstentions | Unsupported | Unanswered | Complete pairs |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| New question-focus probes (16) | Whole message + scoped | 8 | 1 | 7 | 0 | 1 / 5 |
+| New question-focus probes (16) | Focus + scoped | 7 | 6 | 1 | 2 | 5 / 5 |
+| Previous scope probes (16) | Whole message + scoped | 6 | 7 | 2 | 1 | 6 / 7 |
+| Previous scope probes (16) | Focus + scoped | 4 | 8 | 1 | 3 | 4 / 7 |
+
+So do **not** deploy either as a default yet: new unsupported selections fall
+from seven to one, but a follow-up like “Why does that make a difference?”
+can lose the antecedent, and some negated or unrelated requests still fail.
+The tests are small, synthetic and directional; the measured change is
+candidate behavior, not user-facing answer quality. Keep both challenge
+sets outside retrieval/corpus development. A future candidate should
+resolve context for a single unambiguous referent, then ask a specific
+clarification if it cannot distinguish the main request from its setup.
+Inspired by the problem framing of [Voskarides et al., Query Resolution for
+Conversational Search](https://doi.org/10.1145/3397271.3401130); no outside
+model, tokenizer, code or training data is used.

@@ -1,6 +1,6 @@
 import unittest
 
-from retrieval_trial import predict, syntax
+from retrieval_trial import explicit_request, predict, syntax
 
 
 class RetrievalTrialTest(unittest.TestCase):
@@ -40,6 +40,22 @@ class RetrievalTrialTest(unittest.TestCase):
                      "class Net(nn.Module):\n    def forward(self, t):\n        return t.item()\n    def forward(self, t):\n        return t",
                      "def f(t):\n    if active: t.item()\n    return t"):
             self.assertEqual(syntax(code, scope=True), {}, code)
+
+
+    def test_focus_uses_the_request_without_splitting_code_or_numbers(self):
+        self.assertEqual(explicit_request("Output is 0.125. Why is x.item() a scalar?"),
+                         "Why is x.item() a scalar")
+        self.assertEqual(explicit_request("前面是背景，但我想问轴的顺序？"), "轴的顺序")
+        self.assertEqual(explicit_request("Why the different shape, but which axis is C?"),
+                         "which axis is C")
+        self.assertIsNone(explicit_request("How does it work? Why did it change?"))
+
+    def test_focus_is_an_experimental_abstention_not_a_false_line(self):
+        q = "The gradients detach here. How do I use a data loader?"
+        code = "def f(x):\n    a = x.detach()\n    return a"
+        self.assertEqual(predict(q, code, "focus")["kind"], "clarify")
+        q = "Why is the backward gradient detached from the graph?"
+        self.assertEqual(predict(q, code, "focus")["line"], 2)
 
 
 if __name__ == "__main__":

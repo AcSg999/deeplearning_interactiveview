@@ -106,19 +106,51 @@ _SCOPE = re.compile(r"\b(weather forecast|track meet|exchange rate)\b|天气预�
 _UNSURE = re.compile(r"\b(?:not asking about|both confusing|two (?:different )?issues)\b|两个都不懂", re.I)
 
 
+# Deliberately small sentence-boundary baseline, not a general parser.
+# A dot inside x.item() or a decimal is not a sentence boundary.
+_SPLIT_SENTENCE = re.compile(r"[?!。？！；;\n]+|\.(?=\s|$)")
+_ASK_AFTER_CONTRAST = re.compile(
+    r",?\s*\b(?:but|instead)\s+(?=(?:why|how|what|which|where|can|could|should|does|do)\b)"
+    r"|[，,]?\s*(?:但我想问|但是我想问|但我更想知道|真正想问的是)[:：]?", re.I)
+
+
+def explicit_request(message):
+    """Return one explicit question and use its words as retrieval evidence."""
+    interrogatives, last = [], 0
+    for boundary in _SPLIT_SENTENCE.finditer(message):
+        span = message[last:boundary.start()].strip()
+        if span and any(c in boundary.group() for c in "?？"):
+            interrogatives.append(_ASK_AFTER_CONTRAST.split(span)[-1].strip())
+        last = boundary.end()
+    if len(interrogatives) > 1:
+        return None
+    if interrogatives:
+        return interrogatives[0]
+    # An imperative or missing punctuation is not proof that the last
+    # sentence is the user's request; preserve the original baseline.
+    return message
+
+
 def predict(question, code, variant):
+    if variant == "focus":
+        target = explicit_request(question)
+        if target is None:
+            return {"kind": "clarify", "reason": "more than one explicit question"}
+        if not target:
+            return {"kind": "clarify", "reason": "no explicit terms in request"}
+        question = target
     if _SCOPE.search(question):
         return {"kind": "decline"}
     if _UNSURE.search(question):
         return {"kind": "clarify", "reason": "multiple/evidently excluded premises"}
     q = set(tokens(question))
-    hits = syntax(code, scope=variant == "scoped")
+    hits = syntax(code, scope=variant in ("scoped", "focus"))
     ranked = []
     for c in CARDS:
         overlap = q & BODY[c.id].keys()
         score = float(len(overlap)) if variant == "overlap" else bm25(q, c)
         lines = sorted(line for op in c.operators for line in hits.get(op, ()))
-        if variant in ("evidence", "scoped") and len(lines) != 1:
+        if variant in ("evidence", "scoped", "focus") and len(lines) != 1:
             continue
         if score >= (2 if variant == "overlap" else 1.45):
             ranked.append((score, c.id, lines, c))
@@ -135,7 +167,7 @@ def predict(question, code, variant):
 def evaluate(path, repeats=20):
     cases = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
     results = {}
-    for variant in ("overlap", "bm25", "evidence", "scoped"):
+    for variant in ("overlap", "bm25", "evidence", "scoped", "focus"):
         rows, counts, samples = [], collections.Counter(), []
         for case in cases:
             q, code = case["question"], case["code"]
