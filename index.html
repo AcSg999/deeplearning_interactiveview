@@ -101,7 +101,7 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .structure-code header p,.example-why{color:var(--muted);margin:5px 0 8px}
 .examples-nav{display:flex;gap:5px;flex-wrap:wrap;margin:12px 0}
 .examples-nav button{font-size:.8rem;min-height:32px;padding:4px 9px}
-.structure-code .examples-nav button[aria-pressed=true]{border-color:var(--accent);background:var(--mint);color:var(--ink)}
+.structure-code .examples-nav button[aria-pressed=true],.packed-code .examples-nav button[aria-pressed=true]{border-color:var(--accent);background:var(--mint);color:var(--ink)}
 .example-shape{overflow-wrap:anywhere;font-size:.82rem;font-weight:700}
 .example-tail{margin:8px 0 0;display:flex;gap:8px;justify-content:space-between;align-items:center;flex-wrap:wrap}
 #architecture-examples,#ide-examples,.examples-panel{min-width:0}.structure-code pre{margin:8px 0;max-width:100%}
@@ -939,6 +939,13 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .packed-row[data-packed=b]>span:has(code){border-bottom:1px solid var(--line)}
 .packed-divider{color:var(--muted);border-top:1px solid var(--line);margin-top:7px;padding-top:4px;font-size:10px;letter-spacing:.04em}
 #packed-note{font-size:12px;min-height:40px;margin:7px 0 3px}
+.packed-code{border-top:1px solid var(--line);margin-top:9px;padding-top:7px;text-align:left}
+.packed-code summary{cursor:pointer;font-size:12px;font-weight:650;width:fit-content}
+.packed-code summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.packed-code .examples-panel{margin-top:6px}
+.packed-code .examples-nav{margin-top:7px}
+.packed-code .example-tail{margin-top:6px}
+
 #in-aux-lab{padding:9px 0 0}#in-aux-lab .epoch-title{margin-bottom:6px}
 .aux-controls{display:flex;gap:16px;font-size:12px;color:var(--muted);margin:6px 0 10px}
 .aux-row{display:grid;grid-template-columns:minmax(160px,1.5fr) repeat(3,minmax(0,1fr));gap:4px;margin:4px 0;align-items:center;font-size:12px}
@@ -1808,13 +1815,60 @@ function setupRnnLength(){
     '<label>补位输入值 <select id="packed-pad"><option value="0">0</option><option value="1">1（对照）</option></select></label></div>'+
     '<div id="packed-board"></div><p id="packed-note"></p>'+
     '<div class="epoch-control"><button id="packed-prev">上一步</button><button id="packed-play" class="primary">播放</button><button id="packed-next">下一步</button>'+timelineMarkup("packed")+'</div>'+
-    '<p class="epoch-note">固定权重的前向实验，不更新参数。两种方法都从零初态开始。每行都是同一个 RNN 的一条方向链。<a href="https://docs.pytorch.org/docs/main/generated/torch.nn.utils.rnn.pack_padded_sequence.html">PyTorch：pack_padded_sequence →</a></p>';
+    '<p class="epoch-note">固定权重的前向实验，不更新参数。两种方法都从零初态开始。每行都是同一个 RNN 的一条方向链。<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.utils.rnn.pack_padded_sequence.html">PyTorch：pack_padded_sequence →</a></p>'+
+    '<details id="packed-code" class="packed-code"><summary>看 PyTorch 代码：打包 → 递推 → 解包</summary>'+
+    '<div class="examples-nav" role="group" aria-label="变长序列示例步骤"><button type="button" data-pack-code="0">1. 打包</button><button type="button" data-pack-code="1">2. 递推</button><button type="button" data-pack-code="2">3. 解包</button></div>'+
+    '<div class="examples-panel" aria-live="polite"><code class="example-shape" id="packed-code-shape"></code><p class="example-why" id="packed-code-why"></p><pre><code id="packed-code-snippet"></code></pre></div>'+
+    '<footer class="example-tail">三段按顺序在本地 PyTorch 运行；此处只阅读，不会写入练习编辑器。</footer></details>';
   const fmt=x=>x.toFixed(4).replace("-","−");
   function row(name,vals,kind,scan=[],hot=-1,diff=[]){
     return '<div class="packed-row" data-packed="'+kind+'"><b>'+name+'</b>'+vals.map((x,t)=>
       '<span'+(t===hot?' class="packed-hot"':diff.includes(t)?' class="packed-diff"':x===null?' class="packed-empty"':'')+'><code>'+
       (x===null?'—':scan.length&&!scan.slice(0,Math.min(4,at)).includes(t)?'·':x)+'</code></span>').join("")+'</div>';
   }
+  let codeStep=0;
+  function paintCode(t){
+    // B is intentionally first: sorting for computation is not a change to caller order.
+    const steps=[
+      [`[B, T, D] = [2, 4, 1] → ${4+length} 个有效输入`,
+       "把短序列 B 故意放第一行。打包按真实长度读，不按值识别 PAD；内部排序后，batch_sizes 记录每一拍还剩几条序列。",
+       `import torch
+from torch import nn
+from torch.nn.utils.rnn import pack_padded_sequence, pad_packed_sequence
+
+rows = [${JSON.stringify(t.b)}, ${JSON.stringify(t.a)}]  # [B, A]
+x = torch.tensor(rows, dtype=torch.float64).unsqueeze(-1)
+lengths = torch.tensor([${length}, 4])  # [B, A]，保留在 CPU
+packed = pack_padded_sequence(x, lengths, batch_first=True, enforce_sorted=False)
+print(packed.batch_sizes.tolist())  # ${JSON.stringify(t.batchSizes)}`],
+      ["D = H = 1 · 每位置输出 2 个方向",
+       "用和动画相同的固定权重。反向链对 B 从最后一个真实位置出发，不碰补位。",
+       `rnn = nn.RNN(1, 1, batch_first=True, bidirectional=True, dtype=x.dtype)
+with torch.no_grad():
+    weights = [(0.6, 0.4, 0.12), (-0.45, 0.32, 0.18)]
+    for suffix, (u, w, bias) in zip(("", "_reverse"), weights):
+        getattr(rnn, "weight_ih_l0" + suffix).fill_(u)
+        getattr(rnn, "weight_hh_l0" + suffix).fill_(w)
+        getattr(rnn, "bias_ih_l0" + suffix).fill_(bias)
+        getattr(rnn, "bias_hh_l0" + suffix).zero_()
+    packed_out, _ = rnn(packed)`],
+      [`[2, 4, 2] · 解包原顺序 [B, A] · 长度 [${length}, 4]`,
+       "解包会还原输入批次顺序。补出来的输出 0 不是 RNN 算出来的状态；如果要算逐位置损失，仍按长度选有效格。",
+       `out, restored = pad_packed_sequence(
+    packed_out, batch_first=True, total_length=x.size(1)
+)
+assert restored.tolist() == lengths.tolist()        # B 仍然是第 0 行
+valid = torch.arange(x.size(1))[None, :] < restored[:, None]
+print(out[0, 0, 1].item())                         # B 的 t₁ ←，对照最后一拍
+print(out[valid].shape)                             # 有效位置数 × 2 个方向`]
+    ];
+    const [shape,why,code]=steps[codeStep];
+    E("packed-code-shape").textContent=shape;
+    E("packed-code-why").textContent=why;
+    E("packed-code-snippet").textContent=code;
+    el.querySelectorAll("[data-pack-code]").forEach(b=>b.setAttribute("aria-pressed",String(+b.dataset.packCode===codeStep)));
+  }
+  el.querySelectorAll("[data-pack-code]").forEach(b=>b.onclick=()=>{codeStep=+b.dataset.packCode;paintCode(rnnPackedTrace(length,pad))});
   function paint(i){
     at=i;
     const t=rnnPackedTrace(length,pad);
@@ -1836,8 +1890,9 @@ function setupRnnLength(){
   }
   const t=connectTimeline({prefix:"packed",playId:"packed-play",prevId:"packed-prev",nextId:"packed-next",
     position:()=>at,end:()=>5,render:paint,interval:820,label:i=>labels[i]});
-  E("packed-length").onchange=e=>{length=+e.target.value;t.seek(0)};
-  E("packed-pad").onchange=e=>{pad=+e.target.value;t.seek(at)};
+  E("packed-length").onchange=e=>{length=+e.target.value;t.seek(0);paintCode(rnnPackedTrace(length,pad))};
+  E("packed-pad").onchange=e=>{pad=+e.target.value;t.seek(at);paintCode(rnnPackedTrace(length,pad))};
+  paintCode(rnnPackedTrace(length,pad));
   paint(0);
 }
 
