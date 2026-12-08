@@ -5246,8 +5246,28 @@ function hintOptimizerOverlapClue(rawA,rawB){
     return "这两组没找到交集，但至少一组内部重复了。单组重复和跨组报错不同，先核对是否还有别的参数组，或这些值是否来自同一次构造。";
   return "这两份身份列表没找到交集。检查报错是同一次构造，并核对尚未比较的组；不要根据参数名或形状相同就判定重叠。";
 }
+// A NumPy boundary may be explicit or reached implicitly via __array__().
+function hintNumpyBoundary(raw){
+  const m=/^(?:RuntimeError:[ \t]*)?Can't call numpy\(\) on Tensor that (requires grad|has conjugate bit set|has negative bit set)\. Use tensor\.(detach|resolve_conj|resolve_neg)\(\)\.numpy\(\) instead\.$/.exec(String(raw??"").trim());
+  if(!m)return null;
+  const methods={"requires grad":"detach","has conjugate bit set":"resolve_conj","has negative bit set":"resolve_neg"};
+  if(methods[m[1]]!==m[2])return null;
+  const mode=m[2],title=mode==="detach"?"转换为 NumPy 时遇到跟踪梯度的张量":
+    mode==="resolve_conj"?"NumPy 转换前还有未展开的共轭视图":"NumPy 转换前还有未展开的负号视图";
+  const text=mode==="detach"?"本次转换试图跨出 PyTorch 的自动求导图。这不一定是你直接调用 numpy()：绘图、指标等代码也可能隐式转换。":
+    "张量的逻辑值已经"+(mode==="resolve_conj"?"取过共轭":"带有负号")+"，但这个视图把变换记在张量上。先别再手动"+(mode==="resolve_conj"?"取一次共轭":"乘一次负号")+"，否则值会被改回去。";
+  return {kind:"numpy-boundary",mode,title,text,next:"找出哪个值第一次进入 NumPy。先分清它是用来读数／画图，还是后面仍要参与 loss 或更新。"};
+}
+function hintNumpyPurpose(mode,use){
+  if(use==="train")return "如果这些运算还要参与反传，保留原张量并用可求导的 PyTorch 操作。把 NumPy 结果再包成 Tensor 不会接回原来那段计算图。";
+  if(use==="view")return mode==="detach"?
+    "只在绘图或记录用的那一份上切断梯度，不要覆盖仍参与训练的原变量，也不要关掉整段前向的梯度。":
+    "导出的是现在的逻辑值：先确认这个视图的变换已落实到数值，再转换。只处理导出的分支，不改变训练使用的张量。";
+  if(use==="edit")return "先确保用于编辑的数组拥有独立存储。普通 CPU 张量转换可能与 Tensor 共享存储，detach 和 force=True 都不保证复制。不要用写回共享数组来更新模型。";
+  return "先选下一步要拿这个值做什么，线索才不会把训练和读数混在一起。";
+}
 function hintPastedDiagnostic(raw){
-  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintPool2dExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintSoftLoss(raw)??hintEmptyOptimizer(raw)??hintOptimizerOverlap(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
+  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintPool2dExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintNumpyBoundary(raw)??hintSoftLoss(raw)??hintEmptyOptimizer(raw)??hintOptimizerOverlap(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
   if(evidence)return evidence;
   const matrix=hintMatmulDiagnostic(raw);
   return matrix?{...matrix,kind:"matrix",title:"矩阵乘法报错"}:null;
@@ -5503,6 +5523,18 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
       summary.textContent="为什么 eval 不一定解决？";
       detail.textContent="这句提示说的是归一化用了当前输入的统计量，不证明整个模型在训练。比如当 BatchNorm 不保存 running statistics 时，eval 仍会用当前批次。先核对这一层实际用的统计量，再决定训练和推理该怎么处理。";
       details.append(summary,detail);refine.append(details);
+    }
+    if(q.kind==="numpy-boundary"){
+      const details=document.createElement("details"),summary=document.createElement("summary"),label=document.createElement("label"),
+        select=document.createElement("select"),out=document.createElement("p");
+      details.id="hint-numpy-purpose";details.className="hint-helper";
+      summary.textContent="这个值接下来要做什么？";
+      label.textContent="用途 ";select.id="hint-numpy-use";
+      for(const [title,value] of [["请选择",""],["画图或记录，只读","view"],["参与 loss 或留着继续反传","train"],["在 NumPy 里修改数值","edit"]])
+        select.add(new Option(title,value));
+      label.append(select);out.id="hint-numpy-clue";out.setAttribute("role","status");
+      select.onchange=()=>{out.textContent=hintNumpyPurpose(q.mode,select.value)};
+      details.append(summary,label,out);refine.append(details);
     }
     if(q.kind==="pool2d-extent")offerPoolAxisCheck(q);
     if(q.kind==="conv-extent"){
