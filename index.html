@@ -5392,6 +5392,28 @@ function hintNormStatsDiagnostic(raw){
   }
   return {kind:"norm-stats",mode:rewrite?"check-list":spatial?"instance":"batch",title,text,next};
 }
+function hintGroupNormCount(channelRaw,groupRaw){
+  const ints=[channelRaw,groupRaw].map(v=>String(v??"").trim().normalize("NFKC"));
+  if(ints.some(v=>!/^[1-9]\d{0,8}$/.test(v)))return {kind:"input",text:"只填实际的正整数通道数和组数，不要填代码或整组形状。"};
+  const [c,g]=ints.map(Number),rem=c%g;
+  if(rem)return {kind:"uneven",text:c+" ÷ "+g+" 余 "+rem+"。不能把这些通道平分。先确定模型设计要求每组多少通道，再核对组数，不要直接抄用其他模型的参数。"};
+  return {kind:"even",text:c+" ÷ "+g+" = "+(c/g)+"；每组可分到 "+(c/g)+" 个通道。这里只核对能否平分；如果仍失败，再核对是哪一组参数或哪个输入、是否来自同一次运行。"};
+}
+function hintGroupNormDiagnostic(raw){
+  const s=String(raw??"").trim();
+  if(/^(?:ValueError:[ \t]*)?num_channels must be divisible by num_groups\.?$/.test(s))
+    return {kind:"groupnorm-config",title:"GroupNorm 构造参数不能平分通道",
+      text:"这条报错只说构造器收到的通道数不能被组数整除，没有提供具体数值，也不是检查某个批次的空间大小。",
+      next:"先抄下这次构造调用实际传入的两个值，核对有没有把 num_groups 和 num_channels 的顺序写反。"};
+  const m=/^(?:RuntimeError:[ \t]*)?Expected number of channels in input to be divisible by num_groups, but got input of shape (\[[\d, ]{1,75}\]) and num_groups=(\d{1,9})\.?$/.exec(s);
+  if(!m)return null;
+  const shape=hintShape(m[1]);if(!shape||shape.length<2)return null;
+  const q=hintGroupNormCount(shape[1],m[2]);
+  if(q.kind!=="uneven")return null;
+  return {kind:"groupnorm-input",title:"GroupNorm 收到的通道不能平分",
+    text:"输入 "+hintTuple(shape)+" 中第 2 轴（索引 1）有 "+shape[1]+" 个值。这是 GroupNorm 读取的通道轴。"+q.text,
+    next:"先标明送进这一层的各轴；确认第 2 轴真的是通道。再检查上游是否刚改过通道数。只确认形状，不先改组数或转置。"};
+}
 // LayerNorm normalizes a suffix, not the channel axis by name.
 function hintLayerNormSuffix(raw){
   const s=String(raw??"").trim();
@@ -5598,7 +5620,7 @@ function hintNumpyPurpose(mode,use){
   return "先选下一步要拿这个值做什么，线索才不会把训练和读数混在一起。";
 }
 function hintPastedDiagnostic(raw){
-  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintPool2dExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintNumpyBoundary(raw)??hintSoftLoss(raw)??hintEmptyOptimizer(raw)??hintOptimizerOverlap(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintLayerNormSuffix(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
+  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintPool2dExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintNumpyBoundary(raw)??hintSoftLoss(raw)??hintEmptyOptimizer(raw)??hintOptimizerOverlap(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintLayerNormSuffix(raw)??hintGroupNormDiagnostic(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
   if(evidence)return evidence;
   const matrix=hintMatmulDiagnostic(raw);
   return matrix?{...matrix,kind:"matrix",title:"矩阵乘法报错"}:null;
@@ -5791,6 +5813,14 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
   function showPasted(q,fromDraft=false){
     presentEvidence((q.kind==="grad-observation"||q.kind==="grad-return-observation")?q.title:(fromDraft?"当前运行的":"你贴出的")+q.title,q.text,q.next);
     if(q.kind==="cat")offerConcatCheck(q);
+    if(q.kind==="groupnorm-config"){
+      const details=document.createElement("details"),summary=document.createElement("summary");
+      details.id="hint-groupnorm-details";details.className="hint-helper";
+      summary.textContent="用构造参数核对能否平分";
+      details.append(summary);refine.append(details);
+      offerComparison("groupnorm","核对通道与组数",["实际 num_channels","实际 num_groups"],"例如 8",
+        (c,g)=>hintGroupNormCount(c,g).text,details);
+    }
     if(q.kind==="optimizer-overlap"){
       const details=document.createElement("details"),summary=document.createElement("summary");
       details.className="hint-helper";details.id="hint-optimizer-overlap";
