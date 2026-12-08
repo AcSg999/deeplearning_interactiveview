@@ -5090,6 +5090,35 @@ function hintConvExtent(raw){
     text:"报错里的第一组是补齐后的空间尺寸，第二组是算上 dilation 后的窗口跨度。不足的是："+short.join("、")+"。",
     next:"先记录进入失败层的原始空间尺寸和该层的 padding、kernel_size、dilation。对照是哪一步意外缩小了输入，还是这一层的窗口本来就太大；只改 stride 不会让第一个窗口放得下。"};
 }
+// AvgPool2d and MaxPool2d can emit the same diagnostic. Do not infer which one.
+function hintPool2dExtent(raw){
+  const m=/^(?:RuntimeError:[ \t]*)?Given input size: \((\d{1,8})x(\d{1,8})x(\d{1,8})\)\. Calculated output size: \((\d{1,8})x(-?\d{1,12})x(-?\d{1,12})\)\. Output size is too small\.?$/.exec(String(raw??"").trim());
+  if(!m)return null;
+  const [c,h,w,outC,outH,outW]=m.slice(1).map(Number);
+  if(c<1||h<1||w<1||c!==outC||Math.min(outH,outW)>0)return null;
+  const axes=[{name:"高",input:h,output:outH},{name:"宽",input:w,output:outW}].filter(a=>a.output<=0);
+  return {kind:"pool2d-extent",axes,title:"池化输出的某条空间轴不足一格",
+    text:axes.map(a=>a.name+"："+a.input+" → "+a.output).join("；")+"。这两组是 (C × H × W)，不是批次大小。负值是形状公式的结果，不是真分配了负尺寸张量。",
+    next:"在这次池化之前记录实际 H、W，并核对这一层的窗口、步幅和 ceil_mode。最大与平均池化都可能报这句；先查上一层是否提前缩小了特征图。"};
+}
+function hintPoolAxisEvidence(axis,kRaw,sRaw,pRaw,dRaw,ceilMode){
+  const n=axis.input,parse=raw=>{
+    const v=String(raw??"").normalize("NFKC").trim();
+    return /^\d{1,6}$/.test(v)?Number(v):null;
+  };
+  const k=parse(kRaw),stride=parse(sRaw),pad=parse(pRaw),d=parse(dRaw);
+  if(!k||!stride||pad===null||!d||!["floor","ceil"].includes(ceilMode))
+    return {kind:"format",text:"填选中轴的实际整数参数和取整方式。stride 未指定时填 kernel_size；平均池化填 dilation = 1。"};
+  if(2*pad>k)return {kind:"padding",text:"这组 padding 大于 kernel_size 的一半，会先触发补位检查。核对是否抄的是同一层同一轴，而非其他卷积的补位。"};
+  const ceil=ceilMode==="ceil",span=1+d*(k-1),budget=n+2*pad-span;
+  const provisional=1+(ceil?Math.ceil(budget/stride):Math.floor(budget/stride));
+  const dropped=ceil&&(provisional-1)*stride>=n+pad;
+  const out=provisional-Number(dropped);
+  const calc="补齐后 "+(n+2*pad)+"，窗口跨度 "+span+"。先算 "+(ceil?"向上":"向下")+"取整："+provisional+" 格"+
+    (dropped?"，最后一窗从右侧补位开始，去掉后为 "+out+" 格。":"。");
+  if(out!==axis.output)return {kind:"different",out,text:calc+" 这与报错的 "+axis.output+" 不一致；先复查实际参数、轴顺序或是不是同一次运行，不要先改网络。"};
+  return {kind:"matches",out,text:calc+" 与报错一致。回看这一层之前的尺寸变化；如果输入符合设计，再决定是否有意让窗口越界，不要只把 ceil_mode 打开来消除错误。"};
+}
 // Shared by bmm/baddbmm and operations that call them internally.
 function hintBatchProduct(raw){
   const m=/^(?:RuntimeError:[ \t]*)?Expected size for first two dimensions of batch2 tensor to be: \[(\d{1,9}), (\d{1,9})\] but got: \[(\d{1,9}), (\d{1,9})\]\.$/.exec(String(raw??"").trim());
@@ -5169,7 +5198,7 @@ function hintOptimizerOverlapClue(rawA,rawB){
   return "这两份身份列表没找到交集。检查报错是同一次构造，并核对尚未比较的组；不要根据参数名或形状相同就判定重叠。";
 }
 function hintPastedDiagnostic(raw){
-  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintSoftLoss(raw)??hintEmptyOptimizer(raw)??hintOptimizerOverlap(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
+  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintPool2dExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintSoftLoss(raw)??hintEmptyOptimizer(raw)??hintOptimizerOverlap(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
   if(evidence)return evidence;
   const matrix=hintMatmulDiagnostic(raw);
   return matrix?{...matrix,kind:"matrix",title:"矩阵乘法报错"}:null;
@@ -5318,6 +5347,29 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
     form.onsubmit=e=>{e.preventDefault();out.textContent=hintFlattenLayout(...fields.map(x=>x.value)).text};
     form.oninput=()=>{out.textContent=""};
   }
+  function offerPoolAxisCheck(q){
+    const details=document.createElement("details"),summary=document.createElement("summary"),form=document.createElement("form");
+    details.id="hint-pool-axis";details.className="hint-helper";
+    summary.textContent="用失败层的参数核算这一轴";
+    form.className="hint-compare hint-grad-compare";
+    const field=(name,title,control)=>{
+      const label=document.createElement("label");control.id="hint-pool-"+name;
+      label.append(title,control);form.append(label);return control;
+    };
+    const axis=field("axis","报错中的轴",document.createElement("select"));
+    q.axes.forEach((a,i)=>axis.add(new Option(a.name+"（输入 "+a.input+"）",String(i))));
+    const inputs=[["kernel","该轴 kernel_size"],["stride","该轴 stride"],["padding","该轴 padding"],["dilation","该轴 dilation（平均池化填 1）"]].map(([key,title])=>{
+      const input=field(key,title,document.createElement("input"));
+      input.inputMode="numeric";input.maxLength=6;input.autocomplete="off";return input;
+    });
+    const mode=field("ceil","ceil_mode",document.createElement("select"));
+    for(const [title,value] of [["未查看",""],["False · 向下取整","floor"],["True · 向上取整","ceil"]])mode.add(new Option(title,value));
+    const button=document.createElement("button"),out=document.createElement("p");
+    button.type="submit";button.textContent="核对输出大小";out.id="hint-pool-clue";out.setAttribute("role","status");
+    form.append(button,out);details.append(summary,form);refine.append(details);
+    form.onsubmit=e=>{e.preventDefault();out.textContent=hintPoolAxisEvidence(q.axes[Number(axis.value)],...inputs.map(x=>x.value),mode.value).text};
+    form.oninput=()=>{out.textContent=""};
+  }
   function offerGradCheck(){
     const details=document.createElement("details"),summary=document.createElement("summary"),form=document.createElement("form");
     details.id="hint-grad-details";details.className="hint-helper";
@@ -5403,6 +5455,7 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
       detail.textContent="这句提示说的是归一化用了当前输入的统计量，不证明整个模型在训练。比如当 BatchNorm 不保存 running statistics 时，eval 仍会用当前批次。先核对这一层实际用的统计量，再决定训练和推理该怎么处理。";
       details.append(summary,detail);refine.append(details);
     }
+    if(q.kind==="pool2d-extent")offerPoolAxisCheck(q);
     if(q.kind==="conv-extent"){
       const details=document.createElement("details"),summary=document.createElement("summary"),body=document.createElement("p");
       details.id="hint-conv-extent";details.className="hint-helper";
