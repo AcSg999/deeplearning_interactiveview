@@ -998,6 +998,18 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 }
 .rs-flow{display:flex;align-items:center;gap:8px;margin:8px 0 0;font-size:11px;color:var(--muted)}
 .rs-flow code{font:600 11px var(--mono);color:var(--accent)}
+#res-bottleneck-panel .epoch-body{gap:1rem}
+.rb-pipe{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin:7px 0 10px}
+.rb-pipe span{padding:.35rem .28rem;border:1px solid var(--line);border-radius:5px}
+.rb-pipe small,.rb-pipe code{display:block;font-size:clamp(8px,1vw,12px);white-space:nowrap}
+.rb-pipe small{color:var(--muted)}
+.rb-pipe [aria-current=step]{border-color:var(--accent);color:var(--accent)}
+.rb-readout{display:grid;grid-template-columns:7.25rem minmax(0,1fr);align-items:center;gap:.8rem}
+.rb-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:2px;font:11px var(--mono)}
+.rb-grid span{display:grid;place-items:center;border-radius:2px;background:var(--surface);aspect-ratio:1}
+.rb-grid .dim{opacity:.5}.rb-grid .read{background:color-mix(in srgb,var(--accent) 23%,var(--surface))}
+.rb-grid .center{outline:1px solid var(--accent);font-weight:700}
+#rb-note{font-size:.84rem;min-height:2.4em;margin:.45rem 0}
 .rs-board{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin:12px 0}
 .rs-tile{border:1px solid var(--line);border-radius:8px;padding:9px;display:grid;align-content:start;gap:3px;min-height:127px}
 .rs-tile.rs-live{border-top:2px solid var(--accent);padding-top:8px}
@@ -4409,9 +4421,10 @@ function setupResEpochs(el){
     E("res-epoch-panel").hidden=mode!=="epochs";
     E("res-spatial-panel").hidden=mode!=="spatial";
     E("res-order-panel").hidden=mode!=="order";
-    E("res-scope-note").hidden=mode==="spatial"||mode==="order";
+    E("res-bottleneck-panel").hidden=mode!=="bottleneck";
+    E("res-scope-note").hidden=mode==="spatial"||mode==="order"||mode==="bottleneck";
     manual.hidden=mode!=="step";lead.hidden=mode!=="step";
-    ["step","epochs","spatial","order"].forEach(name=>E("res-lens-"+name).setAttribute("aria-pressed",String(mode===name)));
+    ["step","epochs","spatial","order","bottleneck"].forEach(name=>E("res-lens-"+name).setAttribute("aria-pressed",String(mode===name)));
   };
   E("res-lens-step").onclick=()=>el.residualView("step");
   E("res-lens-epochs").onclick=()=>el.residualView("epochs");
@@ -4571,6 +4584,68 @@ function setupNormAxes(el){
   E("na-reset").onclick=()=>{mode="bn";index=2;E("na-mode").value=mode;timeline.seek(0)};
   paint();
 }
+// ResNet-50 layer2[0] convolution dimensions, paired with an independent
+// one-channel numerical example. No pretrained weights or normalization.
+function resBottleneckTrace(late=false,r=1,c=1){
+  const x=Array.from({length:5},(_,y)=>Array.from({length:5},(_,z)=>y*5+z+1+((y+z)%2?6:0)));
+  const at=(a,y,z)=>a[y]?.[z]??0;
+  const grid=(n,f)=>Array.from({length:n},(_,y)=>Array.from({length:n},(_,z)=>f(y,z)));
+  const first=grid(late?5:3,(y,z)=>at(x,y*(late?1:2),z*(late?1:2)));
+  const taps=(y,z)=>[-1,0,1].flatMap(a=>[-1,0,1].map(b=>[y+a,z+b]));
+  const conv=grid(3,(y,z)=>taps(y*(late?2:1),z*(late?2:1)).reduce((s,[a,b])=>s+at(first,a,b),0)/9);
+  const skip=grid(3,(y,z)=>at(x,2*y,2*z));
+  const out=grid(3,(y,z)=>conv[y][z]+skip[y][z]);
+  const reads=taps(r*(late?2:1),c*(late?2:1)).map(([y,z])=>[y*(late?1:2),z*(late?1:2)]);
+  const dims=[[256,56,56],[128,late?56:28,late?56:28],[128,28,28],[512,28,28]];
+  const mac=[256*128*dims[1][1]**2,128*128*9*28**2,128*512*28**2,256*512*28**2].reduce((a,b)=>a+b);
+  return {x,first,conv,skip,out,reads,dims,mac,center:[2*r,2*c]};
+}
+globalThis.NNlabBottleneckTrace=resBottleneckTrace;
+function setupResBottleneck(el){
+  E("res-lens-spatial").insertAdjacentHTML("afterend",'<button id="res-lens-bottleneck" aria-pressed="false">Bottleneck · 步幅放在哪？</button>');
+  el.insertAdjacentHTML("beforeend",'<section id="res-bottleneck-panel" class="sim-card epoch-panel" hidden aria-label="ResNet-50 瓶颈块步幅对照">'+
+    '<div class="epoch-title"><div><span class="micro">RESNET-50 / BOTTLENECK</span><h3>同样的输出形状，取样不一样</h3></div><span id="rb-phase" class="phase-tag"></span></div>'+
+    '<div class="controls res-mode"><label>检查输出格 <select id="rb-cell"><option value="1">中央 (1, 1)</option><option value="0">左上 (0, 0)</option><option value="2">右下 (2, 2)</option></select></label></div>'+
+    '<div class="epoch-body" id="rb-board"></div><p id="rb-note"></p>'+
+    '<div class="epoch-control"><button id="rb-prev">上一步</button><button id="rb-play" class="primary">连续播放</button><button id="rb-next">下一步</button>'+timelineMarkup("rb")+'</div>'+
+    '<p class="epoch-note">形状为 layer2 第一个块的 C×H×W；左路为原版步幅位置，右路为 TorchVision V1.5。数字用单通道 5×5 小图、两次 1×1 恒等与 3×3 均值核（零填充固定除 9）；无 BN、无训练。MAC 包含投影但不计 BN、ReLU 与相加。<a href="https://docs.pytorch.org/vision/main/models/resnet.html">TorchVision 说明 →</a></p></section>');
+  const panel=E("res-bottleneck-panel");
+  let at=0,cell=1;
+  const steps=["同一输入","1×1 缩通道","3×3 的取样","1×1 展开与相加"];
+  const num=n=>Number.isInteger(n)?String(n):n.toFixed(2);
+  function paint(i){
+    at=i;
+    const display=(late)=>{
+      const t=resBottleneckTrace(late,cell,cell),reading=new Set(t.reads.map(([r,c])=>r+":"+c));
+      const grid=t.x.flatMap((row,r)=>row.map((x,c)=>{
+        const kind=i===0?"":i===1?!late&&(r%2||c%2)?"dim":"read":
+          t.center[0]===r&&t.center[1]===c?"center":reading.has(r+":"+c)?"read":"dim";
+        return '<span class="'+kind+'">'+x+'</span>';
+      })).join("");
+      const pipeline=["256×56×56",t.dims[1].join("×"),"128×28×28","512×28×28"];
+      const [s1,s3]=late?[1,2]:[2,1];
+      return '<figure class="rb-lane"><figcaption>'+ (late?'TorchVision V1.5':'原版 ResNet v1')+'</figcaption>'+
+        '<div class="rb-pipe">'+pipeline.map((x,j)=>'<span'+(i===j?' aria-current="step"':'')+'><small>'+["输入","1×1 · s="+s1,"3×3 · s="+s3,"1×1 · s=1"][j]+'</small><code>'+x+'</code></span>').join("")+'</div>'+
+        '<div class="rb-readout"><div class="rb-grid" aria-label="输入格及本拍读取的位置">'+grid+'</div><div class="res-summary">'+
+        (i<2?'<div><b>首层数值网格</b><code>'+(i?t.first.length+"×"+t.first.length:"—")+'</code></div>':
+          '<div><b>主路 F</b><code>'+num(t.conv[cell][cell])+'</code></div><div><b>捷径 P</b><code>'+ (i===3?num(t.skip[cell][cell]):"—")+'</code></div>')+
+        '<div><b>'+ (i===3?"F + P":"整块估算")+'</b><code>'+(i===3?num(t.out[cell][cell]):(t.mac/1e6).toFixed(1)+"M MAC")+'</code></div></div></div></figure>';
+    };
+    E("rb-board").innerHTML=display(false)+display(true);
+    E("rb-phase").textContent=(i+1)+" / 4 · "+steps[i];
+    E("rb-note").textContent=[
+      "两路输入相同，参数形状不变。先猜首个 1×1 的输出还剩多少空间格。",
+      "原版的 1×1 已经隔格取样；V1.5 只缩通道，暂时保留原来的 56×56。",
+      "移动步幅改变的是原图读点：原版读隔格邻域，V1.5 读连着的 3×3。边缘越界补零。",
+      "捷径两边都是 1×1、步幅 2；最后都能对齐为 512×28×28。相同形状不代表同样的数值。"
+    ][i];
+  }
+  const tl=connectTimeline({prefix:"rb",playId:"rb-play",prevId:"rb-prev",nextId:"rb-next",
+    position:()=>at,end:()=>3,render:paint,interval:1330,label:i=>steps[i],onStart:()=>framePlayback(panel)});
+  E("rb-cell").onchange=e=>{cell=+e.target.value;tl.seek(at)};
+  E("res-lens-bottleneck").onclick=()=>el.residualView("bottleneck");
+  paint(0);
+}
 function setupResidualLab(){
   const el=E("resnet-lab");
   const stages=["输入","两条支路","相加","激活与损失","拆开梯度","梯度汇总","参数更新"];
@@ -4628,6 +4703,7 @@ function setupResidualLab(){
   setupResEpochs(el);
   setupResSpatial(el);
   setupResOrder(el);
+  setupResBottleneck(el);
 }
 
 const epochExamples=[
