@@ -903,6 +903,7 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .res-epoch-chart svg{display:block;width:100%;max-height:170px}
 .res-epoch-chart path{fill:none;stroke:var(--line)}
 .res-epoch-chart polyline{fill:none;stroke:var(--violet);stroke-width:2.5}
+#lse-loss svg{height:146px}#lse-caption,#lse-update{font-size:.84rem;margin:5px 0}#lse-values{margin:5px 0}
 #lre-space svg{height:172px}#lre-loss svg{height:78px}
 .res-epoch-chart circle{fill:var(--violet)}
 .res-epoch-chart text{font:11px var(--mono);fill:var(--muted)}
@@ -3683,6 +3684,66 @@ function setupLeNetSubsample(){
   E("ls-detail").ontoggle=e=>{if(!e.target.open)clock.pause()};
   paint(0);snippet();
 }
+// One S2-like channel; each sample is one fixed synthetic C1 map.
+const lenetS2Training=[
+  {x:[[.3,-.5,.2,-.6],[.7,.9,-.4,.1]],target:[.78,-.25]},
+  {x:[[.4,.1,.7,.2],[.3,-.2,.1,.4]],target:[.36,.77]},
+  {x:[[-.6,-.5,.2,-.1],[.1,-.4,.2,0]],target:[-.68,.22]}
+];
+function lenetS2EpochTrace(){
+  let a=.20,b=-.16;
+  const scale=1.7159,slope=2/3,lr=.3,means=lenetS2Training.length*2,seq=[];
+  for(let epoch=0;epoch<=5;epoch++){
+    const samples=lenetS2Training.map(({x,target})=>target.map((goal,j)=>{
+      const sum=x.flatMap(row=>row.slice(2*j,2*j+2)).reduce((p,v)=>p+v,0);
+      const z=a*sum+b,t=Math.tanh(slope*z),y=scale*t,e=y-goal;
+      const dz=e*scale*slope*(1-t*t)/means;
+      return {sum,z,y,goal,dz,da:sum*dz,db:dz,loss:e*e/2};
+    }));
+    const all=samples.flat(),da=all.reduce((p,w)=>p+w.da,0),db=all.reduce((p,w)=>p+w.db,0);
+    seq.push({epoch,a,b,da,db,loss:all.reduce((p,w)=>p+w.loss,0)/means,samples});
+    if(epoch<5){a-=lr*da;b-=lr*db;}
+  }
+  return seq;
+}
+globalThis.NNlabS2Epochs=Object.freeze({trace:lenetS2EpochTrace,examples:()=>structuredClone(lenetS2Training)});
+function setupLeNetS2Epochs(){
+  const detail=E("lse-detail"),el=E("lse-player"),trace=lenetS2EpochTrace();
+  let at=0,id=0;
+  el.innerHTML=`<header class="epoch-title"><div><span class="micro">LENET-5 / LEARNABLE S2</span><h3>六个窗口，更新同一对参数</h3></div><span id="lse-badge" class="phase-tag"></span></header>
+    <div class="epoch-body"><figure><figcaption>每轮后的平均损失 · 虚线固定在初值</figcaption><div id="lse-loss" class="res-epoch-chart"></div><p id="lse-caption"></p></figure>
+    <div class="epoch-readout"><label>追踪 C1 特征图 <select id="lse-sample"><option value="0">样本 A</option><option value="1">样本 B</option><option value="2">样本 C</option></select></label>
+    <div id="lse-values" class="res-summary"></div><p id="lse-update"></p></div></div>
+    <div class="epoch-control"><button id="lse-prev">上一步</button><button id="lse-play" class="primary">连续播放</button><button id="lse-next">下一步</button>${timelineMarkup("lse")}</div>
+    <p class="epoch-note">三个固定的 2×4 特征图，每张切两个 2×2 窗。单通道共享 a、b；用人工目标与半均方误差，每轮遍历六窗后更新一次（SGD，η = 0.30）。只训练 S2 的一对参数，不是原版整网训练。<a href="https://leon.bottou.org/papers/lecun-98h">原论文 §II-B →</a></p>`;
+  const f=v=>v.toFixed(3),colors="var(--accent)",limit=trace[0].loss*1.14;
+  function paint(i){
+    at=i;const q=trace[i],was=i?trace[i-1]:null;
+    const x=k=>66+49*k,y=loss=>132-loss/limit*102;
+    const points=trace.slice(0,i+1).map((v,j)=>[x(j),y(v.loss)]);
+    E("lse-loss").innerHTML='<svg viewBox="0 0 337 156" role="img" aria-label="六个窗口的轮末平均损失">'+
+      '<path d="M66 16V132H315"/><line x1="66" y1="'+y(trace[0].loss)+'" x2="311" y2="'+y(trace[0].loss)+'" style="stroke:var(--muted);stroke-dasharray:4 4"/>'+
+      '<text x="10" y="'+(y(trace[0].loss)+4)+'">'+f(trace[0].loss)+'</text><text x="44" y="135">0</text>'+
+      '<polyline points="'+points.map(p=>p.join(",")).join(" ")+'" style="fill:none;stroke:'+colors+'"/>'+
+      points.map(([x,y],j)=>'<circle cx="'+x+'" cy="'+y+'" r="'+(j===i?4:2.6)+'" style="fill:'+colors+'"/>').join("")+
+      trace.map((_,j)=>'<text x="'+x(j)+'" y="150" text-anchor="middle">'+(j||"初始")+'</text>').join("")+'</svg>';
+    E("lse-badge").textContent=i?"EPOCH "+i+" / 5":"INITIAL";
+    E("lse-caption").textContent="平均损失 "+q.loss.toFixed(5)+(was?" · 上一轮 "+was.loss.toFixed(5):" · 还没更新参数");
+    E("lse-values").innerHTML=q.samples[id].map((r,j)=>
+      '<div><b>窗口 '+(j+1)+' · 四格和 '+f(r.sum)+'</b><code>输出 '+f(r.y)+' / 目标 '+f(r.goal)+'</code></div>').join("")+
+      '<div><b>共享 a / b</b><code>'+f(q.a)+' / '+f(q.b)+'</code></div>';
+    E("lse-update").textContent=was?"刚才这轮：六窗梯度和 ∂L/∂a = "+f(was.da)+"，∂L/∂b = "+f(was.db)+"。这些梯度更新后，才得到现在的输出。":
+      "先看初始输出。播放后，每轮会合并六个窗口给共享参数的梯度。";
+  }
+  const clock=connectTimeline({prefix:"lse",playId:"lse-play",prevId:"lse-prev",nextId:"lse-next",
+    position:()=>at,end:()=>5,render:paint,interval:1050,label:i=>i?"第 "+i+" 轮":"开始前",onStart:()=>framePlayback(detail)});
+  E("lse-sample").onchange=e=>{id=+e.target.value;paint(at)};
+  detail.querySelector("summary").onclick=()=>{if(!detail.open){activeTimeline?.();requestAnimationFrame(()=>{
+    if(detail.open&&detail.getBoundingClientRect().bottom>innerHeight)framePlayback(detail);
+  })}};
+  detail.ontoggle=()=>{if(!detail.open)clock.pause()};
+  paint(0);
+}
 const lenetProtoSamples=[{x:[-.8,-.7],y:0},{x:[.78,-.68],y:1},{x:[-.66,.85],y:2}];
 function lenetProtoEpochTrace(){
   let w=[.20,.25],b=[.20,-.03];
@@ -3767,6 +3828,7 @@ function setupLeNet(){
     '<p id="lenet-field-text"></p><p id="lenet-field-jump"></p></div></div>'+
     '<p class="stack-note">结构动画只演示尺寸与连接，不显示训练过程。显示格式：通道数 × 高 × 宽（省略批次）。<a href="https://bottou.org/papers/lecun-98h">原论文：第 II-B 节、图 2、表 I</a></p></section>'+
     '<details class="stack-code" id="ls-detail"><summary>S2 实验 · 同尺寸，有参数还是无参数？</summary><section class="cnn-stack-sheet" id="ls-player"></section></details>'+
+    '<details class="stack-code" id="lse-detail"><summary>S2 五轮训练 · 两个参数怎样学？</summary><section id="lse-player" class="epoch-panel"></section></details>'+
     '<details class="stack-code" id="lr-detail"><summary>输出实验 · 比较原型距离</summary><section id="lr-player"></section></details>'+
     '<details class="stack-code" id="lre-detail"><summary>五轮训练 · 固定原型，学出特征</summary><section id="lre-player" class="epoch-panel"></section></details>'+
     '<details class="stack-code"><summary>跑一下现代教学变体：保持尺寸，不冒充原版</summary>'+
@@ -3849,7 +3911,7 @@ function setupLeNet(){
     trace=lenetShape(+e.target.value);
     timeline.seek(0);
   };
-  paint(0);setupLeNetReadout();setupLeNetSubsample();setupLeNetProtoEpochs();
+  paint(0);setupLeNetReadout();setupLeNetSubsample();setupLeNetS2Epochs();setupLeNetProtoEpochs();
 }
 
 // The original paper's two consecutive 28×28 modules. Counts exclude bias.
