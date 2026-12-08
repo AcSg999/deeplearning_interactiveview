@@ -1146,6 +1146,23 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .lenet-head-toolbar:not([hidden]){display:grid;grid-template-columns:max-content minmax(0,1fr);gap:12px;align-items:center;padding:4px 0}
 .lenet-head-toolbar select{max-width:120px}.lenet-head-toolbar .timeline{padding:2px 8px}.lenet-head-toolbar output{font: .75rem var(--mono);min-width:96px}
 
+.merge-sheet{border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:13px 16px}
+.merge-head,.merge-readout{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.merge-head h2{margin:4px 0 1px}.merge-head .controls{margin:0}
+.merge-head button[aria-pressed="true"]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 16%,var(--surface));color:var(--ink)}
+.merge-sheet svg{display:block;background:var(--wash);border-radius:9px;width:min(100%,920px);height:auto;margin:8px auto 0;overflow:visible}
+.merge-sheet svg text{fill:var(--ink);font:14px var(--font);dominant-baseline:middle}
+.merge-sheet .merge-marker{fill:var(--muted);font-size:12px;letter-spacing:.035em}
+.merge-sheet .merge-shape,.merge-sheet .merge-label{font-weight:700}
+.merge-divider{stroke:var(--line);stroke-width:1;stroke-dasharray:4 4}
+#rm-routes path{fill:none;stroke:var(--rm-hue);stroke-width:1.6;stroke-dasharray:3 4;opacity:.62}
+.merge-skip{--rm-hue:var(--green)}.merge-main{--rm-hue:var(--amber)}.merge-result{--rm-hue:var(--violet)}
+.merge-map rect{fill:color-mix(in srgb,var(--rm-hue) var(--rm-weight),var(--surface));stroke:var(--line);stroke-width:.4}
+.merge-map rect.selected{stroke:var(--ink);stroke-width:1.55}.merge-sheet svg .merge-map text{font:9.35px ui-monospace,SFMono-Regular,Consolas,monospace;text-anchor:middle}
+.merge-ghost rect{fill:transparent;stroke:var(--line);stroke-dasharray:1.5 1.5}.merge-ghost rect.selected{stroke:var(--line);stroke-width:1}
+.merge-controls.in-transport{margin-top:2px;padding-top:5px;border-top:0}
+.merge-readout{justify-content:flex-start;margin:3px 0}.merge-readout output{margin-left:auto;font:600 13px var(--mono);color:var(--ink)}
+.merge-sheet .stack-note{margin:3px 0}
 .in-morph{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:14px;background:var(--surface)}
 .in-morph-head{display:flex;gap:10px;align-items:end;justify-content:space-between;flex-wrap:wrap}
 .in-morph-head h2{margin:3px 0 0}.in-morph-options{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
@@ -1177,6 +1194,7 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 <div class="page" id="cnn-group" hidden></div>
 <div class="page" id="cnn-lenet" hidden></div>
 <div class="page" id="cnn-inception" hidden></div>
+<div class="page" id="resnet-merge" hidden></div>
 <div class="page" id="resnet-lab" hidden></div>
 <div class="page" id="resnet-bn" hidden></div>
 <div class="page" id="densenet-lab" hidden></div>
@@ -5800,6 +5818,142 @@ function setupResBottleneck(el){
   E("res-lens-bottleneck").onclick=()=>el.residualView("bottleneck");
   paint(0);
 }
+function residualMergeTrace(raise=0){
+  const x=[3,1,-2,0,2,4,-1,3,1];
+  x[4]+=raise;
+  // A 1×3 fixed kernel with right padding; no weights are trained here.
+  const f=x.map((v,i)=>.5*v+(i%3<2?.75*x[i+1]:0)-1);
+  return {x,f,add:[f.map((v,i)=>v+x[i])],cat:[x.slice(),f.slice()]};
+}
+function setupResidualMerge(){
+  const el=E("resnet-merge");
+  el.innerHTML=`<section class="merge-sheet" aria-labelledby="rm-title">
+    <header class="merge-head"><div><span class="micro">RESNET / HOW BRANCHES MERGE</span><h2 id="rm-title">同一位置，相加还是并排？</h2></div>
+      <div class="controls" role="group" aria-label="汇合方式"><button type="button" data-rm-mode="add">逐元素相加</button><button type="button" data-rm-mode="cat">沿通道拼接</button></div></header>
+    <svg id="rm-map" viewBox="0 0 840 254" role="img" aria-label="上层捷径和残差各一张图。下层等待同坐标相加或保留为两张图。">
+      <path class="merge-divider" d="M24 127H816"/>
+      <text x="25" y="36" class="merge-marker">01 / 两路输出</text><text x="25" y="148" class="merge-marker">02 / 汇合结果</text>
+      <text x="224" y="26" class="merge-label">捷径 x</text><text x="521" y="26" class="merge-label">残差 F(x)</text>
+      <text id="rm-shape" x="25" y="175" class="merge-shape"></text><text id="rm-op" x="25" y="199" class="merge-marker"></text>
+      <text x="704" y="40" class="merge-marker">单路形状</text><text x="704" y="64" class="merge-shape">1 × 3 × 3</text>
+      <text x="704" y="164" class="merge-marker">追踪的格</text><text id="rm-coord" x="704" y="187" class="merge-shape"></text>
+      <g id="rm-routes" aria-hidden="true"><path></path><path></path></g>
+      <g id="rm-inputs"></g><g id="rm-ghosts"></g><g id="rm-flight"></g><g id="rm-outputs"></g>
+      <text x="410" y="194" id="rm-plus" class="merge-shape" text-anchor="middle">+</text>
+      <g id="rm-output-labels" text-anchor="middle"><text class="merge-marker" x="335" y="243">通道 1 · x</text><text class="merge-marker" x="485" y="243">通道 2 · F(x)</text></g>
+    </svg>
+    <div class="merge-controls in-transport"><button id="rm-play" class="primary" type="button">播放</button><button id="rm-next" type="button">下一拍</button>
+      <label class="timeline"><span>播放进度</span><input id="rm-seek" type="range" min="0" max="100" step="1" value="0"><span id="rm-time"></span></label></div>
+    <div class="merge-readout">
+      <label>追踪 <select id="rm-probe"><option value="4">中心 (2,2)</option><option value="3">相邻格 (2,1)</option><option value="5">边缘 (2,3)</option></select></label>
+      <label><input id="rm-perturb" type="checkbox"> 中心输入 +2</label><output id="rm-equation" aria-live="polite"></output>
+    </div>
+    <p class="stack-note" id="rm-note"></p><p class="stack-note">只看合并前后的特征，不算末端 ReLU。F 是原创的横向卷积算例，非论文权重。<a href="https://openaccess.thecvf.com/content_cvpr_2016/papers/He_Deep_Residual_Learning_CVPR_2016_paper.pdf#page=3">ResNet 原论文 §3.2</a> · <a href="#resnet/lab">查看反传、投影与训练</a></p>
+  </section>`;
+  const ns="http://www.w3.org/2000/svg",cv=E("rm-map");
+  const make=(name,attrs,parent)=>{
+    const node=document.createElementNS(ns,name);
+    for(const [k,v] of Object.entries(attrs))node.setAttribute(k,v);
+    parent.append(node);return node;
+  };
+  const size=25,src=[[224,35],[521,35]],dest={add:[[373,153],[373,153]],cat:[[298,153],[448,153]]};
+  const stops=[0,27,66,100],names=["两路就绪","开始对齐","落到输出位置","结果"];
+  const range=E("rm-seek"),play=E("rm-play"),probe=E("rm-probe"),tune=E("rm-perturb");
+  let mode="add",step=0,phase=-1,data=residualMergeTrace(),raf=0,playing=false,t0=0;
+  const bounded=x=>Math.max(0,Math.min(1,x)),smooth=x=>x*x*(3-2*x);
+  const move=(a,b,t)=>a+(b-a)*t;
+  const fmt=v=>String(v).replace("-","−");
+  function tiles(group,kind,source){
+    const g=make("g",{class:"merge-map "+kind,"data-origin":source},E("rm-"+group));
+    const cells=Array.from({length:9},(_,i)=>{
+      const x=i%3*size,y=(i/3|0)*size;
+      const r=make("rect",{x,y,width:24,height:24,rx:3},g);
+      const t=make("text",{x:x+12,y:y+12.5},g);
+      return [r,t];
+    });
+    return {g,cells};
+  }
+  const kinds=["merge-skip","merge-main"];
+  const inputs=kinds.map((k,i)=>tiles("inputs",k,i));
+  const ghosts=kinds.map((k,i)=>tiles("ghosts","merge-ghost",i));
+  const flights=kinds.map((k,i)=>tiles("flight",k,i));
+  const outputs=[tiles("outputs","merge-result","add"),...kinds.map((k,i)=>tiles("outputs",k,i))];
+  const paths=[...E("rm-routes").querySelectorAll("path")];
+  function map(tile,values,xy,alpha,showNumbers=true){
+    tile.g.setAttribute("transform","translate("+xy.join(" ")+")");
+    tile.g.setAttribute("opacity",alpha);
+    tile.g.setAttribute("visibility",alpha>0?"visible":"hidden");
+    tile.cells.forEach(([r,t],i)=>{
+      const v=values?.[i]??0;
+      r.style.setProperty("--rm-weight",Math.round(13+Math.min(1,Math.abs(v)/8)*42)+"%");
+      r.classList.toggle("selected",i===Number(probe.value));
+      if(showNumbers&&t.textContent!==fmt(v))t.textContent=fmt(v);
+      if(!showNumbers&&t.textContent)t.textContent="";
+    });
+  }
+  function draw(){
+    const p=bounded(step/100),q=smooth(bounded((p-.10)/.57)),seal=smooth(bounded((p-.67)/.23));
+    const cat=mode==="cat",inputsNow=[data.x,data.f];
+    for(let i=0;i<2;i++){
+      const start=src[i],end=dest[mode][i],gap=cat?0:(i===0?-48:48)*(1-seal)*q;
+      map(inputs[i],inputsNow[i],start,1);
+      map(ghosts[i],null,end,cat||i===0?.65:0,false);
+      const [sX,sY]=start,[eX,eY]=end;
+      paths[i].setAttribute("d",`M${sX+37} ${sY+75} C${sX+37} 126,${eX+37} 126,${eX+37} ${eY}`);
+      paths[i].setAttribute("class",kinds[i]);
+      map(flights[i],inputsNow[i],[move(sX,eX,q)+gap,move(sY,eY,q)],p<=.10?0:(cat?1-seal:1-bounded(seal*2.3)),cat||seal<.25);
+    }
+    E("rm-plus").setAttribute("opacity",cat?0:smooth(bounded((p-.53)/.12))*(1-bounded(seal*3)));
+    E("rm-output-labels").setAttribute("opacity",cat?seal:0);
+    map(outputs[0],data.add[0],dest.add[0],cat?0:smooth(bounded((seal-.35)/.65)));
+    map(outputs[1],data.cat[0],dest.cat[0],cat?seal:0);
+    map(outputs[2],data.cat[1],dest.cat[1],cat?seal:0);
+    const k=+probe.value,co="("+(1+(k/3|0))+","+(1+k%3)+")";
+    E("rm-shape").textContent=(cat?"2":"1")+" × 3 × 3";
+    E("rm-op").textContent=cat?"C 变宽，H/W 不变":"C/H/W 不变";
+    E("rm-coord").textContent=co;
+    const text=cat?"通道 1 = "+fmt(data.x[k])+"；通道 2 = "+fmt(data.f[k]):
+      fmt(data.x[k])+" + ("+fmt(data.f[k])+") = "+fmt(data.add[0][k]);
+    cv.setAttribute("aria-label",(cat?"沿 C 拼接":"同坐标相加")+"，格 "+co+"，"+text);
+    if(E("rm-equation").textContent!==text)E("rm-equation").textContent=text;
+    const next=p<=.1?0:p<.43?1:p<.91?2:3;
+    if(next!==phase){
+      phase=next;
+      E("rm-note").textContent=[
+        "先看上面两张 3×3 图：捷径原样读 x，主路对 x 做运算。",
+        cat?"两张图分别移向不同输出通道。":"两张图靠拢，一个格只找另一张图的同一行、同一列。",
+        cat?"每个格只改变通道编号，不改行列或数值。":"两张输入图就位后，才形成每一格的和；行列和通道总数都不变。",
+        cat?"拼接保留两张图，后面一层仍可混合这两个通道。":"相加只留下和，不能单凭和找回原来两张图。"][phase];
+      range.setAttribute("aria-valuetext",names[phase]);
+    }
+    range.value=Math.round(step);E("rm-time").textContent=Math.round(step)+"%";
+  }
+  const playText=()=>{play.textContent=playing?"暂停":step>=100?"重播":"播放";};
+  function stop(){cancelAnimationFrame(raf);playing=false;playText();}
+  function seek(n){stop();step=n;draw();playText();}
+  function tick(now){
+    step=Math.min(100,(now-t0)/26);draw();
+    if(step>=100)stop();else raf=requestAnimationFrame(tick);
+  }
+  activeTimeline=stop;
+  const sync=()=>{
+    el.querySelectorAll("[data-rm-mode]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.rmMode===mode)));
+    phase=-1;draw();
+  };
+  el.querySelectorAll("[data-rm-mode]").forEach(b=>b.onclick=()=>{mode=b.dataset.rmMode;seek(0);sync()});
+  play.onclick=()=>{
+    if(playing){stop();return;}
+    if(reducedMotion.matches){seek(100);return;}
+    if(step>=100)step=0;
+    playing=true;t0=performance.now()-step*26;raf=requestAnimationFrame(tick);playText();
+  };
+  E("rm-next").onclick=()=>seek(stops.find(p=>p>step+.001)??0);
+  range.oninput=()=>seek(+range.value);
+  probe.onchange=draw;
+  tune.onchange=()=>{data=residualMergeTrace(tune.checked?2:0);draw()};
+  sync();
+}
+
 function setupResidualLab(){
   const el=E("resnet-lab");
   const stages=["输入","两条支路","相加","激活与损失","拆开梯度","梯度汇总","参数更新"];
@@ -8673,7 +8827,7 @@ const names={mlp:"MLP",cnn:"CNN",resnet:"ResNet",densenet:"DenseNet",rnn:"RNN"};
 const tracks=[
   ["mlp","01","全连接",[["start","结构 · 线性层与 ReLU"],["lab","实验 · 前向、反向与 SGD"],["xor","实验 · 异或与非线性"],["coding","代码 · 手写 nn.Module"]]],
   ["cnn","02","空间",[["start","结构 · 局部连接与权重共享"],["lab","实验 · 滑窗与梯度累加"],["padding","实验 · 空间采样"],["stack","实验 · 层叠与感受野"],["groups","实验 · 卷积通道分组"],["lenet","结构 · LeNet-5"],["inception","结构 · GoogLeNet / Inception v1"],["coding","代码 · 手写 TinyCNN"]]],
-  ["resnet","03","残差",[["start","结构 · 恒等与投影"],["lab","实验 · 捷径上的梯度"],["bn","实验 · BN 训练与评估"],["coding","代码 · 手写 BasicBlock"]]],
+  ["resnet","03","残差",[["start","结构 · 恒等与投影"],["lab","实验 · 捷径上的梯度"],["merge","实验 · 相加或拼接"],["bn","实验 · BN 训练与评估"],["coding","代码 · 手写 BasicBlock"]]],
   ["densenet","04","密集连接",[["start","结构 · Concat 与通道来源"],["lab","实验 · 多层特征流和反向"],["transition","实验 · 压通道与降采样"],["bottleneck","实验 · 4k 瓶颈"],["coding","代码 · 手写 DenseBlock"],["examples","代码 · 结构示例"]]],
   ["rnn","05","序列",[["start","结构与实验 · 双向及深层 RNN"],["pyramid","实验 · 金字塔 RNN"],["length","实验 · 变长序列"],["coding","代码 · 手写 StackedBiRNN"],["examples","代码 · 结构示例"]]]
 ];
@@ -8898,7 +9052,7 @@ function route(){
     return;
   }
   const exampleTab=["examples","结构示例"];
-  const available=routeModel==="mlp"?[chapters[0],chapters[1],["xor","03 异或与非线性"],["coding","04 手写 PyTorch"]]:routeModel==="rnn"?[chapters[0],["pyramid","02 金字塔 RNN"],["length","03 变长序列"],["coding","04 手写 PyTorch"],exampleTab]:routeModel==="cnn"?[chapters[0],chapters[1],["padding","03 空间采样"],["stack","04 层叠与感受野"],["groups","05 通道分组"],["lenet","06 LeNet-5"],["inception","07 Inception"],["coding","08 手写 PyTorch"],exampleTab]:routeModel==="resnet"?[chapters[0],chapters[1],["bn","03 BN 训练与评估"],["coding","04 手写 PyTorch"],exampleTab]:[chapters[0],chapters[1],["transition","03 过渡层"],["bottleneck","04 4k 瓶颈"],["coding","05 手写 PyTorch"],exampleTab];
+  const available=routeModel==="mlp"?[chapters[0],chapters[1],["xor","03 异或与非线性"],["coding","04 手写 PyTorch"]]:routeModel==="rnn"?[chapters[0],["pyramid","02 金字塔 RNN"],["length","03 变长序列"],["coding","04 手写 PyTorch"],exampleTab]:routeModel==="cnn"?[chapters[0],chapters[1],["padding","03 空间采样"],["stack","04 层叠与感受野"],["groups","05 通道分组"],["lenet","06 LeNet-5"],["inception","07 Inception"],["coding","08 手写 PyTorch"],exampleTab]:routeModel==="resnet"?[chapters[0],chapters[1],["merge","03 相加或拼接"],["bn","04 BN 训练与评估"],["coding","05 手写 PyTorch"],exampleTab]:[chapters[0],chapters[1],["transition","03 过渡层"],["bottleneck","04 4k 瓶颈"],["coding","05 手写 PyTorch"],exampleTab];
   routePage=available.some(([v])=>v===requestedPage)?requestedPage:"start";
   E("lesson").dataset.layout=["start","coding","examples"].includes(routePage)?"reading":"lab";
   visited.add(routeModel+"/"+routePage);save("nnlab-visited",[...visited].join("|"));
@@ -8942,6 +9096,10 @@ function route(){
     E("lesson-title").textContent="BiRNN：补位不是跳过";
     E("lesson-intro").textContent="同样的短序列，普通扫描与按真实长度扫描从哪里开始？";
   }
+  if(routePage==="merge"){
+    E("lesson-title").textContent="ResNet：两条支路怎样合并？";
+    E("lesson-intro").textContent="拿同样的两张图，对照逐格相加与沿通道拼接。";
+  }
   if(routePage==="bn"){
     E("lesson-title").textContent="BatchNorm：评估时还看同一批吗？";
     E("lesson-intro").textContent="跟着 5 批数据，看前向方差、运行方差，以及评估时换同批伙伴的结果。";
@@ -8983,6 +9141,8 @@ function route(){
   if(!E("cnn-lenet").hidden)setupLeNet();
   E("cnn-inception").hidden=routePage!=="inception"||routeModel!=="cnn";
   if(!E("cnn-inception").hidden)setupInception();
+  E("resnet-merge").hidden=routePage!=="merge"||routeModel!=="resnet";
+  if(!E("resnet-merge").hidden)setupResidualMerge();
   E("resnet-lab").hidden=routePage!=="lab"||routeModel!=="resnet";
   if(!E("resnet-lab").hidden)setupResidualLab();
   E("resnet-bn").hidden=routePage!=="bn"||routeModel!=="resnet";
@@ -8995,7 +9155,7 @@ function route(){
   if(!E("densenet-bottleneck").hidden)setupDenseBottleneck();
   lastRoute=routeModel+"/"+routePage;
   if(previous&&previous!==lastRoute){
-    const lessonMotionPanel=["overview","lab","cnn-lab","cnn-padding","cnn-stack","cnn-group","cnn-lenet","cnn-inception","resnet-lab","resnet-bn","densenet-lab","densenet-transition","densenet-bottleneck","coding"].map(E).find(panel=>!panel.hidden);
+    const lessonMotionPanel=["overview","lab","cnn-lab","cnn-padding","cnn-stack","cnn-group","cnn-lenet","cnn-inception","resnet-lab","resnet-merge","resnet-bn","densenet-lab","densenet-transition","densenet-bottleneck","coding"].map(E).find(panel=>!panel.hidden);
     appearUi("lesson-content",lessonMotionPanel);
   }
 }
