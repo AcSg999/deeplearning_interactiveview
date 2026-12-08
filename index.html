@@ -6040,6 +6040,32 @@ function hintTruthDiagnostic(raw){
     next:empty?"先看传进去的张量在这一步的形状，往前找第一个把元素清空的筛选、切片或批次。不要先把空张量自动当成假。":
       "先在出错的表达式前核对这个张量的形状和 numel。再确认你需要每个位置各有结果，还是要给整个条件一个真假值。"};
 }
+// Native normalization may report a size mismatch for its running buffers.
+// Match the two named buffers, not generic "weight"/"bias" size messages.
+function hintRunningNormDiagnostic(raw){
+  const s=String(raw??"").trim();
+  const m=/^(?:RuntimeError:[ \t]*)?(running_mean|running_var) should contain ([1-9]\d{0,8}) elements not ([1-9]\d{0,8})\.?$/.exec(s);
+  if(!m||m[2]===m[3])return null;
+  const [,buffer,need,has]=m;
+  return {kind:"running-norm",buffer,need:+need,has:+has,title:"归一化的运行统计量尺寸不匹配",
+    text:"这次运算需要 "+need+" 个 "+buffer+" 元素，当前缓冲区有 "+has+" 个。报错没有说明是轴顺序错了，还是归一化层沿用了旧的通道数。",
+    next:"先记下进入出错层之前的实际形状，再确认接口把哪一轴当成通道；不要先重置统计量或改成 eval。"};
+}
+function hintRunningNormObserved(q,raw,layout){
+  const dims=hintShape(raw);
+  if(!dims||dims.length<2||dims.length>5||dims.some(n=>n<1))
+    return "填这次送入 BatchNorm 的实际形状。本表只核对有批次轴的 BatchNorm1d/2d/3d。";
+  if(dims[1]!==q.need)
+    return "这个形状第 2 轴是 "+dims[1]+"，与报错需要的 "+q.need+" 不同。先确认形状取自同一次失败调用、同一层的输入，不要直接改层参数。";
+  const last=dims.at(-1);
+  if(layout==="last"&&dims.length>2){
+    if(last===q.has)return "最后一轴的 "+last+" 与统计量长度一致，但 BatchNorm 读的是第 2 轴的 "+q.need+"。先追踪上游轴顺序。这是检查线索，不代表任意转置都正确。";
+    return "BatchNorm 读取第 2 轴的 "+q.need+"，而你标为通道的最后一轴是 "+last+"，它也不等于统计量长度 "+q.has+"。先独立核对布局和该层配置。";
+  }
+  if(layout==="second"||(layout==="last"&&dims.length===2))
+    return "已对上本次报错：第 2 轴确实有 "+q.need+" 个通道。再看该层的 num_features 和 "+q.buffer+" 的来源，区分层配置不匹配与缓冲区来自另一配置。";
+  return "第 2 轴的 "+q.need+" 和报错一致。接下来确认实际通道是否确实在第 2 轴；仅凭数字相等不能确认轴语义。";
+}
 // In PyTorch 2.7.1 group_norm passes a rewritten list to the same guard.
 function hintNormStatsDiagnostic(raw){
   const m=/^(?:ValueError:[ \t]*)?Expected more than 1 (value per channel|spatial element) when training, got input size (torch\.Size\(\[[\d, ]{1,65}\]\)|\[[\d, ]{1,65}\])\.?$/.exec(String(raw??"").trim());
@@ -6471,7 +6497,7 @@ function hintNumpyPurpose(mode,use){
   return "先选下一步要拿这个值做什么，线索才不会把训练和读数混在一起。";
 }
 function hintPastedDiagnostic(raw){
-  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintPool2dExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintInferenceTensor(raw)??hintGradDiagnostic(raw)??hintNumpyBoundary(raw)??hintSoftLoss(raw)??hintEmptyOptimizer(raw)??hintOptimizerOverlap(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintLayerNormSuffix(raw)??hintGroupNormDiagnostic(raw)??hintClipNonfinite(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintPackDiagnostic(raw)??hintCollateDiagnostic(raw)??hintGatherDiagnostic(raw)??hintStackDiagnostic(raw)??hintGradientShapeDiagnostic(raw)??hintComplexBackward(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
+  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintPool2dExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintInferenceTensor(raw)??hintGradDiagnostic(raw)??hintNumpyBoundary(raw)??hintSoftLoss(raw)??hintEmptyOptimizer(raw)??hintOptimizerOverlap(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintRunningNormDiagnostic(raw)??hintLayerNormSuffix(raw)??hintGroupNormDiagnostic(raw)??hintClipNonfinite(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintPackDiagnostic(raw)??hintCollateDiagnostic(raw)??hintGatherDiagnostic(raw)??hintStackDiagnostic(raw)??hintGradientShapeDiagnostic(raw)??hintComplexBackward(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
   if(evidence)return evidence;
   const matrix=hintMatmulDiagnostic(raw);
   return matrix?{...matrix,kind:"matrix",title:"矩阵乘法报错"}:null;
@@ -6824,6 +6850,22 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
       button.type="submit";button.textContent="核对实际长度";body.id="hint-pack-clue";body.setAttribute("role","status");
       form.append(button,body);details.append(summary,form);refine.append(details);
       form.onsubmit=e=>{e.preventDefault();body.textContent=hintPackEvidence(shape.value,lengths.value,layout.value,sorted.value)};
+      form.oninput=()=>{body.textContent=""};
+    }
+    if(q.kind==="running-norm"){
+      const details=document.createElement("details"),summary=document.createElement("summary"),form=document.createElement("form");
+      details.id="hint-running-norm";details.className="hint-helper";summary.textContent="确认是 BatchNorm 后，核对轴和缓冲区";
+      form.className="hint-compare";
+      const label=document.createElement("label"),axis=document.createElement("label");
+      const input=document.createElement("input"),select=document.createElement("select");
+      input.id="hint-running-shape";input.placeholder="(2, 8, 3, 3)";input.maxLength=90;
+      select.id="hint-running-axis";
+      select.append(new Option("未确认",""),new Option("第 2 轴","second"),new Option("最后一轴","last"));
+      label.append("本次输入 shape",input);axis.append("按设计，通道在",select);
+      const button=document.createElement("button"),body=document.createElement("p");
+      button.type="submit";button.textContent="核对通道";body.id="hint-running-clue";body.setAttribute("role","status");
+      form.append(label,axis,button,body);details.append(summary,form);refine.append(details);
+      form.onsubmit=e=>{e.preventDefault();body.textContent=hintRunningNormObserved(q,input.value,select.value)};
       form.oninput=()=>{body.textContent=""};
     }
     if(q.kind==="collate"){
