@@ -342,6 +342,13 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 #tr-pool button{min-height:36px}
 .transition-panels h3 small{color:var(--muted);font:400 .72rem var(--mono);margin-left:.4em;white-space:nowrap}
 .transition-panels .conv-grid .anchor{outline:2px solid var(--accent);outline-offset:-2px}
+#tr-motion-board{position:relative;scroll-margin-top:76px}
+#tr-motion{position:absolute;inset:0;pointer-events:none;z-index:2}
+.tr-token{position:absolute;left:0;top:0;white-space:nowrap;padding:3px 5px;border:1px solid var(--accent);border-radius:4px;background:var(--surface);color:var(--ink);font:600 .72rem var(--mono)}
+.tr-back .tr-token{border-color:var(--backward)}
+.tr-rail{border-top:1px dashed var(--line);margin-top:9px;padding-top:6px;min-height:56px;color:var(--muted);font-size:.75rem}
+#tr-operands{display:flex;flex-wrap:wrap;gap:3px 7px;margin-top:3px}
+#tr-operands span{background:var(--wash);border:1px solid var(--line);border-radius:4px;padding:2px 5px;font:.69rem var(--mono)}
 .tr-ablation{border-top:1px solid var(--line);margin-top:12px;padding-top:9px}
 .tr-ablation button{width:100%}
 .tr-ablation output{display:block;color:var(--muted);font:.78rem/1.6 var(--mono);min-height:3.2em;margin-top:8px;white-space:pre-line}
@@ -1808,11 +1815,12 @@ function setupTransitionLab(){
   let step=0,source=0,out=0,cell=0,muted=-1,reverse=false;
   el.innerHTML='<p class="lab-lead">Dense Block 的 concat 把特征分通道保留下来。到了过渡层，卷积会重新混合它们。选一个输入通道暂时置零，看看变化能传到哪里。此处从 BN 后开始，只演示卷积和池化。</p>'+
     '<div class="mlp-lenses" role="group" aria-label="过渡层方向"><button id="tr-forward" aria-pressed="true">前向 · 压缩</button><button id="tr-reverse" aria-pressed="false">反向 · 梯度</button></div>'+
-    '<div class="lab"><section><div class="sim-card transition-board"><span class="micro" id="tr-direction">TRANSITION / 1×1 CONV → AVGPOOL</span>'+
+    '<div class="lab"><section><div class="sim-card transition-board" id="tr-motion-board"><span class="micro" id="tr-direction">TRANSITION / 1×1 CONV → AVGPOOL</span>'+
     '<div class="transition-panels"><div><h3>输入通道 <small>4 × 4 × 4</small></h3><div id="tr-in-choices" class="controls" role="group" aria-label="查看输入通道"></div><div id="tr-input" class="conv-grid" style="--n:4"></div></div>'+
     '<div><h3>1×1 卷积 <small>2 × 4 × 4</small></h3><div id="tr-out-choices" class="controls" role="group" aria-label="选择输出通道"></div><div id="tr-mixed" class="conv-grid" style="--n:4"></div></div>'+
-    '<div><h3>2×2 池化 <small>2 × 2 × 2</small></h3><p id="tr-select">点格子选窗口</p><div id="tr-pool" class="conv-grid" style="--n:2" aria-label="选择池化窗口"></div></div></div></div>'+
-    '<div class="sim-card sim-controls"><button id="tr-prev">上一步</button><button id="tr-play" class="primary">连续播放</button><button id="tr-next">下一步</button><button id="tr-reset">复位</button>'+timelineMarkup("tr")+'</div></section>'+
+    '<div><h3>2×2 池化 <small>2 × 2 × 2</small></h3><p id="tr-select">点格子选窗口</p><div id="tr-pool" class="conv-grid" style="--n:2" aria-label="选择池化窗口"></div></div></div>'+
+    '<div class="tr-rail"><span id="tr-operand-label"></span><div id="tr-operands"></div></div><div id="tr-motion" aria-hidden="true"></div></div>'+
+    '<div class="sim-card sim-controls"><button id="tr-prev">上一步</button><button id="tr-play" class="primary">播放</button><button id="tr-next">下一步</button><button id="tr-reset">复位</button>'+timelineMarkup("tr")+'</div></section>'+
     '<aside><div class="sim-card sim-caption"><div class="step" id="tr-explanation" aria-live="polite"></div><div class="tr-ablation"><button id="tr-mute" aria-pressed="false">将所选通道置零</button><output id="tr-delta" aria-live="polite"></output></div></div>'+
     '<p class="sim-note">别混淆：1×1 不看邻格；2×2 平均只在各自通道内看邻格。</p></aside></div>'+
     '<p class="sim-note">结构来源：<a href="https://openaccess.thecvf.com/content_cvpr_2017/papers/Huang_Densely_Connected_Convolutional_CVPR_2017_paper.pdf#page=3">DenseNet 论文 §3</a>。此页用 JavaScript 离线计算。</p>';
@@ -1823,6 +1831,12 @@ function setupTransitionLab(){
   function paint(){
     const window=poolWindow(cell);
     const trace=muted<0?baseline:transitionTrace(transitionPlanes,transitionWeights,muted);
+    const sample=transitionPlanes.map((plane,c)=>c===muted?0:plane[window[0]]);
+    E("tr-operand-label").textContent=reverse?"选择池化格：从 1 分给四个 ¼":"窗口首格：四个通道各乘自己的权重";
+    E("tr-operands").innerHTML=reverse?"":sample.map((v,c)=>{
+      const w=transitionWeights[out][c];
+      return '<span data-value="'+num(v*w)+'">C'+(c+1)+' · '+num(v)+'×'+num(w)+'</span>';
+    }).join("");
     const mark=(i,phase)=>step>=phase&&window.includes(i);
     const grid=(values,visible,phase)=>values.map((v,i)=>'<span'+(mark(i,phase)?' class="window'+(i===window[0]?' anchor':'')+'"':'')+'>'+ (visible?num(v):"·") +'</span>').join("");
     if(reverse){
@@ -1847,10 +1861,10 @@ function setupTransitionLab(){
       return;
     }
     E("tr-input").innerHTML=grid(muted===source?transitionPlanes[source].map(()=>0):transitionPlanes[source],true,2);
-    E("tr-mixed").innerHTML=grid(trace.mixed[out],step>=1,2);
+    E("tr-mixed").innerHTML=grid(trace.mixed[out],step>=1,1);
     E("tr-pool").querySelectorAll("button").forEach((b,i)=>{
       b.textContent=step>=3||step===2&&i===cell?num(trace.pooled[out][i]):"·";
-      b.setAttribute("aria-pressed",String(i===cell&&step>=2));
+      b.setAttribute("aria-pressed",String(i===cell));
     });
     el.querySelectorAll("[data-input-plane]").forEach(b=>{
       b.textContent="C"+(+b.dataset.inputPlane+1)+(+b.dataset.inputPlane===muted?" · 0":"");
@@ -1858,7 +1872,6 @@ function setupTransitionLab(){
     });
     el.querySelectorAll("[data-output-plane]").forEach(b=>b.setAttribute("aria-pressed",String(+b.dataset.outputPlane===out)));
     const terms=window.map(i=>trace.mixed[out][i]);
-    const sample=transitionPlanes.map((plane,c)=>c===muted?0:plane[window[0]]);
     const mute=E("tr-mute"),delta=E("tr-delta");
     mute.textContent=muted===source?"恢复 C"+(source+1):"将 C"+(source+1)+" 置零";
     mute.setAttribute("aria-pressed",String(muted===source));
@@ -1873,7 +1886,7 @@ function setupTransitionLab(){
     const detail=[
       ["看一个通道，而不是看一个像素","四个输入通道各有一张 4×4 特征图。点 C1–C4 看原始值。","形状：[4, 4, 4]"],
       ["1×1：同一位置混合四个数","每个输出通道有一组不同权重。不读取周围像素，所以高和宽不变。","输出 C"+(out+1)+" 所选窗口的首格："+vec(sample)+" · "+vec(transitionWeights[out])+" = "+num(trace.mixed[out][window[0]])+"\n形状：[2, 4, 4]"],
-      ["2×2：只平均这一张图的四格","高亮重合的位置。点击池化结果中的任一格，换到另一个不重叠的窗口；两个输出通道分别做。","("+terms.map(num).join(" + ")+") ÷ 4 = "+num(trace.pooled[out][cell])],
+      ["2×2：只平均这一张图的四格","高亮重合的位置。池化格只接收本通道的四个数；点击输出格可切换到另一个窗口，然后重播。","("+terms.map(num).join(" + ")+") ÷ 4 = "+num(trace.pooled[out][cell])],
       ["现在通道和空间都压缩了","通道由 1×1 卷积从 4 减到 2；高度和宽度由 stride=2 的平均池化各减半。","[4, 4, 4] → [2, 4, 4] → [2, 2, 2]"]
     ][step];
     show(detail);
@@ -1886,8 +1899,62 @@ function setupTransitionLab(){
       explanation.append(n);
     }
   }
-  const timeline=connectTimeline({prefix:"tr",playId:"tr-play",prevId:"tr-prev",nextId:"tr-next",
-    position:()=>step,end:()=>3,render:i=>{step=i;paint()},interval:1350,label:i=>(reverse?reverseLabels:forwardLabels)[i]});
+  const range=E("tr-seek"),play=E("tr-play"),board=E("tr-motion").parentElement,overlay=E("tr-motion");
+  range.max=100;range.step=1;
+  const stops=[0,34,74,100];
+  let progress=0,frame=0,t0=0,playing=false,lastStep=-1;
+  const tiles=Array.from({length:4},()=>{
+    const d=document.createElement("span");d.className="tr-token";overlay.append(d);return d;
+  });
+  const blend=(a,b,t)=>a+(b-a)*t;
+  const center=n=>{
+    const r=n.getBoundingClientRect(),base=board.getBoundingClientRect();
+    return [r.left+r.width/2-base.left,r.top+r.height/2-base.top];
+  };
+  function packet(i,from,to,t,text){
+    const tag=tiles[i],p=Math.max(0,Math.min(1,t));
+    if(!from||!to||t<=0||t>=1){tag.hidden=true;return;}
+    const a=center(from),b=center(to),u=p*p*(3-2*p);
+    const x=blend(a[0],b[0],u),y=blend(a[1],b[1],u)-14*Math.sin(Math.PI*p);
+    tag.hidden=false;tag.style.transform=`translate(${x}px,${y}px) translate(-50%,-50%)`;
+    if(tag.textContent!==text)tag.textContent=text;
+    tag.dataset.packet=i;
+  }
+  function render(force=false){
+    const p=progress,now=stops.findLastIndex(t=>p>=t);
+    if(force||now!==lastStep){step=lastStep=now;paint();}
+    const win=poolWindow(cell),inputs=E("tr-input").children,mix=E("tr-mixed").children,po=E("tr-pool").children[cell],terms=E("tr-operands").children;
+    const values=muted<0?baseline:transitionTrace(transitionPlanes,transitionWeights,muted);
+    for(let i=0;i<4;i++){
+      const t=reverse?p<37?(p-5-i*1.5)/24:(p-40-i*2)/26:p<37?(p-4-i*1.5)/24:(p-40-i*2)/26;
+      if(reverse){
+        if(p<37)packet(i,po,mix[win[i]],t,"¼");
+        else packet(i,mix[win[i]],inputs[win[i]],t,num(transitionWeights[out][source]/4));
+      }else if(p<37)packet(i,terms[i],mix[win[0]],t,terms[i].dataset.value);
+      else packet(i,mix[win[i]],po,t,num(values.mixed[out][win[i]]));
+    }
+    range.value=Math.round(p);
+    range.nextElementSibling.textContent=Math.round(p)+"%";
+    range.setAttribute("aria-valuetext",(reverse?reverseLabels:forwardLabels)[step]+" · "+Math.round(p)+"%");
+  }
+  function button(){play.textContent=playing?"暂停":progress>=100?"重播":"播放";}
+  function stop(){playing=false;cancelAnimationFrame(frame);button();}
+  function seek(n){stop();progress=n;render(true);button();}
+  function tick(now){
+    progress=Math.min(100,(now-t0)/32);render();
+    if(progress>=100)stop();else frame=requestAnimationFrame(tick);
+  }
+  play.onclick=()=>{
+    if(playing){stop();return;}
+    framePlayback(board);
+    if(reducedMotion.matches){seek(100);return;}
+    if(progress>=100)progress=0;
+    activeTimeline=stop;playing=true;t0=performance.now()-progress*32;
+    frame=requestAnimationFrame(tick);button();
+  };
+  E("tr-prev").onclick=()=>seek(stops.findLast(n=>n<progress-.01)??0);
+  E("tr-next").onclick=()=>seek(stops.find(n=>n>progress+.01)??100);
+  range.oninput=()=>seek(+range.value);
   function direction(back){
     reverse=back;muted=-1;
     E("tr-forward").setAttribute("aria-pressed",String(!back));
@@ -1895,16 +1962,17 @@ function setupTransitionLab(){
     E("tr-direction").textContent=back?"GRADIENT / INPUT ← 1×1 ← AVGPOOL":"TRANSITION / 1×1 CONV → AVGPOOL";
     E("tr-select").textContent=back?"点格子设置梯度 1":"点格子选窗口";
     E("tr-mute").parentElement.hidden=back;
-    timeline.seek(0);
+    board.classList.toggle("tr-back",back);
+    seek(0);
   }
   E("tr-forward").onclick=()=>direction(false);
   E("tr-reverse").onclick=()=>direction(true);
-  E("tr-reset").onclick=()=>{source=out=cell=0;muted=-1;timeline.seek(0)};
-  E("tr-mute").onclick=()=>{muted=muted===source?-1:source;timeline.seek(Math.max(2,step))};
-  E("tr-in-choices").onclick=e=>{const b=e.target.closest("[data-input-plane]");if(b){source=+b.dataset.inputPlane;timeline.seek(step)}};
-  E("tr-out-choices").onclick=e=>{const b=e.target.closest("[data-output-plane]");if(b){out=+b.dataset.outputPlane;timeline.seek(reverse?step:Math.max(1,step))}};
-  E("tr-pool").onclick=e=>{const b=e.target.closest("[data-pool-cell]");if(b){cell=+b.dataset.poolCell;timeline.seek(reverse?step:2)}};
-  paint();
+  E("tr-reset").onclick=()=>{source=out=cell=0;muted=-1;seek(0)};
+  E("tr-mute").onclick=()=>{muted=muted===source?-1:source;seek(Math.max(74,progress))};
+  E("tr-in-choices").onclick=e=>{const b=e.target.closest("[data-input-plane]");if(b){source=+b.dataset.inputPlane;seek(progress)}};
+  E("tr-out-choices").onclick=e=>{const b=e.target.closest("[data-output-plane]");if(b){out=+b.dataset.outputPlane;seek(reverse?progress:Math.max(34,progress))}};
+  E("tr-pool").onclick=e=>{const b=e.target.closest("[data-pool-cell]");if(b){cell=+b.dataset.poolCell;seek(0)}};
+  render(true);
 }
 // Each row is [left → right, right → left] with independent parameters.
 // Within a direction, the same recurrent weight is used at all three positions.
