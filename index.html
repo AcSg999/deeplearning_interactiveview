@@ -4717,12 +4717,71 @@ function setupMlpBiasStudy(){
   paintBias(0);
 }
 let epochTimeline;
+function mlpMomentumTrace(mu=.9,rate=.12){
+  const data=epochExamples;
+  let p=copy(initial),buffer=null;
+  const mean=q=>data.reduce((a,row)=>a+differentiate(q,row.x,row.y).loss,0)/data.length;
+  const seq=[{p,mean:mean(p)}],mix=(a,b)=>mu*a+b;
+  for(let n=0;n<15;n++){
+    const sample=data[n%3],{grad}=differentiate(p,sample.x,sample.y),prior=p,previous=buffer;
+    buffer=!previous||mu===0?copy(grad):{
+      w:grad.w.map((row,i)=>row.map((g,j)=>mix(previous.w[i][j],g))),
+      b:grad.b.map((g,i)=>mix(previous.b[i],g)),
+      v:grad.v.map((g,i)=>mix(previous.v[i],g)),c:mix(previous.c,grad.c)
+    };
+    p=update(p,buffer,rate);
+    seq.push({p,prior,previous,buffer,grad,mean:mean(p),sample:sample.id,epoch:Math.floor(n/3)+1});
+  }
+  return seq;
+}
+globalThis.NNlabMomentum=Object.freeze({trace:mlpMomentumTrace,examples:()=>structuredClone(epochExamples)});
+function setupMlpMomentum(host){
+  const plain=mlpMomentumTrace(0);
+  let at=0,mu=.9,mom=mlpMomentumTrace(mu),field="c";
+  host.innerHTML='<div class="epoch-title"><div><span class="micro">OPTIMIZER / MOMENTUM</span><h3>同一个 MLP，比较两组更新</h3></div><span id="mom-badge" class="phase-tag"></span></div>'+
+    '<div class="controls res-mode"><label>动量 μ <select id="mom-factor"><option value=".9">0.9</option><option value=".5">0.5</option><option value="0">0 · 对照</option></select></label>'+
+    '<label>观察参数 <select id="mom-field"><option value="c">输出偏置 c</option><option value="v">读出 v₁</option><option value="w">首个权重 W₁₁</option></select></label></div>'+
+    '<div class="epoch-body"><figure><figcaption>平均训练损失 · 初始与轮末</figcaption><div id="mom-chart" class="res-epoch-chart"></div><p class="micro"><span style="color:var(--ink)">● 普通 SGD</span>　<span style="color:var(--accent)">● 动量 SGD</span></p><p id="mom-loss"></p></figure>'+
+    '<div class="epoch-readout"><p class="micro">THIS UPDATE</p><strong id="mom-label"></strong><div class="res-summary" id="mom-detail"></div><p id="mom-note"></p></div></div>'+
+    '<div class="epoch-control"><button id="mom-prev">上一步</button><button id="mom-play" class="primary">连续播放</button><button id="mom-next">下一步</button><button id="mom-reset">复位</button>'+timelineMarkup("mom")+'</div>'+
+    '<p class="epoch-note">5 轮，各按 A → B → C 做三次更新；初值、数据次序与 η = 0.12 相同。无 dampening、weight decay 或 Nesterov。<a href="https://docs.pytorch.org/docs/stable/generated/torch.optim.SGD.html">PyTorch SGD</a></p>';
+  const nfmt=x=>x.toFixed(4),read=p=>field==="c"?p.c:field==="v"?p.v[0]:p.w[0][0];
+  const lerpPlot=(n)=>38+n*61;
+  function paint(i){
+    at=i;
+    const q=mom[i],points=Math.floor(i/3),end=Math.max(.001,...[plain,mom].flatMap(seq=>seq.filter((_,j)=>j%3===0).map(x=>x.mean)));
+    const y=x=>114-83*x/end;
+    const datum=(seq,ink)=>Array.from({length:points+1},(_,j)=>[lerpPlot(j),y(seq[j*3].mean)])
+      .map(([x,v],j,a)=>(j?a[j-1]&&'<line x1="'+a[j-1][0]+'" y1="'+a[j-1][1]+'" x2="'+x+'" y2="'+v+'" style="stroke:'+ink+'"/>':"")+
+        '<circle cx="'+x+'" cy="'+v+'" r="3.3" style="fill:'+ink+'"/>').join("");
+    E("mom-chart").innerHTML='<svg viewBox="0 0 360 146" role="img" aria-label="两条平均训练损失曲线"><line x1="38" y1="114" x2="344" y2="114"/><line x1="38" y1="31" x2="38" y2="114"/>'+
+      '<text x="4" y="35">'+end.toFixed(3)+'</text><text x="23" y="118">0</text>'+
+      Array.from({length:6},(_,j)=>'<text x="'+lerpPlot(j)+'" y="132" text-anchor="middle">'+(j||"初始")+'</text>').join("")+
+      datum(plain,"var(--ink)")+datum(mom,"var(--accent)")+'</svg>';
+    E("mom-loss").textContent="本步后平均损失：普通 SGD "+nfmt(plain[i].mean)+" · 动量 "+nfmt(q.mean);
+    E("mom-badge").textContent=i?"EPOCH "+q.epoch+" / 5":"INITIAL";
+    E("mom-label").textContent=i?"样本 "+q.sample+" · 更新 "+i+" / 15":"同一起点";
+    const rows=i?[["本次梯度",nfmt(read(q.grad))],["上一步缓冲",q.previous&&mu?nfmt(read(q.previous)):"—"],["本次更新方向",nfmt(read(q.buffer))],["动量参数",nfmt(read(q.prior))+" → "+nfmt(read(q.p))],["普通 SGD 参数",nfmt(read(plain[i].prior))+" → "+nfmt(read(plain[i].p))]]:
+      [["两边的参数",nfmt(read(q.p))],["缓冲区","未创建"]];
+    E("mom-detail").innerHTML=rows.map(([a,x])=>'<div><b>'+a+'</b><code>'+x+'</code></div>').join("");
+    E("mom-note").textContent=!i?"两边都从这份权重开始。刚算到的损失和之前累积的动量不是一回事。":
+      mu===0?"没有动量时，当前梯度就是更新方向。两条轨迹重合。":
+      i===1?"首步用本次梯度创建缓冲区，所以两边第一步相同。":
+      "本次方向 = "+mu+" × 上一步缓冲 + 本次梯度。缓冲跟随优化器跨轮保留；损失未必每步更低。";
+  }
+  const tl=connectTimeline({prefix:"mom",playId:"mom-play",prevId:"mom-prev",nextId:"mom-next",
+    position:()=>at,end:()=>15,render:paint,interval:620,label:i=>i?"第 "+Math.ceil(i/3)+" 轮，样本 "+mom[i].sample:"初始权重",onStart:()=>framePlayback(host)});
+  E("mom-factor").onchange=e=>{mu=+e.target.value;mom=mlpMomentumTrace(mu);tl.seek(at)};
+  E("mom-field").onchange=e=>{field=e.target.value;paint(at)};
+  E("mom-reset").onclick=()=>{mu=.9;field="c";mom=mlpMomentumTrace(mu);E("mom-factor").value=".9";E("mom-field").value="c";tl.seek(0)};
+  paint(0);
+}
 function setupMlpEpochs(){
   const lab=E("lab");
   const manual=lab.querySelector(".lab");
   const header=lab.querySelector(".lab-lead");
   header.insertAdjacentHTML("afterend",'<div class="mlp-lenses" role="group" aria-label="选择实验">'+
-    '<button id="show-epochs" aria-pressed="true">连续训练 · 5 个 epoch</button><button id="show-step" aria-pressed="false">拆解一步 · 前向与反向</button><button id="show-reduction" aria-pressed="false">合成一批 · mean / sum</button><button id="show-bias" aria-pressed="false">学习率 · 走多远</button></div>'+
+    '<button id="show-epochs" aria-pressed="true">连续训练 · 5 个 epoch</button><button id="show-step" aria-pressed="false">拆解一步 · 前向与反向</button><button id="show-reduction" aria-pressed="false">合成一批 · mean / sum</button><button id="show-bias" aria-pressed="false">学习率 · 走多远</button><button id="show-momentum" aria-pressed="false">动量 · 跨轮缓冲</button></div>'+
     '<section id="epoch-panel" class="sim-card epoch-panel" aria-label="MLP 五轮训练">'+
     '<div class="epoch-title"><div><span class="micro">训练实验 / MLP</span><h3>同一组参数，五次遍历</h3></div><span class="phase-tag" id="epoch-badge"></span></div>'+
     '<p class="epoch-intro">每轮按 A → B → C 遍历三条样本。每条样本更新一次；轮末用同一组参数对三条样本重新求平均损失，不更新。</p>'+
@@ -4732,7 +4791,8 @@ function setupMlpEpochs(){
     '<div class="epoch-control"><button id="epoch-prev">上一步</button><button id="epoch-play" class="primary">连续播放</button><button id="epoch-next">下一步</button><button id="epoch-reset">回到初始</button>'+timelineMarkup("epoch")+'</div>'+
     '<p class="epoch-note">固定学习率 η = 0.12 · 无动量 SGD · 损失为 ½(ŷ−y)²。这条曲线是训练集损失，不是验证结果。</p></section>'+
     '<section id="red-player" class="sim-card epoch-panel" aria-label="小批量损失归约" hidden></section>'+
-    '<section id="bias-player" class="sim-card epoch-panel" aria-label="一维偏置的学习率对照" hidden></section>');
+    '<section id="bias-player" class="sim-card epoch-panel" aria-label="一维偏置的学习率对照" hidden></section>'+
+    '<section id="mom-player" class="sim-card epoch-panel" aria-label="MLP 动量比较" hidden></section>');
   header.textContent="先看参数怎样跨轮累积，再放慢，拆开一次更新。";
   const trace=mlpEpochTrace(), points=trace.filter(f=>f.mean!==undefined);
   const max=points[0].mean, fmt4=x=>x.toFixed(4);
@@ -4764,14 +4824,14 @@ function setupMlpEpochs(){
     }});
   const panel=E("epoch-panel");
   const reduction=E("red-player"),bias=E("bias-player");
-  setupMlpReduction();setupMlpBiasStudy();
+  setupMlpReduction();setupMlpBiasStudy();setupMlpMomentum(E("mom-player"));
   function select(view){
     activeTimeline?.();
-    panel.hidden=view!=="epochs";manual.hidden=view!=="step";reduction.hidden=view!=="reduction";bias.hidden=view!=="bias";
-    for(const key of ["epochs","step","reduction","bias"])E("show-"+key).setAttribute("aria-pressed",String(key===view));
+    panel.hidden=view!=="epochs";manual.hidden=view!=="step";reduction.hidden=view!=="reduction";bias.hidden=view!=="bias";E("mom-player").hidden=view!=="momentum";
+    for(const key of ["epochs","step","reduction","bias","momentum"])E("show-"+key).setAttribute("aria-pressed",String(key===view));
   }
   E("epoch-reset").onclick=()=>epochTimeline.seek(0);
-  for(const key of ["epochs","step","reduction","bias"])E("show-"+key).onclick=()=>select(key);
+  for(const key of ["epochs","step","reduction","bias","momentum"])E("show-"+key).onclick=()=>select(key);
   select("epochs");
   paintEpoch(0);
 }
@@ -7047,7 +7107,7 @@ function route(){
 }
 function installChapterSearch(){
   const sheet=E("nnlab-search"),button=E("search-open"),input=E("search-input"),list=E("search-list");
-  const extra={"mlp/xor":"异或 XOR ReLU 非线性 线性不可分","rnn/length":"变长 序列 补齐 掩码 padding pack_padded_sequence batch_sizes","mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","cnn/lab":"互相关 卷积核 共享 梯度 cnn convolution backward","cnn/padding":"padding same valid 填充 边界 补零 偶数核 张量尺寸 stride dilation 步幅 膨胀 空洞卷积", "cnn/stack":"感受野 层叠 stride pooling receptive field 尺寸 通道 maxpool 池化反向 argmax 梯度累加 分类头 全局平均池化 flatten logits","cnn/groups":"分组 通道 混合 groups depthwise 逐通道 点卷积 1x1", "cnn/lenet":"LeNet-5 1998 C3 C5 RBF 部分连接 早期卷积 分类","cnn/inception":"googlenet inception v1 bottleneck 3a 4a 4d concat 辅助头 降通道","cnn/coding":"cnn conv2d notebook 编辑器 torch pytorch 手写分类器","resnet/start":"捷径 残差 加法 shortcut","resnet/lab":"残差 恒等 投影 梯度 加法 projection shortcut","resnet/bn":"BatchNorm BN 归一化 训练评估 方差 running_var 运行均值 momentum train eval","resnet/coding":"手写 basicblock 残差 工作台 conv2d batchnorm2d","densenet/start":"concat 拼接 通道 growth","densenet/lab":"梯度 汇总 增长率 denseblock concat","densenet/coding":"手写 denseblock concat 通道 pytorch 代码 工作台","densenet/transition":"压缩 过渡层 降采样 average pooling avgpool transition 1×1 反向传播 权重共享 倒流 梯度","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度爆炸 梯度裁剪 clip_grad_norm","rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell","rnn/coding":"双向 RNN 手写 stackedbirnn 序列梯度 torch 工作台"};
+  const extra={"mlp/xor":"异或 XOR ReLU 非线性 线性不可分","rnn/length":"变长 序列 补齐 掩码 padding pack_padded_sequence batch_sizes","mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward 优化器 SGD momentum 动量 缓冲","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","cnn/lab":"互相关 卷积核 共享 梯度 cnn convolution backward","cnn/padding":"padding same valid 填充 边界 补零 偶数核 张量尺寸 stride dilation 步幅 膨胀 空洞卷积", "cnn/stack":"感受野 层叠 stride pooling receptive field 尺寸 通道 maxpool 池化反向 argmax 梯度累加 分类头 全局平均池化 flatten logits","cnn/groups":"分组 通道 混合 groups depthwise 逐通道 点卷积 1x1", "cnn/lenet":"LeNet-5 1998 C3 C5 RBF 部分连接 早期卷积 分类","cnn/inception":"googlenet inception v1 bottleneck 3a 4a 4d concat 辅助头 降通道","cnn/coding":"cnn conv2d notebook 编辑器 torch pytorch 手写分类器","resnet/start":"捷径 残差 加法 shortcut","resnet/lab":"残差 恒等 投影 梯度 加法 projection shortcut","resnet/bn":"BatchNorm BN 归一化 训练评估 方差 running_var 运行均值 momentum train eval","resnet/coding":"手写 basicblock 残差 工作台 conv2d batchnorm2d","densenet/start":"concat 拼接 通道 growth","densenet/lab":"梯度 汇总 增长率 denseblock concat","densenet/coding":"手写 denseblock concat 通道 pytorch 代码 工作台","densenet/transition":"压缩 过渡层 降采样 average pooling avgpool transition 1×1 反向传播 权重共享 倒流 梯度","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度爆炸 梯度裁剪 clip_grad_norm","rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell","rnn/coding":"双向 RNN 手写 stackedbirnn 序列梯度 torch 工作台"};
   const index=tracks.flatMap(([model,,info,stops])=>stops.filter(([slug])=>slug).map(([slug,title])=>{
     const key=model+"/"+slug;
     return {path:"#"+key,name:names[model],title,terms:(title+" "+names[model]+" "+info+" "+(extra[key]??"")).toLowerCase()};
