@@ -503,6 +503,20 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .stable-board tr[data-current=true] td:last-child{color:var(--accent)}
 .head-controls{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
 .head-controls label{display:grid;align-content:end;gap:3px;color:var(--muted)}
+#ls-player .head-stage{grid-template-columns:repeat(5,minmax(0,1fr))}
+#ls-player .head-stage button{white-space:normal}
+.ls-work{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.6fr);gap:10px;margin:8px 0}
+.ls-work figure,.ls-compare{margin:0;border:1px solid var(--line);border-radius:6px;padding:10px;min-width:0}
+.ls-work figcaption{font-size:.8rem;margin-bottom:7px;color:var(--muted)}
+#ls-input{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px}
+#ls-input span{display:grid;place-items:center;min-height:32px;padding:4px 1px;border:1px solid var(--line);border-radius:3px;font:700 .8rem var(--mono);background:var(--mint);color:var(--forward)}
+#ls-input span[data-window="1"]{background:var(--wash);color:var(--ink)}
+#ls-input small{font:600 .62rem var(--mono);color:var(--backward)}
+.ls-compare table{width:100%;border-collapse:collapse;font-size:.76rem;text-align:start}
+.ls-compare th,.ls-compare td{padding:5px;border-bottom:1px solid var(--line);text-align:start}
+.ls-compare small{display:block;color:var(--muted);font-weight:400}
+#ls-total{margin:7px 0 0;font-size:.78rem}
+@media(max-width:650px){.ls-work{grid-template-columns:1fr}}
 .head-stage{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;margin:8px 0}
 .head-stage button{padding:5px 4px;font-size:.79rem;border-radius:4px;white-space:nowrap}
 .head-stage [aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 2px var(--accent)}
@@ -3404,6 +3418,81 @@ function setupLeNetReadout(){
   E("lr-detail").ontoggle=e=>{if(!e.target.open)clock.pause()};
   paint(0);
 }
+function lenetSubsample(a=.45,b=-.12){
+  const input=[[.3,-.5,.2,-.6],[.7,.9,-.4,.1]],g=[1,-.5],scale=1.7159,slope=2/3;
+  const windows=g.map((up,i)=>{
+    const values=input.flatMap(r=>r.slice(i*2,i*2+2)),sum=values.reduce((x,y)=>x+y,0);
+    const z=a*sum+b,t=Math.tanh(slope*z),dz=up*scale*slope*(1-t*t);
+    return {values,sum,average:sum/4,z,y:scale*t,up,dz,da:sum*dz,db:dz,dx:a*dz,avgDx:up/4};
+  });
+  return {input,windows,da:windows.reduce((v,w)=>v+w.da,0),db:windows.reduce((v,w)=>v+w.db,0)};
+}
+function setupLeNetSubsample(){
+  const s=E("ls-player"),steps=["分出两个窗口","四格相加或取平均","同一个 a、b","激活并输出","两窗反传且相加"];
+  s.innerHTML='<header class="stack-head"><div><span class="micro">LeNet-5 / S2</span><h2>池化层也可以有参数</h2></div>'+
+    '<label>共享参数<select id="ls-params"><option value="normal">a = 0.45 · b = −0.12</option>'+
+    '<option value="zero">a = 0 · b = −0.12</option><option value="shift">a = 0.45 · b = +0.30</option></select></label></header>'+
+    '<p class="stack-note">只取 C1 的一个通道、两个不重叠的 2×2 窗口。两路输入相同：原版 S2 共享 a、b，现代 AvgPool2d 不学参数。S2 六个通道各有一对参数。</p>'+
+    '<div class="head-stage" id="ls-stages" role="group" aria-label="下采样步骤"></div>'+
+    '<div class="ls-work"><figure><figcaption>C1 · 同一通道的两个窗口</figcaption><div id="ls-input"></div></figure>'+
+    '<div class="ls-compare"><table><thead><tr><th scope="col">输出位置</th><th scope="col">原版 S2 · 共享 a、b</th><th scope="col">现代平均 · 无参数</th></tr></thead>'+
+    '<tbody id="ls-rows"></tbody></table><p id="ls-total"></p></div></div>'+
+    '<p id="ls-note" class="in-caption" aria-live="polite"></p>'+
+    '<div class="in-transport"><button id="ls-prev">上一步</button><button id="ls-play" class="primary">连续播放</button><button id="ls-next">下一步</button>'+timelineMarkup("ls")+'</div>'+
+    '<details class="stack-code"><summary>PyTorch 对照 · 同一小张量的两路求导</summary><pre><code id="ls-code"></code></pre></details>'+
+    '<p class="stack-note">固定上游梯度，只演示这一步的局部计算，不是训练。<a href="https://leon.bottou.org/papers/lecun-98h">LeCun 等，1998，第 II-B 节与公式 (6)</a>。</p>';
+  const stage=E("ls-stages");
+  stage.innerHTML=steps.map((t,i)=>'<button data-ls-stage="'+i+'"><b>0'+(i+1)+'</b>'+t+'</button>').join("");
+  let at=0,a=.45,b=-.12,result=lenetSubsample(a,b);
+  const n=x=>Number(x.toFixed(4)).toString().replace("-", "−");
+  function paint(j){
+    at=j;s.dataset.phase=String(at);
+    stage.querySelectorAll("button").forEach((k,i)=>k.setAttribute("aria-pressed",String(j===i)));
+    E("ls-input").innerHTML=result.input.flat().map((x,i)=>{
+      const k=(i%4)<2?0:1,d=result.windows[k];
+      return '<span data-window="'+k+'">'+n(x)+(j===4?'<small>梯度 '+n(d.dx)+'</small>':'')+'</span>';
+    }).join("");
+    E("ls-rows").innerHTML=result.windows.map((r,i)=>{
+      const original=["等窗口取值","Σ = "+n(r.sum),n(a)+" × "+n(r.sum)+" + ("+n(b)+") = "+n(r.z),
+        "1.7159 × tanh(⅔ × "+n(r.z)+") = "+n(r.y),"∂a： "+n(r.da)+"　∂b： "+n(r.db)][j];
+      const average=["等窗口取值",n(r.sum)+" ÷ 4 = "+n(r.average),
+        "没有 a、b；仍为 "+n(r.average),"没有额外激活；仍为 "+n(r.average),"每格梯度 "+n(r.up)+" ÷ 4 = "+n(r.avgDx)][j];
+      return '<tr><th scope="row">'+("AB"[i])+(j===4?'<small>上游 '+n(r.up)+'</small>':'')+'</th><td><code>'+original+'</code></td><td><code>'+average+'</code></td></tr>';
+    }).join("");
+    E("ls-total").textContent=j===4?"两个窗口合计　∂J/∂a = "+n(result.da)+"　∂J/∂b = "+n(result.db):"每个窗口各出 1 个值，属于同一通道。";
+    E("ls-note").textContent=[
+      "左两列是窗口 A，右两列是窗口 B。步幅 = 2，没有重叠。",
+      "按论文 II-B 节用求和。若先取均值而仍要得到相同 z，系数须改成 4a；现代平均池化本身不乘可学习系数。",
+      "同一个 a 与 b 用在两个窗口。只切 b 会把两边激活前的 z 一起平移。",
+      "S2 用缩放 tanh；平均池化在这里直接输出均值。相同尺寸不等于相同数值。",
+      a===0?"a = 0 令 S2 各输入梯度为 0，但 ∂J/∂a 不一定为 0；同一参数要汇总两个窗口的贡献。":
+        "原版每格梯度 = a × 本窗的 ∂J/∂z。每个窗口各给 a、b 一份梯度，两份相加；现代平均没有参数梯度。"
+    ][j];
+  }
+  const clock=connectTimeline({prefix:"ls",playId:"ls-play",prevId:"ls-prev",nextId:"ls-next",position:()=>at,end:()=>4,
+    render:paint,interval:940,label:i=>steps[i],onStart:()=>framePlayback(s)});
+  function snippet(){
+    E("ls-code").textContent=[
+      "import torch","from torch.nn import functional as F","",
+      "x = torch.tensor("+JSON.stringify(result.input)+", dtype=torch.float64, requires_grad=True)",
+      "a = torch.tensor("+a+", dtype=x.dtype, requires_grad=True)",
+      "b = torch.tensor("+b+", dtype=x.dtype, requires_grad=True)",
+      "avg = F.avg_pool2d(x[None, None], 2, stride=2).flatten()",
+      "y = 1.7159 * torch.tanh((2/3) * (a * (4*avg) + b))",
+      "up = torch.tensor([1., -.5], dtype=x.dtype)",
+      "original_grad = torch.autograd.grad(y @ up, (x, a, b), retain_graph=True)",
+      "(average_grad,) = torch.autograd.grad(avg @ up, x)",
+      "print(y, avg, original_grad, average_grad)"
+    ].join("\n");
+  }
+  stage.onclick=e=>{const k=e.target.closest("[data-ls-stage]");if(k)clock.seek(+k.dataset.lsStage)};
+  E("ls-params").onchange=e=>{
+    const v=e.target.value;
+    a=v==="zero"?0:.45;b=v==="shift"?.30:-.12;result=lenetSubsample(a,b);clock.seek(at);snippet();
+  };
+  E("ls-detail").ontoggle=e=>{if(!e.target.open)clock.pause()};
+  paint(0);snippet();
+}
 function setupLeNet(){
   const host=E("cnn-lenet");
   host.innerHTML='<section class="lenet-sheet" aria-labelledby="lenet-title"><header class="lenet-head">'+
@@ -3420,6 +3509,7 @@ function setupLeNet(){
     '<label>输出列 <select id="lenet-column" aria-label="输出单元所在列"></select></label>'+
     '<p id="lenet-field-text"></p><p id="lenet-field-jump"></p></div></div>'+
     '<p class="stack-note">结构动画只演示尺寸与连接，不显示训练过程。显示格式：通道数 × 高 × 宽（省略批次）。<a href="https://bottou.org/papers/lecun-98h">原论文：第 II-B 节、图 2、表 I</a></p></section>'+
+    '<details class="stack-code" id="ls-detail"><summary>S2 实验 · 同尺寸，有参数还是无参数？</summary><section class="cnn-stack-sheet" id="ls-player"></section></details>'+
     '<details class="stack-code" id="lr-detail"><summary>输出实验 · 比较原型距离</summary><section id="lr-player"></section></details>'+
     '<details class="stack-code"><summary>跑一下现代教学变体：保持尺寸，不冒充原版</summary>'+
     '<pre id="lenet-torch"><code>import torch\nfrom torch import nn\n\nfeatures = nn.Sequential(\n    nn.Conv2d(1, 6, 5), nn.Tanh(), nn.AvgPool2d(2),\n    nn.Conv2d(6, 16, 5), nn.Tanh(), nn.AvgPool2d(2),\n    nn.Conv2d(16, 120, 5), nn.Tanh(),\n)\nhead = nn.Sequential(nn.Flatten(), nn.Linear(120, 84),\n                     nn.Tanh(), nn.Linear(84, 10))\nfor width in (32, 36):\n    with torch.no_grad():\n        y = features(torch.ones(1, 1, width, width))\n        print(width, tuple(y.shape))\n        if width == 32:\n            print(&quot;logits:&quot;, tuple(head(y).shape))</code></pre>'+
@@ -3501,7 +3591,7 @@ function setupLeNet(){
     trace=lenetShape(+e.target.value);
     timeline.seek(0);
   };
-  paint(0);setupLeNetReadout();
+  paint(0);setupLeNetReadout();setupLeNetSubsample();
 }
 
 // The original paper's two consecutive 28×28 modules. Counts exclude bias.
