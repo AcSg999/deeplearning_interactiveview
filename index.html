@@ -5115,6 +5115,19 @@ function hintGradDiagnostic(raw){
     return {kind:"grad-flags",title:"待求导的输入没连到这次输出",
       text:"这次指定的至少一个求导输入不在反传经过的路径上。它本身可能完全符合 requires_grad=True。",
       next:"先对照传给 grad 的输入对象与计算 loss 实际用了哪个对象。这里不能确定是哪一个输入，也不要先用 allow_unused 掩盖意外断开的路径。"};
+  if(/^(?:RuntimeError:[ \t]*)?One of the differentiated Tensors does not require grad\.?$/.test(s))
+    return {kind:"grad-input-disabled",title:"待求导的输入没有开启梯度",
+      text:"这不是「输入没参与 loss」的错误。报错说求导目标中至少有一个 requires_grad=False；allow_unused 不能让这个对象变成可求导的输入。",
+      next:"先逐个核对传给 autograd.grad 的 inputs 中哪些是 False，再确认该目标本来是否应该可求导；如果确实需要梯度，沿前向检查它何时丢了跟踪。"};
+  if(/^(?:ValueError:[ \t]*)?Expected allow_unused to be True or not passed when materialize_grads=True, but got: allow_unused=False\.?$/.test(s))
+    return {kind:"grad-unused-config",title:"未连接输入的梯度选项互相冲突",
+      text:"这是 autograd.grad 的参数冲突，不是检测到谁断了图。materialize_grads 要求给未连接的求导输入返回零张量；明确禁用 allow_unused 则要求对此报错。",
+      next:"先决定你要让意外断开的路径报错，还是确实需要把未连接输入补成零。不要同时要求这两种行为，也不要靠补零掩盖缺失连接。"};
+  // Reported return value of the API, not the Tensor.grad attribute.
+  if(/^(?:(?:why did )?(?:torch\.)?autograd\.grad(?:\(\))?\s+(?:return(?:ed|s)?\s+None|is\s+None)|为什么\s*(?:torch\.)?autograd\.grad(?:\(\))?\s*返回\s*None|(?:torch\.)?autograd\.grad(?:\(\))?\s*返回\s*None)[？?。.]?$/i.test(s))
+    return {kind:"grad-return-observation",title:"区分返回的 None、零张量和 .grad",
+      text:"autograd.grad 返回一个元组，不会自动填参数的 .grad。你看到的 None 应该是元组里的一项。没连接的输入可以返回 None；已经连上但导数恰好为零，是另一回事。",
+      next:"先找出 None 对应的是 inputs 里的第几个对象，核对当次前向分支是否读过它、是否开启了 allow_unused。预期该分支会用它时，先追连接；不要把 None 一律补零。"};
   const subject="(?:[A-Za-z_][\\w]*(?:\\.[A-Za-z_][\\w]*)*\\.grad|\\.grad)";
   const observed=new RegExp("^(?:为什么\\s*|why\\s+(?:is\\s+)?)?"+subject+"\\s*(?:is|=|为|是)\\s*None[？?。.]?$","i");
   const englishQuestion=new RegExp("^why\\s+is\\s+"+subject+"\\s+None[?]?$","i");
@@ -5593,7 +5606,7 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
     form.onsubmit=e=>{e.preventDefault();out.textContent=hintGradFlags(...inputs.map(el=>el.value)).text};
   }
   function showPasted(q,fromDraft=false){
-    presentEvidence(q.kind==="grad-observation"?q.title:(fromDraft?"当前运行的":"你贴出的")+q.title,q.text,q.next);
+    presentEvidence((q.kind==="grad-observation"||q.kind==="grad-return-observation")?q.title:(fromDraft?"当前运行的":"你贴出的")+q.title,q.text,q.next);
     if(q.kind==="cat")offerConcatCheck(q);
     if(q.kind==="optimizer-overlap"){
       const details=document.createElement("details"),summary=document.createElement("summary");
