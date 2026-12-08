@@ -61,3 +61,31 @@ Reference: [Robertson & Zaragoza, The Probabilistic Relevance Framework:
 BM25 and Beyond](https://doi.org/10.1561/1500000019), §3.4. Formula and
 measurement approach only; no publisher prose, third-party dataset,
 weights or upstream implementation redistributed.
+
+The `scoped` experiment can inspect a sole straight-line function or a
+single class's straight-line `forward`; it leaves helper methods, nested
+control flow, and ambiguous scopes outside the evidence region. It still
+does not know the receiver's type, actual execution path, or whether
+the user is asking about that operator. The scoped challenge was written
+and checksummed before running the comparison; no threshold, card or
+keyword was tuned to its outputs. Its 16 synthetic probes (7 contrast pairs,
+plus 2 standalone) are not an independent human-reviewed benchmark or
+an estimate of general competence:
+
+| Variant | Grounded | Correct abstentions | Unsupported selections | Unanswered | Complete pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Top-level evidence | 0 | 9 | 0 | 7 | 1 / 7 |
+| Scoped evidence | 6 | 7 | 2 | 1 | 6 / 7 |
+
+The key failure to fix before any deployment: the relevant-looking
+softmax call was selected in both members of a learning-rate contrast,
+even though the question was not asking how to apply softmax. One newly
+phrased unrelated question also was not explicitly declined. So
+the experiment improves **source location**, not **intent understanding**.
+No frozen product question was used as a training example. The original
+8-case deployed-page check is unchanged. The held-out author-written
+challenge and its checksum stay outside the repository so the next
+development experiment does not silently absorb it.
+
+Test design reference: [Ribeiro et al., CheckList, ACL 2020](https://aclanthology.org/2020.acl-main.442/).
+This uses the idea of contrast pairs, not its dataset, templates or code.

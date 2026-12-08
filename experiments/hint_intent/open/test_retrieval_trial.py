@@ -27,5 +27,20 @@ class RetrievalTrialTest(unittest.TestCase):
         self.assertEqual(predict(q, "", "bm25")["kind"], "answer")
 
 
+    def test_scoped_draft_doesnt_harvest_unrelated_methods(self):
+        question = "How do I change the tensor channel axis order?"
+        shell = "class Net(nn.Module):\n    def helper(self, x):\n        return x.permute(0, 3, 1, 2)\n    def forward(self, x):\n        return "
+        real = predict(question, shell + "x.transpose(1, 3)", "scoped")
+        self.assertEqual((real["id"], real["line"]), ("axis-order", 5))
+        self.assertEqual(predict(question, shell + "x", "scoped")["kind"], "clarify")
+
+    def test_scoped_draft_conservatively_rejects_complex_regions(self):
+        for code in ("def f(t):\n    return t\n    t.item()",
+                     "class Net(nn.Module):\n    @decorate\n    def forward(self, t):\n        return t.item()",
+                     "class Net(nn.Module):\n    def forward(self, t):\n        return t.item()\n    def forward(self, t):\n        return t",
+                     "def f(t):\n    if active: t.item()\n    return t"):
+            self.assertEqual(syntax(code, scope=True), {}, code)
+
+
 if __name__ == "__main__":
     unittest.main()

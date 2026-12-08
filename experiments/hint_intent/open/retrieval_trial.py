@@ -62,8 +62,8 @@ def bm25(q, c, k=1.2, b=.65):
                for w in q if w in bag)
 
 
-def syntax(code):
-    """Observe attribute-call sites in a single straight-line top-level region only."""
+def syntax(code, scope=False):
+    """Observe outer attribute calls within one provable straight-line region."""
     if len(code) > 16000:
         return {}
     try:
@@ -72,6 +72,24 @@ def syntax(code):
         return {}
     result = collections.defaultdict(list)
     simple = (ast.Assign, ast.AnnAssign, ast.Expr, ast.Import, ast.ImportFrom)
+    if scope:
+        # Explicitly inspect a sole function, or one class's forward method.
+        # Other methods, executable module statements, decorators and nested
+        # control flow are not part of this proven evidence region.
+        primary = [s for s in body if not isinstance(s, (ast.Import, ast.ImportFrom))
+                   and not (isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant))]
+        block = primary[0] if len(primary) == 1 else None
+        if isinstance(block, ast.ClassDef) and not block.decorator_list:
+            methods = [f for f in block.body if isinstance(f, ast.FunctionDef) and f.name == "forward"]
+            block = methods[0] if len(methods) == 1 else None
+        if isinstance(block, ast.FunctionDef) and not block.decorator_list:
+            body = block.body
+            if body and isinstance(body[-1], ast.Return):
+                # A direct terminal return can be evidence, but not calls nested
+                # inside another call or anything after an early return.
+                simple += (ast.Return,)
+                if any(isinstance(s, ast.Return) for s in body[:-1]):
+                    return {}
     if any(not isinstance(statement, simple) for statement in body):
         return {}
     # Only the statement's outer call. Do not traverse nested expressions,
@@ -94,13 +112,13 @@ def predict(question, code, variant):
     if _UNSURE.search(question):
         return {"kind": "clarify", "reason": "multiple/evidently excluded premises"}
     q = set(tokens(question))
-    hits = syntax(code)
+    hits = syntax(code, scope=variant == "scoped")
     ranked = []
     for c in CARDS:
         overlap = q & BODY[c.id].keys()
         score = float(len(overlap)) if variant == "overlap" else bm25(q, c)
         lines = sorted(line for op in c.operators for line in hits.get(op, ()))
-        if variant == "evidence" and len(lines) != 1:
+        if variant in ("evidence", "scoped") and len(lines) != 1:
             continue
         if score >= (2 if variant == "overlap" else 1.45):
             ranked.append((score, c.id, lines, c))
@@ -117,7 +135,7 @@ def predict(question, code, variant):
 def evaluate(path, repeats=20):
     cases = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
     results = {}
-    for variant in ("overlap", "bm25", "evidence"):
+    for variant in ("overlap", "bm25", "evidence", "scoped"):
         rows, counts, samples = [], collections.Counter(), []
         for case in cases:
             q, code = case["question"], case["code"]
@@ -134,6 +152,16 @@ def evaluate(path, repeats=20):
             counts[outcome] += 1
             rows.append({"case": case["case"], "outcome": outcome, **response})
         results[variant] = {"counts": dict(counts), "median_us": round(statistics.median(samples)/1000, 1), "rows": rows}
+        by_id = {r["case"]: r["outcome"] for r in rows}
+        groups = collections.defaultdict(list)
+        for case in cases:
+            if "pair" in case:
+                groups[case["pair"]].append(by_id[case["case"]])
+        if groups:
+            results[variant]["complete_pairs"] = sum(
+                all(v in ("grounded", "correct_abstention") for v in values)
+                for values in groups.values())
+            results[variant]["total_pairs"] = len(groups)
     return results
 
 
