@@ -183,3 +183,21 @@ intentional abstention was ragged `[[], [1]]`: PyTorch 2.7.1 produced (2,0)
 but the prototype did not reinterpret potentially unintended data.
 The implementation follows the public [torch.tensor input contract](https://docs.pytorch.org/docs/stable/generated/torch.tensor.html)
 and does not copy upstream source or run users' drafts. The HTML is unchanged.
+
+### Stride evidence for a flat tensor
+
+`layout_trial.py` evaluates a short straight-line draft: literal PyTorch allocation,
+transpose/permutation, optional default contiguous conversion and one-axis view
+or reshape. It links the next check to the selected result or line and names the
+immediate input; it never executes the code or promises storage aliasing after
+an earlier copy. Shape and element count are not enough to decide whether
+flattening can share storage. Arbitrary constructors, zero-sized tensors,
+branching, rebinding and multi-axis reshapes are outside this experiment.
+
+The frozen internal trial compared the previous candidate against the stride
+check on 24 independently written cases: 10 grounded checks added, 13 correct
+clarifications retained, one unanswered prompt and no wrong answers in this
+set. Existing 98 tagged draft questions and 8 offline-page responses did not
+change. Direct PyTorch checks covered 180 fixed permutations and paths. This
+is a research tool only; the browser uses its existing hints. See the official
+[view stride contract](https://docs.pytorch.org/docs/stable/generated/torch.Tensor.view.html).
