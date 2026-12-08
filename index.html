@@ -7512,6 +7512,45 @@ function assertCloseHint(source){
   }
   return intro+" 没读到可用坐标。复制绝对差和索引那一行，或挑一个不匹配的位置手动核对；不要从这一句推断哪一层错了。";
 }
+// A source location explicitly supplied by the learner is a useful anchor,
+// even when we cannot infer their question category. It is not a diagnosis.
+function hintMentionedLine(question, source){
+  const q=String(question??"").trim();
+  if(!q||q.length>450||q.includes("\n"))return null;
+  const matches=[...q.matchAll(/第\s*([1-9][0-9]{0,4})\s*行|\bline\s+([1-9][0-9]{0,4})\b/gi)];
+  if(matches.length!==1||/\b(?:not|except|ignore)\s+(?:the\s+)?line\b|(?:不是|不看|跳过)\s*第/iu.test(q))return null;
+  const line=Number(matches[0][1]??matches[0][2]);
+  const rows=String(source??"").split("\n"), current=rows[line-1];
+  const aim="先告诉我你期望这一行收到什么、实际看到的第一个差异是什么（例如轴的顺序、形状或一个具体值）。";
+  if(current===undefined)return {title:"行号和当前草稿不一致",message:"当前草稿只有 "+rows.length+" 行。请确认是第 "+line+" 行所在的代码，还是终端堆栈中的文件。"};
+  if(!current.trim()||current.trimStart().startsWith("#"))return {line,title:"当前草稿第 "+line+" 行",message:"这行在编辑器里是空行或以 # 开头。请指出你想检查的那条表达式，而不是猜另一行。"};
+  return {line,title:"当前草稿第 "+line+" 行",message:aim};
+}
+const rnnHints={
+  sequence:{label:"逐步输出还是最终状态",steps:[
+    "先标出下一层到底需要每个时间步，还是只需要层末状态。用同一个输入比较两项返回值的轴，不要直接替换变量名。",
+    "逐步输出有时间轴；最终状态的首轴是层数与方向的组合。batch_first 不会把最终状态改成以批量起头。"]},
+  batchOrder:{label:"排序与初始状态对齐",steps:[
+    "先挑一条样本，在输入、长度、初始状态各标出它的位置。只看张量形状不能证明它们用了同一排序。",
+    "若在打包前手动重排了样本，核对自定义初始状态是否仍按重排前的批序。它的样本轴是第 1 轴（从 0 开始）。"]},
+  stack:{label:"上下两层之间传什么",steps:[
+    "先固定一个时间位，数一数下层这一位上两条方向链各交出多少个数，再看上层这一位会收到什么。",
+    "普通双向叠层在同一时间位接两份方向特征，不会把时间步数翻倍。检查第二层声明的输入宽度是不是来自这一组。"]}
+};
+function decideRnnHint(question,choice,_source,recent=null){
+  if(Object.hasOwn(rnnHints,choice))return {key:choice,why:"按你选的卡点"};
+  const q=String(question??"").trim(), paused=pauseHintRequest(q);
+  if(paused)return paused;
+  const useRun=(!q||/^(?:为什么报错[？?]?|这个错误[？?]?|why (?:this|the) error[?]?)$/i.test(q))&&recent?.message;
+  if(useRun){
+    const pasted=hintPastedDiagnostic(recent.message);
+    if(pasted)return {pasted,draftRun:recent};
+    return {unresolved:true,options:[],why:"这份草稿刚运行过。先查看它的最后一条报错，再核对负责那一行的张量。"};
+  }
+  return {unresolved:true,options:[],why:q?
+    "还不能确定你想检查哪个表达式。可以指明草稿行号，或给一个最小例子：哪一步的实际结果和你预期不同？":
+    "可以描述你在序列运算中卡在哪，也可以选一个卡点。不必贴整个模型。"};
+}
 function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,jump=()=>{}){
   let decision=null,level=0;
   const question=E("hint-question"),choice=E("hint-topic"),output=E("hint-result"),follow=E("hint-more"),refine=E("hint-refine");
@@ -8097,7 +8136,15 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
     output.replaceChildren();refine.replaceChildren();follow.hidden=true;
     if(!decision)return;
     if(decision.pasted){
-      showPasted(decision.pasted);
+      showPasted(decision.pasted,Boolean(decision.draftRun));
+      const run=decision.draftRun;
+      if(run)addJump("hint-draft-line",run.line,()=>run===context());
+      return;
+    }
+    if(decision.location){
+      const {title,message,line}=decision.location,draft=editor.value;
+      presentEvidence(title,message);
+      addJump("hint-question-line",line,()=>draft===editor.value);
       return;
     }
     if(!decision.key){
@@ -8143,7 +8190,13 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
     }:reshapeLike?{
       unresolved:true,options:[],reshapeEvidence:true,
       why:"暂时不能从这段报错区分元素数和存储布局。请贴终端最后一行完整报错，或检查当前草稿；如果能补充失败前的输入形状和目标形状，更容易定位。"
-    }:resolve(question.value,choice.value,editor.value,context());
+    }:(()=>{
+      if(!choice.value&&!pauseHintRequest(question.value.trim())){
+        const location=hintMentionedLine(question.value,editor.value);
+        if(location)return {location};
+      }
+      return resolve(question.value,choice.value,editor.value,context());
+    })();
     level=0;show();
   };
   follow.onclick=()=>{if(decision?.key&&level<rules[decision.key].steps.length-1){level++;show()}};
@@ -8413,7 +8466,7 @@ class DenseBlock(nn.Module):
 function setupCoding(lesson){
   workbenchModel=lesson;
   const cnn=lesson==="cnn",resnet=lesson==="resnet",dense=lesson==="densenet",rnn=lesson==="rnn",file=lesson+".py",draft="nnlab-"+lesson+"-code";
-  const [rules,resolve]=rnn?[{},null]:dense?[denseHints,decideDenseHint]:resnet?[resHints,decideResHint]:cnn?[cnnHints,decideCnnHint]:[hintRules,decideHint];
+  const [rules,resolve]=rnn?[rnnHints,decideRnnHint]:dense?[denseHints,decideDenseHint]:resnet?[resHints,decideResHint]:cnn?[cnnHints,decideCnnHint]:[hintRules,decideHint];
   const intro=rnn?"「运行」先看 3 个预测值；「检查」再比较两种序列长度和梯度。":dense?"每层只生成一个通道。旧特征留在原位，后面的卷积可以同时读取它们。这个小实验省去 BN、瓶颈层和池化，专注拼接。":resnet?"主路计算完再加上原输入。这个练习固定 BN 的运行统计量，只训练参数。":cnn?"写完整的 <code>TinyCNN</code>。输入是 [N, 1, H, W]，输出是三类分数 [N, 3]。先看结构示例，再手写复现。":"写完整的 <code>TinyMLP</code>。像 Notebook 一样运行一个代码单元，下面直接显示 PyTorch 输出。每次运行重建模型，互不污染。";
   const guide=rnn?`<div class="rnn-brief">
   <h3>写两层，再逐位读出</h3>
@@ -8458,7 +8511,7 @@ function setupCoding(lesson){
 </figure>`:dense?'<div class="ide-mini"><svg viewBox="0 0 234 66" role="img" aria-label="输入 2 通道，第一层追加到 3，第二层追加到 4"><g fill="none" stroke="currentColor" stroke-width="1.4"><rect x="8" y="14" width="48" height="28" rx="4"/><rect x="93" y="14" width="48" height="28" rx="4"/><rect x="178" y="14" width="48" height="28" rx="4"/><path d="M61 28H87m-5-4 5 4-5 4M146 28H172m-5-4 5 4-5 4"/></g><g fill="currentColor" font-family="system-ui" font-size="12" text-anchor="middle"><text x="32" y="33">2</text><text x="117" y="33">3</text><text x="202" y="33">4</text><text x="117" y="60">逐次沿通道追加，不改变 H、W</text></g></svg></div>':resnet?'<div class="ide-mini"><svg viewBox="0 0 234 66" role="img" aria-label="主路 F(x) 与捷径 x 在加号汇合"><g fill="none" stroke="currentColor" stroke-width="1.4"><path d="M18 34H58M132 34H157M181 34H216M37 34V9H169V22"/><rect x="58" y="22" width="74" height="24" rx="4"/><circle cx="169" cy="34" r="12"/></g><g fill="currentColor" font-family="system-ui" font-size="12" text-anchor="middle"><text x="11" y="38">x</text><text x="95" y="38">F(x)</text><text x="169" y="38">+</text><text x="224" y="38">y</text><text x="102" y="61">主路计算变化，捷径传原值</text></g></svg></div>':"";
   const hints='<details id="ide-hints" class="ide-hints"><summary>离线提示 · 只帮你迈下一步</summary><form id="hint-form"><label>我卡在哪里？<textarea id="hint-question" rows="2" maxlength="12000" aria-describedby="hint-question-note" placeholder="例如：应该继承哪个类？"></textarea><small id="hint-question-note">也可粘贴完整 Python 报错；只在本页解析。</small></label><label>或者选一个卡点<select id="hint-topic"></select></label><button type="submit">给我一点提示</button></form><div id="hint-result" class="ide-hint-output" role="status"></div><div id="hint-refine" class="hint-refine"></div><button type="button" id="hint-more" hidden>我试过了，再具体一点</button></details>';
   E("coding").innerHTML=
-    '<div class="ide" data-workbench data-lesson="'+lesson+'"><div class="ide-title"><div class="ide-mast"><p class="ide-mast-label">'+names[lesson]+' · PyTorch 实验</p><h2>手写 <code>'+name+'</code></h2></div><div class="ide-actions"><button type="button" id="open-hints" aria-controls="'+(rnn?"ide-guide":"ide-hints")+'">提示</button><button type="button" id="export-cell">导出</button><button type="button" id="grade-cell">检查</button><button type="button" id="run-cell" class="ide-run">▶ 运行单元</button></div></div>'+
+    '<div class="ide" data-workbench data-lesson="'+lesson+'"><div class="ide-title"><div class="ide-mast"><p class="ide-mast-label">'+names[lesson]+' · PyTorch 实验</p><h2>手写 <code>'+name+'</code></h2></div><div class="ide-actions"><button type="button" id="open-hints" aria-controls="ide-hints">提示</button><button type="button" id="export-cell">导出</button><button type="button" id="grade-cell">检查</button><button type="button" id="run-cell" class="ide-run">▶ 运行单元</button></div></div>'+
     '<div class="ide-grid"><div class="ide-editor-shell"><nav class="ide-files" aria-label="练习文件"><button type="button" id="show-source" aria-current="true"><span>PY</span>'+file+'</button><button type="button" id="show-guide"><span>MD</span>练习说明</button><button type="button" id="show-examples"><span>PY</span>结构示例</button></nav>'+
     '<div class="ide-editor-tab" id="ide-tab">编辑代码 <small><kbd>Shift</kbd> + <kbd>Enter</kbd> 运行</small></div><div id="ide-workarea" class="ide-editing"><pre class="lines" id="ide-lines" aria-hidden="true"></pre>'+
     '<div class="editor-layers"><div id="ide-current-line" class="ide-current-line" aria-hidden="true"></div><pre id="ide-colors" class="code-colors" aria-hidden="true"></pre><textarea id="code-cell" aria-label="'+file+' Python 代码编辑器" wrap="off" spellcheck="false" autocapitalize="off"></textarea></div></div>'+
@@ -8516,7 +8569,7 @@ function setupCoding(lesson){
     const source=tab==="source",prior=document.querySelector(".ide-files [aria-current]")?.id;
     E("ide-workarea").hidden=!source;E("ide-guide").hidden=tab!=="guide";
     E("ide-tab").hidden=!source;E("ide-examples").hidden=tab!=="examples";
-    E("ide-hints").hidden=rnn||tab!=="source";
+    E("ide-hints").hidden=tab!=="source";
     for(const name of ["source","guide","examples"]){
       if(name===tab)E("show-"+name).setAttribute("aria-current","true");else E("show-"+name).removeAttribute("aria-current");
     }
@@ -8608,9 +8661,9 @@ function setupCoding(lesson){
   if(dense)E("hint-question").placeholder="例如：第二层应该读几个通道？";
   else if(resnet)E("hint-question").placeholder="例如：恒等捷径应该传哪个张量？";
   else if(cnn)E("hint-question").placeholder="例如：怎么只平均空间维度？";
-  if(!rnn)resetHints=initHints(input,rules,resolve,()=>recent,jumpToLine);
+  else if(rnn)E("hint-question").placeholder="例如：为什么第二层没收到整条序列？";
+  resetHints=initHints(input,rules,resolve,()=>recent,jumpToLine);
   E("open-hints").onclick=()=>{
-    if(rnn){show("guide");E("ide-guide").querySelector("summary").focus();return;}
     show("source");E("ide-hints").open=true;E("hint-question").focus();
   };
   show("source");
