@@ -939,6 +939,13 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .packed-row[data-packed=b]>span:has(code){border-bottom:1px solid var(--line)}
 .packed-divider{color:var(--muted);border-top:1px solid var(--line);margin-top:7px;padding-top:4px;font-size:10px;letter-spacing:.04em}
 #packed-note{font-size:12px;min-height:40px;margin:7px 0 3px}
+#in-aux-lab{padding:9px 0 0}#in-aux-lab .epoch-title{margin-bottom:6px}
+.aux-controls{display:flex;gap:16px;font-size:12px;color:var(--muted);margin:6px 0 10px}
+.aux-row{display:grid;grid-template-columns:minmax(160px,1.5fr) repeat(3,minmax(0,1fr));gap:4px;margin:4px 0;align-items:center;font-size:12px}
+.aux-row :is(code,strong){background:var(--wash);border-radius:4px;padding:5px;text-align:center}
+.aux-hot :is(code,b),.aux-total code{color:var(--accent)}
+.aux-hot code{box-shadow:inset 0 -1px var(--accent)}
+#aux-copy{min-height:32px;margin:8px 0 5px;font-size:12px}
 </style>
 </head>
 <body>
@@ -3023,6 +3030,61 @@ function setupInceptionBackward(){
   E("in-back-detail").ontoggle=e=>{if(!e.target.open)timeline.pause()};
   paint(0);
 }
+// Three scalar heads emulate the attachment points, not the paper's CNN layers.
+function inceptionAuxTrace(aWeight,dWeight){
+  const x=.6,a=.8*x+.1,d=1.4*a-.2,tail=-.9*d+.3;
+  const predictions={main:1.1*tail,a:-.6*a,d:.7*d};
+  const goals={main:.4,a:-.2,d:.5};
+  const loss=Object.fromEntries(Object.keys(goals).map(k=>[k,.5*(predictions[k]-goals[k])**2]));
+  const m=(predictions.main-goals.main)*1.1,ga=(predictions.a-goals.a)*-.6,gd=(predictions.d-goals.d)*.7;
+  const byMain=[m*-.9*1.4,m*-.9,m];
+  const byA=[aWeight*ga,0,0],byD=[dWeight*gd*1.4,dWeight*gd,0];
+  return {x,a,d,tail,predictions,goals,loss,total:loss.main+aWeight*loss.a+dWeight*loss.d,
+    byMain,byA,byD,sum:byMain.map((v,i)=>v+byA[i]+byD[i])};
+}
+globalThis.NNlabInceptionAuxTrace=inceptionAuxTrace;
+function setupInceptionAux(){
+  const details=E("in-aux-detail"),el=E("in-aux-lab");
+  let beat=0,wa=.3,wd=.3;
+  const stages=["读三处特征","主损失回传","加上 4d 的梯度","加上 4a 的梯度","比较共享特征"];
+  el.innerHTML='<header class="epoch-title"><div><span class="micro">GOOGLENET / AUXILIARY LOSSES</span><h3>辅助头的梯度会传到哪一层？</h3></div><span class="phase-tag" id="aux-beat"></span></header>'+
+    '<div class="aux-controls"><label><input type="checkbox" id="aux-a" checked> 4a 辅助损失 × 0.3</label><label><input type="checkbox" id="aux-d" checked> 4d 辅助损失 × 0.3</label></div>'+
+    '<div id="aux-grid"></div><p id="aux-copy"></p>'+
+    '<div class="epoch-control"><button id="aux-prev">上一步</button><button id="aux-play" class="primary">播放</button><button id="aux-next">下一步</button>'+timelineMarkup("aux")+'</div>'+
+    '<p class="epoch-note">原版在 Inception 4a / 4d 接训练用辅助头，推理去掉。这里只保留接入位置，用 3 个标量读出和半平方误差演示路径，不复现原版损失或证明收敛更快。<a href="https://arxiv.org/pdf/1409.4842#page=6">原论文 §5 →</a></p>';
+  const fmt=n=>n.toFixed(4).replace("-","−");
+  function paint(i){
+    beat=i;
+    const s=inceptionAuxTrace(wa,wd);
+    const row=(name,v,seq,mask=[true,true,true],sum=false)=>
+      '<div class="aux-row'+(seq===i&&i>0?' aux-hot':'')+(sum?' aux-total':'')+'"><b>'+name+'</b>'+
+      v.map((x,j)=>'<code>'+(i<seq?'·':mask[j]?fmt(x):'—')+'</code>').join("")+'</div>';
+    E("aux-grid").innerHTML='<div class="aux-row aux-axis"><b>共享特征 · 前向左 → 右</b><strong>4a</strong><strong>4d</strong><strong>主头之前</strong></div>'+
+      row("特征值",[s.a,s.d,s.tail],0)+
+      row("梯度 · 主损失",s.byMain,1)+row("梯度 · 4d 辅助损失",s.byD,2,[true,true,false])+
+      row("梯度 · 4a 辅助损失",s.byA,3,[true,false,false])+row("合计 ∂L / ∂特征",s.sum,4,undefined,true);
+    E("aux-beat").textContent=(i+1)+" / 5";
+    E("aux-copy").textContent=[
+      "两处辅助头各自读当层特征，不把预测结果塞回主干。开关只控制辅助损失对总目标的贡献。",
+      "主损失从主头一路反传，三个位置都收到梯度。总损失当前为 "+fmt(s.total)+"。",
+      "4d 的辅助梯度从 4d 往前传到 4a；“—”表示这条梯度没有通向这列，下游主干参数不会收到它。",
+      "4a 的辅助梯度只影响这一列及更早的层。关掉对应损失后，有路径的位置显示为 0。",
+      "4a 汇总三项，4d 只有两项，最后一列只有主损失。对照开关：同一批输入、同一组权重，主头预测不变（"+fmt(s.predictions.main)+"）。"
+    ][i];
+  }
+  const t=connectTimeline({prefix:"aux",playId:"aux-play",prevId:"aux-prev",nextId:"aux-next",position:()=>beat,end:()=>4,render:paint,interval:900,label:i=>stages[i]});
+  const select=()=>{wa=E("aux-a").checked ? .3 : 0;wd=E("aux-d").checked ? .3 : 0;t.seek(beat)};
+  E("aux-a").onchange=select;E("aux-d").onchange=select;
+  details.querySelector("summary").onclick=()=>{
+    if(!details.open){
+      activeTimeline?.();
+      requestAnimationFrame(()=>{if(details.open&&details.getBoundingClientRect().bottom>innerHeight)framePlayback(details)});
+    }
+  };
+  details.ontoggle=()=>{if(!details.open)t.pause()};
+  paint(0);
+}
+
 function setupInception(){
   const host=E("cnn-inception");
   host.innerHTML='<section id="in-player" class="inception-sheet" aria-labelledby="in-title"><header class="in-head">'+
@@ -3041,6 +3103,7 @@ function setupInception(){
     '<p id="in-aux-note"></p></div><p class="stack-note">步幅均为 1，3×3 / 5×5 分别填充 1 / 2，池化填充 1。去掉降维只是成本对照：高宽与输出通道数相同，不代表两种网络的输出值或精度相同。'+
     '<a href="https://openaccess.thecvf.com/content_cvpr_2015/papers/Szegedy_Going_Deeper_With_2015_CVPR_paper.pdf#page=5">原论文表 1</a></p></section>'+
     '<details class="stack-code" id="in-back-detail"><summary>反向实验 · 拼接怎么把梯度传回四路？</summary><section id="in-back"></section></details>'+
+    '<details class="stack-code" id="in-aux-detail"><summary>训练实验 · 辅助损失怎么改变梯度？</summary><section id="in-aux-lab"></section></details>'+
     '<details class="stack-code"><summary id="in-torch-label"></summary><pre id="in-torch"><code></code></pre>'+
     '<p>可复制到独立 Python 环境验证形状与权重数；不是整网或预训练权重。<a href="#cnn/coding">先手写一个 CNN →</a></p></details>';
   const lanes=E("in-lanes"),slices=E("in-slices"),nums=v=>v.toLocaleString("en-US");
@@ -3109,7 +3172,7 @@ function setupInception(){
   E("in-reduce").onchange=update;
   lanes.onclick=e=>{const node=e.target.closest("button[data-lane]");if(node){branch=+node.dataset.lane;timeline.seek(2)}};
   E("in-train").onchange=trainView;
-  paint(0);trainView();setupInceptionBackward();
+  paint(0);trainView();setupInceptionBackward();setupInceptionAux();
 }
 
 // This small regression task shares the real single-kernel derivative used
