@@ -6762,6 +6762,32 @@ function hintConvExtent(raw){
     next:"先记录进入失败层的原始空间尺寸和该层的 padding、kernel_size、dilation。对照是哪一步意外缩小了输入，还是这一层的窗口本来就太大；只改 stride 不会让第一个窗口放得下。"};
 }
 // AvgPool2d and MaxPool2d can emit the same diagnostic. Do not infer which one.
+function hintUnpoolDiagnostic(raw){
+  const s=String(raw??"").trim();
+  const index=/^(?:RuntimeError: +)?Found an invalid max index: (-?\d{1,14}) \(output volumes are of size (\d{1,8})x(\d{1,8})\)?$/.exec(s);
+  if(index){
+    const [i,h,w]=index.slice(1).map(Number);
+    if(!h||!w||!Number.isSafeInteger(h*w)||(i>=0&&i<h*w))return null;
+    return {kind:"unpool-index",title:"最大池化的索引放不回当前输出平面",i,h,w,
+      text:"这次反池化要写进 "+h+" × "+w+" 的平面，每个通道内的索引应在 0 到 "+(h*w-1)+"。报错里的索引是 "+i+"。",
+      next:"先找生成 indices 的同一层 MaxPool2d，记录池化前的 H × W。反池化默认尺寸未必等于原尺寸：即使不越界，宽度不对也会把索引放到错误的行列。别先夹紧索引。"};
+  }
+  const size=/^(?:ValueError: +)?invalid output_size "([\[(]-?\d{1,8}, -?\d{1,8}[\])])" \(dim ([01]) must be between (-?\d{1,8}) and (-?\d{1,8})\)$/.exec(s);
+  if(!size)return null;
+  const target=hintShape(size[1]),axis=+size[2],lo=+size[3],hi=+size[4];
+  if(!target||target.length!==2||hi<=lo||target[axis]>lo&&target[axis]<hi)return null;
+  return {kind:"unpool-size",title:"指定的反池化输出尺寸不在允许范围",
+    text:"空间轴 "+(axis?"W":"H")+" 指定成 "+target[axis]+"。这条检查要求严格大于 "+lo+" 且严格小于 "+hi+"，不包括端点。",
+    next:"回到生成这组最大值索引的那层，核对它池化前的实际尺寸，以及反池化的 kernel_size、stride 和 padding。不要把下采样后的尺寸或另一层的尺寸传进来。"};
+}
+function hintUnpoolEvidence(q,raw){
+  const shape=hintShape(raw);
+  if(!shape||shape.length!==2||shape.some(v=>!v||v>99999999)||!Number.isSafeInteger(shape[0]*shape[1]))return "只填生成这些索引的那次池化之前的两个空间尺寸 (H, W)，不是池化输出或其他样本的形状。";
+  const [h,w]=shape;
+  if(q.i<0||q.i>=h*w)return "索引 "+q.i+" 连这次提供的原始平面 "+h+" × "+w+" 都放不下。先查 indices 是否来自同一层、是否被改过；仅传 output_size 不能修复这个索引。";
+  return "原平面可以容纳此索引；按原宽 W="+w+" 解码到 ("+Math.floor(q.i/w)+", "+q.i%w+")。核对同一调用的池化前尺寸能否作为 output_size；这只验证一个索引，不能证明整张索引表配对正确。";
+}
+
 function hintPool2dExtent(raw){
   const m=/^(?:RuntimeError:[ \t]*)?Given input size: \((\d{1,8})x(\d{1,8})x(\d{1,8})\)\. Calculated output size: \((\d{1,8})x(-?\d{1,12})x(-?\d{1,12})\)\. Output size is too small\.?$/.exec(String(raw??"").trim());
   if(!m)return null;
@@ -6889,7 +6915,7 @@ function hintNumpyPurpose(mode,use){
   return "先选下一步要拿这个值做什么，线索才不会把训练和读数混在一起。";
 }
 function hintPastedDiagnostic(raw){
-  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintPool2dExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintInferenceTensor(raw)??hintGradDiagnostic(raw)??hintNumpyBoundary(raw)??hintSoftLoss(raw)??hintEmptyOptimizer(raw)??hintOptimizerOverlap(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintEmbeddingDiagnostic(raw)??hintRecurrentState(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintRunningNormDiagnostic(raw)??hintLayerNormSuffix(raw)??hintGroupNormDiagnostic(raw)??hintClipNonfinite(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintPackDiagnostic(raw)??hintUnpackLengthDiagnostic(raw)??hintCollateDiagnostic(raw)??hintGatherDiagnostic(raw)??hintStackDiagnostic(raw)??hintGradientShapeDiagnostic(raw)??hintComplexBackward(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
+  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintPool2dExtent(raw)??hintUnpoolDiagnostic(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintInferenceTensor(raw)??hintGradDiagnostic(raw)??hintNumpyBoundary(raw)??hintSoftLoss(raw)??hintEmptyOptimizer(raw)??hintOptimizerOverlap(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintEmbeddingDiagnostic(raw)??hintRecurrentState(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintRunningNormDiagnostic(raw)??hintLayerNormSuffix(raw)??hintGroupNormDiagnostic(raw)??hintClipNonfinite(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintPackDiagnostic(raw)??hintUnpackLengthDiagnostic(raw)??hintCollateDiagnostic(raw)??hintGatherDiagnostic(raw)??hintStackDiagnostic(raw)??hintGradientShapeDiagnostic(raw)??hintComplexBackward(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
   if(evidence)return evidence;
   const matrix=hintMatmulDiagnostic(raw);
   return matrix?{...matrix,kind:"matrix",title:"矩阵乘法报错"}:null;
@@ -7203,6 +7229,16 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
       label.append(select);out.id="hint-numpy-clue";out.setAttribute("role","status");
       select.onchange=()=>{out.textContent=hintNumpyPurpose(q.mode,select.value)};
       details.append(summary,label,out);refine.append(details);
+    }
+    if(q.kind==="unpool-index"){
+      const details=document.createElement("details"),summary=document.createElement("summary"),form=document.createElement("form");
+      const label=document.createElement("label"),input=document.createElement("input"),button=document.createElement("button"),clue=document.createElement("p");
+      details.id="hint-unpool";details.className="hint-helper";summary.textContent="拿池化前的实际尺寸验证这个索引";
+      form.className="hint-compare";input.placeholder="(5, 5)";input.maxLength=80;input.id="hint-unpool-shape";
+      label.append("池化前 H × W ",input);button.type="submit";button.textContent="核对索引";
+      clue.id="hint-unpool-clue";clue.setAttribute("role","status");form.append(label,button,clue);details.append(summary,form);refine.append(details);
+      form.onsubmit=e=>{e.preventDefault();clue.textContent=hintUnpoolEvidence(q,input.value)};
+      input.oninput=()=>{clue.textContent=""};
     }
     if(q.kind==="pool2d-extent")offerPoolAxisCheck(q);
     if(q.kind==="conv-extent"){
