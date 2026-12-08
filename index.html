@@ -4721,8 +4721,21 @@ function hintLeafWriteDiagnostic(raw){
     text:m[1]?"报错当场拦住了写入。这次操作的目标是视图；改它也会改到底层叶子张量。":"报错当场拦住了写入。这次操作要直接修改一个需要梯度的叶子张量。",
     next:m[1]?"先找写入那一行的视图是从哪个叶子张量切出来的，再问自己是否真的要改原张量。":"先找写入那一行改的是哪个对象，再区分它是前向计算的一步，还是你明确想做的初始化或参数更新。"};
 }
+function hintConvExtent(raw){
+  const s=String(raw??"").trim();
+  const m=/^(?:RuntimeError:[ \t]*)?Calculated padded input size per channel: \((\d{1,8}(?: x \d{1,8}){0,2})\)\. Kernel size: \((\d{1,8}(?: x \d{1,8}){0,2})\)\. Kernel size can't be greater than actual input size\.?$/.exec(s);
+  if(!m)return null;
+  const padded=m[1].split(" x ").map(Number),kernel=m[2].split(" x ").map(Number);
+  if(padded.length!==kernel.length||kernel.includes(0))return null;
+  const names=[["长度"],["高","宽"],["深","高","宽"]][padded.length-1];
+  const short=padded.flatMap((n,i)=>n<kernel[i]?[names[i]+" "+n+" < "+kernel[i]+"（差 "+(kernel[i]-n)+"）"]:[]);
+  if(!short.length)return null;
+  return {kind:"conv-extent",title:"卷积窗口在空间轴上放不下",
+    text:"报错里的第一组是补齐后的空间尺寸，第二组是算上 dilation 后的窗口跨度。不足的是："+short.join("、")+"。",
+    next:"先记录进入失败层的原始空间尺寸和该层的 padding、kernel_size、dilation。对照是哪一步意外缩小了输入，还是这一层的窗口本来就太大；只改 stride 不会让第一个窗口放得下。"};
+}
 function hintPastedDiagnostic(raw){
-  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
+  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
   if(evidence)return evidence;
   const matrix=hintMatmulDiagnostic(raw);
   return matrix?{...matrix,kind:"matrix",title:"矩阵乘法报错"}:null;
@@ -4884,6 +4897,13 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
       summary.textContent="为什么 eval 不一定解决？";
       detail.textContent="这句提示说的是归一化用了当前输入的统计量，不证明整个模型在训练。比如当 BatchNorm 不保存 running statistics 时，eval 仍会用当前批次。先核对这一层实际用的统计量，再决定训练和推理该怎么处理。";
       details.append(summary,detail);refine.append(details);
+    }
+    if(q.kind==="conv-extent"){
+      const details=document.createElement("details"),summary=document.createElement("summary"),body=document.createElement("p");
+      details.id="hint-conv-extent";details.className="hint-helper";
+      summary.textContent="只核算报错指出的那一轴";
+      body.textContent="核的实际跨度 = 1 + dilation × (kernel_size − 1)。补齐后输入 = 原尺寸 + 左边补位 + 右边补位（高轴用上、下）。如果前一层形状不合预期，先修那一层；如果输入正确，再对照设计决定窗口跨度或补位，不要先照抄 padding='same'。";
+      details.append(summary,body);refine.append(details);
     }
     if(q.kind==="leaf-write"){
       const details=document.createElement("details"),summary=document.createElement("summary"),list=document.createElement("ul");
