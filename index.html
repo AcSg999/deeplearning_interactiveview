@@ -1071,6 +1071,20 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .aux-hot :is(code,b),.aux-total code{color:var(--accent)}
 .aux-hot code{box-shadow:inset 0 -1px var(--accent)}
 #aux-copy{min-height:32px;margin:8px 0 5px;font-size:12px}
+.db-lab{grid-template-columns:minmax(0,1.6fr) minmax(245px,1fr);gap:12px}
+.db-board,.db-side{padding:15px}
+.db-width{margin:0 0 10px}.db-width output{white-space:nowrap;font:12px var(--mono)}
+.db-lane{padding:9px 0 11px;border-top:1px solid var(--line)}.db-lane h3{margin:0 0 5px;font-size:.88rem}
+.db-track{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+.db-cell{min-width:0;padding:6px;border:1px solid var(--line);border-radius:4px;background:var(--paper)}
+.db-cell span,.db-cell b{display:block}.db-cell span{font-size:.71rem;color:var(--muted)}.db-cell b{font:700 .84rem var(--mono)}
+.db-cell.here{border-color:var(--accent);box-shadow:inset 0 -2px var(--accent);background:var(--wash)}
+.db-controls{padding:8px 0 0}.db-side h3{margin:2px 0}.db-side p{margin:5px 0 10px;font-size:.87rem}
+.db-count{display:grid;grid-template-columns:1fr max-content;gap:2px 8px;align-items:center;font:12px var(--mono)}
+.db-count i{grid-column:1/-1;height:3px;background:var(--muted);border-radius:2px;align-self:start;margin:1px 0 5px}
+.db-count #db-via-bar{background:var(--accent)}#db-result{display:block;margin-top:6px;font:12px/1.45 var(--mono)}
+.db-side #db-scope{margin:6px 0 0;color:var(--muted);font-size:.73rem}
+@media(max-width:760px){.db-lab{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -1101,6 +1115,7 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 <div class="page" id="resnet-bn" hidden></div>
 <div class="page" id="densenet-lab" hidden></div>
 <div class="page" id="densenet-transition" hidden></div>
+<div class="page" id="densenet-bottleneck" hidden></div>
 <div class="page" id="coding" hidden></div>
 </section>
 <footer>参考：<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Linear.html">PyTorch Linear</a> · <a href="https://docs.pytorch.org/tutorials/beginner/basics/autogradqs_tutorial.html">Autograd</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Conv2d.html">Conv2d</a> · <a href="https://arxiv.org/abs/1512.03385">ResNet 论文</a> · <a href="https://arxiv.org/abs/1608.06993">DenseNet 论文</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.RNN.html">PyTorch RNN</a>。网页可离线打开。</footer>
@@ -1140,7 +1155,7 @@ const model={
     flow:[["块输入 x₀","[N, 64, H, W]"],["第 1 层读 x₀","生成 16 通道"],["第 2 层读 [x₀, x₁]","80 → 新 16 通道"],["块输出","[N, 96, H, W]"]],
     insight:"Concat 像把两叠纸上下叠放：编号变成一个长序列，但每一页的内容没变。只要 H、W 对齐，torch.cat(..., dim=1) 就在 NCHW 的通道轴保留各组各自的数值。下一层卷积可以分开读，也可以把它们混合。",
     limit:"块内每层添加 k 个通道，k 是增长率。拼接的输入越来越宽；过渡层通常用 1×1 卷积压通道，并用池化降空间分辨率。保留各组不是强制后续各组一直独立。",
-    chapters:"拼接、两层反向和过渡层实验已开放；两层 DenseBlock 可手写和运行。"},
+    chapters:"拼接、两层反向、过渡层和 4k 瓶颈实验已开放；两层 DenseBlock 可手写和运行。"},
   rnn:{n:"05 / 序列模型",title:"RNN：两个方向，怎样按顺序算？",
     lead:"横向是序列的位置，纵向才是网络层数。用三步序列对照单层和双层 BiRNN，走完一次真实算数的 SGD。",
     flow:[["输入序列","[B, T, D]"],["双向递推","每个方向 H 维"],["同刻拼接","[B, T, 2H]"],["两种用法","接预测头 / 再叠一层"]],
@@ -1515,6 +1530,51 @@ function transitionReverse(input,weights,out,cell){
   return {mixed,gradInput,gradWeights};
 }
 globalThis.NNlabTransition=Object.freeze({trace:transitionTrace,reverse:transitionReverse,window:poolWindow,example:()=>({input:structuredClone(transitionPlanes),weights:structuredClone(transitionWeights)})});
+// DenseNet-B uses an internal 4k projection; it is not a transition layer.
+function denseBottleneckCost(layer){
+  const k=12, c=24+(layer-1)*k, b=4*k, spatial=16, direct=9*c*k, project=c*b, local=9*b*k;
+  return {layer,k,c,b,spatial,direct,project,local,via:project+local,next:c+k};
+}
+function setupDenseBottleneck(){
+  const host=E("densenet-bottleneck"),steps=["读已有通道","只在支路投影","两路各生成新特征","拼接回旧通道"];
+  let at=0,layer=9;
+  host.innerHTML=`<div class="lab db-lab"><section class="sim-card epoch-panel db-board" aria-label="基本层与 DenseNet-B 的宽度对照">
+    <label class="timeline db-width" for="db-layer"><span>块内层号</span><input id="db-layer" type="range" min="1" max="12" value="9" step="1"><output id="db-layer-val"></output></label>
+    <div class="db-lane"><h3>基本层</h3><div id="db-basic" class="db-track"></div></div>
+    <div class="db-lane"><h3>DenseNet-B</h3><div id="db-via" class="db-track"></div></div>
+    <div class="sim-controls db-controls"><button id="db-prev">上一步</button><button class="primary" id="db-play">连续播放</button><button id="db-next">下一步</button>${timelineMarkup("db")}</div>
+    </section><aside class="sim-card db-side"><span class="micro" id="db-beat"></span><h3 id="db-title"></h3><p id="db-copy"></p>
+    <div class="db-count" id="db-count"><span>基本层</span><output id="db-direct"></output><i id="db-direct-bar"></i>
+    <span>DenseNet-B</span><output id="db-cost"></output><i id="db-via-bar"></i></div>
+    <output id="db-result" aria-live="polite"></output><p id="db-scope">只比无 bias 卷积权重与名义乘加数。H = W = 16，stride = 1；未计 BN、激活、拼接和硬件耗时。</p>
+    </aside></div><p class="sim-note">结构依据：<a href="https://openaccess.thecvf.com/content_cvpr_2017/papers/Huang_Densely_Connected_Convolutional_CVPR_2017_paper.pdf#page=4">DenseNet 论文 §3 · Bottleneck layers</a>。这是固定几何比较，不是训练或测速。</p>`;
+  const n=v=>v.toLocaleString("en-US");
+  function paint(){
+    const q=denseBottleneckCost(layer),{c,k,b,next,direct,project,local,via,spatial}=q;
+    const cells=(isB)=>[["旧通道","C = "+c,0],isB?["1×1 投影","→ "+b,1]:["不做投影","→ "+c,0],
+      ["3×3 新特征","+ "+k,2],["拼接输出","C = "+next,3]].map(([label,value,step])=>
+        '<div class="db-cell'+(step===at?' here':'')+'" '+(step===at?'aria-current="step"':'')+'><span>'+label+'</span><b>'+value+'</b></div>').join("");
+    E("db-basic").innerHTML=cells(false);E("db-via").innerHTML=cells(true);
+    E("db-layer-val").textContent="第 "+layer+" 层";
+    E("db-layer").setAttribute("aria-valuetext","第 "+layer+" 层，输入 "+c+" 通道");
+    E("db-beat").textContent="0"+(at+1)+" / 04";
+    E("db-title").textContent=steps[at];
+    E("db-copy").textContent=[
+      "两条路线都从同一份 "+c+" 通道开始。初始 24 个通道；之前每层追加 "+k+" 个。两条路线是对照，不是一前一后。",
+      "基本层直接让 3×3 读 "+c+" 个通道；B 先用 1×1 把支路输入映射到 "+b+" 个通道（4k）。高度和宽度都不变。",
+      "两者的 3×3 都只生成 "+k+" 个新通道。基本层用 9×"+c+"×"+k+"；B 用 "+c+"×"+b+" + 9×"+b+"×"+k+"。",
+      "把新 "+k+" 个通道接在旧 "+c+" 个后面，两者都输出 "+next+" 个。投影不取代旧通道，也不是块与块之间的过渡层。"
+    ][at];
+    E("db-direct").textContent=n(direct);E("db-cost").textContent=n(via);
+    E("db-direct-bar").style.width=100*direct/Math.max(direct,via)+"%";
+    E("db-via-bar").style.width=100*via/Math.max(direct,via)+"%";
+    E("db-result").textContent=(via<direct?"B 少 "+n(direct-via)+" 个权重":via>direct?"B 反而多 "+n(via-direct)+" 个权重":"两者权重数相同")+" · 每张图 "+n(direct*spatial*spatial)+" / "+n(via*spatial*spatial)+" MAC";
+  }
+  const clock=connectTimeline({prefix:"db",playId:"db-play",prevId:"db-prev",nextId:"db-next",
+    position:()=>at,end:()=>3,render:i=>{at=i;paint()},interval:1150,label:i=>steps[i]});
+  E("db-layer").oninput=e=>{layer=Number(e.target.value);clock.seek(at)};
+  paint();
+}
 function setupTransitionLab(){
   const el=E("densenet-transition"),forwardLabels=["输入","混合通道","选择窗口","池化完成"];
   const reverseLabels=["从池化格出发","梯度分给四格","沿卷积权重回到输入","核梯度跨位置相加"];
@@ -7224,7 +7284,7 @@ const tracks=[
   ["mlp","01","全连接",[["start","结构 · 线性层与 ReLU"],["lab","实验 · 前向、反向与 SGD"],["xor","实验 · 异或与非线性"],["coding","代码 · 手写 nn.Module"]]],
   ["cnn","02","空间",[["start","结构 · 局部连接与权重共享"],["lab","实验 · 滑窗与梯度累加"],["padding","实验 · 空间采样"],["stack","实验 · 层叠与感受野"],["groups","实验 · 卷积通道分组"],["lenet","结构 · LeNet-5"],["inception","结构 · GoogLeNet / Inception v1"],["coding","代码 · 手写 TinyCNN"]]],
   ["resnet","03","残差",[["start","结构 · 恒等与投影"],["lab","实验 · 捷径上的梯度"],["bn","实验 · BN 训练与评估"],["coding","代码 · 手写 BasicBlock"]]],
-  ["densenet","04","密集连接",[["start","结构 · Concat 与通道来源"],["lab","实验 · 多层特征流和反向"],["transition","实验 · 压通道与降采样"],["coding","代码 · 手写 DenseBlock"],["examples","代码 · 结构示例"]]],
+  ["densenet","04","密集连接",[["start","结构 · Concat 与通道来源"],["lab","实验 · 多层特征流和反向"],["transition","实验 · 压通道与降采样"],["bottleneck","实验 · 4k 瓶颈"],["coding","代码 · 手写 DenseBlock"],["examples","代码 · 结构示例"]]],
   ["rnn","05","序列",[["start","结构与实验 · 双向及深层 RNN"],["pyramid","实验 · 金字塔 RNN"],["length","实验 · 变长序列"],["coding","代码 · 手写 StackedBiRNN"],["examples","代码 · 结构示例"]]]
 ];
 function saved(key,fallback){
@@ -7448,7 +7508,7 @@ function route(){
     return;
   }
   const exampleTab=["examples","结构示例"];
-  const available=routeModel==="mlp"?[chapters[0],chapters[1],["xor","03 异或与非线性"],["coding","04 手写 PyTorch"]]:routeModel==="rnn"?[chapters[0],["pyramid","02 金字塔 RNN"],["length","03 变长序列"],["coding","04 手写 PyTorch"],exampleTab]:routeModel==="cnn"?[chapters[0],chapters[1],["padding","03 空间采样"],["stack","04 层叠与感受野"],["groups","05 通道分组"],["lenet","06 LeNet-5"],["inception","07 Inception"],["coding","08 手写 PyTorch"],exampleTab]:routeModel==="resnet"?[chapters[0],chapters[1],["bn","03 BN 训练与评估"],["coding","04 手写 PyTorch"],exampleTab]:[chapters[0],chapters[1],["transition","03 过渡层"],["coding","04 手写 PyTorch"],exampleTab];
+  const available=routeModel==="mlp"?[chapters[0],chapters[1],["xor","03 异或与非线性"],["coding","04 手写 PyTorch"]]:routeModel==="rnn"?[chapters[0],["pyramid","02 金字塔 RNN"],["length","03 变长序列"],["coding","04 手写 PyTorch"],exampleTab]:routeModel==="cnn"?[chapters[0],chapters[1],["padding","03 空间采样"],["stack","04 层叠与感受野"],["groups","05 通道分组"],["lenet","06 LeNet-5"],["inception","07 Inception"],["coding","08 手写 PyTorch"],exampleTab]:routeModel==="resnet"?[chapters[0],chapters[1],["bn","03 BN 训练与评估"],["coding","04 手写 PyTorch"],exampleTab]:[chapters[0],chapters[1],["transition","03 过渡层"],["bottleneck","04 4k 瓶颈"],["coding","05 手写 PyTorch"],exampleTab];
   routePage=available.some(([v])=>v===requestedPage)?requestedPage:"start";
   E("lesson").dataset.layout=["start","coding","examples"].includes(routePage)?"reading":"lab";
   visited.add(routeModel+"/"+routePage);save("nnlab-visited",[...visited].join("|"));
@@ -7496,6 +7556,10 @@ function route(){
     E("lesson-title").textContent="BatchNorm：评估时还看同一批吗？";
     E("lesson-intro").textContent="跟着 5 批数据，看前向方差、运行方差，以及评估时换同批伙伴的结果。";
   }
+  if(routePage==="bottleneck"){
+    E("lesson-title").textContent="DenseNet-B：4k 瓶颈什么时候省？";
+    E("lesson-intro").textContent="比较同一层的两条路线。拖动层号，让拼接的旧通道变宽，看看额外的 1×1 什么时候开始值得。";
+  }
   if(routePage==="transition"){
     E("lesson-title").textContent="DenseNet：过渡层怎样压缩？";
     E("lesson-intro").textContent="先混合通道，再缩小空间。试着把一个输入通道置零，观察影响如何沿两步传递。";
@@ -7537,15 +7601,17 @@ function route(){
   if(!E("densenet-lab").hidden)setupDenseLab();
   E("densenet-transition").hidden=routePage!=="transition"||routeModel!=="densenet";
   if(!E("densenet-transition").hidden)setupTransitionLab();
+  E("densenet-bottleneck").hidden=routePage!=="bottleneck"||routeModel!=="densenet";
+  if(!E("densenet-bottleneck").hidden)setupDenseBottleneck();
   lastRoute=routeModel+"/"+routePage;
   if(previous&&previous!==lastRoute){
-    const lessonMotionPanel=["overview","lab","cnn-lab","cnn-padding","cnn-stack","cnn-group","cnn-lenet","cnn-inception","resnet-lab","resnet-bn","densenet-lab","densenet-transition","coding"].map(E).find(panel=>!panel.hidden);
+    const lessonMotionPanel=["overview","lab","cnn-lab","cnn-padding","cnn-stack","cnn-group","cnn-lenet","cnn-inception","resnet-lab","resnet-bn","densenet-lab","densenet-transition","densenet-bottleneck","coding"].map(E).find(panel=>!panel.hidden);
     appearUi("lesson-content",lessonMotionPanel);
   }
 }
 function installChapterSearch(){
   const sheet=E("nnlab-search"),button=E("search-open"),input=E("search-input"),list=E("search-list");
-  const extra={"mlp/xor":"异或 XOR ReLU 非线性 线性不可分","rnn/length":"变长 序列 补齐 掩码 padding pack_padded_sequence batch_sizes","mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward 优化器 SGD momentum 动量 缓冲","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","cnn/lab":"互相关 卷积核 共享 梯度 cnn convolution backward","cnn/padding":"padding same valid 填充 边界 补零 偶数核 张量尺寸 stride dilation 步幅 膨胀 空洞卷积", "cnn/stack":"感受野 层叠 stride pooling receptive field 尺寸 通道 maxpool 池化反向 argmax 梯度累加 分类头 全局平均池化 flatten logits","cnn/groups":"分组 通道 混合 groups depthwise 逐通道 点卷积 1x1", "cnn/lenet":"LeNet-5 1998 C3 C5 RBF 部分连接 早期卷积 分类","cnn/inception":"googlenet inception v1 bottleneck 3a 4a 4d concat 辅助头 降通道","cnn/coding":"cnn conv2d notebook 编辑器 torch pytorch 手写分类器","resnet/start":"捷径 残差 加法 shortcut","resnet/lab":"残差 恒等 投影 梯度 加法 projection shortcut","resnet/bn":"BatchNorm BN 归一化 训练评估 方差 running_var 运行均值 momentum train eval","resnet/coding":"手写 basicblock 残差 工作台 conv2d batchnorm2d","densenet/start":"concat 拼接 通道 growth","densenet/lab":"梯度 汇总 增长率 denseblock concat","densenet/coding":"手写 denseblock concat 通道 pytorch 代码 工作台","densenet/transition":"压缩 过渡层 降采样 average pooling avgpool transition 1×1 反向传播 权重共享 倒流 梯度","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度爆炸 梯度裁剪 clip_grad_norm","rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell","rnn/coding":"双向 RNN 手写 stackedbirnn 序列梯度 torch 工作台"};
+  const extra={"mlp/xor":"异或 XOR ReLU 非线性 线性不可分","rnn/length":"变长 序列 补齐 掩码 padding pack_padded_sequence batch_sizes","mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward 优化器 SGD momentum 动量 缓冲","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","cnn/lab":"互相关 卷积核 共享 梯度 cnn convolution backward","cnn/padding":"padding same valid 填充 边界 补零 偶数核 张量尺寸 stride dilation 步幅 膨胀 空洞卷积", "cnn/stack":"感受野 层叠 stride pooling receptive field 尺寸 通道 maxpool 池化反向 argmax 梯度累加 分类头 全局平均池化 flatten logits","cnn/groups":"分组 通道 混合 groups depthwise 逐通道 点卷积 1x1", "cnn/lenet":"LeNet-5 1998 C3 C5 RBF 部分连接 早期卷积 分类","cnn/inception":"googlenet inception v1 bottleneck 3a 4a 4d concat 辅助头 降通道","cnn/coding":"cnn conv2d notebook 编辑器 torch pytorch 手写分类器","resnet/start":"捷径 残差 加法 shortcut","resnet/lab":"残差 恒等 投影 梯度 加法 projection shortcut","resnet/bn":"BatchNorm BN 归一化 训练评估 方差 running_var 运行均值 momentum train eval","resnet/coding":"手写 basicblock 残差 工作台 conv2d batchnorm2d","densenet/start":"concat 拼接 通道 growth","densenet/lab":"梯度 汇总 增长率 denseblock concat","densenet/coding":"手写 denseblock concat 通道 pytorch 代码 工作台","densenet/bottleneck":"DenseNet-B 4k 1x1 瓶颈 卷积参数 乘加 增长率", "densenet/transition":"压缩 过渡层 降采样 average pooling avgpool transition 1×1 反向传播 权重共享 倒流 梯度","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度爆炸 梯度裁剪 clip_grad_norm","rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell","rnn/coding":"双向 RNN 手写 stackedbirnn 序列梯度 torch 工作台"};
   const index=tracks.flatMap(([model,,info,stops])=>stops.filter(([slug])=>slug).map(([slug,title])=>{
     const key=model+"/"+slug;
     return {path:"#"+key,name:names[model],title,terms:(title+" "+names[model]+" "+info+" "+(extra[key]??"")).toLowerCase()};
