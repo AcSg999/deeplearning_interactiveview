@@ -4516,8 +4516,27 @@ function hintSavedVersionDiagnostic(raw){
     text:"反向传播需要的是前向时保存的版本 "+Number(m[2])+"，现在读到版本 "+Number(m[1])+"。报错指出的是使用该值时发现不一致，不能凭这行判断是哪条语句写了它。",
     next:"先选一个失败批次，从前向开始开启 autograd 的异常检测，找到哪个前向运算留下了反向所需的张量。再沿这条张量及与它共享存储的视图，检查从前向到失败的反向之间有没有写回或参数更新。"};
 }
+// This message also covers a direct saved-tensor read, not just loss.backward().
+function hintFreedGraphDiagnostic(raw){
+  const line=String(raw??"").trim();
+  const start=/^(?:RuntimeError:[ \t]*)?Trying to backward through the graph a second time/.exec(line);
+  if(!start)return null;
+  const suffix=line.slice(start[0].length);
+  const full=" (or directly access saved tensors after they have already been freed). Saved intermediate values of the graph are freed when you call .backward() or autograd.grad(). Specify retain_graph=True if you need to backward through the graph a second time or if you need to access saved tensors after calling backward.";
+  if(suffix!==full&&suffix!==".")return null;
+  return {kind:"freed-graph",title:"反向所需的前向缓存已经释放",
+    text:"某次反传或梯度查询已释放前向保存的中间量。报错可能发生在另一次反传，也可能是随后直接读取中间量；这行不能确定是哪处复用了旧图。",
+    next:"先找失败那一行所用的 loss、输出或状态是在哪次 forward 生成的，再查它之前有没有经过 backward 或 autograd.grad。先不要全局加 retain_graph。"};
+}
+function hintFreedGraphClue(observed){
+  return ({
+    same:"如果两项损失共享同一次前向，先确认你要的是「合成一个训练目标」还是「分别取两组梯度」。前者可合成目标再反传一次；后者要保留或重算所需路径，并核对两次之间是否已经更新参数。",
+    next:"把本轮新算的输出和跨轮保留的旧张量分开查，例如隐藏状态、缓存的特征或累计 loss。若只想跨轮传数值，不打算让梯度跨过这条边界，再考虑在边界断开历史；不要把当前 loss 直接断开。",
+    inspect:"如果失败行只是读保存量，先核对它是否可以在释放前观测，或用一次独立前向重新取得。此时不必假设模型还要多反传一次。"
+  })[observed]??"先抄下失败行，并标出产生它所需张量的那次 forward 和第一次梯度调用；没有这三处，不能区分上面的情形。";
+}
 function hintPastedDiagnostic(raw){
-  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintSavedVersionDiagnostic(raw);
+  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw);
   if(evidence)return evidence;
   const matrix=hintMatmulDiagnostic(raw);
   return matrix?{...matrix,kind:"matrix",title:"矩阵乘法报错"}:null;
@@ -4533,11 +4552,11 @@ function hintTraceback(raw){
   // mistaking it for an error or silently jumping to an earlier cause.
   const last=part.at(-1)??"",frames=part.slice(0,-1);
   const hasFrame=frames.some(s=>/^ {2}File ".+", line [1-9]\d{0,8}(?:, in .+)?$/.test(s));
-  const longVersion=last.length>250&&last.startsWith("RuntimeError:")?hintSavedVersionDiagnostic(last):null;
-  const match=longVersion?["","RuntimeError"]:/^((?:[A-Za-z_][\w.]*\.)?[A-Za-z_]\w*)(?:: +.{1,250})?$/.exec(last);
+  const longDiagnostic=last.length>250&&last.startsWith("RuntimeError:")?(hintSavedVersionDiagnostic(last)??hintFreedGraphDiagnostic(last)):null;
+  const match=longDiagnostic?["","RuntimeError"]:/^((?:[A-Za-z_][\w.]*\.)?[A-Za-z_]\w*)(?:: +.{1,250})?$/.exec(last);
   if(!hasFrame||!frames.every(s=>!s.trim()||/^ +\S/.test(s))||!match||!/(?:Error|Exception)$/.test(match[1]))
     return {ambiguous:true};
-  const p=longVersion??hintPastedDiagnostic(last);
+  const p=longDiagnostic??hintPastedDiagnostic(last);
   const disclosure="只看粘贴堆栈的最后一条异常，不采用里面的文件路径或行号。";
   if(p)return {pasted:{...p,next:p.next+" "+disclosure}};
   // The exact exception type is useful; the body can contain paths, values
@@ -4679,6 +4698,19 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
       summary.textContent="为什么 eval 不一定解决？";
       detail.textContent="这句提示说的是归一化用了当前输入的统计量，不证明整个模型在训练。比如当 BatchNorm 不保存 running statistics 时，eval 仍会用当前批次。先核对这一层实际用的统计量，再决定训练和推理该怎么处理。";
       details.append(summary,detail);refine.append(details);
+    }
+    if(q.kind==="freed-graph"){
+      const details=document.createElement("details"),summary=document.createElement("summary"),label=document.createElement("label");
+      const select=document.createElement("select"),clue=document.createElement("p");
+      details.id="hint-freed-graph";details.className="hint-helper";
+      summary.textContent="按失败发生的地方继续排查";
+      label.append("失败发生在 ",select);
+      select.append(new Option("还不确定",""),new Option("同一轮再次求梯度","same"),
+        new Option("后续轮次求梯度","next"),new Option("直接读取保存量","inspect"));
+      clue.setAttribute("role","status");
+      const paint=()=>{clue.textContent=hintFreedGraphClue(select.value)};
+      select.onchange=paint;paint();
+      details.append(summary,label,clue);refine.append(details);
     }
     if(q.kind==="saved-version"){
       const details=document.createElement("details"),summary=document.createElement("summary"),text=document.createElement("p");
