@@ -5660,6 +5660,33 @@ function hintFreedGraphClue(observed){
     inspect:"如果失败行只是读保存量，先核对它是否可以在释放前观测，或用一次独立前向重新取得。此时不必假设模型还要多反传一次。"
   })[observed]??"先抄下失败行，并标出产生它所需张量的那次 forward 和第一次梯度调用；没有这三处，不能区分上面的情形。";
 }
+// Compare the backward seed to the output, not to the input or its parameters.
+function hintGradientShapeDiagnostic(raw){
+  const s=String(raw??"").trim().replace(/^RuntimeError:[ \t]*/,"");
+  const batched=s.startsWith("If `is_grads_batched=True`,");
+  if(s.length>700||s.includes("\n")||(!batched&&!s.startsWith("Mismatch in shape: ")))return null;
+  const m=/(?:^Mismatch in shape: |was detected: )grad_output\[(\d{1,4})\] has a shape of (torch\.Size\(\[[^\]]{0,80}\]\)) and output\[(\d{1,4})\] has a shape of (torch\.Size\(\[[^\]]{0,80}\]\))\.(?: If you only want .* consider using vmap\.)?$/.exec(s);
+  if(!m)return null;
+  const seed=hintShape(m[2]),out=hintShape(m[4]);
+  if(!seed||!out||(!batched&&seed.length===out.length&&seed.every((x,i)=>x===out[i])))return null;
+  return {kind:"gradient-shape",title:batched?"批量反向的起始梯度形状不匹配":"起始梯度和对应输出的形状不匹配",
+    batched,reported:out,
+    text:batched?"is_grads_batched=True 时，起始梯度的首轴是要做的多次反向，不是输出张量自身的批次轴。后面的全部轴要与输出相同。":
+      "传进反向的起始梯度形状是 "+m[2]+"，对应输出是 "+m[4]+"。这里要求逐轴相同，不会广播。",
+    next:batched?"先在调用前查看完整 grad_outputs 和对应输出的 shape。不要直接按报错里可能已切过的梯度形状改代码。":
+      "先查出这份梯度是给哪个输出的，并核对 batch、通道等各轴对应的含义。形状相同不代表权重含义正确。"};
+}
+function hintGradientShapeClue(rawSeed,rawOut,q){
+  const seed=hintShape(rawSeed),out=hintShape(rawOut),same=(a,b)=>a.length===b.length&&a.every((x,i)=>x===b[i]);
+  if(!seed||!out)return "请填运行失败前的完整起始梯度和对应输出形状，标量用 ()。";
+  if(!same(out,q.reported))return "这次填的输出形状与报错不同。先确认是同一次调用中的同一对张量。";
+  if(q.batched&&!seed[0])return "没有可检查的梯度批：请确认完整形状有一个非空的首轴，不要填写取出某一项后的形状。";
+  const got=q.batched?seed.slice(1):seed;
+  if(same(got,out))return "这对形状本身匹配。请核对同一次调用中的其他输出和相应的起始梯度。";
+  if(got.length!==out.length)return "要比较的梯度有 "+got.length+" 个轴，输出有 "+out.length+" 个。"+(q.batched?"已只略过梯度的第一个轴。":"");
+  const diff=out.flatMap((x,i)=>x===got[i]?[]:["输出轴 "+i+"（梯度 "+got[i]+"，输出 "+x+"）"]);
+  return "不匹配："+diff.join("、")+"。"+(q.batched?"比较时只略过 grad_outputs 的首轴。":"先核对这条轴的含义，不做自动 reshape。");
+}
 function hintImplicitGradDiagnostic(raw){
   // Distinct from a complex scalar, a mismatching supplied gradient, or a detached tensor.
   if(!/^(?:RuntimeError:[ \t]*)?grad can be implicitly created only for scalar outputs\.?$/.test(String(raw??"").trim()))return null;
@@ -5816,7 +5843,7 @@ function hintNumpyPurpose(mode,use){
   return "先选下一步要拿这个值做什么，线索才不会把训练和读数混在一起。";
 }
 function hintPastedDiagnostic(raw){
-  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintPool2dExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintNumpyBoundary(raw)??hintSoftLoss(raw)??hintEmptyOptimizer(raw)??hintOptimizerOverlap(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintLayerNormSuffix(raw)??hintGroupNormDiagnostic(raw)??hintClipNonfinite(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
+  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintPool2dExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintNumpyBoundary(raw)??hintSoftLoss(raw)??hintEmptyOptimizer(raw)??hintOptimizerOverlap(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintLayerNormSuffix(raw)??hintGroupNormDiagnostic(raw)??hintClipNonfinite(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintGradientShapeDiagnostic(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
   if(evidence)return evidence;
   const matrix=hintMatmulDiagnostic(raw);
   return matrix?{...matrix,kind:"matrix",title:"矩阵乘法报错"}:null;
@@ -5832,7 +5859,7 @@ function hintTraceback(raw){
   // mistaking it for an error or silently jumping to an earlier cause.
   const last=part.at(-1)??"",frames=part.slice(0,-1);
   const hasFrame=frames.some(s=>/^ {2}File ".+", line [1-9]\d{0,8}(?:, in .+)?$/.test(s));
-  const longDiagnostic=last.length>250&&last.startsWith("RuntimeError:")?(hintSavedVersionDiagnostic(last)??hintFreedGraphDiagnostic(last)??hintClipNonfinite(last)):null;
+  const longDiagnostic=last.length>250&&last.startsWith("RuntimeError:")?(hintSavedVersionDiagnostic(last)??hintFreedGraphDiagnostic(last)??hintClipNonfinite(last)??hintGradientShapeDiagnostic(last)):null;
   const match=longDiagnostic?["","RuntimeError"]:/^((?:[A-Za-z_][\w.]*\.)?[A-Za-z_]\w*)(?:: +.{1,250})?$/.exec(last);
   if(!hasFrame||!frames.every(s=>!s.trim()||/^ +\S/.test(s))||!match||!/(?:Error|Exception)$/.test(match[1]))
     return {ambiguous:true};
@@ -6139,6 +6166,13 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
         const item=document.createElement("li");item.textContent=text;list.append(item);
       }
       details.append(summary,list);refine.append(details);
+    }
+    if(q.kind==="gradient-shape"){
+      const details=document.createElement("details"),summary=document.createElement("summary");
+      details.id="hint-gradient-shape";details.className="hint-helper";
+      summary.textContent="核对失败调用的两份实际形状";
+      details.append(summary);refine.append(details);
+      offerComparison("gradient-shape","核对对应轴",["完整起始梯度 shape","对应输出 shape"],"(2, 3)",(a,b)=>hintGradientShapeClue(a,b,q),details);
     }
     if(q.kind==="implicit-grad"){
       const details=document.createElement("details"),summary=document.createElement("summary"),list=document.createElement("ul");
