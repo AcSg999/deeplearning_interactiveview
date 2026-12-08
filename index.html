@@ -3841,6 +3841,71 @@ function setupInceptionAux(){
   paint(0);
 }
 
+const auxEpochSamples=[{x:.6,y:.4},{x:-.4,y:-.25},{x:.92,y:.66}];
+function inceptionAuxEpochs(weight=.3){
+  let p=[.8,1.4,-.9,1.1,-.6,.7];
+  const inspect=([wA,wD,wT,hM,hA,hD])=>{
+    const rows=auxEpochSamples.map(({x,y})=>{
+      const a=wA*x+.1,d=wD*a-.2,t=wT*d+.3;
+      const eM=hM*t-y,eA=hA*a-y,eD=hD*d-y;
+      const m=eM*hM,dM=m*wT,aM=dM*wD,dA=eD*hD,aD=dA*wD,aA=eA*hA;
+      return {main:.5*eM*eM,auxA:.5*eA*eA,auxD:.5*eD*eD,
+        parts:[aM*x,weight*aA*x,weight*aD*x],grad:[(aM+weight*(aA+aD))*x,
+        (dM+weight*dA)*a,m*d,eM*t,weight*eA*a,weight*eD*d]};
+    });
+    const mean=f=>rows.reduce((sum,r)=>sum+f(r),0)/rows.length;
+    return {main:mean(r=>r.main),auxA:mean(r=>r.auxA),auxD:mean(r=>r.auxD),
+      parts:[0,1,2].map(i=>mean(r=>r.parts[i])),grad:[0,1,2,3,4,5].map(i=>mean(r=>r.grad[i]))};
+  };
+  const seq=[{p,...inspect(p)}];
+  for(let epoch=1;epoch<=5;epoch++){
+    const prior=p,before=inspect(p);
+    p=prior.map((x,i)=>x-.12*before.grad[i]);
+    seq.push({epoch,p,prior,before,...inspect(p)});
+  }
+  return seq;
+}
+globalThis.NNlabAuxEpochs=Object.freeze({trace:inceptionAuxEpochs,examples:()=>structuredClone(auxEpochSamples)});
+function setupInceptionAuxEpochs(){
+  const detail=E("in-aux-epochs-detail"),host=E("in-aux-epochs");
+  const main=inceptionAuxEpochs(0),aux=inceptionAuxEpochs();
+  let at=0;
+  host.innerHTML='<header class="epoch-title"><div><span class="micro">GOOGLENET / FIVE EPOCHS</span><h3>辅助损失怎样改变后续训练？</h3></div><span id="aep-badge" class="phase-tag"></span></header>'+
+    '<div class="epoch-body"><figure><figcaption>对照同一指标 · 主头训练损失</figcaption><div id="aep-chart" class="res-epoch-chart"></div>'+
+    '<p class="micro"><span style="color:var(--accent)">● 主损失 + 辅助损失</span>　<span style="color:var(--ink)">○ 只用主损失</span></p><p id="aep-result"></p></figure>'+
+    '<div class="epoch-readout"><p class="micro">SHARED PARAMETER / 4a</p><strong id="aep-label"></strong><div class="res-summary" id="aep-values"></div><p id="aep-note"></p></div></div>'+
+    '<div class="epoch-control"><button id="aep-prev">上一步</button><button id="aep-play" class="primary">连续播放</button><button id="aep-next">下一步</button>'+timelineMarkup("aep")+'</div>'+
+    '<p class="epoch-note">每轮用同一批 3 条样本求平均梯度，再做一次 SGD（η = 0.12）。沿用原论文两处辅助损失各乘 0.3；这里只训标量链与读出，不代表完整 GoogLeNet 或真实精度。<a href="https://openaccess.thecvf.com/content_cvpr_2015/papers/Szegedy_Going_Deeper_With_2015_CVPR_paper.pdf#page=5">原论文 §5 →</a></p>';
+  const max=Math.max(.001,...[...aux,...main].map(q=>q.main)),X=i=>38+i*61,n=x=>x.toFixed(4);
+  function paint(i){
+    at=i;const a=aux[i],m=main[i];
+    const path=(seq,ink,dash)=>seq.slice(0,i+1).map((q,k)=>[X(k),114-83*q.main/max]).map(([x,y],k,pts)=>
+      (k?'<line x1="'+pts[k-1][0]+'" y1="'+pts[k-1][1]+'" x2="'+x+'" y2="'+y+'" style="stroke:'+ink+(dash?';stroke-dasharray:4 3':'')+'"/>':'')+
+      '<circle cx="'+x+'" cy="'+y+'" r="3" style="fill:'+(dash?'none':ink)+';stroke:'+ink+'"/>').join("");
+    E("aep-chart").innerHTML='<svg viewBox="0 0 360 146" role="img" aria-label="两条主头的训练损失"><line x1="38" y1="114" x2="344" y2="114"/><line x1="38" y1="31" x2="38" y2="114"/><text x="4" y="35">'+max.toFixed(3)+'</text><text x="23" y="118">0</text>'+
+      Array.from({length:6},(_,k)=>'<text x="'+X(k)+'" y="132" text-anchor="middle">'+(k||"初始")+'</text>').join("")+path(main,"var(--ink)",true)+path(aux,"var(--accent)",false)+'</svg>';
+    E("aep-badge").textContent=i?"EPOCH "+i+" / 5":"INITIAL";
+    E("aep-label").textContent=i?"更新 4a 的权重 w₄ₐ":"两个训练目标，同一初始化";
+    E("aep-result").textContent="主头 MSE × ½：有辅助 "+n(a.main)+" · 无辅助 "+n(m.main);
+    const rows=i?[["主头贡献",n(a.before.parts[0])],["4a 和 4d 的辅助贡献",n(a.before.parts[1])+" / "+n(a.before.parts[2])],
+      ["合计梯度",n(a.before.grad[0])],["有辅助 · w₄ₐ",n(a.prior[0])+" → "+n(a.p[0])],["无辅助 · w₄ₐ",n(m.prior[0])+" → "+n(m.p[0])]]:
+      [["共同的 w₄ₐ 初值",n(a.p[0])],["辅助头", "4a · 4d"]];
+    E("aep-values").innerHTML=rows.map(([k,v])=>'<div><b>'+k+'</b><code>'+v+'</code></div>').join("");
+    E("aep-note").textContent=!i?"同权重时两边的主头输出相同，第一次反向才会让共享权重的更新不同。":
+      i===1?"辅助损失没直接传到后段，两边第一次后段主干更新相同；但 4a 已走出不同一步。":
+      "后续轮次的输入特征可能已变，主头梯度也可能不同。推理移除辅助头，不会撤销训练过的共享权重。";
+  }
+  const tl=connectTimeline({prefix:"aep",playId:"aep-play",prevId:"aep-prev",nextId:"aep-next",
+    position:()=>at,end:()=>5,render:paint,interval:1010,label:i=>i?"第 "+i+" 轮":"初始权重",onStart:()=>framePlayback(detail)});
+  detail.querySelector("summary").onclick=()=>{
+    if(!detail.open){
+      activeTimeline?.();
+      requestAnimationFrame(()=>{if(detail.open&&detail.getBoundingClientRect().bottom>innerHeight)framePlayback(detail)});
+    }
+  };
+  detail.ontoggle=()=>{if(!detail.open)tl.pause()};
+  paint(0);
+}
 function setupInception(){
   const host=E("cnn-inception");
   host.innerHTML='<section id="in-player" class="inception-sheet" aria-labelledby="in-title"><header class="in-head">'+
@@ -3860,6 +3925,7 @@ function setupInception(){
     '<a href="https://openaccess.thecvf.com/content_cvpr_2015/papers/Szegedy_Going_Deeper_With_2015_CVPR_paper.pdf#page=5">原论文表 1</a></p></section>'+
     '<details class="stack-code" id="in-back-detail"><summary>反向实验 · 拼接怎么把梯度传回四路？</summary><section id="in-back"></section></details>'+
     '<details class="stack-code" id="in-aux-detail"><summary>训练实验 · 辅助损失怎么改变梯度？</summary><section id="in-aux-lab"></section></details>'+
+    '<details class="stack-code" id="in-aux-epochs-detail"><summary>五轮对照 · 加辅助损失后，主头还会一样吗？</summary><section id="in-aux-epochs" class="epoch-panel"></section></details>'+
     '<details class="stack-code"><summary id="in-torch-label"></summary><pre id="in-torch"><code></code></pre>'+
     '<p>可复制到独立 Python 环境验证形状与权重数；不是整网或预训练权重。<a href="#cnn/coding">先手写一个 CNN →</a></p></details>';
   const lanes=E("in-lanes"),slices=E("in-slices"),nums=v=>v.toLocaleString("en-US");
@@ -3928,7 +3994,7 @@ function setupInception(){
   E("in-reduce").onchange=update;
   lanes.onclick=e=>{const node=e.target.closest("button[data-lane]");if(node){branch=+node.dataset.lane;timeline.seek(2)}};
   E("in-train").onchange=trainView;
-  paint(0);trainView();setupInceptionBackward();setupInceptionAux();
+  paint(0);trainView();setupInceptionBackward();setupInceptionAux();setupInceptionAuxEpochs();
 }
 
 // This small regression task shares the real single-kernel derivative used
