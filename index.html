@@ -81,6 +81,18 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .seq-node.now rect{fill:var(--mint);stroke:var(--teal);stroke-width:2;animation:seq-ping .46s ease-out}
 .seq-node.right.now rect{stroke:var(--violet)}.seq-back .seq-wire{stroke:var(--backward);opacity:.85}
 #rnn-abstract-caption{color:var(--muted);font-size:.9rem;margin:7px 0 10px}
+#pyr-flow{margin-block:13px;border-block:1px solid var(--line);padding-block:12px;scroll-margin-top:74px}
+#pyr-flow .epoch-title h3{margin:3px 0;color:var(--ink)}
+#pyr-flow label{font-size:.8rem;color:var(--muted)}#pyr-flow input{accent-color:var(--accent)}
+#pf-stage{display:block;width:100%;max-height:320px;background:var(--wash);border:1px solid var(--line);border-radius:8px}
+.pf-rule{stroke:var(--line)}.pf-outline{fill:none;stroke:var(--line);stroke-dasharray:3 2}
+.pf-name{font:700 13px system-ui;fill:var(--ink)}.pf-shape{font:12px var(--mono);fill:var(--muted)}
+.pf-tile rect{fill:var(--surface);stroke:var(--line)}.pf-tile text{fill:var(--ink);font:700 11px var(--mono);text-anchor:middle}
+.pf-seen text,.pf-wait text{fill:var(--muted)}.pf-live rect,.pf-move rect{stroke:var(--accent)}
+.pf-forward rect{stroke:var(--blue)}.pf-reverse rect{stroke:var(--violet)}.pf-forward text,.pf-reverse text{font-size:9px}
+.pf-link{fill:none;marker-end:url(#pf-arrow)}.pf-link.pf-forward{stroke:var(--blue)}.pf-link.pf-reverse{stroke:var(--violet)}
+.pf-caption{display:flex;flex-wrap:wrap;gap:5px 16px;align-items:baseline;min-height:40px;padding:8px 0;color:var(--ink);font-size:.85rem}
+.pf-caption code{color:var(--muted);font-size:.78rem}
 #rnn-pyramid .sim-heading{margin-bottom:8px}
 @keyframes seq-ping{from{opacity:.35}to{opacity:1}}
 @media(prefers-reduced-motion:reduce){.seq-node.now rect{animation:none}}
@@ -2226,12 +2238,125 @@ function setupPyramidPairs(){
   E("pp-detail").ontoggle=e=>{if(!e.target.open)t.pause()};
   draw(0);
 }
+function pyramidFlow(zero=false){
+  const levels=[Array.from({length:8},(_,i)=>zero&&i===1?[0,0]:[i+1,(i+1)%3-1])];
+  for(let l=0;l<2;l++){
+    const src=levels.at(-1),input=src.filter((_,i)=>i%2===0).map((v,i)=>v.concat(src[i*2+1]));
+    const out=input.map(()=>[0,0]);
+    for(let i=0;i<input.length;i++){
+      const [a,b,c,d]=input[i];
+      out[i][0]=a-b+c-d+(out[i-1]?.[0]??0)/2;
+    }
+    for(let i=input.length-1;i>=0;i--){
+      const [a,b,c,d]=input[i];
+      out[i][1]=a+b-c-d+(out[i+1]?.[1]??0)/2;
+    }
+    levels.push(input,out);
+  }
+  return levels;
+}
+globalThis.NNlabPyramidFlow=pyramidFlow;
+function setupPyramidFlow(){
+  const lab=E("pyr-flow"),names=["已有下层状态","两帧拼成一个输入","第 2 层双向递推","再次拼接","第 3 层双向递推"];
+  lab.innerHTML='<header class="epoch-title"><div><span class="micro">PYRAMID / FEATURE FLOW</span><h3>8 → 4 → 2：拼接和递推是两回事</h3></div><label><input type="checkbox" id="pf-zero"> 将首层 c₂ 置零</label></header>'+
+    '<div class="controls seq-transport"><button id="pf-prev">上一步</button><button id="pf-play" class="primary">连续播放</button><button id="pf-next">下一步</button>'+timelineMarkup("pf")+'</div>'+
+    '<svg id="pf-stage" viewBox="0 0 760 260" role="img" aria-label="追踪八个下层状态、两次拼接和两次双向递推"></svg>'+
+    '<div class="pf-caption"><b id="pf-phase"></b><code id="pf-value"></code></div>'+
+    '<p class="sim-note">教学用固定权重的线性 BiRNN，不是论文的 pBLSTM。两方向各输出一维，初始状态为 0；递推系数均为 ½。置零不会删除位置。</p>';
+  const svg=E("pf-stage"),seek=E("pf-seek"),btn=E("pf-play"),reduce=matchMedia("(prefers-reduced-motion: reduce)");
+  const labels=["已有状态","配对输入","第二层状态","配对输入","第三层状态"];
+  const x=(i,n)=>131+(i+.5)*616/n,y=r=>27+r*51;
+  const fmt=v=>typeof v==="number"?String(Math.round(v*1000)/1000):v;
+  const tile=(cx,cy,a,k,w=62)=>'<g class="pf-tile pf-'+k+'" transform="translate('+cx+' '+cy+')"><rect x="'+(-w/2)+'" y="-13" width="'+w+'" height="26" rx="4"/><text y="4">'+a.map(fmt).join(", ")+'</text></g>';
+  let at=0,raf=null,last=null,shown=-1,data=pyramidFlow();
+  function paint(){
+    const row=Math.floor(at),next=row+1,f=at-row,p=f*f*(3-2*f);
+    let html='<defs><marker id="pf-arrow" markerWidth="5" markerHeight="5" refX="4.5" refY="2.5" orient="auto"><path d="M0 0L5 2.5L0 5Z" fill="context-stroke"/></marker></defs>',moving="";
+    data.forEach((values,r)=>{
+      html+='<path class="pf-rule" d="M8 '+(y(r)+23)+'H749"/><text class="pf-name" x="12" y="'+(y(r)-2)+'">'+labels[r]+'</text><text class="pf-shape" x="12" y="'+(y(r)+13)+'">'+values.length+' × '+values[0].length+'</text>';
+      values.forEach((v,i)=>{
+        const a=x(i,values.length),b=y(r),k=r===row?"live":r<row?"seen":"wait";
+        if(v.length===2)html+=tile(a,b,r<=row?v:["·"],k,values.length>4?62:98);
+        else {
+          html+='<rect class="pf-outline" x="'+(a-67)+'" y="'+(b-16)+'" width="134" height="32" rx="5"/>';
+          html+=tile(a-33,b,r<=row?v.slice(0,2):["·"],k)+tile(a+33,b,r<=row?v.slice(2):["·"],k);
+        }
+      });
+    });
+    if(f>0&&next<=4&&!reduce.matches){
+      const values=data[row],dest=data[next];
+      values.forEach((v,i)=>{
+        const sx=x(i,values.length);
+        if(next%2===1){
+          const tx=x(i>>1,dest.length)+(i%2?33:-33);
+          moving+=tile(sx+(tx-sx)*p,y(row)+51*p,v,"move");
+        }else if(p<.48){
+          moving+=tile(sx,y(row)+51*p/.48,v,"move",122);
+        }else {
+          const progress=(p-.48)*values.length/.52;
+          if(i<progress){
+            if(i>0)moving+='<path class="pf-link pf-forward" d="M'+(x(i-1,values.length)-18)+' '+(y(next)-13)+'v-7H'+(sx-18)+'v5"/>';
+            moving+=tile(sx-18,y(next),[dest[i][0]],"forward",34);
+          }
+          if(values.length-1-i<progress){
+            if(i+1<values.length)moving+='<path class="pf-link pf-reverse" d="M'+(x(i+1,values.length)+18)+' '+(y(next)+13)+'v6H'+(sx+18)+'v-5"/>';
+            moving+=tile(sx+18,y(next),[dest[i][1]],"reverse",34);
+          }
+        }
+      });
+    }
+    svg.innerHTML=html+'<g id="pf-packets">'+moving+'</g>';
+    seek.value=at;
+    if(shown!==row){
+      shown=row;
+      E("pf-phase").textContent=names[row];
+      E("pf-value").textContent=[
+        "c₂ = ["+data[0][1].join(", ")+"]",
+        "u₁ = ["+data[1][0].join(", ")+"]",
+        "本格输入 [a,b,c,d]：→ fᵢ = a−b+c−d+½fᵢ₋₁；← bᵢ = a+b−c−d+½bᵢ₊₁",
+        "v₁ = ["+data[3][0].join(", ")+"]",
+        "顶层第一格 = ["+data[4][0].join(", ")+"]"
+      ][row];
+      seek.nextElementSibling.textContent=(row+1)+" / 5";
+      seek.setAttribute("aria-valuetext",names[row]);
+    }
+    E("pf-prev").disabled=at===0;E("pf-next").disabled=at===4;
+  }
+  function pause(){
+    if(raf!==null)cancelAnimationFrame(raf);
+    raf=null;last=null;if(activeTimeline===pause)activeTimeline=null;
+    btn.textContent=at===4?"重播":"连续播放";
+  }
+  function go(v){pause();at=Math.max(0,Math.min(4,v));paint()}
+  function tick(ts){
+    if(!lab.isConnected||lab.closest("[hidden]")){pause();return}
+    if(last!==null)at=Math.min(4,at+Math.min(80,ts-last)/1450);
+    last=ts;paint();
+    if(at===4)pause();else raf=requestAnimationFrame(tick);
+  }
+  seek.max=4;seek.step=.01;seek.oninput=()=>go(+seek.value);
+  seek.onkeydown=e=>{
+    const delta={ArrowRight:1,ArrowUp:1,ArrowLeft:-1,ArrowDown:-1}[e.key];
+    if(delta){e.preventDefault();go(delta>0?Math.floor(at)+1:Math.ceil(at)-1)}
+  };
+  E("pf-prev").onclick=()=>go(Math.ceil(at)-1);
+  E("pf-next").onclick=()=>go(Math.floor(at)+1);
+  E("pf-zero").onchange=e=>{pause();data=pyramidFlow(e.target.checked);shown=-1;paint()};
+  btn.onclick=()=>{
+    if(raf!==null){pause();return}
+    activeTimeline?.();
+    if(at===4)at=0;
+    framePlayback(lab);activeTimeline=pause;btn.textContent="暂停";paint();raf=requestAnimationFrame(tick);
+  };
+  paint();
+}
 function pyramidDemo(){
   const el=E("rnn-pyramid");if(!el)return;
   const widths=[8,4,2],end=14;
   let beat=0;
   el.innerHTML='<div class="sim-heading"><div><span class="micro">ARCHITECTURE / PYRAMID RNN</span><h2>层越高，时间轴越短</h2></div><span id="pyr-count" class="phase-tag"></span></div>'+
     '<p>普通深层 BiRNN 对同一个时间位叠层；金字塔网络把下层相邻两个位置的输出拼接，作为上层的一个位置。这里模拟 8 帧，三层分别有 8、4、2 个位置。原论文用的是双向 LSTM。框里的 h₁ 表示位置 1 的状态；上排从右向左，下排从左向右。<a href="https://research.google.com/pubs/archive/44926.pdf#page=4">查看 LAS 论文 §3.1</a>。</p>'+
+    '<section id="pyr-flow" aria-label="金字塔数值演示"></section>'+
     '<div id="pyr-player" class="seq-player"><div class="controls seq-transport" aria-label="金字塔播放控制"><button id="pyr-prev">上一步</button><button id="pyr-play" class="primary">播放</button><button id="pyr-next">下一步</button><button id="pyr-reset">回到输入</button>'+timelineMarkup("pyr")+'</div>'+
     '<div id="pyr-graph" class="seq-graph" tabindex="0" aria-label="完整金字塔框图"></div>'+
     '<div id="pyr-step" class="step" aria-live="polite"></div></div>'+
@@ -2266,7 +2391,7 @@ function pyramidDemo(){
     const b=e.target.closest("[data-beat]");if(!b)return;
     timeline.seek(+b.dataset.beat);el.querySelector('[data-beat="'+beat+'"]').focus();
   };
-  paintPyramid();setupPyramidPairs();
+  paintPyramid();setupPyramidPairs();setupPyramidFlow();
 }
 
 const recurrentTrainData=[
