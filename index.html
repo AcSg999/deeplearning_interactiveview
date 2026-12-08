@@ -1082,6 +1082,17 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .po-rows{list-style:none;margin:6px 0 1px;padding:0;display:grid;gap:3px;color:var(--muted);font:.79rem var(--mono)}
 .po-rows li{display:flex;align-items:center;justify-content:space-between;gap:4px;min-height:24px;padding:2px 7px;border:1px solid var(--line)}
 .po-rows li[data-track]{border-color:var(--accent);color:var(--ink);background:var(--wash)}
+#ap-detail{scroll-margin-top:68px}
+.ap-grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,.75fr) minmax(0,1.25fr);border:1px solid var(--line);border-radius:8px}
+.ap-grid figure{min-width:0;margin:0;padding:8px}
+.ap-grid figure+figure{border-inline-start:1px solid var(--line)}
+.ap-grid figcaption{min-height:2.1em;font-size:.78rem;font-weight:650}
+.ap-grid table{width:100%;border-collapse:collapse;table-layout:fixed}
+.ap-grid td{height:34px;border:1px solid var(--line);color:var(--ink);text-align:center;font:.73rem var(--mono)}
+.ap-grid td[data-focus=true]{background:var(--wash);box-shadow:inset 0 -2px var(--accent);font-weight:700}
+.ap-grid small{display:block;color:var(--muted);font-size:.83em}
+#ap-player .dw-caption{min-height:2.6em}
+#ap-player .dw-caption b{flex:none}
 .re-grid{width:100%;table-layout:fixed;border:1px solid var(--line);border-collapse:collapse;font-size:.78rem}
 .re-grid :is(td,th){text-align:center;padding:6px 3px;border-bottom:1px solid var(--line);border-inline-end:1px solid var(--line)}
 .re-grid thead th,.re-grid tbody th{background:var(--wash);color:var(--muted)}
@@ -3318,6 +3329,72 @@ function tracePoolGrad(stride,tie,kind="max"){
   return {kind,x,rows,cols,ops,passes};
 }
 globalThis.NNlabPoolGrad=Object.freeze({trace:tracePoolGrad});
+function traceAdaptivePool(shape){
+  const [h,w]=shape===0?[4,6]:[5,7],g=[[1,2,3],[4,5,6]];
+  const x=Array.from({length:h},(_,r)=>Array.from({length:w},(_,c)=>r*w+c+1));
+  const dx=x.map(row=>row.map(()=>0)),uses=x.map(row=>row.map(()=>0));
+  const windows=g.flatMap((row,i)=>row.map((grad,j)=>{
+    const a=Math.floor(i*h/2),b=Math.ceil((i+1)*h/2),c=Math.floor(j*w/3),d=Math.ceil((j+1)*w/3);
+    const size=(b-a)*(d-c),share=grad/size;
+    let sum=0;
+    for(let r=a;r<b;r++)for(let s=c;s<d;s++){sum+=x[r][s];dx[r][s]+=share;uses[r][s]++}
+    return {a,b,c,d,size,share,sum,grad,y:sum/size};
+  }));
+  return {x,h,w,g,dx,uses,windows};
+}
+globalThis.NNlabAdaptivePool=Object.freeze({trace:traceAdaptivePool});
+function setupAdaptivePool(){
+  const detail=E("ap-detail"),host=E("ap-player");
+  host.innerHTML='<div class="epoch-title"><div><span class="micro">自适应平均池化 / FIXED OUTPUT SIZE</span><h3>输出一样大，输入窗口还一样吗？</h3></div><span class="phase-tag">2 × 3</span></div>'+
+    '<div class="dw-config"><label for="ap-shape">输入大小 <select id="ap-shape"><option value="0">4 × 6</option><option value="1">5 × 7</option></select></label>'+
+    '<label for="ap-focus">追踪输出格 <select id="ap-focus">'+Array.from({length:6},(_,i)=>'<option value="'+i+'">('+(i/3|0)+', '+i%3+')</option>').join("")+'</select></label></div>'+
+    '<div class="ap-grid"><figure><figcaption>输入与当前窗口</figcaption><div id="ap-x"></div></figure>'+
+    '<figure><figcaption>输出均值 / 上游梯度</figcaption><div id="ap-y"></div></figure>'+
+    '<figure><figcaption id="ap-grad-title">输入梯度</figcaption><div id="ap-dx"></div></figure></div>'+
+    '<div class="dw-caption"><b id="ap-beat"></b><span id="ap-note"></span></div>'+
+    '<div class="pad-transport"><button id="ap-prev">上一步</button><button id="ap-play" class="primary">连续播放</button><button id="ap-next">下一步</button>'+timelineMarkup("ap")+'</div>'+
+    '<details class="stack-code"><summary>PyTorch 对照 · 固定输出形状</summary><pre><code id="ap-code"></code></pre>'+
+    '<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.AdaptiveAvgPool2d.html">PyTorch：AdaptiveAvgPool2d</a></details>';
+  const beats=["定输出","找窗口","求均值","分回当前窗","加总重叠"];
+  let shape=0,focus=0,at=0,data=traceAdaptivePool(0);
+  const number=v=>Number(v.toFixed(3)).toString();
+  function grid(values,label,entry){
+    return '<table aria-label="'+label+'"><tbody>'+values.map((row,r)=>'<tr>'+row.map((v,c)=>{
+      const [value,marked,sub]=entry(v,r,c);
+      return '<td'+(marked?' data-focus="true"':'')+'><span>'+value+'</span>'+(sub==null?"":'<small>'+sub+'</small>')+'</td>';
+    }).join("")+'</tr>').join("")+'</tbody></table>';
+  }
+  function paint(i){
+    at=i;
+    const {x,g,dx,uses,windows}=data,o=windows[focus],hit=(r,c)=>r>=o.a&&r<o.b&&c>=o.c&&c<o.d;
+    E("ap-x").innerHTML=grid(x,"输入图",(v,r,c)=>[v,i>=1&&hit(r,c)]);
+    E("ap-y").innerHTML=grid(g,"池化输出",(v,r,c)=>[i>=2?number(windows[3*r+c].y):"·",i>=1&&r*3+c===focus,i>=3?"g "+v:null]);
+    E("ap-grad-title").textContent=i===3?"当前窗的梯度贡献":i===4?"总输入梯度（n = 覆盖窗口数）":"输入梯度";
+    E("ap-dx").innerHTML=grid(dx,"输入梯度",(v,r,c)=>[
+      i===4?number(v):i===3?number(hit(r,c)?o.share:0):"·",
+      i===3?hit(r,c):i===4&&uses[r][c]>1,i===4?"n "+uses[r][c]:null]);
+    E("ap-beat").textContent=beats[i];
+    E("ap-note").textContent=[
+      "先指定输出 2 × 3，再按输入尺寸推算每个窗口；每个通道单独做。本例使用一张固定的教学特征图，不训练参数。",
+      "行取 ["+o.a+", "+o.b+")，列取 ["+o.c+", "+o.d+")。左端向下取整，右端向上取整；从 0 数，右端不含。",
+      "当前格取 "+o.size+" 项的均值："+o.sum+" ÷ "+o.size+" = "+number(o.y)+"。",
+      "只追踪选中输出：上游梯度 "+o.grad+" ÷ "+o.size+" ≈ "+number(o.share)+"，写给它覆盖的每一格。",
+      shape?"尺寸不能整除，输入格可能被多个窗口覆盖。高亮 n > 1；各窗贡献相加，不再取一次平均。":"这组尺寸可整除，每个输入只被覆盖一次。切到 5 × 7，对照为什么会出现额外的梯度。"
+    ][i];
+  }
+  function example(){
+    E("ap-code").textContent="import torch\nfrom torch import nn\nx = torch.tensor("+JSON.stringify(data.x)+", dtype=torch.float64, requires_grad=True)\n"+
+      "y = nn.AdaptiveAvgPool2d((2, 3))(x[None, None])\ng = x.new_tensor("+JSON.stringify(data.g)+")[None, None]\ny.backward(g)\nprint(y[0, 0])\nprint(x.grad)";
+  }
+  const t=connectTimeline({prefix:"ap",playId:"ap-play",prevId:"ap-prev",nextId:"ap-next",
+    position:()=>at,end:()=>4,render:paint,interval:1050,label:i=>beats[i],onStart:()=>framePlayback(detail)});
+  E("ap-shape").onchange=()=>{shape=+E("ap-shape").value;data=traceAdaptivePool(shape);t.seek(0);example()};
+  E("ap-focus").onchange=()=>{focus=+E("ap-focus").value;t.seek(at)};
+  detail.querySelector("summary").onclick=()=>{if(!detail.open){activeTimeline?.();requestAnimationFrame(()=>{if(detail.open)framePlayback(detail)})}};
+  detail.ontoggle=()=>{if(detail.isConnected&&!detail.open)t.pause()};
+  paint(0);example();return t;
+}
+
 function setupPoolGrad(){
   E("cnn-stack").innerHTML=stackLenses("pool")+
     '<section class="cnn-stack-sheet" id="cnn-pool-player" aria-labelledby="pool-title">'+
@@ -3332,6 +3409,7 @@ function setupPoolGrad(){
     '<div class="head-detail" id="pool-window-copy"></div>'+
     '<div class="stack-transport"><button id="pool-prev">上一步</button><button class="primary" id="pool-play">连续播放</button><button id="pool-next">下一步</button>'+timelineMarkup("pool")+'</div>'+
     '<p class="stack-note"><span id="pool-kind-note"></span></p></section>'+
+    '<details class="stack-code" id="ap-detail"><summary>进阶 · 自适应平均池化为什么会重叠？</summary><section id="ap-player" class="epoch-panel"></section></details>'+
     '<details class="stack-code"><summary>PyTorch 对照：复现当前算子和 backward</summary><pre><code id="pool-demo-code"></code></pre>'+
     '<p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.MaxPool2d.html">MaxPool2d</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.AvgPool2d.html">AvgPool2d</a> · <a href="#cnn/coding">去手写 CNN →</a></p></details>';
   let frame=0,stride=1,tie=false,kind="max",data=tracePoolGrad(stride,tie,kind);
@@ -3396,10 +3474,12 @@ function setupPoolGrad(){
   E("pool-kind").onchange=()=>{
     kind=E("pool-kind").value; data=tracePoolGrad(stride,tie,kind);t.seek(frame);snippet();
   };
-  E("lens-stack").onclick=()=>{t.pause();setupCnnStack();E("lens-stack").focus()};
-  E("lens-head").onclick=()=>{t.pause();setupCnnHead();E("lens-head").focus()};
-  E("lens-mean").onclick=()=>{t.pause();setupLossMean();E("lens-mean").focus()};
-  E("lens-stable").onclick=()=>{t.pause();setupCnnStable();E("lens-stable").focus()};
+  const adaptive=setupAdaptivePool();
+  const pause=()=>{t.pause();adaptive.pause()};
+  E("lens-stack").onclick=()=>{pause();setupCnnStack();E("lens-stack").focus()};
+  E("lens-head").onclick=()=>{pause();setupCnnHead();E("lens-head").focus()};
+  E("lens-mean").onclick=()=>{pause();setupLossMean();E("lens-mean").focus()};
+  E("lens-stable").onclick=()=>{pause();setupCnnStable();E("lens-stable").focus()};
   render(0);snippet();
 }
 
