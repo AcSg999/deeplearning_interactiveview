@@ -4928,8 +4928,27 @@ function hintBatchProductClue(rawA,rawB,q){
   if(a[2]!==b[1])pieces.push("再核对左最后一轴与右中间一轴是否表示同一个特征维；改变批次数无法修好 K");
   return pieces.join("。")+"。";
 }
+// Same-shape inputs take the probability-target branch before dtype checks.
+function hintSoftLoss(raw){
+  const line=String(raw??"").trim();
+  const dtype=/^(?:RuntimeError:[ \t]*)?Expected floating point type for target with class probabilities, got (Long|Int|Short|Char|Byte|Bool|ComplexFloat|ComplexDouble|ComplexHalf)\.?$/.exec(line);
+  const ignore=/^(?:RuntimeError:[ \t]*)?ignore_index is not supported for floating point target\.?$/.test(line);
+  if(!dtype&&!ignore)return null;
+  return {kind:"soft-loss",issue:ignore?"ignore":"dtype",
+    title:ignore?"概率标签不能这样使用 ignore_index":"交叉熵把同形状的目标当成类别概率",
+    text:ignore?"这次走的是概率标签分支，不是整数类别编号分支；单个忽略编号不会替你屏蔽位置。":
+      "PyTorch 看到目标形状与 logits 相同，进入概率标签分支；但目标类型是 "+dtype[1]+"。这句不能说明你本来希望用哪种标签。",
+    next:"先确认目标表示概率分布，还是每个样本／像素一个类别编号。不要只改 dtype，让错误消失却换了训练含义。"};
+}
+function hintSoftLossClue(intent){
+  return ({
+    hard:"整数编号不带类别轴。先看标签是不是整型 one-hot；如果每个位置确实只有一个类别，核对目标应是去掉类别轴后的形状，保留有效编号与原来的忽略标记。",
+    soft:"概率标签要保留完整类别轴、使用浮点，并核对每个位置在类别轴上的值合法且和为 1。先确认这些分布是有意构造的，不要把普通整数标签直接当概率。",
+    masked:"保留软分布时，先拿到逐位置损失，再用独立掩码选择有效位置。分母按你的有效位置和权重约定定，单独处理全掩码；不要照搬整数标签的权重分母。"
+  })[intent]??"先说一下标签的含义：编号、概率分布，还是本来打算忽略部分位置？";
+}
 function hintPastedDiagnostic(raw){
-  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
+  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintSoftLoss(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
   if(evidence)return evidence;
   const matrix=hintMatmulDiagnostic(raw);
   return matrix?{...matrix,kind:"matrix",title:"矩阵乘法报错"}:null;
@@ -5082,6 +5101,18 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
   function showPasted(q,fromDraft=false){
     presentEvidence(q.kind==="grad-observation"?q.title:(fromDraft?"当前运行的":"你贴出的")+q.title,q.text,q.next);
     if(q.kind==="cat")offerConcatCheck(q);
+    if(q.kind==="soft-loss"){
+      const details=document.createElement("details"),summary=document.createElement("summary"),label=document.createElement("label");
+      const select=document.createElement("select"),body=document.createElement("p");
+      details.id="hint-soft-loss";details.className="hint-helper";
+      summary.textContent="按标签的真实含义给下一步";
+      label.append("我希望目标表示 ",select);select.id="hint-soft-loss-intent";
+      select.append(new Option("先选择",""),new Option("每个位置的一个类别编号","hard"),
+        new Option("每个位置的类别概率分布","soft"),new Option("带无效位置掩码的概率分布","masked"));
+      body.setAttribute("role","status");body.id="hint-soft-loss-clue";
+      select.onchange=()=>{body.textContent=hintSoftLossClue(select.value)};
+      details.append(summary,label,body);refine.append(details);
+    }
     if(q.kind==="batch-product"){
       const details=document.createElement("details"),summary=document.createElement("summary");
       details.id="hint-batch-product";details.className="hint-helper";
