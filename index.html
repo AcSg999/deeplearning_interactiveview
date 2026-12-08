@@ -5726,6 +5726,27 @@ function hintFreedGraphClue(observed){
     inspect:"如果失败行只是读保存量，先核对它是否可以在释放前观测，或用一次独立前向重新取得。此时不必假设模型还要多反传一次。"
   })[observed]??"先抄下失败行，并标出产生它所需张量的那次 forward 和第一次梯度调用；没有这三处，不能区分上面的情形。";
 }
+function hintStackDiagnostic(raw){
+  const m=/^(?:RuntimeError:[ \t]*)?stack expects each tensor to be equal size, but got (\[[^\]\r\n]{0,80}\]) at entry (\d{1,6}) and (\[[^\]\r\n]{0,80}\]) at entry (\d{1,6})\.?$/.exec(String(raw??"").trim());
+  if(!m)return null;
+  const a=hintShape(m[1]),b=hintShape(m[3]),i=Number(m[2]),j=Number(m[4]);
+  if(!a||!b||i===j||i<0||j<0)return null;
+  const diff=a.flatMap((x,k)=>x===b[k]?[]:[k]);
+  if(a.length===b.length&&!diff.length)return null;
+  return {kind:"stack-shape",rank:a.length!==b.length,diff,
+    title:"堆叠输入的形状不一致",
+    text:"列表项 "+i+" 为 "+m[1]+"，列表项 "+j+" 为 "+m[3]+"。stack 新增一条轴，输入必须先完全同形；换 dim 不会消掉原有差异。",
+    next:a.length!==b.length?"先查这两项为何分别有 "+a.length+" 和 "+b.length+" 个轴，尤其留意索引是否去掉了一条轴。":
+      "先核对 "+diff.map(k=>"输入轴 "+k+"（"+a[k]+" 对 "+b[k]+"）").join("、")+" 是有意不同，还是输入处理漏了一步。"};
+}
+function hintStackIntent(q,intent){
+  if(intent==="new")return "若新轴要区分样本，就保留 stack 的含义。先检查数据预处理是否应该产生同一形状；不要只把维度数字改得一致。";
+  if(intent==="existing")return q.rank||q.diff.length!==1
+    ?"这两项也不能只沿一条现有轴直接 cat：轴数不同或不止一轴不符。先检查语义和形状，不把 cat 当成消错手段。"
+    :"只看这两项，可以沿原输入的轴 "+q.diff[0]+" 拼接，但结果没有新的样本轴。先确认下游需要合并长度，而非保留样本身份；其余列表项也要核对。";
+  if(intent==="ragged")return "若长度本来就不同，先决定下游要分别处理，还是需要补齐后保留有效长度或掩码。若错误来自 DataLoader，先看组批处收到的原始样本；不要裁掉真实数据只为消除报错。";
+  return "先选你需要的输出结构。单凭尺寸，不能判断应该新增样本轴、拼接长度，还是保留变长输入。";
+}
 // Compare the backward seed to the output, not to the input or its parameters.
 function hintGradientShapeDiagnostic(raw){
   const s=String(raw??"").trim().replace(/^RuntimeError:[ \t]*/,"");
@@ -5909,7 +5930,7 @@ function hintNumpyPurpose(mode,use){
   return "先选下一步要拿这个值做什么，线索才不会把训练和读数混在一起。";
 }
 function hintPastedDiagnostic(raw){
-  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintPool2dExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintNumpyBoundary(raw)??hintSoftLoss(raw)??hintEmptyOptimizer(raw)??hintOptimizerOverlap(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintLayerNormSuffix(raw)??hintGroupNormDiagnostic(raw)??hintClipNonfinite(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintGradientShapeDiagnostic(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
+  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintPool2dExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintNumpyBoundary(raw)??hintSoftLoss(raw)??hintEmptyOptimizer(raw)??hintOptimizerOverlap(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintLayerNormSuffix(raw)??hintGroupNormDiagnostic(raw)??hintClipNonfinite(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintStackDiagnostic(raw)??hintGradientShapeDiagnostic(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
   if(evidence)return evidence;
   const matrix=hintMatmulDiagnostic(raw);
   return matrix?{...matrix,kind:"matrix",title:"矩阵乘法报错"}:null;
@@ -5925,7 +5946,7 @@ function hintTraceback(raw){
   // mistaking it for an error or silently jumping to an earlier cause.
   const last=part.at(-1)??"",frames=part.slice(0,-1);
   const hasFrame=frames.some(s=>/^ {2}File ".+", line [1-9]\d{0,8}(?:, in .+)?$/.test(s));
-  const longDiagnostic=last.length>250&&last.startsWith("RuntimeError:")?(hintSavedVersionDiagnostic(last)??hintFreedGraphDiagnostic(last)??hintClipNonfinite(last)??hintGradientShapeDiagnostic(last)):null;
+  const longDiagnostic=last.length>250&&last.startsWith("RuntimeError:")?(hintSavedVersionDiagnostic(last)??hintFreedGraphDiagnostic(last)??hintClipNonfinite(last)??hintGradientShapeDiagnostic(last)??hintStackDiagnostic(last)):null;
   const match=longDiagnostic?["","RuntimeError"]:/^((?:[A-Za-z_][\w.]*\.)?[A-Za-z_]\w*)(?:: +.{1,250})?$/.exec(last);
   if(!hasFrame||!frames.every(s=>!s.trim()||/^ +\S/.test(s))||!match||!/(?:Error|Exception)$/.test(match[1]))
     return {ambiguous:true};
@@ -6232,6 +6253,18 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
         const item=document.createElement("li");item.textContent=text;list.append(item);
       }
       details.append(summary,list);refine.append(details);
+    }
+    if(q.kind==="stack-shape"){
+      const details=document.createElement("details"),summary=document.createElement("summary"),label=document.createElement("label");
+      const select=document.createElement("select"),body=document.createElement("p");
+      details.id="hint-stack-shape";details.className="hint-helper";
+      select.id="hint-stack-intent";body.id="hint-stack-clue";body.setAttribute("role","status");
+      summary.textContent="按你需要的输出结构给下一步";
+      label.append("我要 ",select);
+      select.append(new Option("先选择",""),new Option("保留每个样本，新增一条轴","new"),
+        new Option("沿已有的轴把值接长","existing"),new Option("保留真实的可变长度","ragged"));
+      const paint=()=>{body.textContent=hintStackIntent(q,select.value)};
+      select.onchange=paint;paint();details.append(summary,label,body);refine.append(details);
     }
     if(q.kind==="gradient-shape"){
       const details=document.createElement("details"),summary=document.createElement("summary");
