@@ -6255,6 +6255,25 @@ function hintFreedGraphClue(observed){
     inspect:"如果失败行只是读保存量，先核对它是否可以在释放前观测，或用一次独立前向重新取得。此时不必假设模型还要多反传一次。"
   })[observed]??"先抄下失败行，并标出产生它所需张量的那次 forward 和第一次梯度调用；没有这三处，不能区分上面的情形。";
 }
+function hintUnpackLengthDiagnostic(raw){
+  const m=/^(?:ValueError:[ \t]*)?Expected total_length to be at least the length of the longest sequence in input, but got total_length=(-?\d{1,9}) and max sequence length being ([1-9]\d{0,8})\.?$/.exec(String(raw??"").trim());
+  if(!m||+m[1]>=+m[2])return null;
+  const total=+m[1],longest=+m[2];
+  return {kind:"unpack-length",longest,title:"解包时指定的时间轴太短",
+    text:"本批实际最长序列是 "+longest+" 步，填的 total_length 是 "+total+"。这是解包后补齐到的长度，不是裁掉有效步的上限。",
+    next:"先确认这一步是要对齐现有张量、只补齐当前批次，还是本来就想截断。不要为了通过检查改原始 lengths。"};
+}
+function hintUnpackLengthClue(longest,intent,raw){
+  if(intent==="crop")return "解包参数不会截断有效序列。先决定截断应在打包前发生，还是只裁解包后的某个输出；对照同一时间轴上的标签、掩码和实际长度。";
+  if(intent==="local")return "如果下游允许每批时间轴不同，对照不指定 total_length 的结果：当前批次会补齐到 "+longest+" 步。先确认下游没有固定形状要求。";
+  if(intent==="aligned"){
+    const t=String(raw??"").trim().normalize("NFKC");
+    if(!/^[1-9]\d{0,8}$/.test(t))return "先在要对齐的输入、标签或掩码里找真正的时间轴，填它的长度。别把 batch_first=True 时的第 1 轴（批次）当成时间轴。";
+    if(+t<longest)return "目标时间轴 "+t+" 仍短于本批最长 "+longest+" 步。先核对轴顺序，以及标签／掩码是否与这份 PackedSequence 来自同一批。若确要截断，先明确截掉的是哪些有效步。";
+    return "目标时间轴 "+t+" 达到下限 "+longest+"。仍先确认是同一批次和所需的时间布局；多出来的位置只是填充，有效长度不会增加。";
+  }
+  return "先选你想得到的时间轴，才能决定该核对哪一组长度。";
+}
 function hintPackDiagnostic(raw){
   const s=String(raw??"").trim().replace(/^RuntimeError:[ \t]*/,"");
   const batch=/^Expected `len\(lengths\)` to be equal to batch_size, but got (\d{1,8}) \(batch_size=(\d{1,8})\)$/.exec(s);
@@ -6572,7 +6591,7 @@ function hintNumpyPurpose(mode,use){
   return "先选下一步要拿这个值做什么，线索才不会把训练和读数混在一起。";
 }
 function hintPastedDiagnostic(raw){
-  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintPool2dExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintInferenceTensor(raw)??hintGradDiagnostic(raw)??hintNumpyBoundary(raw)??hintSoftLoss(raw)??hintEmptyOptimizer(raw)??hintOptimizerOverlap(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintRunningNormDiagnostic(raw)??hintLayerNormSuffix(raw)??hintGroupNormDiagnostic(raw)??hintClipNonfinite(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintPackDiagnostic(raw)??hintCollateDiagnostic(raw)??hintGatherDiagnostic(raw)??hintStackDiagnostic(raw)??hintGradientShapeDiagnostic(raw)??hintComplexBackward(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
+  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintPool2dExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintInferenceTensor(raw)??hintGradDiagnostic(raw)??hintNumpyBoundary(raw)??hintSoftLoss(raw)??hintEmptyOptimizer(raw)??hintOptimizerOverlap(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintRunningNormDiagnostic(raw)??hintLayerNormSuffix(raw)??hintGroupNormDiagnostic(raw)??hintClipNonfinite(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintPackDiagnostic(raw)??hintUnpackLengthDiagnostic(raw)??hintCollateDiagnostic(raw)??hintGatherDiagnostic(raw)??hintStackDiagnostic(raw)??hintGradientShapeDiagnostic(raw)??hintComplexBackward(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
   if(evidence)return evidence;
   const matrix=hintMatmulDiagnostic(raw);
   return matrix?{...matrix,kind:"matrix",title:"矩阵乘法报错"}:null;
@@ -6906,6 +6925,17 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
         const item=document.createElement("li");item.textContent=text;list.append(item);
       }
       details.append(summary,list);refine.append(details);
+    }
+    if(q.kind==="unpack-length"){
+      const details=document.createElement("details"),summary=document.createElement("summary"),label=document.createElement("label");
+      const select=document.createElement("select"),target=document.createElement("label"),input=document.createElement("input"),body=document.createElement("p");
+      details.id="hint-unpack-length";details.className="hint-helper";summary.textContent="按你要的时间轴继续排查";
+      select.id="hint-unpack-intent";input.id="hint-unpack-target";input.maxLength=9;input.inputMode="numeric";input.placeholder="填实际长度";
+      select.append(new Option("还不确定",""),new Option("对齐已有张量","aligned"),new Option("只补齐当前批次","local"),new Option("有意截断","crop"));
+      label.append("这一步需要 ",select);target.append("目标时间轴长度 ",input);
+      body.id="hint-unpack-clue";body.setAttribute("role","status");
+      const paint=()=>{target.hidden=select.value!=="aligned";body.textContent=hintUnpackLengthClue(q.longest,select.value,input.value)};
+      select.onchange=input.oninput=paint;paint();details.append(summary,label,target,body);refine.append(details);
     }
     if(q.kind==="packed-lengths"){
       const details=document.createElement("details"),summary=document.createElement("summary"),form=document.createElement("form");
