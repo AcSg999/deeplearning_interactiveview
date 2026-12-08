@@ -4555,8 +4555,19 @@ function hintMatmulDiagnostic(raw){
   if(!match)return null;
   const [m,k,j,n]=match.slice(1).map(Number);
   if(k===j)return null;
-  return {text:"左矩阵 "+hintTuple([m,k])+" 的最后一轴是 "+k+"，右矩阵 "+hintTuple([j,n])+" 的第一轴是 "+j+"，无法按这两个轴求和。",
+  return {m,k,j,n,text:"左矩阵 "+hintTuple([m,k])+" 的最后一轴是 "+k+"，右矩阵 "+hintTuple([j,n])+" 的第一轴是 "+j+"，无法按这两个轴求和。",
     next:"先看报错那一步的两个输入。如果那一步确实是 Linear，就核对它收到的特征宽度和该层的 in_features。报错中的行数可能已合并批次轴，不能据此推断原张量形状。"};
+}
+// Only the learner can confirm the failing operator is Linear.
+function hintLinearMatmulClue(input,weight,q){
+  const x=hintShape(input),w=hintShape(weight);
+  if(!x||x.length<1||!w||w.length!==2)return "请填失败那一层收到的 input.shape，以及该 Linear 的二维 weight.shape，不要填转置后的形状。";
+  const rows=x.slice(0,-1).reduce((v,n)=>v*BigInt(n),1n);
+  if(x.at(-1)!==q.k||w[1]!==q.j||w[0]!==q.n||rows!==BigInt(q.m))
+    return "这两组观察与报错里的矩阵尺寸不吻合。先确认是同一次运行、同一失败层；不要据此改层宽。";
+  return "输入只拿最后一轴 "+q.k+" 当特征宽度；weight.shape 的第二轴 "+q.j+" 才是 in_features，第一轴 "+q.n+" 是输出宽度。"+
+    (x.length>2?"前面的 "+hintTuple(x.slice(0,-1))+" 在报错里合成 "+q.m+" 行，不是要一起展平的特征。":"报错的行数不是特征宽度。")+
+    " 先判断上一层本来该产出多宽的特征，再决定查上游维度还是查 Linear 的定义。";
 }
 // A cat error reports the join axis, not the axis whose sizes differ.
 // Tensor numbers are zero-based positions in the input list.
@@ -4966,6 +4977,15 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
   function showPasted(q,fromDraft=false){
     presentEvidence(q.kind==="grad-observation"?q.title:(fromDraft?"当前运行的":"你贴出的")+q.title,q.text,q.next);
     if(q.kind==="cat")offerConcatCheck(q);
+    if(q.kind==="matrix"){
+      const details=document.createElement("details"),summary=document.createElement("summary");
+      details.id="hint-linear-matrix";details.className="hint-helper";
+      summary.textContent="确认失败处是 Linear？用实际形状核对";
+      details.append(summary);refine.append(details);
+      offerComparison("linear","核对线性层宽度",["这一层收到的 input.shape","这一层的 weight.shape（未转置）"],"(2, 3, 4)",
+        (a,b)=>hintLinearMatmulClue(a,b,q),details);
+    }
+
     if(q.kind==="view"||q.kind==="element-count")offerReshapeCheck();
     if(q.kind==="broadcast-write")offerBroadcastCheck("inplace");
     if(q.kind==="grad-flags"||q.kind==="grad-observation")offerGradCheck();
