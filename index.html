@@ -542,6 +542,18 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .mean-morph .mean-number{fill:var(--accent)}
 .mean-detail-table{margin-top:10px}
 @media(prefers-reduced-motion:reduce){.mean-morph .mean-chip{transition:none}}
+
+.bn-grad-plot{display:block;width:min(100%,820px);height:auto;margin:8px auto 0}
+.bn-grad-plot text{fill:var(--ink);font-size:13px}
+.bn-grad-plot .bg-small{fill:var(--muted);font-size:12px}
+.bn-grad-plot .bg-cell{fill:var(--wash);stroke:var(--line)}
+.bn-grad-plot .bg-selected{fill:var(--surface);stroke:var(--accent)}
+.bn-grad-plot .bg-arrow{fill:none;stroke:var(--line);stroke-dasharray:3 4}
+.bn-grad-plot .bg-chip{transition:opacity 140ms ease}
+.bn-grad-plot .bg-chip rect{fill:var(--paper);stroke:var(--accent)}
+.bn-grad-plot .bg-chip text,.bn-grad-plot .bg-value{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.bn-grad-plot .bg-value{fill:var(--accent)}
+@media(prefers-reduced-motion:reduce){.bn-grad-plot .bg-chip{transition:none}}
 .stable-board{width:100%;border-collapse:collapse;table-layout:fixed;font-size:.81rem}
 .stable-board :is(th,td){text-align:left;padding:6px 9px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 .stable-board th:first-child{width:26%}
@@ -6588,14 +6600,99 @@ with torch.no_grad():
   paint();
 }
 
-globalThis.NNlabBatchNorm=Object.freeze({trace:bnDemoTrace,fold:bnFoldTrace});
+function bnGradTrace(source,mode,second=false){
+  const x=second?[1,2,4,7]:[0,1,2,4],gamma=1.4,beta=.1,eps=.00001;
+  const avg=q=>q.reduce((a,b)=>a+b,0)/q.length;
+  const training=mode==="train",mean=training?avg(x):1,variance=training?avg(x.map(v=>(v-mean)**2)):4;
+  const inv=1/Math.sqrt(variance+eps),u=x.map(v=>(v-mean)*inv),g=x.map((_,i)=>Number(i===source));
+  const coeff=gamma*inv,raw=g.map(v=>v*coeff);
+  const meanCorrection=x.map(()=>training?-avg(g)*coeff:0);
+  const corr=x.map((_,i)=>training?-u[i]*avg(g.map((v,j)=>v*u[j]))*coeff:0);
+  const dx=x.map((_,i)=>raw[i]+meanCorrection[i]+corr[i]);
+  return {x,source,mean,variance,training,g,u,gamma,beta,eps,y:u.map(v=>gamma*v+beta),dGamma: u[source],dBeta:1,terms:[raw,meanCorrection,corr],dx};
+}
+function setupBatchNormGradient(el){
+  const labels=["选一个输出作损失","传回直接项","扣除均值项","扣除方差项","合成输入梯度"];
+  el.innerHTML=`
+<section class="cnn-stack-sheet" id="bg-panel" aria-labelledby="bg-title">
+ <header class="stack-head"><div><span class="micro">BATCHNORM / BACKWARD</span><h2 id="bg-title">只从一个输出反传，为什么别的输入也有梯度？</h2></div>
+ <div class="head-controls"><label>统计来源<select id="bg-mode"><option value="train">训练：本批统计</option><option value="eval">评估：固定统计</option></select></label>
+ <label>损失 L 只取<select id="bg-source"><option value="0">A₁</option><option value="1">A₂</option><option value="2">B₁</option><option value="3">B₂</option></select></label></div></header>
+ <p class="stack-note">同一通道、两条样本各两格：输入形状 [2, 1, 1, 2]。上方选择一个输出作 L，下方追踪它对四个输入的影响。</p>
+ <svg class="bn-grad-plot" viewBox="0 0 720 201" role="img" aria-labelledby="bg-plot-title bg-plot-desc">
+ <title id="bg-plot-title">单个输出的梯度如何返回同通道的四个输入</title><desc id="bg-plot-desc"></desc>
+ <text class="bg-small" x="12" y="43">输出 y</text><text class="bg-small" x="12" y="160">输入 x</text>
+ <path id="bg-links" class="bg-arrow"></path><g id="bg-cells"></g><g id="bg-chips" aria-hidden="true"></g></svg>
+ <p class="head-detail" id="bg-note" aria-live="polite"></p>
+ <div class="stack-transport"><button id="bg-prev">上一步</button><button class="primary" id="bg-play">连续播放</button><button id="bg-next">下一步</button>${timelineMarkup("bg")}</div>
+ </section>
+ <details class="stack-code"><summary>PyTorch 对照：只取一个输出再反传</summary><pre><code id="bg-code"></code></pre><p>
+ <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.BatchNorm2d.html">PyTorch BatchNorm2d</a> · <a href="https://proceedings.mlr.press/v37/ioffe15.html">Batch Normalization 原论文</a></p></details>`;
+  const cs=[146,306,466,626],nodes=["A₁","A₂","B₁","B₂"],fmt=x=>Math.abs(x)<.00005?"0":x.toFixed(4).replace("-","−");
+  E("bg-cells").innerHTML=cs.map((x,j)=>`<g transform="translate(${x} 0)">
+ <rect data-bg-output="${j}" class="bg-cell" x="-58" y="10" width="116" height="53" rx="7"/>
+ <text x="0" y="32" text-anchor="middle">${nodes[j]}</text><text class="bg-small" x="0" y="51" text-anchor="middle"></text>
+ <rect class="bg-cell" x="-58" y="137" width="116" height="53" rx="7"/>
+ <text x="0" y="159" text-anchor="middle"></text><text class="bg-value" x="0" y="179" text-anchor="middle"></text></g>`).join("");
+  E("bg-chips").innerHTML=cs.map((_,j)=>`<g class="bg-chip" data-bg-chip="${j}"><rect x="-31" y="-12" width="62" height="24" rx="5"/><text text-anchor="middle" y="5"></text></g>`).join("");
+  const cells=[...E("bg-cells").children],chips=[...E("bg-chips").children];
+  let i=0,generation=0;
+  function render(k){
+    i=k;const ticket=++generation,reduce=matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const q=bnGradTrace(+E("bg-source").value,E("bg-mode").value),src=cs[q.source];
+    const moved=k>0&&k<4,term=q.terms[Math.min(2,Math.max(0,k-1))];
+    E("bg-links").setAttribute("d",moved?cs.map((x,j)=>term[j]!==0?"M"+src+" 65 Q"+src+" 98 "+x+" 133":"").join(" "):"");
+    cells.forEach((c,j)=>{
+      c.querySelector('rect').setAttribute("class",j===q.source?"bg-selected":"bg-cell");
+      const t=c.querySelectorAll("text");
+      t[1].textContent="y "+fmt(q.y[j])+" · g "+q.g[j];t[2].textContent=nodes[j]+" · x "+q.x[j];
+      const dx=q.terms.slice(0,Math.min(k,3)).reduce((sum,row)=>sum+row[j],0);
+      const chip=chips[j],active=moved&&term[j]!==0;
+      const value=n=>"∂L/∂x "+fmt(n);
+      t[3].textContent=k>=1?value(active&&!reduce?dx-term[j]:dx):"";
+      chip.getAnimations().filter(a=>!a.transitionProperty).forEach(a=>a.cancel());
+      // Start at the source on the previous beat, then move the same token to its input.
+      if(!active){
+        chip.style.opacity="0";
+        chip.style.transform="translate("+src+"px,78px)";
+      }else{
+        const start="translate("+src+"px,78px)",end="translate("+cs[j]+"px,120px)";
+        chip.style.opacity="1";
+        chip.style.transform=end;
+        if(!reduce){
+          const motion=chip.animate([{transform:start},{transform:end}],{duration:560,easing:"cubic-bezier(.2,.65,.25,1)"});
+          motion.onfinish=()=>{if(ticket===generation&&chip.isConnected){t[3].textContent=value(dx);chip.style.opacity="0";}};
+        }else chip.style.opacity="0";
+      }
+      chip.querySelector('text').textContent=fmt(term[j]);
+    });
+    const total=q.dx.reduce((a,b)=>a+b,0);
+    E("bg-note").textContent=[
+      "只有 "+nodes[q.source]+" 的上游梯度是 1；其余三个是 0。"+(q.training?"四格共用本批的均值和方差。":"这里用固定的运行均值和方差。"),
+      "先看直接项：只有选中的那一格得到 γ / √(σ² + ε)。",
+      q.training?"每格都会影响均值。把相同的均值修正送回四个输入。":"运行均值不由当前四格输入决定，所以这个修正项为 0。",
+      q.training?"每格也会影响方差。这个修正和归一化后的输入值有关，各格的大小、正负不一定相同。":"运行方差也不由当前输入决定，所以没有跨格方差修正。",
+      q.training?"三项相加：没被选中的格也可能有梯度。四格梯度之和 = "+fmt(total)+"。":"这里只有选中的格收到梯度；固定统计不产生跨格路径。"
+    ][k];
+    E("bg-plot-desc").textContent=E("bg-note").textContent+(k>=1?" 依次为 "+cells.map(c=>c.querySelector(".bg-value").textContent).join("、"):"");
+    E("bg-code").textContent="import torch\nfrom torch import nn\nx = torch.tensor("+JSON.stringify(q.x)+", dtype=torch.float64).reshape(2,1,1,2).requires_grad_()\nbn = nn.BatchNorm2d(1).double()\nwith torch.no_grad():\n    bn.weight.fill_(1.4)\n    bn.bias.fill_(0.1)\n    bn.running_mean.fill_(1)\n    bn.running_var.fill_(4)\nbn."+(q.training?"train":"eval")+"()\ny = bn(x)\ny.flatten()["+q.source+"].backward()\nprint(x.grad.flatten())";
+  }
+  const t=connectTimeline({prefix:"bg",playId:"bg-play",prevId:"bg-prev",nextId:"bg-next",position:()=>i,end:()=>4,render,interval:1040,
+    label:k=>labels[k],onStart:()=>{if(E("bg-panel").getBoundingClientRect().bottom>innerHeight)framePlayback(E("bg-panel"))}});
+  E("bg-mode").onchange=E("bg-source").onchange=()=>t.seek(0);
+  render(0);
+}
+globalThis.NNlabBatchNorm=Object.freeze({trace:bnDemoTrace,fold:bnFoldTrace,gradient:bnGradTrace});
 function setupBatchNorm(mode="running"){
   const root=E("resnet-bn");
-  root.innerHTML='<div class="mlp-lenses" role="group" aria-label="归一化实验"><button id="bn-lens-running" aria-pressed="'+(mode==="running")+'">运行统计</button><button id="bn-lens-axes" aria-pressed="'+(mode==="axes")+'">统计范围</button><button id="bn-lens-fold" aria-pressed="'+(mode==="fold")+'">推理折叠</button></div><div id="bn-lesson"></div>';
+  activeTimeline?.();
+  root.innerHTML='<div class="mlp-lenses" role="group" aria-label="归一化实验"><button id="bn-lens-running" aria-pressed="'+(mode==="running")+'">运行统计</button><button id="bn-lens-axes" aria-pressed="'+(mode==="axes")+'">统计范围</button><button id="bn-lens-fold" aria-pressed="'+(mode==="fold")+'">推理折叠</button><button id="bn-lens-gradient" aria-pressed="'+(mode==="gradient")+'">单点反传</button></div><div id="bn-lesson"></div>';
   E("bn-lens-running").onclick=()=>{if(mode!=="running"){setupBatchNorm("running");E("bn-lens-running").focus()}};
   E("bn-lens-axes").onclick=()=>{if(mode!=="axes"){setupBatchNorm("axes");E("bn-lens-axes").focus()}};
   E("bn-lens-fold").onclick=()=>{if(mode!=="fold"){setupBatchNorm("fold");E("bn-lens-fold").focus()}};
+  E("bn-lens-gradient").onclick=()=>{if(mode!=="gradient"){setupBatchNorm("gradient");E("bn-lens-gradient").focus()}};
   const el=E("bn-lesson");
+  if(mode==="gradient"){setupBatchNormGradient(el);return}
   if(mode==="fold"){setupBatchNormFold(el);return}
   if(mode==="axes"){setupNormAxes(el);return}
   const labels=["初始状态","第 1 批","第 2 批","第 3 批","第 4 批","第 5 批","换同伴再评估"];
