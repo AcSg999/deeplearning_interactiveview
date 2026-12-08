@@ -30,3 +30,34 @@ For a focused UI regression, run `python experiments/hint_intent/open/test_workb
 Run `python experiments/hint_intent/open/test_draft_evidence.py --chromium /path/to/chromium` for development coverage of exact local names, repeated bindings, string/comment masking and stale-draft invalidation. It exercises only syntax evidence, not Python execution, runtime types, or the held-out open-ended benchmark.
 
 Run `test_gradient_trail.py --chromium … --baseline /absolute/path/to/index.html` (with Python) to compare the source-trail mechanism against an earlier static revision. The positive and negative probes are development fixtures; do not include them in an estimate of open-ended generalization.
+
+### Experimental retrieval and source gating
+
+`python experiments/hint_intent/open/retrieval_trial.py` compares token overlap,
+BM25 lexical ranking, and BM25 restricted to cards with one observed,
+top-level attribute-call site. It parses the draft with the Python standard
+library; it never imports or executes the draft. Each selected card points to
+one line and an independently written next check, not an implementation.
+No card is injected into the product: this is a cloud-side research harness,
+not an extra Python requirement for users. The lexical-only variants log
+candidate selection; without one verified line they cannot claim a grounded
+answer. The scope and ambiguity checks are deliberately narrow and shared by
+the variants; there is no out-of-domain competence claim.
+
+On the **18 author-written development examples** both lexical baselines had
+8 grounded selections, 5 unsupported selections and 5 correct abstentions.
+Source gating had 8 grounded selections and 10 correct abstentions. This
+exercise is constructed to expose evidence failures (including comments,
+parallel candidates and out-of-scope code); it is **not** the independently
+frozen open-ended set. Median tens of microseconds are warm Python component
+timings on the cloud machine, not browser or model latency. No DAN, MLP or
+retriever was shipped in this round. To assess promotion, use new independent
+problem families, test the same question against counterfactual drafts, then
+compare authored hints with blind adjudication; specifically test cases in
+which a real clue exists inside a function or after multi-step data flow, which
+this prototype intentionally declines.
+
+Reference: [Robertson & Zaragoza, The Probabilistic Relevance Framework:
+BM25 and Beyond](https://doi.org/10.1561/1500000019), §3.4. Formula and
+measurement approach only; no publisher prose, third-party dataset,
+weights or upstream implementation redistributed.

@@ -1,0 +1,18 @@
+{"case":"layout-reorder","kind":"answer","question":"How can I switch the height and channel order without mixing the pixels?","code":"ordered = images.permute(0, 3, 1, 2)\nflat = ordered.flatten(1)","expected":"axis-order","line":1}
+{"case":"layout-symbols","kind":"answer","question":"特征图从 NHWC 给卷积后不对，我想调换轴，不是改元素总数。","code":"a = pixels.transpose(1, 3)\nb = a.reshape(n, -1)","expected":"axis-order","line":1}
+{"case":"layout-polarity","kind":"clarify","question":"I'm not asking about permute or axis order; batch accuracy is unusually high.","code":"y = x.permute(0, 3, 1, 2)","expected":null}
+{"case":"normalization-cn","kind":"answer","question":"验证阶段换了批里的其他样本，同一张图的预测就变了。","code":"model.train()\nprediction = model(image_batch)","expected":"model-mode","line":1}
+{"case":"normalization-en","kind":"answer","question":"Validation predictions vary by batch composition; I thought eval was enough.","code":"model.eval()\npred = model(batch)","expected":"model-mode","line":1}
+{"case":"normalization-no-syntax","kind":"clarify","question":"Validation predictions vary by batch composition; does eval change BatchNorm running statistics?","code":"prediction = model(image_batch)","expected":null}
+{"case":"normalization-comment","kind":"clarify","question":"Validation predictions vary with the other examples in the batch.","code":"# model.train()\nexample = 'model.eval()'\ny = model(x)","expected":null}
+{"case":"softmax-before-loss","kind":"answer","question":"Why would normalizing the class scores to probabilities before the classification loss affect training?","code":"import torch\np = torch.softmax(logits, dim=1)\nloss = criterion(p, labels)","expected":"scores-probabilities","line":2}
+{"case":"softmax-cn","kind":"answer","question":"分类损失前已经转成概率了，我应该检查哪一行的输出？","code":"p = logits.softmax(dim=-1)\ncost = criterion(p, y)","expected":"scores-probabilities","line":1}
+{"case":"scalar-logging","kind":"answer","question":"The value becomes an ordinary number; could the backward path survive if I compute the objective from it?","code":"metric = loss.item()\nscore = metric / count","expected":"scalar-extraction","line":1}
+{"case":"detach-cn","kind":"answer","question":"我想知道为什么梯度图断开、反传不到编码器。","code":"representation = features.detach()\ny = head(representation)","expected":"gradient-detach","line":1}
+{"case":"wrong-scope","kind":"clarify","question":"Why do the class scores become probabilities before the classification loss?","code":"def demo(other):\n    return other.softmax(-1)\n\ndef train(logits):\n    return criterion(logits, target)","expected":null}
+{"case":"two-stages","kind":"clarify","question":"Which validation mode is active? Accuracy changes with the other examples in the batch.","code":"model.train()\ny1 = model(x)\nmodel.eval()\ny2 = model(x)","expected":null}
+{"case":"unrelated-with-code","kind":"decline","question":"What is the weather forecast for Saturday?","code":"value = loss.item()\nmodel.eval()","expected":null}
+{"case":"unrelated-network","kind":"decline","question":"How do I train for a track meet and improve running speed?","code":"model.train()\nloss = criterion(model(x), y)","expected":null}
+{"case":"blank","kind":"clarify","question":"I don't understand why this code is wrong.","code":"prediction = net(x)","expected":null}
+{"case":"ambiguous-two","kind":"clarify","question":"I'm stuck on these probabilities and axes; before loss and channel order are both confusing.","code":"a = images.permute(0, 3, 1, 2)\nb = scores.softmax(-1)","expected":null}
+{"case":"branch","kind":"clarify","question":"The value becomes an ordinary number and I can't call backward any more.","code":"if logging:\n    value = loss.item()\nelse:\n    value = loss\nvalue.backward()","expected":null}
