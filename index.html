@@ -5657,6 +5657,17 @@ const torchCards=[
 x = torch.tensor([[1., 2.], [3., 4.]])
 y = x.reshape(1, 4)
 print(tuple(y.shape), y.dtype, y.device)`},
+ {group:"准备数据",title:"张量视图不是独立副本",key:"transpose · clone",
+  reference:"https://docs.pytorch.org/docs/stable/tensor_view.html",
+  brief:"转置后的形状不同，也可能和原张量共用一块存储。先猜：写入转置视图的 [1, 0]，原张量哪个位置会变？",
+  flow:["原张量 [0, 1]","转置视图 [1, 0]","同一格存储"],answer:"输出 9.0、9.0、2.0。修改视图会改到原张量；先 clone 得到的独立副本保留旧值。",
+  code:`import torch
+
+x = torch.tensor([[1., 2.], [3., 4.]])
+view = x.transpose(0, 1)
+copy = view.clone()
+view[1, 0] = 9
+print(x[0, 1].item(), view[1, 0].item(), copy[1, 0].item())`},
  {group:"准备数据",title:"样本与小批次",key:"DataLoader",doc:"data_tutorial.html",
   brief:"Dataset 描述一份样本；DataLoader 把若干样本整理成 batch。这里保留输入和标签的配对。",
   flow:["3 个样本","batch = 2","先取 2 条"],answer:"第一次取到 x 的形状 (2, 2)，对应标签是 [0, 1]。",
@@ -5695,6 +5706,17 @@ w = torch.tensor(2., requires_grad=True)
 loss = w.square()
 loss.backward()
 print(w.grad.item(), w.item())`},
+ {group:"训练模型",title:"断开梯度不等于复制",key:"detach · clone",
+  reference:"https://docs.pytorch.org/docs/stable/generated/torch.Tensor.detach.html",
+  brief:"问两件不同的事：还会不会回传到原张量？还共不共用存储？detach 只断梯度；clone 只复制存储，仍可求导。",
+  flow:["detach：共享、断梯度","clone：独立、保梯度"],answer:"输出 True、False，梯度 [4.0]。若要独立存储且不回传，用 detach().clone()；不要为了避免报错而随意断梯度。",
+  code:`import torch
+
+x = torch.tensor([2.], requires_grad=True)
+stopped, copied = x.detach(), x.clone()
+print(stopped.data_ptr() == x.data_ptr(), copied.data_ptr() == x.data_ptr())
+copied.square().sum().backward()
+print(x.grad.tolist())`},
  {group:"训练模型",title:"优化器执行一步更新",key:"SGD",doc:"optimization_tutorial.html",
   brief:"先清除旧梯度，再前向计算损失、反向求导、更新权重。不要把求梯度和更新参数当成同一步。",
   flow:["清梯度","反传","更新"],answer:"损失是 w²；学习率 0.1 将 w 从 2.0 更新到 1.6。",
@@ -5749,7 +5771,7 @@ function setupTorchStart(){
       '<div class="torch-example-flow" aria-label="'+card.flow.join(" 到 ")+'">'+card.flow.map(v=>'<span>'+v+'</span>').join('<span aria-hidden="true" class="torch-arrow">→</span>')+'</div></div>'+
       '<div class="torch-face torch-back" aria-hidden="true" inert><div class="torch-card-index"><span>'+String(i+1).padStart(2,"0")+'</span><span>Python · '+card.key+'</span></div>'+
       '<pre tabindex="0" aria-label="'+card.title+' 示例代码"><code></code></pre><p>'+card.answer+'</p>'+
-      '<a href="'+torchDocs+card.doc+'" target="_blank" rel="noopener noreferrer">PyTorch 官方教程 ↗</a></div></div>'+
+      '<a href="'+(card.reference??(torchDocs+card.doc))+'" target="_blank" rel="noopener noreferrer">PyTorch 官方'+(card.reference?'文档':'教程')+' ↗</a></div></div>'+
       '<div class="torch-flip-bar"><span>'+card.key+'</span><button type="button" aria-controls="'+id+'-faces" aria-pressed="false">翻到示例代码 ↻</button></div>';
     article.querySelector("code").textContent=card.code;
     const button=article.querySelector("button"),front=article.querySelector(".torch-front"),back=article.querySelector(".torch-back");
@@ -5910,7 +5932,7 @@ function installChapterSearch(){
     const key=model+"/"+slug;
     return {path:"#"+key,name:names[model],title,terms:(title+" "+names[model]+" "+info+" "+(extra[key]??"")).toLowerCase()};
   }));
-  index.unshift({path:"#pytorch/start",name:"PyTorch",title:"入门 · PyTorch 基础卡片",terms:"pytorch 入门 基础 张量 tensor dataset autograd 优化器 sgd dataloader 保存 训练"});
+  index.unshift({path:"#pytorch/start",name:"PyTorch",title:"入门 · PyTorch 基础卡片",terms:"pytorch 入门 基础 张量 tensor dataset autograd 优化器 sgd dataloader 保存 训练 视图 transpose detach clone 存储"});
   let picked=0,results=[],returnFocus=null,navigating=false;
   function mark(){
     Array.from(list.children).forEach((r,i)=>r.setAttribute("aria-selected",String(i===picked)));
