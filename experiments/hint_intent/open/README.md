@@ -28,3 +28,5 @@ Reference: [Automating Human Tutor-Style Programming Feedback](https://www.micro
 For a focused UI regression, run `python experiments/hint_intent/open/test_workbench_locations.py --chromium /path/to/chromium`. It checks location-based clarification across the five desktop workbenches and RNN free-text access with the browser offline. This is a behavioral test, not a score for open-ended reasoning.
 
 Run `python experiments/hint_intent/open/test_draft_evidence.py --chromium /path/to/chromium` for development coverage of exact local names, repeated bindings, string/comment masking and stale-draft invalidation. It exercises only syntax evidence, not Python execution, runtime types, or the held-out open-ended benchmark.
+
+Run `test_gradient_trail.py --chromium … --baseline /absolute/path/to/index.html` (with Python) to compare the source-trail mechanism against an earlier static revision. The positive and negative probes are development fixtures; do not include them in an estimate of open-ended generalization.

@@ -7833,7 +7833,7 @@ function hintDraftStatements(raw){
   const directCall=new RegExp("^("+name+"(?:\\s*\\.\\s*"+name+")*)\\s*\\(([^()]*)\\)$");
   const pathId=new RegExp("^"+name+"(?:\\s*\\.\\s*"+name+")*$");
   const frames=[],records=[];
-  let previous=null,region=0;
+  let previous=null,region=0,barrier=0;
   for(const [i,line] of lines.entries()){
     if(line===null){region=i+1;previous=null;continue;}
     if(!line.trim())continue;
@@ -7844,10 +7844,14 @@ function hintDraftStatements(raw){
     }
     const scope=region+":"+frames.map(f=>f.line).join("/");
     const body=line.trim(),record={line:i+1,indent,text:body};
+    if(body.endsWith(":")||/^(?:return|raise|break|continue|del|global|nonlocal)\b/.test(body))barrier++;
     previous=record;
     const cut=assignment.exec(body);
-    if(!cut||body.includes(";"))continue;
-    const [,symbol,rhs]=cut,base={line:i+1,symbol,scope,indent};
+    if(!cut||body.includes(";")){
+      if(body.includes("=")||body.includes(";"))barrier++;
+      continue;
+    }
+    const [,symbol,rhs]=cut,base={line:i+1,symbol,scope,indent,barrier};
     if(body.includes("~")){records.push(base);continue;}
     const alias=rhsName.exec(rhs),call=directCall.exec(rhs);
     if(alias){records.push({...base,input:alias[1]});continue;}
@@ -7866,6 +7870,33 @@ function hintDraftStatements(raw){
   }
   return records;
 }
+// Follow bounded straight-line bindings only when a learner is asking
+// about autograd. This is a source trail, not a runtime/tensor-type claim.
+function hintGradientTrail(question,hit,records){
+  const q=question.replace(/`[^`]*`/g,"");
+  if(!/梯度|反传|反向传播|\b(?:gradients?|autograd|backprop(?:agation)?|backward|requires_grad|grad_fn)\b/i.test(q)||
+     /不是.{0,4}(?:梯度|反传)|(?:先不|别|不想)\s*(?:看|问|谈|查)\s*(?:梯度|反传)|\b(?:not about|ignore|don't discuss|do not discuss)\s+(?:the\s+)?(?:gradients?|backprop|autograd)\b/i.test(q))return null;
+  const trace=[hit];
+  for(let depth=0;depth<5;depth++){
+    const node=trace.at(-1),ref=node.input??node.receiver;
+    if(!ref||ref===node.symbol)break;
+    const prior=records.filter(r=>r.symbol===ref&&r.line<node.line&&r.scope===node.scope&&r.indent===node.indent);
+    if(prior.length!==1||prior[0].barrier!==node.barrier)break;
+    if(!prior[0].input&&!prior[0].callee)break;
+    trace.push(prior[0]);
+  }
+  const method=(r,n)=>r.receiver&&r.callee===r.receiver+"."+n;
+  const severed=trace.find(r=>method(r,"detach")||method(r,"item"));
+  const found=severed??trace.find(r=>method(r,"clone"));
+  if(!found)return null;
+  const op=found.callee.split(".").at(-1);
+  const chain=trace.slice(0,trace.indexOf(found)+1).reverse().map(r=>"第 "+r.line+" 行「"+r.symbol+"」").join(" → ");
+  const before="草稿中的赋值路径："+chain+"。";
+  if(op==="detach")return {checkpoint:found.line,text:before+" 如果调用对象是 PyTorch Tensor，detach() 的结果不会从这一路把梯度传回「"+found.receiver+"」。先核对传进损失的是原变量还是分离后的变量；如果只想停止记录图表，这两条用法要分开看。"};
+  if(op==="item")return {checkpoint:found.line,text:before+" 如果调用对象是单元素 PyTorch Tensor，item() 得到的是 Python 数，不参与反传。先核对损失或后续算式收到的是原张量，还是这个数；单独拿数做显示不影响别的张量路径。"};
+  return {checkpoint:found.line,text:before+" 如果是 PyTorch Tensor，clone() 本身不会切断梯度，也不会把原本没有的梯度接回来。先用同一输入比较「"+found.receiver+"」和「"+found.symbol+"」的 requires_grad；再查哪个更早的操作改变了它。"};
+}
+
 function hintMentionedBinding(question,source,at=null){
   const q=String(question??"").trim();
   if(!q||q.length>450||q.includes("\n"))return null;
@@ -7878,6 +7909,8 @@ function hintMentionedBinding(question,source,at=null){
   if(matches.length!==1)return null;
   const hit=matches[0];
   if(!hit.callee&&!hit.input)return null;
+  const trail=hintGradientTrail(q,hit,records);
+  if(trail)return {line:hit.line,checkpoint:trail.checkpoint,title:"草稿里的梯度检查点",message:trail.text};
   const name=hit.input??hit.receiver;
   const earlier=name&&name!==hit.symbol?records.filter(r=>r.symbol===name&&r.line<hit.line&&r.scope===hit.scope&&r.indent===hit.indent):[];
   const upstream=earlier.length===1?earlier[0]:null,input=hit.input??upstream?.symbol;
@@ -8518,10 +8551,11 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
       return;
     }
     if(decision.location){
-      const {title,message,line,upstream}=decision.location,draft=editor.value;
+      const {title,message,line,upstream,checkpoint}=decision.location,draft=editor.value;
       presentEvidence(title,message);
       addJump("hint-question-line",line,()=>draft===editor.value);
       addJump("hint-upstream-line",upstream,()=>draft===editor.value);
+      if(checkpoint!==line)addJump("hint-grad-checkpoint",checkpoint,()=>draft===editor.value);
       return;
     }
     if(!decision.key){
