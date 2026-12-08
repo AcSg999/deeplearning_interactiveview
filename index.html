@@ -980,8 +980,13 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .lstm-flow>.rs-tile{min-height:62px;padding:6px 8px}
 .lstm-flow>.rs-live{padding-top:5px}
 #lstm-panel .future-row{grid-template-columns:minmax(114px,1.12fr) repeat(3,minmax(0,1fr))}
+#lstm-panel[data-lstm-back] .future-row{grid-template-columns:minmax(114px,1.12fr) repeat(4,minmax(0,1fr))}
 #lstm-panel .future-row b,#lstm-panel .future-row span{padding-top:5px;padding-bottom:5px}
 #lstm-panel .rs-flow{margin:7px 0 9px}
+.lstm-switch{align-items:center;gap:6px;margin:5px 0 8px}
+.lstm-switch .future-freeze{margin:0 0 0 4px}
+.lstm-flow[data-back]>.rs-live{border-top-color:var(--backward);background:var(--rose)}
+#lstm-grid .lstm-active{background:var(--rose);color:var(--backward)}
 @media(max-width:660px){.lstm-flow{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .ra-lane{margin:7px 0 7px}.ra-lane h4{margin:0 0 6px;font-size:13px;font-weight:650}
 .ra-flow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
@@ -2018,8 +2023,9 @@ function setupRnnFuture(host){
   E("future-reset").onclick=()=>{value=1;freeze=false;E("future-x").value=value;timeline.seek(0)};
   paint();
 }
+const lstmWh=Object.freeze([.43,.25,-.48,.57]);
 function lstmMemoryTrace(intervene=false){
-  const xs=[.8,-.50,.40],wx=[.85,-.62,1.15,.76],wh=[.43,.25,-.48,.57],b=[-.15,.85,.02,.18],
+  const xs=[.8,-.50,.40],wx=[.85,-.62,1.15,.76],wh=lstmWh,b=[-.15,.85,.02,.18],
     sig=v=>1/(1+Math.exp(-v));
   let h=.10,c=.53;
   return xs.map((x,t)=>{
@@ -2030,17 +2036,34 @@ function lstmMemoryTrace(intervene=false){
     c=cell;h=hidden;return row;
   });
 }
+// Scalar reverse-mode. At each cell the two entering states are separate inputs.
+function lstmBackwardTrace(intervene=false){
+  const rows=lstmMemoryTrace(intervene);
+  let gh=1,gc=0;
+  return rows.map((_,i)=>rows.length-i-1).map(t=>{
+    const m=rows[t],tanh=Math.tanh(m.cell);
+    const viaRead=gh*m.o*(1-tanh*tanh),totalC=gc+viaRead;
+    const dcDh=lstmWh[1]*m.f*(1-m.f)*m.prevC+
+      lstmWh[0]*m.i*(1-m.i)*m.g+lstmWh[2]*m.i*(1-m.g*m.g);
+    const viaGates=totalC*dcDh,viaOutput=gh*tanh*lstmWh[3]*m.o*(1-m.o);
+    const prevC=totalC*m.f,prevH=viaGates+viaOutput;
+    const r={t,inH:gh,inC:gc,viaRead,totalC,prevC,prevH,viaGates,viaOutput,forget:m.f};
+    gh=prevH;gc=prevC;return r;
+  });
+}
 function setupLstmMemory(host){
   host.innerHTML='<div class="epoch-title"><div><span class="micro">LSTM / CELL STATE</span><h3>记忆与读出是两回事</h3></div><span class="phase-tag" id="lstm-beat"></span></div>'+
-    '<label class="future-freeze"><input type="checkbox" id="lstm-intervene"> 只在 t = 2 压低输出门（logit − 3）</label>'+
+    '<div class="controls res-mode lstm-switch" role="group" aria-label="LSTM 计算方向"><button id="lstm-forward" aria-pressed="true">前向 · 记忆与读出</button><button id="lstm-back" aria-pressed="false">反向 · 梯度两路</button><label class="future-freeze"><input type="checkbox" id="lstm-intervene"> 只在 t = 2 压低输出门（logit − 3）</label></div>'+
     '<div class="lstm-flow" id="lstm-flow"></div><div id="lstm-grid" aria-label="逐时间步的记忆和隐藏状态"></div>'+
     '<p class="rs-flow" id="lstm-note" aria-live="polite"></p>'+
     '<div class="epoch-control"><button id="lstm-prev">上一步</button><button class="primary" id="lstm-play">播放</button><button id="lstm-next">下一步</button>'+timelineMarkup("lstm")+'</div>'+
-    '<p class="epoch-note">示意 1 维 LSTMCell，三步前向，不是训练。参考 <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.LSTMCell.html">PyTorch LSTMCell</a>。</p>';
-  let at=0;
+    '<p class="epoch-note">示意 1 维 LSTMCell，参数固定，不是训练。参考 <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.LSTMCell.html">PyTorch LSTMCell</a>。</p>';
+  let at=0,reverse=false;
   const words=["算门","更新记忆","读出隐藏状态"],fmt=n=>n.toFixed(3).replace("-","−");
   function paint(j){
     at=j;
+    const flow=E("lstm-flow");flow.toggleAttribute("data-back",reverse);
+    if(reverse){paintBack(j);return}
     const chosen=E("lstm-intervene").checked,base=lstmMemoryTrace(),data=lstmMemoryTrace(chosen),t=Math.floor(at/3),phase=at%3,m=data[t];
     const tile=(title,op,n,x)=>'<section class="rs-tile'+(x?' rs-live':'')+'"><b>'+title+'</b><small>'+op+'</small><code>'+n+'</code></section>';
     E("lstm-beat").textContent="t = "+(t+1)+" / 3 · "+words[phase];
@@ -2062,8 +2085,34 @@ function setupLstmMemory(host){
       t===2&&chosen?"t = 3 的门又按原参数算，但收到不同的 h₂，所以这一步的 c 也可能变化。":
       "h 是经过输出门的读出，c 才是递推的记忆；两者一起传给下一步。";
   }
+  function paintBack(j){
+    const rows=lstmBackwardTrace(E("lstm-intervene").checked),r=j?rows[j-1]:null;
+    const display=v=>v!==0&&Math.abs(v)<.001?v.toExponential(1).replaceAll("-","−"):fmt(v),show=v=>v===null?"·":display(v);
+    const tile=(title,op,value)=>'<section class="rs-tile'+(value!==null?' rs-live':'')+'"><b>'+title+'</b><small>'+op+'</small><code>'+show(value)+'</code></section>';
+    E("lstm-beat").textContent=j?"t = "+(r.t+1)+" · 传给上一步":"起点 · J = h₃";
+    E("lstm-flow").innerHTML=tile("隐藏态带来的梯度","∂J/∂h",r?r.inH:1)+tile("记忆梯度合并","以后来的 c 路 + 当前读出 h 路",r?r.totalC:null)+
+      tile("传回旧记忆 c","总记忆梯度 × 遗忘门 f",r?r.prevC:null)+tile("传回旧隐藏态 h","经 i、f、g 与输出门的两项之和",r?r.prevH:null);
+    const states=[0,1,2,3];
+    const row=(label,k,start)=>'<div class="future-row"><b>'+label+'</b>'+states.map(i=>{
+      const n=i===3?start:3-i<=j?rows[2-i][k]:null;
+      return '<span'+(r&&i===r.t?' class="lstm-active"':'')+'><code>'+show(n)+'</code></span>';
+    }).join("")+'</div>';
+    E("lstm-grid").innerHTML='<div class="future-row future-axis"><b>状态位</b><span>t = 0</span><span>t = 1</span><span>t = 2</span><span>t = 3</span></div>'+
+      row("∂J/∂c 传递量","prevC",0)+row("∂J/∂h 传递量","prevH",1);
+    E("lstm-note").textContent=r?
+      "从后一步收到 "+fmt(r.inC)+"，本步 h 的读出另给 "+fmt(r.viaRead)+"；合并后乘 f = "+fmt(r.forget)+" 回到旧 c。"+
+      "旧 h 另收 "+display(r.viaGates)+" + ("+display(r.viaOutput)+")。跨时间只连乘 f 会漏掉这条路。":
+      "目标只取最后的 h₃，所以先从 h₃ 注入 1，c₃ 暂为 0；开始反传后，h₃ 会把一份梯度送到同一步的 c₃。参数不更新。";
+  }
   const t=connectTimeline({prefix:"lstm",playId:"lstm-play",prevId:"lstm-prev",nextId:"lstm-next",
-    position:()=>at,end:()=>8,render:paint,interval:850,label:j=>"t = "+(Math.floor(j/3)+1)+"，"+words[j%3]});
+    position:()=>at,end:()=>reverse?3:8,render:paint,interval:850,
+    label:j=>reverse?(j?"反向穿过 t = "+(4-j):"从 h₃ 注入梯度"):"t = "+(Math.floor(j/3)+1)+"，"+words[j%3]});
+  function direction(back){
+    reverse=back;host.toggleAttribute("data-lstm-back",back);
+    E("lstm-forward").setAttribute("aria-pressed",String(!back));E("lstm-back").setAttribute("aria-pressed",String(back));
+    t.seek(0);
+  }
+  E("lstm-forward").onclick=()=>direction(false);E("lstm-back").onclick=()=>direction(true);
   E("lstm-intervene").onchange=()=>t.seek(at);
   paint(0);
 }
