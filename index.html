@@ -4840,8 +4840,31 @@ function hintConvExtent(raw){
     text:"报错里的第一组是补齐后的空间尺寸，第二组是算上 dilation 后的窗口跨度。不足的是："+short.join("、")+"。",
     next:"先记录进入失败层的原始空间尺寸和该层的 padding、kernel_size、dilation。对照是哪一步意外缩小了输入，还是这一层的窗口本来就太大；只改 stride 不会让第一个窗口放得下。"};
 }
+// Shared by bmm/baddbmm and operations that call them internally.
+function hintBatchProduct(raw){
+  const m=/^(?:RuntimeError:[ \t]*)?Expected size for first two dimensions of batch2 tensor to be: \[(\d{1,9}), (\d{1,9})\] but got: \[(\d{1,9}), (\d{1,9})\]\.$/.exec(String(raw??"").trim());
+  if(!m)return null;
+  const [batch,inner,seenBatch,seenInner]=m.slice(1).map(Number);
+  const mismatch=[];
+  if(batch!==seenBatch)mismatch.push("批次轴 B：需要 "+batch+"，实际 "+seenBatch);
+  if(inner!==seenInner)mismatch.push("相乘轴 K：需要 "+inner+"，实际 "+seenInner);
+  if(!mismatch.length)return null;
+  return {kind:"batch-product",batch,inner,seenBatch,seenInner,title:"成批矩阵乘法的尺寸不匹配",
+    text:mismatch.join("；")+"。报错比较的是右操作数的前两轴，不是它的完整形状。",
+    next:"先到失败的那一步，记录两个参与相乘的张量形状。若用了更高层操作，先区分外部输入的轴和内部相乘的轴。"};
+}
+function hintBatchProductClue(rawA,rawB,q){
+  const a=hintShape(rawA),b=hintShape(rawB);
+  if(!a||!b||a.length!==3||b.length!==3)return "填直接参与这次乘法的两个三维形状；更高阶的外部输入不能直接和报错比较。";
+  if(a[0]!==q.batch||a[2]!==q.inner||b[0]!==q.seenBatch||b[1]!==q.seenInner)
+    return "这些形状和这条报错不一致。先核对是否同一次运行、同一对操作数，不要先改轴。";
+  const pieces=[];
+  if(a[0]!==b[0])pieces.push("先判断每组左矩阵是否应配一组右矩阵，还是右矩阵本来就该共享；bmm 不广播批次");
+  if(a[2]!==b[1])pieces.push("再核对左最后一轴与右中间一轴是否表示同一个特征维；改变批次数无法修好 K");
+  return pieces.join("。")+"。";
+}
 function hintPastedDiagnostic(raw){
-  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
+  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
   if(evidence)return evidence;
   const matrix=hintMatmulDiagnostic(raw);
   return matrix?{...matrix,kind:"matrix",title:"矩阵乘法报错"}:null;
@@ -4994,6 +5017,13 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
   function showPasted(q,fromDraft=false){
     presentEvidence(q.kind==="grad-observation"?q.title:(fromDraft?"当前运行的":"你贴出的")+q.title,q.text,q.next);
     if(q.kind==="cat")offerConcatCheck(q);
+    if(q.kind==="batch-product"){
+      const details=document.createElement("details"),summary=document.createElement("summary");
+      details.id="hint-batch-product";details.className="hint-helper";
+      summary.textContent="有实际输入形状？分开核对 B 和 K";
+      details.append(summary);refine.append(details);
+      offerComparison("batch-product","核对矩阵的轴",["左操作数 (B, M, K)","右操作数 (B, K, N)"],"(2, 3, 4)",(a,b)=>hintBatchProductClue(a,b,q),details);
+    }
     if(q.kind==="matrix"){
       const details=document.createElement("details"),summary=document.createElement("summary");
       details.id="hint-linear-matrix";details.className="hint-helper";
