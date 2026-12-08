@@ -94,3 +94,26 @@ explicit “no hint” scope and a narrow choice when two requests appear, with
 fresh paired examples rather than retuning against this audit. Neither a
 route nor an abstention score measures usefulness on topics outside the
 existing hint bank. No weights or UI changes are part of this experiment.
+
+### Model veto for wrong rule routes (not deployed)
+
+Run `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 python experiments/hint_intent/veto_probe.py`
+with the same CPU PyTorch, NumPy and Node environment as the paired probe. This
+tests the opposite direction from model fallback: a confident disagreement can
+only turn a rule's topic into a clarification. It cannot give a hint that the
+rules did not give, and cannot change the chosen topic. Thresholds are chosen
+on the old validation split, requiring strictly fewer wrong routes without
+losing any correct route there. Otherwise the policy leaves the rules alone.
+
+None of the character MLP, three DAN seeds, or DAN consensus passed that
+validation gate. On the new 16-pair bank all policies were therefore unchanged:
+10 correct routes, 10 wrong routes (all on out-of-scope lookalikes), 12 without a
+route, and just 2 pairs with both sides correct. The frozen 68-case test remains
+9 correct / 3 wrong. This is a negative deployment result, **not** an estimate of
+real usage, and the 32 new authored prompts are not additional training items.
+In particular, this does not show what a different validation set would do. We
+do not let a model veto hints in the HTML.
+
+[Ovadia et al., NeurIPS 2019](https://research.google/pubs/can-you-trust-your-models-uncertainty-evaluating-predictive-uncertainty-under-dataset-shift/)
+motivated testing uncertainty behavior on unfamiliar phrasing separately. No
+method, code, corpus, or weights from the paper are included.
