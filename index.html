@@ -5321,6 +5321,27 @@ function hintNormStatsDiagnostic(raw){
   }
   return {kind:"norm-stats",mode:rewrite?"check-list":spatial?"instance":"batch",title,text,next};
 }
+// LayerNorm normalizes a suffix, not the channel axis by name.
+function hintLayerNormSuffix(raw){
+  const s=String(raw??"").trim();
+  const m=/^(?:RuntimeError:[ \t]*)?Given normalized_shape=(\[[\d, ]{1,60}\]), expected input with shape \[\*, ([\d, ]{1,60})\], but got input of size(\[[\d, ]{0,90}\])\.?$/.exec(s);
+  if(!m)return null;
+  const want=hintShape(m[1]),echo=hintShape("["+m[2]+"]"),got=hintShape(m[3]);
+  if(!want||!echo||!got||!want.length||want.length!==echo.length||want.some((n,i)=>n!==echo[i]))return null;
+  const prefix="LayerNorm 的 normalized_shape 核对输入的最后 "+want.length+" 轴，不是在任意位置找同样大小的轴。";
+  const missing=want.length-got.length;
+  if(missing>0)return {kind:"layernorm-suffix",title:"LayerNorm 需要更多末尾轴",
+    text:prefix+"实际输入只有 "+got.length+" 轴，还少 "+missing+" 轴。",
+    next:"先看进入归一化前哪一步消掉了维度（例如池化、索引或 squeeze）。再决定这层本来应该归一化哪些轴，不要只为通过检查补轴。"};
+  const tail=got.slice(-want.length);
+  const diffs=tail.flatMap((n,i)=>n===want[i]?[]:["轴 "+(i-want.length)+"：实际 "+n+"，应为 "+want[i]]);
+  if(!diffs.length)return null;
+  const layout=got.length===4&&want.length===1&&got[1]===want[0]
+    ?" 这个数字刚好出现在第 2 轴。如果布局是 NCHW，那是 C，最后一轴才是 W；报错本身不能证明布局。":"";
+  return {kind:"layernorm-suffix",title:"LayerNorm 的末尾维度没对齐",
+    text:prefix+" "+diffs.join("；")+"。"+layout,
+    next:"给这一行输入的轴标上名字，再判断你想按哪个轴统计。先核对送进归一化层之前的 shape；不要先把 normalized_shape 改成报错里的数字。"};
+}
 // PyTorch SavedVariable version mismatch: the reporting node is not the writer.
 function hintSavedVersionDiagnostic(raw){
   const line=String(raw??"").trim();
@@ -5506,7 +5527,7 @@ function hintNumpyPurpose(mode,use){
   return "先选下一步要拿这个值做什么，线索才不会把训练和读数混在一起。";
 }
 function hintPastedDiagnostic(raw){
-  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintPool2dExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintNumpyBoundary(raw)??hintSoftLoss(raw)??hintEmptyOptimizer(raw)??hintOptimizerOverlap(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
+  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintPool2dExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintNumpyBoundary(raw)??hintSoftLoss(raw)??hintEmptyOptimizer(raw)??hintOptimizerOverlap(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintLayerNormSuffix(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
   if(evidence)return evidence;
   const matrix=hintMatmulDiagnostic(raw);
   return matrix?{...matrix,kind:"matrix",title:"矩阵乘法报错"}:null;
