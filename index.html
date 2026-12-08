@@ -469,6 +469,16 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 }
 
 #cnn-head-player{scroll-margin-block-start:66px}
+#cnn-stable-player{scroll-margin-block-start:66px}
+#cnn-stable-player .head-stage{grid-template-columns:repeat(5,minmax(0,1fr))}
+#cnn-stable-player .head-stage button{white-space:normal;line-height:1.25}
+.stable-board{width:100%;border-collapse:collapse;table-layout:fixed;font-size:.81rem}
+.stable-board :is(th,td){text-align:left;padding:6px 9px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.stable-board th:first-child{width:26%}
+.stable-board thead{color:var(--muted)}
+.stable-board tr[data-current=true]{background:var(--wash)}
+.stable-board tr[data-current=true] th{box-shadow:inset 2px 0 var(--accent)}
+.stable-board tr[data-current=true] td:last-child{color:var(--accent)}
 .head-controls{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
 .head-controls label{display:grid;align-content:end;gap:3px;color:var(--muted)}
 .head-stage{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;margin:8px 0}
@@ -587,6 +597,7 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .spatial-lenses button{padding:4px 10px;font-size:.78rem;min-height:28px}
 .spatial-lenses [aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 -2px var(--accent)}
 .spatial-lenses span{margin-right:6px}
+.spatial-lenses:has(#lens-stable){flex-wrap:wrap}
 @media(min-width:701px) and (max-width:1100px){
   #pad-player .pad-flow svg{height:135px}
   #cnn-padding .spatial-lenses{margin-bottom:5px}
@@ -2658,6 +2669,7 @@ function setupPoolGrad(){
   };
   E("lens-stack").onclick=()=>{t.pause();setupCnnStack();E("lens-stack").focus()};
   E("lens-head").onclick=()=>{t.pause();setupCnnHead();E("lens-head").focus()};
+  E("lens-stable").onclick=()=>{t.pause();setupCnnStable();E("lens-stable").focus()};
   render(0);snippet();
 }
 
@@ -2665,7 +2677,8 @@ function stackLenses(mode){
   return '<div class="spatial-lenses" role="group" aria-label="卷积后如何处理特征"><span class="micro">选择实验</span>'+
     '<button id="lens-stack" aria-pressed="'+(mode==="stack")+'">层叠与感受野</button>'+
     '<button id="lens-head" aria-pressed="'+(mode==="head")+'">分类头怎么接</button>'+
-    '<button id="lens-pool" aria-pressed="'+(mode==="pool")+'">池化反向</button></div>';
+    '<button id="lens-pool" aria-pressed="'+(mode==="pool")+'">池化反向</button>'+
+    '<button id="lens-stable" aria-pressed="'+(mode==="stable")+'">交叉熵数值稳定</button></div>';
 }
 function setupCnnHead(){
   E("cnn-stack").innerHTML=stackLenses("head")+
@@ -2760,7 +2773,74 @@ function setupCnnHead(){
   };
   E("lens-stack").onclick=()=>{t.pause();setupCnnStack();E("lens-stack").focus()};
   E("lens-pool").onclick=()=>{t.pause();setupPoolGrad();E("lens-pool").focus()};
+  E("lens-stable").onclick=()=>{t.pause();setupCnnStable();E("lens-stable").focus()};
   paint(0);code();
+}
+
+function traceStableLogits(scenario,target){
+  const original=[2,0,-2],logits=scenario==="offset"?original.map(v=>v+1000):scenario==="gap"?[2,-1000,-2]:original;
+  const stable=traceHeadLoss(logits,target),raw=logits.map(Math.exp),rawSum=raw.reduce((a,v)=>a+v,0);
+  const prob=raw.map(v=>v/rawSum),logP=-stable.loss;
+  return {logits,raw,rawSum,prob,naiveLoss:-Math.log(prob[target]),stable,logP,exp:stable.shifted.map(Math.exp)};
+}
+globalThis.NNlabStableLogits=traceStableLogits;
+function setupCnnStable(){
+  E("cnn-stack").innerHTML=stackLenses("stable")+
+    '<section class="cnn-stack-sheet" id="cnn-stable-player" aria-labelledby="stable-title">'+
+    '<header class="stack-head"><div><span class="micro">04 / FLOATING POINT</span><h2 id="stable-title">分数变大，为什么损失不该变？</h2></div>'+
+    '<div class="head-controls"><label>分数对照 <select id="stable-case"><option value="base">原始分数</option><option value="offset">全体 +1000</option><option value="gap">类 1 分数降到 −1000</option></select></label>'+
+    '<label>正确类别 <select id="stable-target"><option value="0">类 0</option><option value="1" selected>类 1</option><option value="2">类 2</option></select></label></div></header>'+
+    '<p class="stack-note">同一组三类分数走两条路。先试全体 +1000，再单独把正确类的分数压低。</p>'+
+    '<div class="head-stage" id="stable-stages" role="group" aria-label="计算阶段"></div>'+
+    '<table class="stable-board"><thead><tr><th scope="col">步骤</th><th scope="col">先求概率、再取 log</th><th scope="col">稳定的 log-softmax</th></tr></thead><tbody id="stable-values"></tbody></table>'+
+    '<p class="head-detail" id="stable-explain"></p>'+
+    '<div class="stack-transport"><button id="stable-prev">上一步</button><button class="primary" id="stable-play">连续播放</button><button id="stable-next">下一步</button>'+timelineMarkup("stable")+'</div>'+
+    '<p class="stack-note">单样本、固定分数、无权重更新。浏览器演示双精度；实际溢出阈值取决于 dtype。</p></section>'+
+    '<details class="stack-code"><summary>PyTorch 对照：从 logits 直接算损失</summary><pre><code id="stable-code"></code></pre>'+
+    '<p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.functional.log_softmax.html">PyTorch log_softmax</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.CrossEntropyLoss.html">CrossEntropyLoss</a></p></details>';
+  const steps=["读入分数","做指数变换","求和归一化","读正确类的对数","比较损失"];
+  E("stable-stages").innerHTML=steps.map((v,i)=>'<button type="button" data-stable-stage="'+i+'"><b>0'+(i+1)+'</b>'+v+'</button>').join("");
+  let at=0,result;
+  const num=v=>Number.isNaN(v)?"NaN":!Number.isFinite(v)?(v<0?"−∞":"+∞"):v===0?"0":Math.abs(v)<.001?v.toExponential(2):Number(v.toFixed(4)).toString();
+  const arr=v=>"["+v.map(num).join(", ")+"]";
+  function render(i){
+    at=i;
+    const d=result;
+    const rows=[
+      ["z = "+arr(d.logits),"z = "+arr(d.logits)],
+      ["exp(z) = "+arr(d.raw),"减去最大分数 "+num(d.stable.top)+"，exp(z − max) = "+arr(d.exp)],
+      ["分母 "+num(d.rawSum)+"；p = "+arr(d.prob),"p = "+arr(d.stable.probabilities)],
+      ["log(p["+d.stable.target+"]) = "+num(Math.log(d.prob[d.stable.target])),"z′[y] − log Σ exp(z′) = "+num(d.logP)],
+      ["L = "+num(d.naiveLoss),"L = "+num(d.stable.loss)]
+    ];
+    const why=[
+      "全体加同一个常数，不会改变类之间的分差。只改一类则会改变分差。",
+      "直接求 exp 可能溢出。右边先减最大值，最大的指数项恰好为 1，不会得到无穷分母。",
+      "左边可能出现 ∞ / ∞。右边非常小的概率也可能下溢到 0，但求损失时不需要对这个 0 取对数。",
+      "右边直接在对数域算正确类的 log p，保留了它与最大分数之间的差。",
+      "把原始 logits 交给 CrossEntropyLoss。切换「原始分数 / 全体 +1000」，看稳定损失为何不动。"
+    ];
+    E("stable-values").innerHTML=rows.map(([a,b],j)=>'<tr data-current="'+(i===j)+'"><th scope="row">'+steps[j]+'</th><td><code>'+(j<=i?a:"—")+'</code></td><td><code>'+(j<=i?b:"—")+'</code></td></tr>').join("");
+    E("stable-explain").textContent=why[i];
+    E("stable-stages").querySelectorAll("button").forEach((b,j)=>b.setAttribute("aria-pressed",String(i===j)));
+  }
+  function sync(){
+    result=traceStableLogits(E("stable-case").value,+E("stable-target").value);
+    E("stable-code").textContent="import torch\nfrom torch.nn import functional as F\n\n"+
+      "z = torch.tensor(["+result.logits.join(", ")+"], dtype=torch.float64)\n"+
+      "y = torch.tensor("+result.stable.target+")\n"+
+      "raw = z.exp()\nprint(-(raw / raw.sum())[y].log())  # 直接算的对照，可能溢出\n"+
+      "print(-F.log_softmax(z, dim=0)[y])\nprint(F.cross_entropy(z, y))  # 直接传 logits";
+  }
+  const t=connectTimeline({prefix:"stable",playId:"stable-play",prevId:"stable-prev",nextId:"stable-next",
+    position:()=>at,end:()=>steps.length-1,render,label:i=>steps[i],interval:1000,
+    onStart:()=>{if(E("cnn-stable-player").getBoundingClientRect().bottom>innerHeight)framePlayback(E("cnn-stable-player"))}});
+  E("stable-stages").onclick=e=>{const b=e.target.closest("[data-stable-stage]");if(b)t.seek(+b.dataset.stableStage)};
+  for(const id of ["stable-case","stable-target"])E(id).onchange=()=>{sync();t.seek(at)};
+  E("lens-stack").onclick=()=>{t.pause();setupCnnStack();E("lens-stack").focus()};
+  E("lens-pool").onclick=()=>{t.pause();setupPoolGrad();E("lens-pool").focus()};
+  E("lens-head").onclick=()=>{t.pause();setupCnnHead();E("lens-head").focus()};
+  sync();render(0);
 }
 
 function setupCnnStack(){
@@ -2818,6 +2898,7 @@ function setupCnnStack(){
     render:paint,label:i=>stackLayers[i].name,interval:1350});
   E("lens-head").onclick=()=>{timeline.pause();setupCnnHead();E("lens-head").focus()};
   E("lens-pool").onclick=()=>{timeline.pause();setupPoolGrad();E("lens-pool").focus()};
+  E("lens-stable").onclick=()=>{timeline.pause();setupCnnStable();E("lens-stable").focus()};
   E("stack-stride").onchange=e=>{stride=+e.target.value;trace=stackRun(stride);timeline.seek(0)};
   E("stack-channel").onchange=e=>{timeline.pause();ch=+e.target.value;paint(at)};
   E("stack-row").oninput=e=>{timeline.pause();row=+e.target.value-1;paint(at)};
