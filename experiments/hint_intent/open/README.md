@@ -141,3 +141,30 @@ and the [authors' CANARD project page](https://qanta-org.github.io/research/proj
 (CC BY-SA 4.0 dataset). We borrow the distinction between a complete
 question and a question dependent on context; no dataset, rewrite, model,
 or implementation from CANARD is included.
+
+### Evidence for a silent shape bug
+
+`shape_trial.py` explores hints for questions that have no exception and
+don't name a PyTorch method. The learner must point to one result in their
+question. A deliberately restricted abstract interpreter follows simple
+aliases and straight-line literal tensor factories, then aligns the
+operand shapes for pointwise +, -, *, or /. It never executes the learner's
+source. It locates a shape conflict or flags the axes where broadcasting
+expands an operand. The next question is what the axes mean (match items
+or compare all pairs), not which reshape to paste. Unknown constructors,
+runtime dimensions, control flow, dtype/device, subclass behavior and
+general Python are outside this experiment. Shape compatibility is not
+proof that the program ran or that its result was intended.
+
+Across six frozen author-written contrast pairs for this one family, the
+existing lexical-plus-source candidate abstained on all 12. The prototype
+identified seven valid result shapes and one conflicting axis, and
+preserved four appropriate clarifications. An independent float64
+PyTorch comparison checked 121 shape pairs, including zero extents
+(0 with 1 must produce 0, not 1). These are selected syntax probes, not
+a score for arbitrary questions. No HTML, trained model, runtime
+dependency, or learner data was added.
+
+Reference: [PyTorch broadcasting semantics](https://docs.pytorch.org/docs/stable/notes/broadcasting.html).
+The public interface behavior was independently implemented and tested;
+no upstream source copied (PyTorch repository is BSD-3-Clause).
