@@ -5762,7 +5762,7 @@ function hintPastedDiagnostic(raw){
   const matrix=hintMatmulDiagnostic(raw);
   return matrix?{...matrix,kind:"matrix",title:"矩阵乘法报错"}:null;
 }
-// Examine only a plain CPython traceback's final, single-line exception.
+// Prefer the final, single-line exception in ordinary CPython tracebacks.
 // A file/line from pasted output is not verified against today's editor.
 function hintTraceback(raw){
   const text=String(raw??"").trim().replace(/\r\n/g,"\n");
@@ -5782,7 +5782,17 @@ function hintTraceback(raw){
   if(p)return {pasted:{...p,next:p.next+" "+disclosure}};
   // The exact exception type is useful; the body can contain paths, values
   // or arbitrary user text, and is not needed for a grounded clarification.
-  return {exType:match[1],reshapeEvidence:/^RuntimeError: +(?:view size is not compatible|shape '\[|cannot reshape tensor of)/.test(last)};
+  const separator=lines[start-2],direct=separator==="The above exception was the direct cause of the following exception:",
+    handling=separator==="During handling of the above exception, another exception occurred:";
+  let chain=null;
+  if((direct||handling)&&lines[start-1]===""&&lines[start-3]===""){
+    const previous=lines.lastIndexOf(header,start-4);
+    const prior=previous<0?null:hintTraceback(lines.slice(previous,start-3).join("\n"));
+    // Do not cite a frame, copy a message, or infer that the older error
+    // caused the last one just because a handler raised it.
+    if(prior&&!prior.ambiguous)chain={direct};
+  }
+  return {exType:match[1],chain,reshapeEvidence:/^RuntimeError: +(?:view size is not compatible|shape '\[|cannot reshape tensor of)/.test(last)};
 }
 
 function hintConcatClue(a,b,diagnostic){
@@ -6299,11 +6309,14 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
   E("hint-form").onsubmit=e=>{
     e.preventDefault();
     const trace=choice.value?null:hintTraceback(question.value);
-    const pasted=choice.value?null:trace?.pasted??hintPastedDiagnostic(question.value);
+    const pasted=choice.value?null:trace?trace.pasted:hintPastedDiagnostic(question.value);
     const reshapeLike=!choice.value&&/^(?:RuntimeError:[ \t]*)?(?:view size is not compatible|shape '\[|cannot reshape tensor of)/.test(question.value.trim());
     decision=pasted?{pasted}:trace?{
       unresolved:true,options:[],reshapeEvidence:trace.reshapeEvidence,
-      why:trace.exType?"堆栈的最后一条异常是 "+trace.exType+"，目前没有可靠的专项解释。先指出失败的是哪一步，以及这一步实际收到了什么；我不会从旧堆栈猜当前代码的行号。":
+      why:trace.exType?"堆栈的最后一条异常是 "+trace.exType+"，目前没有可靠的专项解释。"+(trace.chain
+        ?trace.chain.direct?"Python 标出了直接原因。先单独贴分隔线前一段的最后一行，核对被包装的原始报错。"
+          :"最后一条是在处理前一个异常时出现的。先看异常处理代码里的哪一步报了最后这条，不要把两条当成同一个错误。"
+        :"先指出失败的是哪一步，以及这一步实际收到了什么；我不会从旧堆栈猜当前代码的行号。"):
         "这段堆栈没有可确认的单行异常。请只贴最后一条异常的类型和消息，或检查当前草稿。"
     }:reshapeLike?{
       unresolved:true,options:[],reshapeEvidence:true,
