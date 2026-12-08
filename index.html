@@ -5969,6 +5969,37 @@ function hintPackEvidence(shapeRaw,lengthsRaw,layout,sorted){
   if(!sorted&&rise>0)return "长度不是从长到短。先核对这次调用是否启用了 enforce_sorted，再判断是否相关。";
   return "这组数据的尺寸和长度检查未发现冲突。仍需核对 lengths 是否对应同一批样本、位于 CPU，以及各长度是否正确排除了填充。";
 }
+// Gather's input-rank/extent messages differ from scatter's self/src checks.
+function hintGatherDiagnostic(raw){
+  const s=String(raw??"").trim().replace(/^RuntimeError:[ \t]*/,"");
+  if(/^gather\(\): Expected dtype int64 for index\.?$/.test(s))
+    return {kind:"gather",issue:"dtype",title:"gather 的 index 需要整数位置",
+      text:"这是 index 的 dtype 不合要求，不是源张量的 dtype。真实位置与概率、分数、浮点坐标不是一回事。",
+      next:"先看 index 由哪一步生成：它本来是否就该是离散位置？不要把分数直接转成整数当索引。"};
+  if(/^Index tensor must have the same number of dimensions as input tensor\.?$/.test(s))
+    return {kind:"gather",issue:"rank",title:"逐位置取值时，索引和输入的轴数不匹配",
+      text:"形状不同不是都能广播。对非空、非标量的 gather，index 与 input 的轴数要相同，输出形状跟 index 一样。",
+      next:"先核对实际调用是不是 gather，再读 input.shape、index.shape 和 dim。索引缺少的是批次轴、选取轴，还是另一条轴？"};
+  const m=/^Size does not match at dimension (\d{1,2}) expected index (\[[^\]\r\n]{0,80}\]) to be no larger than self (\[[^\]\r\n]{0,80}\]) apart from dimension (\d{1,2})\.?$/.exec(s);
+  if(!m)return null;
+  const i=hintShape(m[2]),x=hintShape(m[3]),d=+m[1],g=+m[4];
+  if(!i||!x||x.length!==i.length||g>=x.length||d===g||i.includes(0)||d>=x.length||i[d]<=x[d])return null;
+  return {kind:"gather",issue:"extent",title:"index 在非选取轴上超出输入",
+    text:"操作沿轴 "+g+" 取值；报错的是另一条轴 "+d+"："+i[d]+" > "+x[d]+"。这条轴不会自动广播。",
+    next:"先确认失败的是 gather，再核对轴 "+d+" 是否代表批次、时间或通道，以及 index 是否由同一批输入得到。不要裁掉数据只为过检查。"};
+}
+function hintGatherObserved(xRaw,iRaw,dRaw){
+  const x=hintShape(xRaw),i=hintShape(iRaw),d0=String(dRaw??"").normalize("NFKC").trim();
+  if(!x||!i||!/^[-+]?\d{1,2}$/.test(d0))return "请填失败调用的完整 input.shape、index.shape 和实际整数 dim。";
+  if(!x.length||!i.length||i.includes(0))return "这张表只核对非空、非标量的普通 gather；空索引或标量有单独的运行规则。";
+  const d=+d0<0?+d0+x.length:+d0;
+  if(d<0||d>=x.length)return "dim 不在输入的轴范围内。先核对它相对于实际输入形状指的是哪条轴。";
+  if(x.length!==i.length)return "input 有 "+x.length+" 个轴，index 有 "+i.length+" 个。先决定结果要保留哪些轴，别把任意轴都展开。";
+  const other=i.flatMap((n,k)=>k!==d&&n>x[k]?["轴 "+k+"（"+n+" > "+x[k]+"）"]:[]);
+  if(other.length)return "除了取值轴 "+d+"，还有不匹配："+other.join("、")+"。先核对这些轴是否属于同一批数据。";
+  if(x[d]===0)return "输入的取值轴长度为 0，但索引非空。先核对这批输入为什么没有可取的位置。";
+  return "形状这一关通过，输出 shape 会跟 index 一样。再核对 index 的 dtype 与元素范围：轴 "+d+" 的有效位置是 0 到 "+(x[d]-1)+"。";
+}
 function hintStackDiagnostic(raw){
   const m=/^(?:RuntimeError:[ \t]*)?stack expects each tensor to be equal size, but got (\[[^\]\r\n]{0,80}\]) at entry (\d{1,6}) and (\[[^\]\r\n]{0,80}\]) at entry (\d{1,6})\.?$/.exec(String(raw??"").trim());
   if(!m)return null;
@@ -6191,7 +6222,7 @@ function hintNumpyPurpose(mode,use){
   return "先选下一步要拿这个值做什么，线索才不会把训练和读数混在一起。";
 }
 function hintPastedDiagnostic(raw){
-  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintPool2dExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintNumpyBoundary(raw)??hintSoftLoss(raw)??hintEmptyOptimizer(raw)??hintOptimizerOverlap(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintLayerNormSuffix(raw)??hintGroupNormDiagnostic(raw)??hintClipNonfinite(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintPackDiagnostic(raw)??hintStackDiagnostic(raw)??hintGradientShapeDiagnostic(raw)??hintComplexBackward(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
+  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintPool2dExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintNumpyBoundary(raw)??hintSoftLoss(raw)??hintEmptyOptimizer(raw)??hintOptimizerOverlap(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintLayerNormSuffix(raw)??hintGroupNormDiagnostic(raw)??hintClipNonfinite(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintPackDiagnostic(raw)??hintGatherDiagnostic(raw)??hintStackDiagnostic(raw)??hintGradientShapeDiagnostic(raw)??hintComplexBackward(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
   if(evidence)return evidence;
   const matrix=hintMatmulDiagnostic(raw);
   return matrix?{...matrix,kind:"matrix",title:"矩阵乘法报错"}:null;
@@ -6533,6 +6564,20 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
       button.type="submit";button.textContent="核对实际长度";body.id="hint-pack-clue";body.setAttribute("role","status");
       form.append(button,body);details.append(summary,form);refine.append(details);
       form.onsubmit=e=>{e.preventDefault();body.textContent=hintPackEvidence(shape.value,lengths.value,layout.value,sorted.value)};
+      form.oninput=()=>{body.textContent=""};
+    }
+    if(q.kind==="gather"&&q.issue!=="dtype"){
+      const details=document.createElement("details"),summary=document.createElement("summary"),form=document.createElement("form");
+      details.id="hint-gather";details.className="hint-helper";
+      summary.textContent="确认是 gather 后，核对实际调用";form.className="hint-compare";
+      const inputs=[["input","input.shape","(4, 3)"],["index","index.shape","(4, 1)"],["dim","dim","-1"]].map(([id,name,placeholder])=>{
+        const label=document.createElement("label"),input=document.createElement("input");
+        input.id="hint-gather-"+id;input.placeholder=placeholder;input.maxLength=90;label.append(name,input);form.append(label);return input;
+      });
+      const button=document.createElement("button"),body=document.createElement("p");
+      button.type="submit";button.textContent="核对轴与形状";body.id="hint-gather-clue";body.setAttribute("role","status");
+      form.append(button,body);details.append(summary,form);refine.append(details);
+      form.onsubmit=e=>{e.preventDefault();body.textContent=hintGatherObserved(...inputs.map(i=>i.value))};
       form.oninput=()=>{body.textContent=""};
     }
     if(q.kind==="stack-shape"){
