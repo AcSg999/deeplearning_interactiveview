@@ -4776,12 +4776,70 @@ function setupMlpMomentum(host){
   E("mom-reset").onclick=()=>{mu=.9;field="c";mom=mlpMomentumTrace(mu);E("mom-factor").value=".9";E("mom-field").value="c";tl.seek(0)};
   paint(0);
 }
+function mlpAdamTrace(correct=true){
+  const rate=.03,beta1=.9,beta2=.999,eps=1e-8;
+  const mean=p=>epochExamples.reduce((sum,{x,y})=>sum+differentiate(p,x,y).loss,0)/epochExamples.length;
+  const zip=(a,b,f)=>({
+    w:a.w.map((row,i)=>row.map((v,j)=>f(v,b.w[i][j]))),
+    b:a.b.map((v,i)=>f(v,b.b[i])),v:a.v.map((v,i)=>f(v,b.v[i])),c:f(a.c,b.c)
+  });
+  let p=copy(initial),m=zip(p,p,()=>0),v=zip(p,p,()=>0);
+  const seq=[{p,m,v,mean:mean(p)}];
+  for(let t=1;t<=15;t++){
+    const sample=epochExamples[(t-1)%3],prior=p,{grad}=differentiate(prior,sample.x,sample.y);
+    m=zip(m,grad,(old,g)=>beta1*old+(1-beta1)*g);
+    v=zip(v,grad,(old,g)=>beta2*old+(1-beta2)*g*g);
+    const b1=1-beta1**t,b2=1-beta2**t;
+    const mHat=zip(m,m,u=>u/(correct?b1:1)),vHat=zip(v,v,u=>u/(correct?b2:1));
+    const direction=zip(mHat,vHat,(a,b)=>a/(Math.sqrt(b)+eps));
+    p=update(prior,direction,rate);
+    seq.push({p,prior,grad,m,v,mHat,vHat,b1,b2,direction,mean:mean(p),sample:sample.id,epoch:Math.ceil(t/3)});
+  }
+  return seq;
+}
+globalThis.NNlabAdam=Object.freeze({trace:mlpAdamTrace,examples:()=>structuredClone(epochExamples)});
+function setupMlpAdam(host){
+  const adam=mlpAdamTrace(),raw=mlpAdamTrace(false);
+  let at=0,field="c";
+  host.innerHTML='<div class="epoch-title"><div><span class="micro">OPTIMIZER / ADAM</span><h3>两个滑动量，合成一次更新</h3></div><span id="adam-badge" class="phase-tag"></span></div>'+
+    '<div class="controls res-mode"><label>观察参数 <select id="adam-field"><option value="c">输出偏置 c</option><option value="v">读出 v₁</option><option value="w">首个权重 W₁₁</option></select></label></div>'+
+    '<div class="epoch-body"><figure><figcaption>平均训练损失 · 初始与轮末</figcaption><div class="res-epoch-chart" id="adam-chart"></div><p class="micro"><span style="color:var(--accent)">● Adam</span>　<span style="color:var(--ink)">○ 不校正（教学对照）</span></p><p id="adam-loss"></p></figure>'+
+    '<div class="epoch-readout"><p class="micro">THIS UPDATE</p><strong id="adam-label"></strong><div id="adam-detail" class="res-summary"></div><p id="adam-note"></p></div></div>'+
+    '<div class="epoch-control"><button id="adam-prev">上一步</button><button id="adam-play" class="primary">连续播放</button><button id="adam-next">下一步</button><button id="adam-reset">复位</button>'+timelineMarkup("adam")+'</div>'+
+    '<p class="epoch-note">同初值和样本顺序，5 轮 × 3 步。η = 0.03；β₁ = 0.9，β₂ = 0.999，ε = 10⁻⁸。不校正是自定义对照，并非 PyTorch 开关；无权重衰减。<a href="https://docs.pytorch.org/docs/stable/generated/torch.optim.Adam">PyTorch Adam</a></p>';
+  const fmt=x=>x===0?"0":Math.abs(x)<.001?x.toExponential(2):x.toFixed(4);
+  const read=p=>field==="c"?p.c:field==="v"?p.v[0]:p.w[0][0],X=k=>38+k*61;
+  const max=Math.max(.001,...[adam,raw].flatMap(seq=>seq.filter((_,i)=>i%3===0).map(q=>q.mean)));
+  function paint(i){
+    at=i;const a=adam[i],b=raw[i],k=Math.floor(i/3);
+    const line=(seq,ink,dash)=>Array.from({length:k+1},(_,n)=>[X(n),114-83*seq[n*3].mean/max])
+      .map(([x,y],j,row)=>(j?'<line x1="'+row[j-1][0]+'" y1="'+row[j-1][1]+'" x2="'+x+'" y2="'+y+'" style="stroke:'+ink+(dash?';stroke-dasharray:4 3':'')+'"/>':'')+
+          '<circle cx="'+x+'" cy="'+y+'" r="3" style="fill:'+(dash?'none':ink)+';stroke:'+ink+'"/>').join("");
+    E("adam-chart").innerHTML='<svg viewBox="0 0 360 146" role="img" aria-label="Adam 与不校正对照的轮末训练损失"><line x1="38" y1="114" x2="344" y2="114"/><line x1="38" y1="31" x2="38" y2="114"/>'+
+      '<text x="4" y="35">'+max.toFixed(3)+'</text><text x="23" y="118">0</text>'+
+      Array.from({length:6},(_,j)=>'<text x="'+X(j)+'" y="132" text-anchor="middle">'+(j||"初始")+'</text>').join("")+line(raw,"var(--ink)",true)+line(adam,"var(--accent)",false)+'</svg>';
+    E("adam-badge").textContent=i?"EPOCH "+a.epoch+" / 5":"INITIAL";
+    E("adam-label").textContent=i?"样本 "+a.sample+" · 更新 "+i+" / 15":"两条轨迹由同一初值开始";
+    E("adam-loss").textContent="本步后平均损失：Adam "+fmt(a.mean)+" · 不校正 "+fmt(b.mean);
+    const rows=i?[["当前梯度 g",fmt(read(a.grad))],["一阶量 m → m̂",fmt(read(a.m))+" → "+fmt(read(a.mHat))],
+      ["平方梯度 v → v̂",fmt(read(a.v))+" → "+fmt(read(a.vHat))],["Adam 参数",fmt(read(a.prior))+" → "+fmt(read(a.p))],
+      ["不校正参数",fmt(read(b.prior))+" → "+fmt(read(b.p))]]:[["共同参数初值",fmt(read(a.p))],["两个滑动量 m、v","0 · 0"]];
+    E("adam-detail").innerHTML=rows.map(([name,val])=>'<div><b>'+name+'</b><code>'+val+'</code></div>').join("");
+    E("adam-note").textContent=!i?"m 累积梯度方向；v 累积平方梯度，不是梯度方差。":
+      "本步分别除以 "+fmt(a.b1)+" 和 "+fmt(a.b2)+"，再用 m̂ / (√v̂ + ε) 更新。"+(i===1?"零初值对首步影响最大。":"步数和两个滑动量跨轮保留。");
+  }
+  const tl=connectTimeline({prefix:"adam",playId:"adam-play",prevId:"adam-prev",nextId:"adam-next",position:()=>at,end:()=>15,
+    render:paint,interval:620,label:i=>i?"第 "+adam[i].epoch+" 轮，样本 "+adam[i].sample:"初始权重",onStart:()=>framePlayback(host)});
+  E("adam-field").onchange=e=>{field=e.target.value;paint(at)};
+  E("adam-reset").onclick=()=>{field="c";E("adam-field").value="c";tl.seek(0)};
+  paint(0);
+}
 function setupMlpEpochs(){
   const lab=E("lab");
   const manual=lab.querySelector(".lab");
   const header=lab.querySelector(".lab-lead");
   header.insertAdjacentHTML("afterend",'<div class="mlp-lenses" role="group" aria-label="选择实验">'+
-    '<button id="show-epochs" aria-pressed="true">连续训练 · 5 个 epoch</button><button id="show-step" aria-pressed="false">拆解一步 · 前向与反向</button><button id="show-reduction" aria-pressed="false">合成一批 · mean / sum</button><button id="show-bias" aria-pressed="false">学习率 · 走多远</button><button id="show-momentum" aria-pressed="false">动量 · 跨轮缓冲</button></div>'+
+    '<button id="show-epochs" aria-pressed="true">连续训练 · 5 个 epoch</button><button id="show-step" aria-pressed="false">拆解一步 · 前向与反向</button><button id="show-reduction" aria-pressed="false">合成一批 · mean / sum</button><button id="show-bias" aria-pressed="false">学习率 · 走多远</button><button id="show-momentum" aria-pressed="false">动量 · 跨轮缓冲</button><button id="show-adam" aria-pressed="false">Adam · 初值校正</button></div>'+
     '<section id="epoch-panel" class="sim-card epoch-panel" aria-label="MLP 五轮训练">'+
     '<div class="epoch-title"><div><span class="micro">训练实验 / MLP</span><h3>同一组参数，五次遍历</h3></div><span class="phase-tag" id="epoch-badge"></span></div>'+
     '<p class="epoch-intro">每轮按 A → B → C 遍历三条样本。每条样本更新一次；轮末用同一组参数对三条样本重新求平均损失，不更新。</p>'+
@@ -4792,7 +4850,8 @@ function setupMlpEpochs(){
     '<p class="epoch-note">固定学习率 η = 0.12 · 无动量 SGD · 损失为 ½(ŷ−y)²。这条曲线是训练集损失，不是验证结果。</p></section>'+
     '<section id="red-player" class="sim-card epoch-panel" aria-label="小批量损失归约" hidden></section>'+
     '<section id="bias-player" class="sim-card epoch-panel" aria-label="一维偏置的学习率对照" hidden></section>'+
-    '<section id="mom-player" class="sim-card epoch-panel" aria-label="MLP 动量比较" hidden></section>');
+    '<section id="mom-player" class="sim-card epoch-panel" aria-label="MLP 动量比较" hidden></section>'+
+    '<section id="adam-player" class="sim-card epoch-panel" aria-label="Adam 初值校正比较" hidden></section>');
   header.textContent="先看参数怎样跨轮累积，再放慢，拆开一次更新。";
   const trace=mlpEpochTrace(), points=trace.filter(f=>f.mean!==undefined);
   const max=points[0].mean, fmt4=x=>x.toFixed(4);
@@ -4824,14 +4883,14 @@ function setupMlpEpochs(){
     }});
   const panel=E("epoch-panel");
   const reduction=E("red-player"),bias=E("bias-player");
-  setupMlpReduction();setupMlpBiasStudy();setupMlpMomentum(E("mom-player"));
+  setupMlpReduction();setupMlpBiasStudy();setupMlpMomentum(E("mom-player"));setupMlpAdam(E("adam-player"));
   function select(view){
     activeTimeline?.();
-    panel.hidden=view!=="epochs";manual.hidden=view!=="step";reduction.hidden=view!=="reduction";bias.hidden=view!=="bias";E("mom-player").hidden=view!=="momentum";
-    for(const key of ["epochs","step","reduction","bias","momentum"])E("show-"+key).setAttribute("aria-pressed",String(key===view));
+    panel.hidden=view!=="epochs";manual.hidden=view!=="step";reduction.hidden=view!=="reduction";bias.hidden=view!=="bias";E("mom-player").hidden=view!=="momentum";E("adam-player").hidden=view!=="adam";
+    for(const key of ["epochs","step","reduction","bias","momentum","adam"])E("show-"+key).setAttribute("aria-pressed",String(key===view));
   }
   E("epoch-reset").onclick=()=>epochTimeline.seek(0);
-  for(const key of ["epochs","step","reduction","bias","momentum"])E("show-"+key).onclick=()=>select(key);
+  for(const key of ["epochs","step","reduction","bias","momentum","adam"])E("show-"+key).onclick=()=>select(key);
   select("epochs");
   paintEpoch(0);
 }
