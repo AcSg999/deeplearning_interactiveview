@@ -5802,6 +5802,44 @@ function hintFreedGraphClue(observed){
     inspect:"如果失败行只是读保存量，先核对它是否可以在释放前观测，或用一次独立前向重新取得。此时不必假设模型还要多反传一次。"
   })[observed]??"先抄下失败行，并标出产生它所需张量的那次 forward 和第一次梯度调用；没有这三处，不能区分上面的情形。";
 }
+function hintPackDiagnostic(raw){
+  const s=String(raw??"").trim().replace(/^RuntimeError:[ \t]*/,"");
+  const batch=/^Expected `len\(lengths\)` to be equal to batch_size, but got (\d{1,8}) \(batch_size=(\d{1,8})\)$/.exec(s);
+  const meta=/^'lengths' argument should be a 1D CPU int64 tensor, but got (\d{1,2})D ([\w:]+) (\w+) tensor\.?$/.exec(s);
+  let text, next;
+  if(batch&&batch[1]!==batch[2]){
+    text="长度列表有 "+batch[1]+" 项，失败调用将输入解释为 "+batch[2]+" 条序列。";
+    next="先查 batch_first 和输入 shape；长度列表是每条样本一项，不是每个时间位置一项。";
+  }else if(meta){
+    text="lengths 在失败处不是要求的一维 CPU 整数长度向量。";
+    next="分别看 lengths 的维度、设备和取值来源。模型的输入张量不一定也要搬到 CPU。";
+  }else if(/^Length of all samples has to be greater than 0, but found an element in 'lengths' that is <= 0\.?$/.test(s)){
+    text="长度列表里出现了非正数，不能把空序列送进这个打包步骤。";
+    next="先找出是哪条样本在过滤或切片后没有有效时间步。不要为了让代码运行而把 0 改成 1。";
+  }else if(s.startsWith("`lengths` array must be sorted in decreasing order when `enforce_sorted` is True.")&&s.includes("pack_padded_sequence")&&s.length<280&&!s.includes("\n")){
+    text="当前打包路径要求长度从长到短，长度相同也允许。";
+    next="先确认是否需要导出 ONNX；若手动排序，让输入、长度及标签用同一排列，不能只排长度列表。";
+  }else return null;
+  return {kind:"packed-lengths",title:"打包序列时的长度证据",text,next};
+}
+function hintPackEvidence(shapeRaw,lengthsRaw,layout,sorted){
+  const shape=hintShape(shapeRaw),s=String(lengthsRaw??"").trim().normalize("NFKC");
+  const m=/^\[\s*(-?\d{1,8}(?:\s*,\s*-?\d{1,8}){0,23})\s*\]$/.exec(s);
+  if(!shape||!m||!layout)return "请填失败批次的输入形状、24 项以内的实际整数长度列表，并明确 batch_first。";
+  if(shape.length<2)return "打包输入至少需要两条轴：批次 B 和时间 T。先确定输入中哪条缺了。";
+  const [B,T]=layout==="bt"?shape:[shape[1],shape[0]];
+  const lengths=m[1].split(",").map(Number);
+  if(lengths.length!==B)return "按当前布局，批次 B = "+B+"、时间 T = "+T+"，但长度只有 "+lengths.length+" 项。先核对两条轴与每条样本对应关系。";
+  const bad=lengths.findIndex(n=>n<=0);
+  if(bad>=0)return "长度列表位置 "+bad+" 是 "+lengths[bad]+"。检查这一条样本为何没有有效时间步，不要填成 1。";
+  if(shape.includes(0))return "这份输入含长度为 0 的轴，整体没有元素。先查哪一步生成了空张量。";
+  const large=lengths.findIndex(n=>n>T);
+  if(large>=0)return "样本 "+large+" 声称有 "+lengths[large]+" 步，但输入只有 T = "+T+"。这不一定当场报错；先查长度是否在切片后重新计算。";
+  const rise=lengths.findIndex((v,k)=>k>0&&v>lengths[k-1]);
+  if(sorted==="yes"&&rise>0)return "长度在位置 "+(rise-1)+" → "+rise+" 从 "+lengths[rise-1]+" 增到 "+lengths[rise]+"。若必须排序，输入和标签要一起重排。";
+  if(!sorted&&rise>0)return "长度不是从长到短。先核对这次调用是否启用了 enforce_sorted，再判断是否相关。";
+  return "这组数据的尺寸和长度检查未发现冲突。仍需核对 lengths 是否对应同一批样本、位于 CPU，以及各长度是否正确排除了填充。";
+}
 function hintStackDiagnostic(raw){
   const m=/^(?:RuntimeError:[ \t]*)?stack expects each tensor to be equal size, but got (\[[^\]\r\n]{0,80}\]) at entry (\d{1,6}) and (\[[^\]\r\n]{0,80}\]) at entry (\d{1,6})\.?$/.exec(String(raw??"").trim());
   if(!m)return null;
@@ -6006,7 +6044,7 @@ function hintNumpyPurpose(mode,use){
   return "先选下一步要拿这个值做什么，线索才不会把训练和读数混在一起。";
 }
 function hintPastedDiagnostic(raw){
-  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintPool2dExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintNumpyBoundary(raw)??hintSoftLoss(raw)??hintEmptyOptimizer(raw)??hintOptimizerOverlap(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintLayerNormSuffix(raw)??hintGroupNormDiagnostic(raw)??hintClipNonfinite(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintStackDiagnostic(raw)??hintGradientShapeDiagnostic(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
+  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintPool2dExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintNumpyBoundary(raw)??hintSoftLoss(raw)??hintEmptyOptimizer(raw)??hintOptimizerOverlap(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintLayerNormSuffix(raw)??hintGroupNormDiagnostic(raw)??hintClipNonfinite(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintPackDiagnostic(raw)??hintStackDiagnostic(raw)??hintGradientShapeDiagnostic(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
   if(evidence)return evidence;
   const matrix=hintMatmulDiagnostic(raw);
   return matrix?{...matrix,kind:"matrix",title:"矩阵乘法报错"}:null;
@@ -6329,6 +6367,26 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
         const item=document.createElement("li");item.textContent=text;list.append(item);
       }
       details.append(summary,list);refine.append(details);
+    }
+    if(q.kind==="packed-lengths"){
+      const details=document.createElement("details"),summary=document.createElement("summary"),form=document.createElement("form");
+      details.id="hint-pack-details";details.className="hint-helper";
+      summary.textContent="检查实际输入和长度列表";form.className="hint-compare";
+      const attach=(id,label,control)=>{
+        const lab=document.createElement("label");control.id="hint-pack-"+id;
+        lab.append(label,control);form.append(lab);return control;
+      };
+      const shape=attach("shape","输入 shape",document.createElement("input"));shape.placeholder="(3, 5, 8)";shape.maxLength=90;
+      const lengths=attach("lengths","lengths",document.createElement("input"));lengths.placeholder="[5, 3, 2]";lengths.maxLength=250;
+      const layout=attach("layout","batch_first",document.createElement("select"));
+      layout.append(new Option("未确认",""),new Option("True · B,T,…","bt"),new Option("False · T,B,…","tb"));
+      const sorted=attach("sorted","enforce_sorted",document.createElement("select"));
+      sorted.append(new Option("未确认",""),new Option("True","yes"),new Option("False","no"));
+      const button=document.createElement("button"),body=document.createElement("p");
+      button.type="submit";button.textContent="核对实际长度";body.id="hint-pack-clue";body.setAttribute("role","status");
+      form.append(button,body);details.append(summary,form);refine.append(details);
+      form.onsubmit=e=>{e.preventDefault();body.textContent=hintPackEvidence(shape.value,lengths.value,layout.value,sorted.value)};
+      form.oninput=()=>{body.textContent=""};
     }
     if(q.kind==="stack-shape"){
       const details=document.createElement("details"),summary=document.createElement("summary"),label=document.createElement("label");
