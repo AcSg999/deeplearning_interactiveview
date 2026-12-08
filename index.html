@@ -1082,6 +1082,18 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .po-rows{list-style:none;margin:6px 0 1px;padding:0;display:grid;gap:3px;color:var(--muted);font:.79rem var(--mono)}
 .po-rows li{display:flex;align-items:center;justify-content:space-between;gap:4px;min-height:24px;padding:2px 7px;border:1px solid var(--line)}
 .po-rows li[data-track]{border-color:var(--accent);color:var(--ink);background:var(--wash)}
+.re-grid{width:100%;table-layout:fixed;border:1px solid var(--line);border-collapse:collapse;font-size:.78rem}
+.re-grid :is(td,th){text-align:center;padding:6px 3px;border-bottom:1px solid var(--line);border-inline-end:1px solid var(--line)}
+.re-grid thead th,.re-grid tbody th{background:var(--wash);color:var(--muted)}
+.re-grid td[data-read=end]{background:var(--wash);box-shadow:inset 0 -2px var(--accent);font-weight:750}
+.re-grid td[data-read=last]{outline:1px dashed var(--muted);outline-offset:-4px}
+.re-grid :is(td,th):first-child{width:19%}
+.re-result{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin-top:9px;border:1px solid var(--line);border-radius:6px}
+.re-result>div{display:grid;gap:2px;padding:7px 10px;font-size:.78rem}
+.re-result>div+div{border-inline-start:1px solid var(--line)}
+.re-result code{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#rnn-endpoints-panel .dw-caption{min-height:2.6em}
+#rnn-endpoints-panel .dw-caption b{flex:none}
 .packed-code{border-top:1px solid var(--line);margin-top:9px;padding-top:7px;text-align:left}
 .packed-code summary{cursor:pointer;font-size:12px;font-weight:650;width:fit-content}
 .packed-code summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
@@ -2405,10 +2417,92 @@ function setupRnnClip(host){
   E("rc-reset").onclick=()=>{w=1.45;maxNorm=1;E("rc-weight").value="1.45";E("rc-max").value="1";tl.seek(0)};
   paint(0);
 }
+const rnnEndpointWeights=[[[[.65],.45],[[-.52],.35]],[[[.43,-.19],.31],[[.38,.57],-.24]]];
+function traceRnnEndpoints(depth,change){
+  const x=[.7,-.5,.85,-.28],h0=change===1?[.55,0,0,0]:change===2?[0,0,0,-.7]:[0,0,0,0],rows=[];
+  let input=x.map(n=>[n]);
+  for(let l=0;l<depth;l++){
+    const states=[[],[]];
+    for(let d=0;d<2;d++){
+      const [w,u]=rnnEndpointWeights[l][d];
+      let h=h0[2*l+d];
+      for(let k=0;k<x.length;k++){
+        const t=d?x.length-1-k:k;
+        h=Math.tanh(input[t].reduce((a,n,j)=>a+w[j]*n,0)+u*h);
+        states[d][t]=h;
+      }
+    }
+    input=x.map((_,i)=>states.map(s=>s[i]));
+    rows.push(states);
+  }
+  const finals=rows.flatMap(([f,r])=>[f.at(-1),r[0]]);
+  return {x,h0:h0.slice(0,2*depth),rows,finals,last:input.at(-1),output:input};
+}
+globalThis.NNlabRnnEndpoints=Object.freeze({trace:traceRnnEndpoints});
+function setupRnnEndpoints(host){
+  host.innerHTML='<div class="epoch-title"><div><span class="micro">状态读出 / OUTPUT VS HIDDEN</span><h3>序列最后一格，为什么不等于双向终态？</h3></div><span class="phase-tag">nn.RNN</span></div>'+
+    '<p class="epoch-intro">沿原序列摆四个时间位。两条扫描从相反端出发，因此也在相反端结束。</p>'+
+    '<div class="dw-config"><label for="re-depth">层数 <select id="re-depth"><option value="1">一层双向</option><option value="2">两层双向</option></select></label>'+
+    '<label for="re-seed">初始状态 <select id="re-seed"><option value="0">全部为 0</option><option value="1">只改第 1 层 →</option><option id="re-seed-top" value="2" disabled>只改第 2 层 ←</option></select></label></div>'+
+    '<table class="re-grid" aria-label="顶层的两个扫描方向"><thead><tr><th scope="col">原序列</th>'+[1,2,3,4].map(i=>'<th scope="col">t = '+i+'</th>').join("")+'</tr></thead><tbody id="re-rows"></tbody></table>'+
+    '<div class="re-result" id="re-result"></div><div class="dw-caption"><b id="re-beat"></b><span id="re-note"></span></div>'+
+    '<div class="pad-transport" aria-label="双向读出播放控制"><button id="re-prev">上一步</button><button class="primary" id="re-play">连续播放</button><button id="re-next">下一步</button>'+timelineMarkup("re")+'</div>'+
+    '<details class="stack-code"><summary>PyTorch 对照 · 拆出层和方向</summary><pre><code id="re-code"></code></pre><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.RNN.html">PyTorch：RNN 输出与隐藏状态</a></details>';
+  const beats=["对齐时间轴","从两端启动","走到各自终点","对照两种读法"];
+  let at=0,depth=1,seed=0;
+  const fmt=n=>n.toFixed(4),pair=v=>"["+v.map(fmt).join(", ")+"]";
+  function paint(i){
+    at=i;
+    const t=traceRnnEndpoints(depth,seed);
+    const row=(label,values,attr)=>'<tr><th scope="row">'+label+'</th>'+values.map((v,j)=>'<td'+attr(j)+'><code>'+v+'</code></td>').join("")+'</tr>';
+    const mark=(j,d)=>i===3&&((d===0&&j===3)||(d===1&&(j===0||j===3)))?
+      ' data-read="'+(d===1&&j===3?'last':'end')+'"':'';
+    E("re-rows").innerHTML=row(depth===1?"输入 x":"下层拼接",depth===1?t.x.map(fmt):t.rows[0][0].map((v,j)=>pair([v,t.rows[0][1][j]])),()=>"")+
+      t.rows.at(-1).map((v,d)=>row(d?"顶层 ←":"顶层 →",v.map((x,j)=>i>=2||(i===1&&j===(d?3:0))?fmt(x):"·"),j=>mark(j,d))).join("");
+    E("re-result").innerHTML='<div><b>取顶层最后一个时间位</b><code>output[:, -1] = '+(i===3?pair(t.last):"[…]")+'</code></div>'+
+      '<div><b>取顶层两个方向的终态</b><code>hₙ 顶层 = '+(i===3?pair(t.finals.slice(-2)):"[…]")+'</code></div>';
+    E("re-beat").textContent=beats[i];
+    E("re-note").textContent=[
+      depth===2?"顶层两个方向都接收下层同一时刻的拼接；层数增加，原时间轴不变。":"两个方向看同一条序列，初始状态各自独立。",
+      "顶层从 h₀ = "+pair(t.h0.slice(-2))+" 出发：→ 先读 t=1，← 先读 t=4；各只做了一次递推。",
+      "→ 读完 t=4；← 读完 t=1。一层有两个终态，两层则有四个。",
+      "最后一列取 [→t=4, ←t=4]；顶层 hₙ 取 [→t=4, ←t=1]。层数变化不改变这两个取值位置。"
+    ][i];
+  }
+  function example(){
+    const t=traceRnnEndpoints(depth,seed);
+    E("re-code").textContent=`import torch
+from torch import nn
+x = torch.tensor(${JSON.stringify(t.x)}, dtype=torch.float64).reshape(1, 4, 1)
+layers = ${depth}
+rnn = nn.RNN(1, 1, num_layers=layers, bidirectional=True,
+             batch_first=True, bias=False, dtype=x.dtype)
+weights = ${JSON.stringify(rnnEndpointWeights.slice(0,depth))}
+h0 = x.new_tensor(${JSON.stringify(t.h0)}).reshape(2 * layers, 1, 1)
+with torch.no_grad():
+    for l, dirs in enumerate(weights):
+        for d, (w, u) in enumerate(dirs):
+            key = f"_l{l}" + ("_reverse" if d else "")
+            getattr(rnn, "weight_ih" + key).copy_(x.new_tensor([w]))
+            getattr(rnn, "weight_hh" + key).fill_(u)
+    output, hn = rnn(x, h0)
+top = hn.reshape(layers, 2, 1, 1)[-1, :, 0, 0]
+print(output[0, -1], top)
+assert torch.allclose(top, torch.stack((output[0, -1, 0], output[0, 0, 1])))`;
+  }
+  const tl=connectTimeline({prefix:"re",playId:"re-play",prevId:"re-prev",nextId:"re-next",position:()=>at,end:()=>3,render:paint,interval:1150,label:i=>beats[i],onStart:()=>framePlayback(host)});
+  E("re-depth").onchange=E("re-seed").onchange=()=>{
+    depth=+E("re-depth").value;E("re-seed-top").disabled=depth===1;
+    if(depth===1&&E("re-seed").value==="2")E("re-seed").value="0";
+    seed=+E("re-seed").value;tl.seek(0);example();
+  };
+  paint(0);example();
+}
+
 function setupRecurrentEpochs(el){
   const manual=E("rnn-player");
   manual.insertAdjacentHTML("beforebegin",'<div class="mlp-lenses" role="group" aria-label="循环实验模式">'+
-    '<button id="rnn-lens-step" aria-pressed="true">拆解一步 · 双向时间图</button><button id="rnn-lens-epochs" aria-pressed="false">连续训练 · 5 个 epoch</button><button id="rnn-lens-future" aria-pressed="false">对照 · 未来输入</button><button id="rnn-lens-lstm" aria-pressed="false">LSTM · 记忆与读出</button><button id="rnn-lens-clip" aria-pressed="false">梯度放大与裁剪</button></div>'+
+    '<button id="rnn-lens-step" aria-pressed="true">拆解一步 · 双向时间图</button><button id="rnn-lens-epochs" aria-pressed="false">连续训练 · 5 个 epoch</button><button id="rnn-lens-future" aria-pressed="false">对照 · 未来输入</button><button id="rnn-lens-lstm" aria-pressed="false">LSTM · 记忆与读出</button><button id="rnn-lens-clip" aria-pressed="false">梯度放大与裁剪</button><button id="rnn-lens-endpoints" aria-pressed="false">读出 · 双向终态</button></div>'+
     '<section id="rnn-epoch-panel" class="sim-card epoch-panel" hidden aria-label="双向 RNN 五轮训练">'+
     '<div class="epoch-title"><div><span class="micro">训练实验 / BiRNN</span><h3>同一个 w，汇总三个时间位的梯度</h3></div><span class="phase-tag" id="rnn-epoch-badge"></span></div>'+
     '<div class="controls res-mode" role="group" aria-label="循环网络层数"><button id="rnn-epoch-one" aria-pressed="true">单层双向</button><button id="rnn-epoch-two" aria-pressed="false">双层双向</button></div>'+
@@ -2426,6 +2520,8 @@ function setupRecurrentEpochs(el){
   setupLstmMemory(E("lstm-panel"));
   E("lstm-panel").insertAdjacentHTML("afterend",'<section id="rnn-clip-panel" class="sim-card epoch-panel" hidden aria-label="梯度放大与裁剪"></section>');
   setupRnnClip(E("rnn-clip-panel"));
+  E("rnn-clip-panel").insertAdjacentHTML("afterend",'<section id="rnn-endpoints-panel" class="sim-card epoch-panel" hidden aria-label="双向终态与时间位对照"></section>');
+  setupRnnEndpoints(E("rnn-endpoints-panel"));
   let depth=1,dir=0,at=0,trace=rnnEpochTrace(),timeline;
   const dec=n=>n.toFixed(5),row=(label,value)=>'<div><b>'+label+'</b><code>'+value+'</code></div>';
   function paint(i){
@@ -2468,7 +2564,8 @@ function setupRecurrentEpochs(el){
     E("rnn-epoch-panel").hidden=mode!=="epochs";E("rnn-future-panel").hidden=mode!=="future";
     E("rnn-film").hidden=manual.hidden;el.querySelector(".rnn-details").hidden=manual.hidden;
     E("lstm-panel").hidden=mode!=="lstm";E("rnn-clip-panel").hidden=mode!=="clip";
-    for(const key of ["step","epochs","future","lstm","clip"])E("rnn-lens-"+key).setAttribute("aria-pressed",String(key===mode));
+    E("rnn-endpoints-panel").hidden=mode!=="endpoints";
+    for(const key of ["step","epochs","future","lstm","clip","endpoints"])E("rnn-lens-"+key).setAttribute("aria-pressed",String(key===mode));
   }
   function changeDepth(value){
     depth=value;trace=rnnEpochTrace(depth);
@@ -2477,6 +2574,7 @@ function setupRecurrentEpochs(el){
   }
   E("rnn-lens-step").onclick=()=>view("step");E("rnn-lens-epochs").onclick=()=>view("epochs");
   E("rnn-lens-future").onclick=()=>view("future");E("rnn-lens-lstm").onclick=()=>view("lstm");E("rnn-lens-clip").onclick=()=>view("clip");
+  E("rnn-lens-endpoints").onclick=()=>view("endpoints");
   E("rnn-epoch-one").onclick=()=>changeDepth(1);E("rnn-epoch-two").onclick=()=>changeDepth(2);
   for(const [i,key] of ["rnn-epoch-arrow-forward","rnn-epoch-arrow-back"].entries())E(key).onclick=()=>{timeline.pause();dir=i;paint(at)};
   E("rnn-epoch-reset").onclick=()=>timeline.seek(0);
