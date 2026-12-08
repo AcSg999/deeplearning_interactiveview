@@ -5957,6 +5957,24 @@ function hintGradientShapeClue(rawSeed,rawOut,q){
   const diff=out.flatMap((x,i)=>x===got[i]?[]:["输出轴 "+i+"（梯度 "+got[i]+"，输出 "+x+"）"]);
   return "不匹配："+diff.join("、")+"。"+(q.batched?"比较时只略过 grad_outputs 的首轴。":"先核对这条轴的含义，不做自动 reshape。");
 }
+// A complex result can still be differentiated; only the implicit seed is unavailable.
+function hintComplexBackward(raw){
+  const s=String(raw??"").trim().replace(/^RuntimeError:[ \t]*/,"");
+  const complex=/^grad can be implicitly created only for real scalar outputs but got (torch\.complex(?:32|64|128))\.?$/.exec(s);
+  if(complex)return {kind:"complex-backward",seedMismatch:false,title:"复数输出不能省略起始梯度",
+    text:"这次想自动生成起始梯度的输出只有一个元素，但 dtype 是 "+complex[1]+"。元素数不是问题，继续求和也不会把复数变成实数。",
+    next:"先核对你交给反向的是训练目标，还是有意保留的复数结果；不要只为消错丢掉虚部。"};
+  const mismatch=/^For complex Tensors, both grad_output and output are required to have the same dtype\. Mismatch in dtype: grad_output\[([0-9]{1,4})\] has a dtype of (torch\.[a-z0-9_]{1,25}) and output\[([0-9]{1,4})\] has a dtype of (torch\.[a-z0-9_]{1,25})\.$/.exec(s);
+  if(!mismatch||/^torch\.complex/.test(mismatch[2])===/^torch\.complex/.test(mismatch[4]))return null;
+  return {kind:"complex-backward",seedMismatch:true,title:"起始梯度和输出的实／复类型不一致",
+    text:"起始梯度是 "+mismatch[2]+"，而对应输出是 "+mismatch[4]+"。这条报错不是形状不同。",
+    next:"先确认这对张量是否对应同一个反向目标；再判断该目标本来应该是实数还是复数。"};
+}
+function hintComplexIntent(intent){
+  if(intent==="loss")return "找到哪一步第一次把训练目标变成复数。先写清你要最小化的实数指标：例如若任务要衡量复数预测误差，实部和虚部的偏差是否都应计入？不要机械取 .real。";
+  if(intent==="vjp")return "保留复数输出，先确定你想对哪个实值投影求导（例如实部或虚部）。查看起始梯度的实／复类型、形状和设备，再核对它表达的投影；不要随手填一个全 1 张量。";
+  return "先选反向的用途。这条报错无法判断虚部是任务的一部分，还是意外产生的。";
+}
 function hintImplicitGradDiagnostic(raw){
   // Distinct from a complex scalar, a mismatching supplied gradient, or a detached tensor.
   if(!/^(?:RuntimeError:[ \t]*)?grad can be implicitly created only for scalar outputs\.?$/.test(String(raw??"").trim()))return null;
@@ -6113,7 +6131,7 @@ function hintNumpyPurpose(mode,use){
   return "先选下一步要拿这个值做什么，线索才不会把训练和读数混在一起。";
 }
 function hintPastedDiagnostic(raw){
-  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintPool2dExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintNumpyBoundary(raw)??hintSoftLoss(raw)??hintEmptyOptimizer(raw)??hintOptimizerOverlap(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintLayerNormSuffix(raw)??hintGroupNormDiagnostic(raw)??hintClipNonfinite(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintPackDiagnostic(raw)??hintStackDiagnostic(raw)??hintGradientShapeDiagnostic(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
+  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintPool2dExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintNumpyBoundary(raw)??hintSoftLoss(raw)??hintEmptyOptimizer(raw)??hintOptimizerOverlap(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintLayerNormSuffix(raw)??hintGroupNormDiagnostic(raw)??hintClipNonfinite(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintPackDiagnostic(raw)??hintStackDiagnostic(raw)??hintGradientShapeDiagnostic(raw)??hintComplexBackward(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
   if(evidence)return evidence;
   const matrix=hintMatmulDiagnostic(raw);
   return matrix?{...matrix,kind:"matrix",title:"矩阵乘法报错"}:null;
@@ -6475,6 +6493,18 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
       summary.textContent="核对失败调用的两份实际形状";
       details.append(summary);refine.append(details);
       offerComparison("gradient-shape","核对对应轴",["完整起始梯度 shape","对应输出 shape"],"(2, 3)",(a,b)=>hintGradientShapeClue(a,b,q),details);
+    }
+    if(q.kind==="complex-backward"){
+      const details=document.createElement("details"),summary=document.createElement("summary"),label=document.createElement("label");
+      const select=document.createElement("select"),body=document.createElement("p");
+      details.id="hint-complex-backward";details.className="hint-helper";
+      summary.textContent="按反向的目标继续排查";
+      select.id="hint-complex-intent";body.id="hint-complex-clue";body.setAttribute("role","status");
+      label.append("我在 ",select);
+      select.append(new Option("还不确定",""),new Option("训练模型，需要一个实数目标","loss"),
+        new Option("保留复数输出，指定要反传的方向","vjp"));
+      const paint=()=>{body.textContent=hintComplexIntent(select.value)};
+      select.onchange=paint;paint();details.append(summary,label,body);refine.append(details);
     }
     if(q.kind==="implicit-grad"){
       const details=document.createElement("details"),summary=document.createElement("summary"),list=document.createElement("ul");
