@@ -114,3 +114,30 @@ clarification if it cannot distinguish the main request from its setup.
 Inspired by the problem framing of [Voskarides et al., Query Resolution for
 Conversational Search](https://doi.org/10.1145/3397271.3401130); no outside
 model, tokenizer, code or training data is used.
+
+### Carrying one exact referent
+
+The research-only `referent` variant starts with `focus`. It can resolve a
+bare request like “What happens here?” using one explicitly quoted receiver
+and method call in the immediately preceding sentence. The corresponding
+parsed call must occur at one unambiguous source location, with the same
+receiver and arguments. It does not run the call or infer its receiver's
+type. It does not carry unrelated prior words, resolve arbitrary pronouns,
+or override an independent route. When the context is not unambiguous, the
+existing focus response is unchanged.
+
+On 16 new, author-written probes frozen before comparison (8 contrast
+pairs), focused retrieval answered none of the 8 context-dependent requests
+and correctly abstained on the other 8. The exact-call variant recovered
+all 8 targeted locations and preserved all 8 abstentions. It changed none
+of the predictions on the two older 16-case sets, where one unsupported
+route remained in each. An explicit batch-size question can still be
+misrouted to the model-mode card by the unchanged lexical baseline. The new
+set measures exact contextual grounding in a deliberately limited family,
+not open-ended QA quality. Nothing is deployed in the HTML.
+
+Reference: [Elgohary et al., Can You Unpack That?](https://aclanthology.org/D19-1605/)
+and the [authors' CANARD project page](https://qanta-org.github.io/research/projects/canard.html)
+(CC BY-SA 4.0 dataset). We borrow the distinction between a complete
+question and a question dependent on context; no dataset, rewrite, model,
+or implementation from CANARD is included.

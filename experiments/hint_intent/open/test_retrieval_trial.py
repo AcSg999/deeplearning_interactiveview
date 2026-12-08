@@ -58,5 +58,27 @@ class RetrievalTrialTest(unittest.TestCase):
         self.assertEqual(predict(q, code, "focus")["line"], 2)
 
 
+    def test_referent_uses_exact_observed_call_not_loose_api_keywords(self):
+        q = "I called `logits.log_softmax(dim=-1)`. What happens here?"
+        a = predict(q, "y = logits.log_softmax(dim = -1)", "referent")
+        self.assertEqual((a["id"], a["line"]), ("scores-probabilities", 1))
+        for s in ["y = other.log_softmax(dim=-1)", "y = logits.log_softmax(dim=0)",
+                  "y = logits.log_softmax(dim=-1)\na = prev.softmax(1)",
+                  "note = 'logits.log_softmax(dim=-1)'"]:
+            self.assertEqual(predict(q, s, "referent")["kind"], "clarify")
+
+    def test_referent_does_not_carry_excluded_or_unrelated_context(self):
+        code = "model.train()"
+        for q in ["I didn't mean `model.train()`. What happens here?",
+                  "I called `model.train()`. What happens here? Is it correct?",
+                  "I called `model.train()` before using `top.eval()`. What happens here?"]:
+            self.assertEqual(predict(q, code, "referent")["kind"], "clarify")
+        # This prototype must not mask a known weakness of the unchanged
+        # lexical baseline: batch-size can accidentally score a mode card.
+        q = "I called `model.train()`. How should I choose a batch size here?"
+        self.assertEqual(predict(q, code, "referent"), predict(q, code, "focus"))
+        self.assertNotIn("context", predict(q, code, "referent"))
+
+
 if __name__ == "__main__":
     unittest.main()

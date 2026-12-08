@@ -62,7 +62,7 @@ def bm25(q, c, k=1.2, b=.65):
                for w in q if w in bag)
 
 
-def syntax(code, scope=False):
+def syntax(code, scope=False, exact_call=None):
     """Observe outer attribute calls within one provable straight-line region."""
     if len(code) > 16000:
         return {}
@@ -97,7 +97,8 @@ def syntax(code, scope=False):
     for st in body:
         call = getattr(st, "value", None)
         if (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
-                and isinstance(call.func.value, ast.Name)):
+                and isinstance(call.func.value, ast.Name)
+                and (exact_call is None or ast.dump(call) == exact_call)):
             result[call.func.attr].append(call.lineno)
     return result
 
@@ -131,7 +132,60 @@ def explicit_request(message):
     return message
 
 
+
+# Limit resolution to one declarative prior observation and a bare request
+# that actually points back. Never append the entire topic-bearing prefix.
+_OBSERVED_CALL = re.compile(
+    r"(?:I (?:just )?(?:used|called)|(?:there is a|the) call (?:to|is)|"
+    r"(?:我|这一行|有一行)(?:刚刚|刚)?(?:调用了?|用了?))"
+    r"\s*`([a-zA-Z_]\w*\.[a-zA-Z_]\w*\([^\n`]{0,100}\))`"
+    r"[.。]\s*(.+)", re.I | re.S)
+_POINT_BACK = re.compile(
+    r"(?:why (?:does|is) (?:this|that)(?: (?:matter|important))?"
+    r"|what (?:happens|changes|should I check) (?:here|there)"
+    r"|how (?:does|will) (?:that|this) (?:work|affect it)"
+    r"|(?:这个|这一步|这里|它)(?:有什么影响|会改变什么|为什么|是为什么|怎么回事))", re.I)
+_EXPLICIT_QUESTION = re.compile(r"[?？]\s*$")
+
+
+def referent(question, target, code):
+    """Resolve an exact quoted source call only; no general coreference."""
+    if len(question) > 400 or not _EXPLICIT_QUESTION.search(question):
+        return None
+    match = _OBSERVED_CALL.fullmatch(question.strip())
+    if not match or not _POINT_BACK.fullmatch(target):
+        return None
+    if _EXPLICIT_QUESTION.sub("", match.group(2).strip()).strip() != target:
+        return None
+    try:
+        call = ast.parse(match.group(1), mode="eval").body
+    except (SyntaxError, ValueError, RecursionError):
+        return None
+    if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+            and isinstance(call.func.value, ast.Name)):
+        return None
+    op = call.func.attr
+    cards = [c for c in CARDS if op in c.operators]
+    if len(cards) != 1:
+        return None
+    sites = syntax(code, scope=True)
+    if sum(len(sites.get(tag, ())) for tag in cards[0].operators) != 1:
+        return None
+    lines = syntax(code, scope=True, exact_call=ast.dump(call)).get(op, ())
+    if len(lines) != 1:
+        return None
+    return {"kind": "answer", "id": cards[0].id, "line": lines[0],
+            "next_check": cards[0].next_check, "context": "explicit call plus one local site"}
+
 def predict(question, code, variant):
+    if variant == "referent":
+        # Preserve explicit and clearly out-of-scope results. Only a bare
+        # pointing request can acquire source words that it didn't contain.
+        response = predict(question, code, "focus")
+        if response["kind"] != "clarify":
+            return response
+        target = explicit_request(question)
+        return (referent(question, target, code) if target else None) or response
     if variant == "focus":
         target = explicit_request(question)
         if target is None:
@@ -167,7 +221,7 @@ def predict(question, code, variant):
 def evaluate(path, repeats=20):
     cases = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
     results = {}
-    for variant in ("overlap", "bm25", "evidence", "scoped", "focus"):
+    for variant in ("overlap", "bm25", "evidence", "scoped", "focus", "referent"):
         rows, counts, samples = [], collections.Counter(), []
         for case in cases:
             q, code = case["question"], case["code"]
