@@ -5035,8 +5035,30 @@ function hintEmptyOptimizerClue(registered,source){
   if(source==="direct")return "若是当场传同一实例的新鲜 parameters()，且同一时刻确有注册参数，这两个观察对不上。重新核对报错是哪次运行、哪个实例，以及两处之间是否更换了模型。";
   return "模型有已注册参数。沿优化器实参回溯：是当场取出参数，还是经过筛选、手工选择或复用了迭代器？先别改模型结构。";
 }
+function hintOptimizerOverlap(raw){
+  if(!/^(?:ValueError:[ \t]*)?some parameters appear in more than one parameter group$/.test(String(raw??"").trim()))return null;
+  return {kind:"optimizer-overlap",title:"同一参数对象被放进多个优化器组",
+    text:"这是同一个优化器内的跨组重叠，不是权重数值或形状相同。共享权重、遍历父模块与子模块、两条筛选条件相交都可能导致，但这行报错不能分辨是哪种。",
+    next:"先从同一次初始化中挑一对可疑参数组，分别核对对象身份 id(p)。若用了命名参数，p 指参数对象，不是名字；只检查组构造结果，不要消耗待传入的迭代器。"};
+}
+function hintOptimizerOverlapClue(rawA,rawB){
+  const parse=raw=>{
+    const s=String(raw??"").trim();
+    if(s.length>1200)return null;
+    const plain=s.startsWith("[")&&s.endsWith("]")?s.slice(1,-1).trim():s;
+    if(!/^\d{1,24}(?:(?:\s*,\s*|\s+)\d{1,24})*$/.test(plain))return null;
+    return plain.split(/[,\s]+/).map(t=>t.replace(/^0+(?=\d)/,""));
+  };
+  const a=parse(rawA),b=parse(rawB);
+  if(!a||!b)return "填两组来自同一次构造的实际 id(p)；用空格或逗号分隔，不填名称、数值或形状。两组太长时先选一对小组或缩小到可疑分支。";
+  const left=new Set(a),right=new Set(b),both=[...left].filter(id=>right.has(id));
+  if(both.length)return "发现 "+both.length+" 个参数对象跨这两组出现。找出其中一个对象在两处由哪个模块或条件选入，再决定它应该采用哪一组学习率和权重衰减；不要为了消除错误而取消共享权重。";
+  if(left.size<a.length||right.size<b.length)
+    return "这两组没找到交集，但至少一组内部重复了。单组重复和跨组报错不同，先核对是否还有别的参数组，或这些值是否来自同一次构造。";
+  return "这两份身份列表没找到交集。检查报错是同一次构造，并核对尚未比较的组；不要根据参数名或形状相同就判定重叠。";
+}
 function hintPastedDiagnostic(raw){
-  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintSoftLoss(raw)??hintEmptyOptimizer(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
+  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintSoftLoss(raw)??hintEmptyOptimizer(raw)??hintOptimizerOverlap(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
   if(evidence)return evidence;
   const matrix=hintMatmulDiagnostic(raw);
   return matrix?{...matrix,kind:"matrix",title:"矩阵乘法报错"}:null;
@@ -5189,6 +5211,15 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
   function showPasted(q,fromDraft=false){
     presentEvidence(q.kind==="grad-observation"?q.title:(fromDraft?"当前运行的":"你贴出的")+q.title,q.text,q.next);
     if(q.kind==="cat")offerConcatCheck(q);
+    if(q.kind==="optimizer-overlap"){
+      const details=document.createElement("details"),summary=document.createElement("summary");
+      details.className="hint-helper";details.id="hint-optimizer-overlap";
+      summary.textContent="用两组实际参数身份核对";
+      details.append(summary);refine.append(details);
+      offerComparison("optimizer-overlap","检查跨组交集",["第一组 id(p)","第二组 id(p)"],"101, 108, 120",
+        hintOptimizerOverlapClue,details);
+      for(const input of details.querySelectorAll("input"))input.maxLength=1201;
+    }
     if(q.kind==="empty-optimizer"){
       const details=document.createElement("details"),summary=document.createElement("summary"),body=document.createElement("p");
       details.id="hint-empty-optimizer";details.className="hint-helper";
