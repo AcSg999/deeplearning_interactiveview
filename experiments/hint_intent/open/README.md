@@ -201,3 +201,22 @@ set. Existing 98 tagged draft questions and 8 offline-page responses did not
 change. Direct PyTorch checks covered 180 fixed permutations and paths. This
 is a research tool only; the browser uses its existing hints. See the official
 [view stride contract](https://docs.pytorch.org/docs/stable/generated/torch.Tensor.view.html).
+
+### Follow the selected scalar's gradient
+
+`gradient_graph_trial.py` checks a bounded data-flow graph rooted at one explicit
+float tensor. A hard choice (`argmax`) followed by a cast, a detached path, a
+rounded path with a zero derivative, and a newly enabled leaf are different
+outcomes. A clean branch of a sum can still reach the source. The experiment
+defers when more than one graph break competes or the draft uses unknown
+control flow, tensor sources, or receiver aliasing.
+
+On a frozen set of 22 mixed-language synthetic questions, this added 10
+grounded next checks, kept 10 correct clarifications, left two questions
+unanswered, and introduced no wrong routing in that set. There were no changes
+in 122 earlier probes or eight offline page replies. Separate real PyTorch
+checks used 32 independently assembled expressions. The site still uses its
+existing offline implementation. This is not a claim of general question
+understanding. PyTorch references: [argmax](https://docs.pytorch.org/docs/stable/generated/torch.argmax.html),
+[requires_grad_](https://docs.pytorch.org/docs/stable/generated/torch.Tensor.requires_grad_.html),
+and [round derivatives at 2.7.1](https://github.com/pytorch/pytorch/blob/v2.7.1/tools/autograd/derivatives.yaml).
