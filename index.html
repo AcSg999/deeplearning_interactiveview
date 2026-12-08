@@ -592,6 +592,10 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .pad-flow .pad-faded,.pad-flow .pad-dot{font-weight:400;fill:var(--muted)}
 .pad-cell{fill:var(--wash);stroke:var(--line);stroke-width:.5}
 .pad-scan{fill:color-mix(in srgb,var(--accent) 16%,var(--surface));stroke:var(--accent);stroke-width:.65}
+#fit-player .pad-flow svg{height:130px}
+#fit-player .head-stage{margin:0 0 8px}
+#fit-player .pad-zero{fill:var(--surface);stroke:var(--muted);stroke-width:.55;stroke-dasharray:2 2}
+#fit-player .pad-foot{min-height:2.4em}
 .pad-window{fill:none;stroke:var(--accent);stroke-width:2}
 .pad-weight p{font-size:.72rem;color:var(--muted);text-align:center;position:absolute;inset:auto 0 3px;pointer-events:none;margin:0}
 .pad-readout{display:grid;grid-template-columns:1fr auto;gap:12px;margin:9px 0 0;padding:8px 0;border-block:1px solid var(--line)}
@@ -2255,6 +2259,7 @@ function setupPaddingLab(){
   E("pad-kernel").onchange=E("pad-mode").onchange=choose;
   E("pad-edge").onclick=()=>t.seek(data.frames.length-1);
   E("lens-sampling").onclick=()=>{t.pause();setupSamplingLab();E("lens-sampling").focus()};
+  E("lens-fit").onclick=()=>{t.pause();setupFirstFit();E("lens-fit").focus()};
   render(0);writeSnippet();
 }
 // With no padding: stride advances the anchor; dilation spaces taps relative to it.
@@ -2276,8 +2281,80 @@ globalThis.NNlabSampling=Object.freeze({trace:traceSampling});
 function samplingTabs(current){
   return '<div class="spatial-lenses" role="group" aria-label="空间参数实验"><span class="micro">选择实验</span>'+
     '<button id="lens-padding" aria-pressed="'+(current==="padding")+'">填充与边界</button>'+
-    '<button id="lens-sampling" aria-pressed="'+(current==="sampling")+'">步幅与膨胀</button></div>';
+    '<button id="lens-sampling" aria-pressed="'+(current==="sampling")+'">步幅与膨胀</button>'+
+    '<button id="lens-fit" aria-pressed="'+(current==="fit")+'">窗口放不下？</button></div>';
 }
+// Fixed 4×6 input; decide whether any anchor fits before computing output size.
+function traceFirstFit(d,p,s){
+  const h=4,w=6,k=3,span=1+(k-1)*d,H=h+2*p,W=w+2*p;
+  const okay=H>=span&&W>=span;
+  const shape=okay?[1+Math.floor((H-span)/s),1+Math.floor((W-span)/s)]:null;
+  const sample=(r,c)=>r>=p&&r<p+h&&c>=p&&c<p+w?(r-p)*w+c-p+1:0;
+  const first=okay?Array.from({length:k},(_,r)=>Array.from({length:k},(_,c)=>sample(r*d,c*d))).flat().reduce((a,b)=>a+b,0):null;
+  return {h,w,k,span,H,W,shape,first};
+}
+globalThis.NNlabFirstFit=traceFirstFit;
+function setupFirstFit(){
+  E("cnn-padding").innerHTML=samplingTabs("fit")+`
+    <section class="pad-sheet" id="fit-player" aria-labelledby="fit-title">
+    <header class="pad-head"><div><span class="micro">03 / SPATIAL LAB</span><h2 id="fit-title">第一个卷积窗口放得下吗？</h2></div>
+    <div class="pad-selects">
+      <label>膨胀 dilation<select id="fit-d"><option>1</option><option selected>2</option><option>3</option></select></label>
+      <label>每侧填充<select id="fit-p"><option selected>0</option><option>1</option><option>2</option></select></label>
+      <label>步幅 stride<select id="fit-s"><option selected>1</option><option>2</option></select></label>
+    </div></header>
+    <p class="pad-subtitle">把同一个 3 × 3 核放到 4 × 6 输入的左上角。先检查窗口跨度，再计算步进能产生几个输出。</p>
+    <div id="fit-stages" class="head-stage" role="group" aria-label="推导步骤"></div>
+    <div class="pad-flow">
+      <figure><figcaption><span>01 / 补边后输入</span><b id="fit-input-label"></b></figcaption><div id="fit-input"></div></figure>
+      <figure class="pad-weight"><figcaption><span>02 / 实际窗口跨度</span><b id="fit-span-label"></b></figcaption><div id="fit-window"></div></figure>
+      <figure><figcaption><span>03 / 逐轴比较</span><b id="fit-result"></b></figcaption><div class="pad-readout" id="fit-axes"></div></figure>
+    </div>
+    <p class="pad-foot" id="fit-caption" aria-live="polite"></p>
+    <div class="pad-transport"><button id="fit-prev">上一步</button><button class="primary" id="fit-play">连续播放</button><button id="fit-next">下一步</button>${timelineMarkup("fit")}</div>
+    </section>
+    <details class="stack-code"><summary>PyTorch 对照：运行当前配置（含失败用例）</summary><pre><code id="fit-code"></code></pre><p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Conv2d.html">PyTorch Conv2d 官方文档</a></p></details>`;
+  const steps=["原始尺寸","补齐输入","展开窗口","逐轴检查","输出或报错"];
+  E("fit-stages").innerHTML=steps.map((label,i)=>'<button data-fit-stage="'+i+'"><b>0'+(i+1)+'</b>'+label+'</button>').join("");
+  let step=0;
+  function svg(h,w,kind,d,p,r){
+    const cell=14,x=(214-w*cell)/2,y=(124-h*cell)/2;
+    const rect=(r,c,css)=>'<rect class="'+css+'" x="'+(c*cell+x)+'" y="'+(r*cell+y)+'" width="12" height="12" rx="2"/>';
+    const grid=Array.from({length:h},(_,y)=>Array.from({length:w},(_,x)=>rect(y,x,kind==="kernel"?
+      y%d===0&&x%d===0?"pad-scan":"pad-zero":y<p||x<p||y>=h-p||x>=w-p?"pad-zero":"pad-cell"))).flat().join("");
+    return '<svg viewBox="0 0 214 124" role="img" aria-label="'+(kind==="kernel"?"九个核权重的采样点":"有效输入和补边")+'">'+grid+
+      (kind==="input"&&r&&r.span<=w&&r.span<=h?'<rect class="pad-window" x="'+(x-2)+'" y="'+(y-2)+'" width="'+(r.span*cell+2)+'" height="'+(r.span*cell+2)+'" fill="none"/>':"")+'</svg>';
+  }
+  function view(i){
+    step=i;
+    const d=+E("fit-d").value,p=+E("fit-p").value,s=+E("fit-s").value,r=traceFirstFit(d,p,s);
+    E("fit-stages").querySelectorAll("button").forEach((b,j)=>b.setAttribute("aria-pressed",String(i===j)));
+    E("fit-input-label").textContent=i===0?"4 × 6":r.H+" × "+r.W;
+    E("fit-input").innerHTML=svg(i===0?r.h:r.H,i===0?r.w:r.W,"input",d,i===0?0:p,i>=3?r:null);
+    E("fit-span-label").textContent=i<2?"3 × 3 核":r.span+" × "+r.span;
+    E("fit-window").innerHTML=svg(i<2?3:r.span,i<2?3:r.span,"kernel",i<2?1:d,0);
+    E("fit-result").textContent=i<3?"待检查":r.shape?"放得下":"放不下";
+    const axis=(name,n)=>'<div><span class="micro">'+name+'</span><strong>'+(i<3?"待比较":n+(n>=r.span?" ≥ ":" < ")+r.span)+'</strong></div>';
+    E("fit-axes").innerHTML=axis("高度 H",r.H)+axis("宽度 W",r.W);
+    E("fit-caption").textContent=[
+      "输入高 4、宽 6。核的 9 个权重始终不变。",
+      "两侧分别加 "+p+" 格，得到高 "+r.H+"、宽 "+r.W+"。浅格是实际加入的零。",
+      "每轴跨度 = 1 + (3 − 1) × "+d+" = "+r.span+"。窗口内的浅格不取样，不是填充。",
+      r.shape?"高和宽都容得下，左上角是第一个合法锚点。":"有轴放不下第一个窗口："+
+        [r.H<r.span?"高差 "+(r.span-r.H)+" 格":"",r.W<r.span?"宽差 "+(r.span-r.W)+" 格":""].filter(Boolean).join("、")+"。",
+      r.shape?"步幅 "+s+"，输出 "+r.shape.join(" × ")+"；左上值 "+r.first+"，是九个取样值之和。":"PyTorch 报错：没有第一个合法锚点。步幅 "+s+" 只管下一步，救不了这一步。"
+    ][i];
+    E("fit-code").textContent="import torch\nfrom torch.nn import functional as F\n\nx = torch.arange(1, 25, dtype=torch.float32).reshape(1, 1, 4, 6)\nw = torch.ones(1, 1, 3, 3)\ny = F.conv2d(x, w, stride="+s+", padding="+p+", dilation="+d+")\nprint(y.shape, y[0, 0, 0, 0])";
+  }
+  const t=connectTimeline({prefix:"fit",playId:"fit-play",prevId:"fit-prev",nextId:"fit-next",position:()=>step,end:()=>4,render:view,interval:680,label:i=>steps[i],
+    onStart:()=>{if(E("fit-player").getBoundingClientRect().bottom>innerHeight)framePlayback(E("fit-player"))}});
+  E("fit-stages").querySelectorAll("button").forEach((b,i)=>b.onclick=()=>t.seek(i));
+  for(const id of ["fit-d","fit-p","fit-s"])E(id).onchange=()=>{t.pause();t.seek(step)};
+  E("lens-padding").onclick=()=>{t.pause();setupPaddingLab();E("lens-padding").focus()};
+  E("lens-sampling").onclick=()=>{t.pause();setupSamplingLab();E("lens-sampling").focus()};
+  view(0);
+}
+
 function setupSamplingLab(){
   const host=E("cnn-padding");
   host.innerHTML=samplingTabs("sampling")+
@@ -2343,6 +2420,7 @@ function setupSamplingLab(){
   }
   E("smp-stride").onchange=E("smp-dilation").onchange=choose;
   E("lens-padding").onclick=()=>{t.pause();setupPaddingLab();E("lens-padding").focus()};
+  E("lens-fit").onclick=()=>{t.pause();setupFirstFit();E("lens-fit").focus()};
   render(0);snippet();
 }
 // One spatial location, four input and output channels, 1×1 kernel, no bias.
