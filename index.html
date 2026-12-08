@@ -346,6 +346,10 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .tr-ablation button{width:100%}
 .tr-ablation output{display:block;color:var(--muted);font:.78rem/1.6 var(--mono);min-height:3.2em;margin-top:8px;white-space:pre-line}
 .tr-ablation [aria-pressed=true]{border-color:var(--accent);background:var(--mint)}
+#bn-panels{grid-template-columns:1fr 1fr 1fr}
+#bn-panels .res-summary>div{align-items:start;gap:8px}
+#bn-panels code{font-size:.77rem;text-align:right}
+@media (761px <= width <= 1150px){#resnet-bn .lab{grid-template-columns:minmax(0,1.67fr) minmax(240px,1fr)} }
 @media (761px <= width <= 1150px){#densenet-transition .lab{grid-template-columns:minmax(0,1.45fr) minmax(205px,.78fr);gap:10px}.transition-panels .controls button{min-height:32px;padding:2px 5px}.transition-panels p{min-height:32px}}
 @media(max-width:760px){.transition-panels{grid-template-columns:repeat(2,minmax(0,1fr))}.transition-panels>div:last-child{max-width:180px;grid-column:1/-1}}
 /* Starter cards are a separate reading surface, not a new layout for the model chapters. */
@@ -1069,6 +1073,7 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 <div class="page" id="cnn-lenet" hidden></div>
 <div class="page" id="cnn-inception" hidden></div>
 <div class="page" id="resnet-lab" hidden></div>
+<div class="page" id="resnet-bn" hidden></div>
 <div class="page" id="densenet-lab" hidden></div>
 <div class="page" id="densenet-transition" hidden></div>
 <div class="page" id="coding" hidden></div>
@@ -4283,6 +4288,92 @@ function setupResEpochs(el){
   paint(0);
 }
 
+// Four values per channel, in (N,H,W) order; all inputs use [2, 2, 1, 2].
+const bnBatches=Array.from({length:5},(_,i)=>[
+  [1+i,3+i,5+2*i,7+2*i],[8-i,4-i,2-i,-2+2*i]
+]);
+const bnEvalInputs=[[[2,4,0,2],[-1,3,1,2]],[[2,4,12,14],[-1,3,7,-5]]];
+function bnStats(xs){
+  const n=xs.length,mean=xs.reduce((a,x)=>a+x,0)/n;
+  const ss=xs.reduce((a,x)=>a+(x-mean)**2,0);
+  return {mean,pop:ss/n,sample:ss/(n-1)};
+}
+function bnDemoTrace(momentum=.1,track=true){
+  let buf=[{mean:0,variance:1},{mean:0,variance:1}];
+  const affine=[[1.25,-.4],[.7,.3]];
+  const norm=(xs,c,m,v)=>xs.map(x=>affine[c][0]*(x-m)/Math.sqrt(v+1e-5)+affine[c][1]);
+  const training=bnBatches.map(input=>{
+    const stats=input.map(bnStats),before=track?buf:null;
+    buf=stats.map((q,c)=>({mean:(1-momentum)*buf[c].mean+momentum*q.mean,
+      variance:(1-momentum)*buf[c].variance+momentum*q.sample}));
+    return {input,stats,before,after:track?buf:null,out:input.map((xs,c)=>norm(xs,c,stats[c].mean,stats[c].pop))};
+  });
+  const compare=bnEvalInputs.map(input=>{
+    const stats=input.map(bnStats);
+    return {input,stats,out:input.map((xs,c)=>norm(xs,c,track?buf[c].mean:stats[c].mean,
+      track?buf[c].variance:stats[c].pop))};
+  });
+  return {training,compare,affine};
+}
+globalThis.NNlabBatchNorm=Object.freeze({trace:bnDemoTrace});
+function setupBatchNorm(){
+  const el=E("resnet-bn"),labels=["初始状态","第 1 批","第 2 批","第 3 批","第 4 批","第 5 批","换同伴再评估"];
+  let step=0,ch=0,track=true,momentum=.1,trace=bnDemoTrace(momentum,track);
+  el.innerHTML='<div class="lab"><section><div class="sim-card transition-board"><div class="sim-heading"><div><span class="micro">BATCHNORM / TRAIN → EVAL</span><h3>同一个样本，换个同批伙伴</h3></div><span id="bn-state" class="phase-tag"></span></div>'+
+    '<div class="res-mode res-ablation controls"><span role="group" aria-label="通道"><button data-bn-ch="0">C1</button><button data-bn-ch="1">C2</button></span><label>momentum <select id="bn-momentum"><option value=".1">0.1</option><option value=".5">0.5</option></select></label><label><input id="bn-track" type="checkbox" checked> 跟踪统计量</label></div>'+
+    '<div class="transition-panels" id="bn-panels"><div><h3 id="bn-left-title">本批输入</h3><div id="bn-left" class="res-summary"></div></div><div><h3 id="bn-mid-title">归一化</h3><div id="bn-mid" class="res-summary"></div></div><div><h3 id="bn-right-title">缓冲区</h3><div id="bn-right" class="res-summary"></div></div></div></div>'+
+    '<div class="sim-card sim-controls"><button id="bn-prev">上一步</button><button id="bn-play" class="primary">连续播放</button><button id="bn-next">下一步</button><button id="bn-reset">复位</button>'+timelineMarkup("bn")+'</div></section>'+
+    '<aside><div class="sim-card sim-caption"><span class="micro">THIS STEP</span><div class="step" id="bn-note" aria-live="polite"></div></div>'+
+    '<p class="sim-note">γ、β 固定；连续 5 批只演示前向与统计量更新，不做 SGD，也不是 5 个 epoch。 <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.BatchNorm2d.html">PyTorch BatchNorm2d</a></p></aside></div>';
+  const num=v=>Number(v.toFixed(3)).toString();
+  const vals=xs=>xs.map(num).join(" · ");
+  const rows=(id,data)=>E(id).innerHTML=data.map(([label,value])=>'<div><b>'+label+'</b><code>'+value+'</code></div>').join("");
+  function paint(){
+    const q=trace.training[Math.max(0,Math.min(4,step-1))],st=q.stats[ch],a=trace.affine[ch];
+    const titles=step===6?["本批输入","同样本的输出","评估用统计"]:["本批输入","归一化","缓冲区"];
+    ["left","mid","right"].forEach((s,i)=>E("bn-"+s+"-title").textContent=titles[i]);
+    E("bn-state").textContent=step===0?"READY":step===6?"EVAL":"TRAIN · "+step+" / 5";
+    el.querySelectorAll("[data-bn-ch]").forEach(b=>b.setAttribute("aria-pressed",String(+b.dataset.bnCh===ch)));
+    E("bn-momentum").disabled=!track;
+    let guide;
+    const channel="C"+(ch+1);
+    if(step===0){
+      rows("bn-left",[["张量形状","[2, 2, 1, 2]"],["统计范围","N × H × W"]]);
+      rows("bn-mid",[["γ · β（固定）",vals(a)],["ε","0.00001"]]);
+      rows("bn-right",track?[["起始均值","0"],["起始方差","1"]]:[["不记录","无缓冲区"]]);
+      guide=["每个通道各算一份","同一通道用两张图各两个像素，共四个数。另一个通道有自己的均值和方差。","C 不是求平均的轴。"];
+    }else if(step<6){
+      const x=q.input[ch];
+      rows("bn-left",[["样本 A",vals(x.slice(0,2))],["样本 B",vals(x.slice(2))]]);
+      rows("bn-mid",[["批均值",num(st.mean)],["前向方差 ÷ 4",num(st.pop)],["输出 A",vals(q.out[ch].slice(0,2))]]);
+      rows("bn-right",track?[["旧 μ · 方差",vals([q.before[ch].mean,q.before[ch].variance])],
+        ["本批方差 ÷ 3",num(st.sample)],["新 μ · 方差",vals([q.after[ch].mean,q.after[ch].variance])]]:
+        [["不记录","无缓冲区"],["前向","仍用当前批"]]);
+      guide=track?["同一批数据，两种方差","前向除以 4。写入滑动方差的本批估计除以 3。切换 momentum 会重算全部五批；不会改变这一批的前向结果。",
+        "新方差 = "+num(1-momentum)+" × "+num(q.before[ch].variance)+" + "+num(momentum)+" × "+num(st.sample)+" ≈ "+num(q.after[ch].variance)]:
+        ["当前批统计照常工作","关闭跟踪只是不维护缓冲区，训练态仍用批均值和 ÷ 4 的方差来归一化。","μ = "+num(st.mean)+"；σ² = "+num(st.pop)];
+    }else{
+      const [near,far]=trace.compare;
+      rows("bn-left",[["样本 A",vals(near.input[ch].slice(0,2))],
+        ["同批 B₁",vals(near.input[ch].slice(2))],["同批 B₂",vals(far.input[ch].slice(2))]]);
+      rows("bn-mid",[["A 配 B₁",vals(near.out[ch].slice(0,2))],["A 配 B₂",vals(far.out[ch].slice(0,2))]]);
+      rows("bn-right",track?[["复用运行均值",num(q.after[ch].mean)],["复用运行方差",num(q.after[ch].variance)]]:[
+        ["批 B₁ μ · σ²",vals([near.stats[ch].mean,near.stats[ch].pop])],["批 B₂ μ · σ²",vals([far.stats[ch].mean,far.stats[ch].pop])]]);
+      guide=track?["同一个 A，评估结果相同","两次评估都用第 5 批后保存的统计量。换掉同批伙伴 B，不会改 A。关掉跟踪，再对照看一次。",channel+"：输出不随同批伙伴改变。"]:
+        ["同一个 A，结果变了","没有保存的统计量，eval 也会从当前批算均值和方差。同批的 B 变了，A 的标准化结果也跟着变。",channel+"：eval 不等于总用固定统计量。"];
+    }
+    E("bn-note").innerHTML='<h3>'+guide[0]+'</h3><p>'+guide[1]+'</p><code class="formula">'+guide[2]+'</code>';
+  }
+  const timeline=connectTimeline({prefix:"bn",playId:"bn-play",prevId:"bn-prev",nextId:"bn-next",
+    position:()=>step,end:()=>6,render:i=>{step=i;paint()},interval:1150,label:i=>labels[i]});
+  const recompute=()=>{trace=bnDemoTrace(momentum,track);timeline.seek(step)};
+  E("bn-track").onchange=e=>{track=e.target.checked;recompute()};
+  E("bn-momentum").onchange=e=>{momentum=+e.target.value;recompute()};
+  el.querySelectorAll("[data-bn-ch]").forEach(b=>b.onclick=()=>{ch=+b.dataset.bnCh;paint()});
+  E("bn-reset").onclick=()=>{ch=0;track=true;momentum=.1;E("bn-track").checked=true;E("bn-momentum").value=".1";step=0;recompute()};
+  paint();
+}
+
 function setupResidualLab(){
   const el=E("resnet-lab");
   const stages=["输入","两条支路","相加","激活与损失","拆开梯度","梯度汇总","参数更新"];
@@ -6418,7 +6509,7 @@ const names={mlp:"MLP",cnn:"CNN",resnet:"ResNet",densenet:"DenseNet",rnn:"RNN"};
 const tracks=[
   ["mlp","01","全连接",[["start","结构 · 线性层与 ReLU"],["lab","实验 · 前向、反向与 SGD"],["xor","实验 · 异或与非线性"],["coding","代码 · 手写 nn.Module"]]],
   ["cnn","02","空间",[["start","结构 · 局部连接与权重共享"],["lab","实验 · 滑窗与梯度累加"],["padding","实验 · 空间采样"],["stack","实验 · 层叠与感受野"],["groups","实验 · 卷积通道分组"],["lenet","结构 · LeNet-5"],["inception","结构 · GoogLeNet / Inception v1"],["coding","代码 · 手写 TinyCNN"]]],
-  ["resnet","03","残差",[["start","结构 · 恒等与投影"],["lab","实验 · 捷径上的梯度"],["coding","代码 · 手写 BasicBlock"]]],
+  ["resnet","03","残差",[["start","结构 · 恒等与投影"],["lab","实验 · 捷径上的梯度"],["bn","实验 · BN 训练与评估"],["coding","代码 · 手写 BasicBlock"]]],
   ["densenet","04","密集连接",[["start","结构 · Concat 与通道来源"],["lab","实验 · 多层特征流和反向"],["transition","实验 · 压通道与降采样"],["coding","代码 · 手写 DenseBlock"],["examples","代码 · 结构示例"]]],
   ["rnn","05","序列",[["start","结构与实验 · 双向及深层 RNN"],["pyramid","实验 · 金字塔 RNN"],["length","实验 · 变长序列"],["coding","代码 · 手写 StackedBiRNN"],["examples","代码 · 结构示例"]]]
 ];
@@ -6643,7 +6734,7 @@ function route(){
     return;
   }
   const exampleTab=["examples","结构示例"];
-  const available=routeModel==="mlp"?[chapters[0],chapters[1],["xor","03 异或与非线性"],["coding","04 手写 PyTorch"]]:routeModel==="rnn"?[chapters[0],["pyramid","02 金字塔 RNN"],["length","03 变长序列"],["coding","04 手写 PyTorch"],exampleTab]:routeModel==="cnn"?[chapters[0],chapters[1],["padding","03 空间采样"],["stack","04 层叠与感受野"],["groups","05 通道分组"],["lenet","06 LeNet-5"],["inception","07 Inception"],["coding","08 手写 PyTorch"],exampleTab]:routeModel==="resnet"?[...chapters,exampleTab]:[chapters[0],chapters[1],["transition","03 过渡层"],["coding","04 手写 PyTorch"],exampleTab];
+  const available=routeModel==="mlp"?[chapters[0],chapters[1],["xor","03 异或与非线性"],["coding","04 手写 PyTorch"]]:routeModel==="rnn"?[chapters[0],["pyramid","02 金字塔 RNN"],["length","03 变长序列"],["coding","04 手写 PyTorch"],exampleTab]:routeModel==="cnn"?[chapters[0],chapters[1],["padding","03 空间采样"],["stack","04 层叠与感受野"],["groups","05 通道分组"],["lenet","06 LeNet-5"],["inception","07 Inception"],["coding","08 手写 PyTorch"],exampleTab]:routeModel==="resnet"?[chapters[0],chapters[1],["bn","03 BN 训练与评估"],["coding","04 手写 PyTorch"],exampleTab]:[chapters[0],chapters[1],["transition","03 过渡层"],["coding","04 手写 PyTorch"],exampleTab];
   routePage=available.some(([v])=>v===requestedPage)?requestedPage:"start";
   E("lesson").dataset.layout=["start","coding","examples"].includes(routePage)?"reading":"lab";
   visited.add(routeModel+"/"+routePage);save("nnlab-visited",[...visited].join("|"));
@@ -6687,6 +6778,10 @@ function route(){
     E("lesson-title").textContent="BiRNN：补位不是跳过";
     E("lesson-intro").textContent="同样的短序列，普通扫描与按真实长度扫描从哪里开始？";
   }
+  if(routePage==="bn"){
+    E("lesson-title").textContent="BatchNorm：评估时还看同一批吗？";
+    E("lesson-intro").textContent="跟着 5 批数据，看前向方差、运行方差，以及评估时换同批伙伴的结果。";
+  }
   if(routePage==="transition"){
     E("lesson-title").textContent="DenseNet：过渡层怎样压缩？";
     E("lesson-intro").textContent="先混合通道，再缩小空间。试着把一个输入通道置零，观察影响如何沿两步传递。";
@@ -6722,19 +6817,21 @@ function route(){
   if(!E("cnn-inception").hidden)setupInception();
   E("resnet-lab").hidden=routePage!=="lab"||routeModel!=="resnet";
   if(!E("resnet-lab").hidden)setupResidualLab();
+  E("resnet-bn").hidden=routePage!=="bn"||routeModel!=="resnet";
+  if(!E("resnet-bn").hidden)setupBatchNorm();
   E("densenet-lab").hidden=routePage!=="lab"||routeModel!=="densenet";
   if(!E("densenet-lab").hidden)setupDenseLab();
   E("densenet-transition").hidden=routePage!=="transition"||routeModel!=="densenet";
   if(!E("densenet-transition").hidden)setupTransitionLab();
   lastRoute=routeModel+"/"+routePage;
   if(previous&&previous!==lastRoute){
-    const lessonMotionPanel=["overview","lab","cnn-lab","cnn-padding","cnn-stack","cnn-group","cnn-lenet","cnn-inception","resnet-lab","densenet-lab","densenet-transition","coding"].map(E).find(panel=>!panel.hidden);
+    const lessonMotionPanel=["overview","lab","cnn-lab","cnn-padding","cnn-stack","cnn-group","cnn-lenet","cnn-inception","resnet-lab","resnet-bn","densenet-lab","densenet-transition","coding"].map(E).find(panel=>!panel.hidden);
     appearUi("lesson-content",lessonMotionPanel);
   }
 }
 function installChapterSearch(){
   const sheet=E("nnlab-search"),button=E("search-open"),input=E("search-input"),list=E("search-list");
-  const extra={"mlp/xor":"异或 XOR ReLU 非线性 线性不可分","rnn/length":"变长 序列 补齐 掩码 padding pack_padded_sequence batch_sizes","mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","cnn/lab":"互相关 卷积核 共享 梯度 cnn convolution backward","cnn/padding":"padding same valid 填充 边界 补零 偶数核 张量尺寸 stride dilation 步幅 膨胀 空洞卷积", "cnn/stack":"感受野 层叠 stride pooling receptive field 尺寸 通道 maxpool 池化反向 argmax 梯度累加 分类头 全局平均池化 flatten logits","cnn/groups":"分组 通道 混合 groups depthwise 逐通道 点卷积 1x1", "cnn/lenet":"LeNet-5 1998 C3 C5 RBF 部分连接 早期卷积 分类","cnn/inception":"googlenet inception v1 bottleneck 3a 4a 4d concat 辅助头 降通道","cnn/coding":"cnn conv2d notebook 编辑器 torch pytorch 手写分类器","resnet/start":"捷径 残差 加法 shortcut","resnet/lab":"残差 恒等 投影 梯度 加法 projection shortcut","resnet/coding":"手写 basicblock 残差 工作台 conv2d batchnorm2d","densenet/start":"concat 拼接 通道 growth","densenet/lab":"梯度 汇总 增长率 denseblock concat","densenet/coding":"手写 denseblock concat 通道 pytorch 代码 工作台","densenet/transition":"压缩 过渡层 降采样 average pooling avgpool transition 1×1 反向传播 权重共享 倒流 梯度","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度","rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell","rnn/coding":"双向 RNN 手写 stackedbirnn 序列梯度 torch 工作台"};
+  const extra={"mlp/xor":"异或 XOR ReLU 非线性 线性不可分","rnn/length":"变长 序列 补齐 掩码 padding pack_padded_sequence batch_sizes","mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","cnn/lab":"互相关 卷积核 共享 梯度 cnn convolution backward","cnn/padding":"padding same valid 填充 边界 补零 偶数核 张量尺寸 stride dilation 步幅 膨胀 空洞卷积", "cnn/stack":"感受野 层叠 stride pooling receptive field 尺寸 通道 maxpool 池化反向 argmax 梯度累加 分类头 全局平均池化 flatten logits","cnn/groups":"分组 通道 混合 groups depthwise 逐通道 点卷积 1x1", "cnn/lenet":"LeNet-5 1998 C3 C5 RBF 部分连接 早期卷积 分类","cnn/inception":"googlenet inception v1 bottleneck 3a 4a 4d concat 辅助头 降通道","cnn/coding":"cnn conv2d notebook 编辑器 torch pytorch 手写分类器","resnet/start":"捷径 残差 加法 shortcut","resnet/lab":"残差 恒等 投影 梯度 加法 projection shortcut","resnet/bn":"BatchNorm BN 归一化 训练评估 方差 running_var 运行均值 momentum train eval","resnet/coding":"手写 basicblock 残差 工作台 conv2d batchnorm2d","densenet/start":"concat 拼接 通道 growth","densenet/lab":"梯度 汇总 增长率 denseblock concat","densenet/coding":"手写 denseblock concat 通道 pytorch 代码 工作台","densenet/transition":"压缩 过渡层 降采样 average pooling avgpool transition 1×1 反向传播 权重共享 倒流 梯度","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度","rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell","rnn/coding":"双向 RNN 手写 stackedbirnn 序列梯度 torch 工作台"};
   const index=tracks.flatMap(([model,,info,stops])=>stops.filter(([slug])=>slug).map(([slug,title])=>{
     const key=model+"/"+slug;
     return {path:"#"+key,name:names[model],title,terms:(title+" "+names[model]+" "+info+" "+(extra[key]??"")).toLowerCase()};
