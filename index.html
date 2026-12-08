@@ -1215,6 +1215,11 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .in-morph-head h2{margin:3px 0 0}.in-morph-options{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
 .in-morph canvas{display:block;width:min(100%,930px);height:auto;margin:5px auto 0;background:var(--wash);border-radius:8px}
 .in-morph p{margin:4px 0}.in-morph .in-transport{border-top:0;padding-top:6px}
+
+.stack-back-neg{fill:var(--violet)}.stack-direction{margin:6px 0}.stack-direction label{font-size:.79rem;align-self:center}.stack-direction [aria-pressed=true]{border-color:var(--accent);color:var(--accent);background:var(--wash)}
+.stack-map-stage{position:relative}#stack-packets{position:absolute;inset:0;pointer-events:none}
+#stack-packets i{position:absolute;left:-4px;top:-4px;width:8px;height:8px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 1px var(--surface);opacity:0}
+#stack-packets i.negative{background:var(--violet)}
 </style>
 </head>
 <body>
@@ -3676,20 +3681,21 @@ const stackLayers=[
   {name:"最大池化",hint:"逐通道取 2×2 内的最大值；不混合通道，也不引入参数。",k:2},
   {name:"卷积 + ReLU",hint:"这次每个输出都同时读取上一层两个通道。三个卷积核得到三个通道。",k:3,s:1}
 ];
+const stackKernel=(outputs,inputs,l)=>Array.from({length:outputs},(_,o)=>
+  Array.from({length:inputs},(_,i)=>Array.from({length:3},(_,y)=>Array.from({length:3},(_,x)=>
+    ((13*o+7*i+5*y+2*x+3*l)%7-3)*.125+(i%2?.0625:0)))));
 function stackRun(poolStride=2){
   if(poolStride!==1&&poolStride!==2)throw RangeError("pool stride");
   const n=12, tensor=(c,h,f)=>Array.from({length:c},(_,k)=>Array.from({length:h},(_,y)=>Array.from({length:h},(_,x)=>f(k,y,x))));
   const input=tensor(1,n,(_,y,x)=>(3*y+5*x+(x<y?4:0))%11-4);
-  const makeKernel=(o,i,y,x,l)=>((13*o+7*i+5*y+2*x+3*l)%7-3)*.125+(i%2?.0625:0);
-  const kernel=(outputs,inputs,l)=>Array.from({length:outputs},(_,o)=>tensor(inputs,3,(i,y,x)=>makeKernel(o,i,y,x,l)));
   const conv=(a,w)=>tensor(w.length,a[0].length-2,(o,y,x)=>Math.max(0,w[o].reduce((s,plane,i)=>s+plane.reduce(
     (t,row,j)=>t+row.reduce((u,v,k)=>u+v*a[i][y+j][x+k],0),0),0)));
-  const first=conv(input,kernel(2,1,1)),spatial=Math.floor((first[0].length-2)/poolStride)+1;
+  const first=conv(input,stackKernel(2,1,1)),spatial=Math.floor((first[0].length-2)/poolStride)+1;
   const pool=tensor(2,spatial,(c,y,x)=>{
     const [a,b]=[y*poolStride,x*poolStride];
     return Math.max(first[c][a][b],first[c][a][b+1],first[c][a+1][b],first[c][a+1][b+1]);
   });
-  const last=conv(pool,kernel(3,2,2));
+  const last=conv(pool,stackKernel(3,2,2));
   let jump=1,side=1;
   return [input,first,pool,last].map((values,i)=>{
     const d=stackLayers[i],step=d.s??poolStride;
@@ -3698,6 +3704,34 @@ function stackRun(poolStride=2){
   });
 }
 globalThis.NNlabStackRun=stackRun;
+// Reverse one selected scalar, retaining signed values and the actual paths.
+function stackBackward(stride,c,r,x){
+  const stages=stackRun(stride),last=stages[3];
+  if(![c,r,x].every(Number.isInteger)||Math.min(c,r,x)<0||c>=last.channels||Math.max(r,x)>=last.size)
+    throw RangeError("stack output cell");
+  const values=stages.map(s=>s.values),grad=values.map(s=>s.map(a=>a.map(row=>row.map(()=>0))));
+  const edges=[[],[],[],[]]; grad[3][c][r][x]=1;
+  const push=(l,s,d,v)=>{
+    if(!v)return;
+    const [k,y,x]=d; grad[l-1][k][y][x]+=v; edges[l].push({s,d,v});
+  };
+  for(const l of [3,2,1]){
+    const weights=l===3?stackKernel(3,2,2):l===1?stackKernel(2,1,1):null;
+    grad[l].forEach((map,k)=>map.forEach((row,y)=>row.forEach((g,x)=>{
+      if(!g)return;
+      if(weights){
+        if(values[l][k][y][x]<=0)return; // Includes PyTorch's ReLU derivative at zero.
+        weights[k].forEach((m,u)=>m.forEach((a,i)=>a.forEach((w,j)=>push(l,[k,y,x],[u,y+i,x+j],g*w))));
+      }else{
+        const Y=y*stride,X=x*stride,candidates=[[Y,X],[Y,X+1],[Y+1,X],[Y+1,X+1]];
+        const [yr,xr]=candidates.reduce((a,b)=>values[1][k][b[0]][b[1]]>values[1][k][a[0]][a[1]]?b:a);
+        push(l,[k,y,x],[k,yr,xr],g);
+      }
+    })));
+  }
+  return {grad,edges};
+}
+globalThis.NNlabStackBackward=stackBackward;
 const headWidth=12,headClasses=3;
 const headWeights=(width)=>Array.from({length:headClasses},(_,k)=>
   Array.from({length:width},(_,i)=>(i*(k+1)+2*k)%7-3));
@@ -4249,31 +4283,57 @@ function setupCnnStack(){
   host.innerHTML=stackLenses("stack")+'<section class="cnn-stack-sheet" aria-labelledby="stack-title"><header class="stack-head">'+
     '<div><span class="micro">空间实验 / FEATURE FLOW</span><h2 id="stack-title">从一个窗口，到三层特征</h2></div>'+
     '<label>池化步幅 <select id="stack-stride"><option value="2">2 · 减小特征图</option><option value="1">1 · 窗口重叠</option></select></label></header>'+
-    '<p class="stack-note">播放整段前向。图上同时看输入、两次卷积和池化，再移动选中的输出像素，看它能读到原图的哪一块。</p>'+
-    '<div class="stack-grid" id="stack-grid" aria-label="网络各层"></div>'+
-    '<div class="stack-inspect"><div><span class="micro">当前这一层</span><p id="stack-explain"></p></div>'+
+    '<div class="controls stack-direction" aria-label="查看方向"><button id="stack-fwd" aria-pressed="true">前向特征</button><button id="stack-rev" aria-pressed="false">反向追踪一个输出</button><label id="stack-middle-label" hidden>中间显示 <select id="stack-middle"><option value="0">通道 1</option><option value="1">通道 2</option></select></label></div>'+
+    '<p class="stack-note" id="stack-intro">播放整段前向。图上同时看输入、两次卷积和池化，再移动选中的输出像素，看它能读到原图的哪一块。</p>'+
+    '<div class="stack-map-stage"><div class="stack-grid" id="stack-grid" aria-label="网络各层"></div><div id="stack-packets" aria-hidden="true"></div></div>'+
+    '<div class="stack-inspect"><div><span class="micro" id="stack-read-label">当前这一层</span><p id="stack-explain"></p></div>'+
     '<div><label>输出通道 <select id="stack-channel"></select></label><label>输出行 <input id="stack-row" type="range" min="1" step="1"></label><label>输出列 <input id="stack-col" type="range" min="1" step="1"></label></div></div>'+
     '<div class="stack-transport"><button id="stack-prev">上一步</button><button class="primary" id="stack-play">连续播放</button><button id="stack-next">下一步</button>'+timelineMarkup("stack")+'</div>'+
     '<p class="stack-note">青绿色框是理论感受野：网络结构允许读取的位置。实际影响只可能沿池化选中的位置、激活的 ReLU 和非零权重传播；不是框里的格子都参与同一个输出。</p></section>'+
     '<details class="stack-code"><summary>PyTorch 对照：保留批次与通道轴</summary><pre><code>import torch\nfrom torch import nn\n\nnet = nn.Sequential(\n    nn.Conv2d(1, 2, 3), nn.ReLU(),\n    nn.MaxPool2d(2, stride=2),\n    nn.Conv2d(2, 3, 3), nn.ReLU(),\n)\nx = torch.ones(1, 1, 12, 12)\nwith torch.no_grad():\n    for layer in net:\n        x = layer(x)\n        print(tuple(x.shape))</code></pre>'+
     '<p>此片段复现张量形状，不复现图中的固定权重。<a href="#cnn/coding">去手写 CNN →</a> · <a href="https://arxiv.org/abs/1603.07285">卷积尺寸参考：Dumoulin &amp; Visin</a></p></details>';
   const grids=E("stack-grid");
-  let at=0,stride=2,trace=stackRun(stride),row=0,col=0,ch=0,timeline;
+  let at=0,stride=2,trace=stackRun(stride),row=0,col=0,ch=0,timeline,reverse=false,back=null,midChannel=0;
+  const initial=E("stack-intro").textContent;
   const size=115;
   function sampleSvg(f,i,focus){
-    const w=f.size,d=size/w,grid=f.values[i===at?ch:0],max=Math.max(1,...grid.flat().map(Math.abs));
-    const inBox=i===0&&at>0
-      ? '<rect x="'+(col*focus.jump*d)+'" y="'+(row*focus.jump*d)+'" width="'+(focus.side*d)+'" height="'+(focus.side*d)+'" class="stack-target"/>' : '';
-    const target=i===at?'<rect x="'+(col*d)+'" y="'+(row*d)+'" width="'+d+'" height="'+d+'" class="stack-target"/>' : '';
+    const w=f.size,d=size/w,layer=reverse?3-at:at,shown=reverse?(i===3?ch:i===0?0:midChannel):(i===at?ch:0);
+    const grid=reverse?back.grad[i][shown]:f.values[shown<f.channels?shown:0];
+    const max=Math.max(reverse?.00001:1,...grid.flat().map(Math.abs));
+    const bound=reverse?trace[3]:focus;
+    const inBox=i===0&&(at>0||reverse)
+      ? '<rect x="'+(col*bound.jump*d)+'" y="'+(row*bound.jump*d)+'" width="'+(bound.side*d)+'" height="'+(bound.side*d)+'" class="stack-target"/>' : '';
+    const target=(reverse?i===3:i===at)?'<rect x="'+(col*d)+'" y="'+(row*d)+'" width="'+d+'" height="'+d+'" class="stack-target"/>' : '';
+    const seen=!reverse||i>=layer;
     return '<svg viewBox="-2 -2 119 119" aria-hidden="true">'+grid.flatMap((r,y)=>r.map((v,x)=>
-      '<rect x="'+(x*d)+'" y="'+(y*d)+'" width="'+(d-.45)+'" height="'+(d-.45)+'" class="'+(v<0?'stack-neg':'stack-cell')+
-      '" opacity="'+(.12+.82*Math.abs(v)/max)+'"/>')).join("")+inBox+target+'</svg>';
+      '<rect x="'+(x*d)+'" y="'+(y*d)+'" width="'+(d-.45)+'" height="'+(d-.45)+'" class="'+(v<0?(reverse?'stack-back-neg':'stack-neg'):'stack-cell')+
+      '" opacity="'+(seen?.12+.82*Math.abs(v)/max:.09)+'"/>')).join("")+inBox+target+'</svg>';
+  }
+  function movePackets(i){
+    const stage=E("stack-packets"),origin=stage.getBoundingClientRect();stage.replaceChildren();
+    if(!reverse||!i||reducedMotion.matches)return;
+    const l=4-i,a=grids.children[l].querySelector("svg").getBoundingClientRect(),b=grids.children[l-1].querySelector("svg").getBoundingClientRect();
+    const point=(box,l,d)=>{
+      const scale=Math.min(box.width,box.height)/119;
+      return [box.left-origin.left+(box.width-119*scale)/2+(2+(d[2]+.5)*size/trace[l].size)*scale,
+        box.top-origin.top+(box.height-119*scale)/2+(2+(d[1]+.5)*size/trace[l].size)*scale];
+    };
+    const srcChannel=l===3?ch:midChannel,destChannel=l===1?0:midChannel;
+    const edges=back.edges[l].filter(q=>q.s[0]===srcChannel&&q.d[0]===destChannel)
+      .sort((a,b)=>Math.abs(b.v)-Math.abs(a.v)).slice(0,13);
+    for(const e of edges){
+      const [x,y]=point(a,l,e.s),[X,Y]=point(b,l-1,e.d),dot=document.createElement("i");
+      dot.className=e.v<0?"negative":"";stage.append(dot);
+      const at=(x,y)=>"translate("+x+"px,"+y+"px)";
+      dot.animate([{transform:at(x,y),opacity:.20},{offset:.2,transform:at(x+(X-x)*.20,y+(Y-y)*.20),opacity:.96},{transform:at(X,Y),opacity:0}],
+        {duration:780,easing:"cubic-bezier(.25,.1,.34,1)"}).finished.then(()=>dot.remove(),()=>dot.remove());
+    }
   }
   function paint(i){
     let swapped=at!==i;
     at=i;
-    const f=trace[i];
-    if(swapped){
+    const f=trace[reverse?3:i];
+    if(swapped&&!reverse){
       row=Math.floor(f.size/2); col=row; ch=0;
     }
     const options=Array.from({length:f.channels},(_,j)=>'<option value="'+j+'">通道 '+(j+1)+'</option>').join("");
@@ -4282,26 +4342,41 @@ function setupCnnStack(){
     for(const [id,v] of [["stack-row",row],["stack-col",col]]){
       const q=E(id);q.max=f.size;q.value=v+1;
     }
+    if(reverse)back=stackBackward(stride,ch,row,col);
     grids.querySelectorAll("button").forEach((b,j)=>{
-      const q=trace[j],current=j===at;
+      const q=trace[j],current=j===(reverse?3-at:at),shown=j===0?1:j===3?ch+1:midChannel+1;
       b.setAttribute("aria-pressed",current);
-      b.dataset.reached=String(j<=at);
+      b.dataset.reached=String(reverse?j>=3-at:j<=at);
       b.innerHTML='<span class="stack-stage"><b>0'+(j+1)+'</b>'+q.name+'</span>'+sampleSvg(q,j,f)+
-        '<span class="stack-shape">1 × '+q.channels+' × '+q.size+' × '+q.size+'</span><span class="stack-rf">感受野 '+q.side+' × '+q.side+' · 跳距 '+q.jump+'</span>';
+        '<span class="stack-shape">1 × '+q.channels+' × '+q.size+' × '+q.size+'</span><span class="stack-rf">感受野 '+q.side+' × '+q.side+' · 跳距 '+q.jump+'</span>'+(reverse?'<span class="stack-rf">显示通道 '+shown+'</span>':'');
     });
-    E("stack-explain").textContent=f.hint+" 第 "+(row+1)+" 行、第 "+(col+1)+" 列的值为 "+fmt(f.values[ch][row][col])+
+    const total=reverse?back.grad[3-i].flat(2).filter(Boolean).length:0;
+    const notes=["从选中的输出格播种 1。若这一格被 ReLU 截为 0，下一步不会有信号。",
+      "卷积核把梯度分发给两个池化通道。","最大池化只送给各自获胜格；重叠时同一格的贡献相加。",
+      "第一层 ReLU 截断不激活的位置，卷积再把剩余贡献加回原图。"];
+    E("stack-explain").textContent=reverse?notes[i]+" 所有通道合计 "+total+" 个非零格。":f.hint+" 第 "+(row+1)+" 行、第 "+(col+1)+" 列的值为 "+fmt(f.values[ch][row][col])+
       (at?"；与相邻输出在原图上相隔 "+f.jump+" 格。":"。");
-    if(swapped&&!reducedMotion.matches)appearUi("stack-explain",E("stack-explain"),3);
+    if(reverse&&swapped)movePackets(i);else E("stack-packets").replaceChildren();
   }
   grids.innerHTML=stackLayers.map((_,i)=>'<button type="button" data-stack-stage="'+i+'"></button>').join("");
-  grids.onclick=e=>{const b=e.target.closest("[data-stack-stage]");if(b)timeline.seek(+b.dataset.stackStage)};
+  grids.onclick=e=>{const b=e.target.closest("[data-stack-stage]");if(b)timeline.seek(reverse?3-(+b.dataset.stackStage):+b.dataset.stackStage)};
   timeline=connectTimeline({prefix:"stack",playId:"stack-play",prevId:"stack-prev",nextId:"stack-next",position:()=>at,end:()=>trace.length-1,
-    render:paint,label:i=>stackLayers[i].name,interval:1350});
+    render:paint,label:i=>stackLayers[reverse?3-i:i].name,interval:1350,onStart:()=>framePlayback(host.querySelector(".cnn-stack-sheet")),onPause:()=>E("stack-packets").replaceChildren()});
   E("lens-head").onclick=()=>{timeline.pause();setupCnnHead();E("lens-head").focus()};
   E("lens-pool").onclick=()=>{timeline.pause();setupPoolGrad();E("lens-pool").focus()};
   E("lens-mean").onclick=()=>{timeline.pause();setupLossMean();E("lens-mean").focus()};
   E("lens-stable").onclick=()=>{timeline.pause();setupCnnStable();E("lens-stable").focus()};
-  E("stack-stride").onchange=e=>{stride=+e.target.value;trace=stackRun(stride);timeline.seek(0)};
+  function setDirection(mode){
+    reverse=mode;E("stack-fwd").setAttribute("aria-pressed",String(!mode));E("stack-rev").setAttribute("aria-pressed",String(mode));
+    E("stack-middle-label").hidden=!mode;
+    E("stack-read-label").textContent=mode?"这个输出的梯度":"当前这一层";
+    E("stack-intro").textContent=mode?"先选最右侧输出的通道和位置。青绿为正、紫色为负。移动的点示范部分可见路径，格子则显示本通道的全部累加。":initial;
+    const target=trace[mode?3:0];row=col=Math.floor(target.size/2);ch=0;at=0;
+    E("stack-packets").replaceChildren();timeline.seek(0);
+  }
+  E("stack-fwd").onclick=()=>setDirection(false);E("stack-rev").onclick=()=>setDirection(true);
+  E("stack-stride").onchange=e=>{stride=+e.target.value;trace=stackRun(stride);setDirection(reverse)};
+  E("stack-middle").onchange=e=>{timeline.pause();midChannel=+e.target.value;paint(at)};
   E("stack-channel").onchange=e=>{timeline.pause();ch=+e.target.value;paint(at)};
   E("stack-row").oninput=e=>{timeline.pause();row=+e.target.value-1;paint(at)};
   E("stack-col").oninput=e=>{timeline.pause();col=+e.target.value-1;paint(at)};
