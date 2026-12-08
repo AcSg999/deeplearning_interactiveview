@@ -1035,6 +1035,19 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .rb-grid .dim{opacity:.5}.rb-grid .read{background:color-mix(in srgb,var(--accent) 23%,var(--surface))}
 .rb-grid .center{outline:1px solid var(--accent);font-weight:700}
 #rb-note{font-size:.84rem;min-height:2.4em;margin:.45rem 0}
+#rnn-clip-panel{scroll-margin-top:72px}
+#rc-chain{display:block;width:100%;max-height:227px;margin:6px 0;border:1px solid var(--line);border-radius:6px;background:var(--wash)}
+#rc-chain text{fill:var(--ink);font:12px var(--mono);dominant-baseline:central}
+#rc-chain .rc-minor text{fill:var(--muted);font:11px var(--font)}
+#rc-chain .rc-key text{font:650 14px var(--font)}
+#rc-chain .rc-time-caption,#rc-chain .rc-tag text{text-anchor:middle}
+.rc-route{fill:none;stroke:var(--muted);stroke-width:1;opacity:.46}
+#rc-chain .rc-tag rect{fill:var(--surface);stroke:var(--line)}
+#rc-chain .rc-g rect{fill:color-mix(in srgb,var(--backward) 11%,var(--surface))}
+#rc-chain .rc-live rect{stroke:var(--backward);fill:color-mix(in srgb,var(--backward) 19%,var(--surface))}
+#rc-chain .rc-final rect{fill:color-mix(in srgb,var(--accent) 18%,var(--surface));stroke:var(--accent)}
+.rc-readout{min-height:3.35em;font-size:.84rem;margin:4px 0 6px}
+.rc-readout p{margin:4px 0}
 #rs-board{display:block;width:100%;max-height:244px;margin:7px 0;border:1px solid var(--line);border-radius:6px;background:var(--wash)}
 #rs-board .merge-shape text{font-size:15px;fill:var(--ink);font-weight:700}
 #rs-board .merge-marker text{font-size:12px;fill:var(--muted)}
@@ -2555,43 +2568,112 @@ function rnnClipTrace(w=1.45,maxNorm=1){
 }
 globalThis.NNlabRnnClip=Object.freeze({trace:rnnClipTrace});
 function setupRnnClip(host){
-  const labels=["前向与损失","末端梯度","传到 t₅","传到 t₄","传到 t₃","传到 t₂","传到 t₁","全局裁剪"];
-  let at=0,w=1.45,maxNorm=1;
-  host.innerHTML='<div class="epoch-title"><div><span class="micro">RNN / GRADIENT NORM</span><h3>反向逐步乘，更新前一起缩放</h3></div><span id="rc-badge" class="phase-tag"></span></div>'+
-    '<div class="controls res-mode"><label>共享循环权重 w <select id="rc-weight"><option value="1.45">1.45 · 放大</option><option value=".55">0.55 · 衰减</option><option value="1">1 · 不变</option></select></label>'+
-    '<label>全局阈值 <select id="rc-max"><option value="1">1</option><option value=".25">0.25</option><option value="1e6">不裁剪</option></select></label></div>'+
-    '<div class="rnn-clip-cells" id="rc-grid"></div>'+
-    '<div class="epoch-body"><div class="res-summary" id="rc-param"></div><div class="epoch-readout"><p class="micro">THIS STEP</p><strong id="rc-label"></strong><p id="rc-note" aria-live="polite"></p></div></div>'+
-    '<div class="epoch-control"><button id="rc-prev">上一步</button><button id="rc-play" class="primary">连续播放</button><button id="rc-next">下一步</button><button id="rc-reset">复位</button>'+timelineMarkup("rc")+'</div>'+
-    '<p class="epoch-note">只做一次线性 RNN 的反传与更新预览，不是完整训练；h₀=1，hₜ=w hₜ₋₁，ŷ=0.8h₆。<a href="https://proceedings.mlr.press/v28/pascanu13.html">Pascanu et al.</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.utils.clip_grad_norm_.html">PyTorch 全局范数裁剪</a></p>';
-  const num=x=>Math.abs(x)<.001&&x!==0?x.toExponential(2):Number(x.toFixed(3)).toString();
-  const vector=x=>x.map(num).join(" · ");
   const sub="₀₁₂₃₄₅₆";
-  function paint(step){
-    at=step;
-    const d=rnnClipTrace(w,maxNorm),edge=Math.max(1,7-step);
-    E("rc-badge").textContent=step===0?"FORWARD":step===7?"CLIP":"BPTT ← t"+sub[edge];
-    E("rc-grid").innerHTML=d.h.slice(1).map((x,i)=>{
-      const t=i+1,live=step>0&&t>=edge;
-      const glow=live&&step<7&&t===edge;
-      return '<div'+(glow?' class="rc-now"':'')+'><small>t'+sub[t]+'</small><span>h'+sub[t]+' '+num(x)+'</span><b>∂L/∂h'+sub[t]+' '+(live?num(d.g[t]):"·")+'</b></div>';
-    }).join("");
-    const lookup=step===0?[["预测 ŷ",num(d.pred)],["损失 L = ½ŷ²",num(d.loss)]]:
-      step===7?[["原梯度 (w, v)",vector(d.raw)],["原 ‖g‖₂",num(d.norm)],["统一乘系数",num(d.scale)],["更新用梯度",vector(d.used)],["SGD 后 (w, v)",vector(d.next)]]:
-      [["本步 w 的贡献",num(d.contributions[edge-1])],["已汇总 ∂L/∂w",num(d.contributions.slice(edge-1).reduce((a,x)=>a+x,0))]];
-    E("rc-param").innerHTML=lookup.map(([k,x])=>'<div><b>'+k+'</b><code>'+x+'</code></div>').join("");
-    E("rc-label").textContent=labels[step];
-    E("rc-note").textContent=step===0?"这里只有末端损失。看梯度如何从 t₆ 反传，走过同一个 w。":
-      step===1?"从读出反传得到 ∂L/∂h₆ = ŷ × 0.8 = "+num(d.g[6])+"。":
-      step<7?"上一时间步的梯度 = "+num(d.g[edge+1])+" × "+num(w)+" ≈ "+num(d.g[edge])+"。w 在各时刻共享，所以它的梯度要累加。":
-      (d.scale<1?"w、v 两个参数的梯度一起缩小，方向不变。它不改这条链上已算出的隐藏状态梯度。":"范数未超过阈值，梯度不变。把 w 换成 0.55：梯度裁剪不会把已衰减的梯度放大。");
+  host.innerHTML=`<div class="epoch-title"><div><span class="micro">RNN / GRADIENT NORM</span><h3>梯度逆着时间走，裁剪不改这条链</h3></div><span id="rc-badge" class="phase-tag"></span></div>
+    <div class="controls res-mode"><label>共享循环权重 w <select id="rc-weight"><option value="1.45">1.45 · 放大</option><option value=".55">0.55 · 衰减</option><option value="1">1 · 不变</option></select></label>
+    <label>全局阈值 <select id="rc-max"><option value="1">1</option><option value=".25">0.25</option><option value="1e6">不裁剪</option></select></label></div>
+    <svg id="rc-chain" viewBox="0 0 850 219" role="img" aria-label="正向状态、反向隐藏状态梯度，以及裁剪前后的参数梯度">
+      <path class="merge-divider" d="M14 65H836M14 131H836"/>
+      <g class="rc-key"><text x="17" y="28">前向 →</text><text x="17" y="48">状态 h</text><text x="17" y="92">反传 ←</text><text x="17" y="112">梯度 ∂L/∂h</text>
+      <text x="17" y="159">共享参数</text><text x="17" y="180">汇总 → 裁剪</text></g>
+      <g class="rc-minor"><text x="176" y="207">反传已汇总 ∂L/∂w</text><text x="379" y="207">原梯度 (w, v)</text><text x="632" y="207">更新用梯度 (w, v)</text>
+      <text id="rc-scale" x="553" y="158" text-anchor="middle"></text></g>
+      <path id="rc-adjust" class="rc-route" d="M487 173H625l-6-5m6 5l-6 5"/>
+      <g id="rc-time"></g><g id="rc-boxes"></g><g id="rc-messages"></g>
+    </svg>
+    <div class="rc-readout"><b id="rc-label"></b><p id="rc-note"></p></div>
+    <div class="epoch-control"><button id="rc-prev">上一步</button><button id="rc-play" class="primary">播放</button><button id="rc-next">下一步</button><button id="rc-reset">复位</button>${timelineMarkup("rc")}</div>
+    <p class="epoch-note">这是一次反传与 SGD 更新预览，不是完整训练。线性算例：h₀ = 1，hₜ = w hₜ₋₁，ŷ = 0.8h₆。<a href="https://proceedings.mlr.press/v28/pascanu13.html">Pascanu 等</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.utils.clip_grad_norm_.html">PyTorch 全局范数裁剪</a></p>`;
+  const seq=E("rc-time"),layer=E("rc-boxes"),movingLayer=E("rc-messages"),range=E("rc-seek"),play=E("rc-play");
+  range.max=100;range.step=1;
+  let w=1.45,maxNorm=1,trace=rnnClipTrace(),progress=0,frame=0,t0=0,playing=false;
+  const num=x=>Math.abs(x)<.001&&x!==0?x.toExponential(2):Number(x.toFixed(3)).toString();
+  const clamp=x=>Math.max(0,Math.min(1,x)),ease=x=>x*x*(3-2*x),span=9.8;
+  const xs=Array.from({length:6},(_,i)=>182+115*i);
+  const node=(name,a,parent)=>{
+    const n=document.createElementNS("http://www.w3.org/2000/svg",name);
+    for(const [k,v] of Object.entries(a))n.setAttribute(k,v);
+    parent.append(n);return n;
+  };
+  const tag=(x,y,wide,klass,parent=layer)=>{
+    const g=node("g",{transform:`translate(${x} ${y})`,class:"rc-tag "+klass},parent);
+    node("rect",{x:-wide/2,y:-11,width:wide,height:22,rx:4},g);
+    return {g,t:node("text",{x:0,y:0},g)};
+  };
+  xs.forEach((x,i)=>{
+    node("text",{x,y:23,class:"rc-time-caption"},seq).textContent="t"+sub[i+1];
+    if(i===0)return;
+    const m=(xs[i-1]+x)/2;
+    node("path",{d:`M${m-15} 46h30l-5-4m5 4l-5 4 M${m+18} 101h-36l5-4m-5 4l5 4`,class:"rc-route"},seq);
+  });
+  const h=xs.map(x=>tag(x,45,67,"rc-h")),g=xs.map(x=>tag(x,100,67,"rc-g"));
+  const subtotal=tag(233,173,102,"rc-g"),raw=tag(436,173,111,"rc-g"),used=tag(689,173,111,"rc-final");
+  const move=tag(0,100,68,"rc-live",movingLayer),clipMove=tag(0,173,107,"rc-live",movingLayer);
+  const set=(e,s,show=true)=>{
+    if(e.t.textContent!==s)e.t.textContent=s;
+    e.g.setAttribute("visibility",show?"visible":"hidden");
+  };
+  const milestones=[0,12,...Array.from({length:5},(_,i)=>Math.ceil(12+(i+1)*span)),76,100];
+  let last="";
+  function paint(){
+    const p=progress,d=trace;
+    const passed=p<12?0:Math.min(6,1+Math.floor((p-12+1e-6)/span)),lastAt=7-passed;
+    const part=passed?d.contributions.slice(lastAt-1).reduce((s,n)=>s+n,0):0;
+    const pair=vector=>vector.map(num).join(" · "),factor=String(+d.scale.toPrecision(4));
+    h.forEach((t,i)=>set(t,num(d.h[i+1])));
+    g.forEach((t,i)=>set(t,p>=12&&i+1>=lastAt?num(d.g[i+1]):"·"));
+    set(subtotal,passed?num(part):"·");set(raw,pair(d.raw),p>=69);set(used,pair(d.used),p>=98);
+    E("rc-scale").textContent=p>=69?"× "+factor:"";
+    const t=p>=12&&passed<6?clamp((p-12-(passed-1)*span)/span):0;
+    const moving=passed>0&&passed<6&&t>.01&&t<.98;
+    if(moving){
+      const a=xs[lastAt-1],b=xs[lastAt-2];
+      move.g.setAttribute("transform",`translate(${a+(b-a)*ease(t)} 100)`);
+      move.g.dataset.time=lastAt;
+    }
+    set(move,moving?num(d.g[lastAt]):"",moving);
+    const c=clamp((p-77)/21);
+    if(c>0&&c<1)clipMove.g.setAttribute("transform",`translate(${436+(689-436)*ease(c)} 173)`);
+    set(clipMove,pair(d.raw),c>0&&c<1);
+    const phase=p<12?"forward":p<69?"bptt":p<77?"merge":p<98?"clip":"update";
+    const key=phase+":"+lastAt+":"+w+":"+maxNorm;
+    if(last!==key){
+      last=key;
+      E("rc-badge").textContent=phase==="bptt"?"BPTT · t"+sub[lastAt]:({forward:"前向",merge:"汇总",clip:"裁剪",update:"更新"})[phase];
+      E("rc-label").textContent=phase==="forward"?"损失在序列末端":phase==="bptt"?(lastAt===1?"最后一项到齐":"确认一格，再沿共享 w 向左"):phase==="merge"?"先算完两个参数的梯度":phase==="clip"?"同乘一个系数":"使用新梯度更新参数";
+      E("rc-note").textContent=phase==="forward"?`ŷ = ${num(d.pred)}，L = ½ŷ² = ${num(d.loss)}。反传从 ∂L/∂h₆ 开始。`:
+        phase==="bptt"?`∂L/∂h${sub[lastAt]} = ${lastAt===6?num(d.g[6]):num(d.g[lastAt+1])+" × "+num(w)+" ≈ "+num(d.g[lastAt])}。本格给共享 w 加上 ${num(d.contributions[lastAt-1])}。`:
+        phase==="merge"?`原全局范数 ${num(d.norm)}。所有时间步都算完后，才对参数梯度一起做裁剪。`:
+        phase==="clip"?`原范数 ${num(d.norm)}。${d.scale<1?"w 和 v 的梯度一起乘 "+factor+"；上面已算出的隐藏状态梯度不回改。":"未超阈值，梯度不缩也不放大。"}`:
+        `SGD 后 (w, v) = (${pair(d.next)})。试试减小 w，裁剪不会把已经衰减的梯度放大。`;
+      range.setAttribute("aria-valuetext",E("rc-label").textContent);
+    }
+    range.value=Math.round(p);range.nextElementSibling.textContent=Math.round(p)+"%";
   }
-  const tl=connectTimeline({prefix:"rc",playId:"rc-play",prevId:"rc-prev",nextId:"rc-next",
-    position:()=>at,end:()=>7,render:paint,interval:1000,label:i=>labels[i],onStart:()=>framePlayback(host)});
-  E("rc-weight").onchange=e=>{w=+e.target.value;tl.seek(at)};
-  E("rc-max").onchange=e=>{maxNorm=+e.target.value;tl.seek(at)};
-  E("rc-reset").onclick=()=>{w=1.45;maxNorm=1;E("rc-weight").value="1.45";E("rc-max").value="1";tl.seek(0)};
-  paint(0);
+  function refresh(){trace=rnnClipTrace(w,maxNorm);last="";paint();}
+  function setButton(){play.textContent=playing?"暂停":progress>=100?"重播":"播放";}
+  function stop(){playing=false;cancelAnimationFrame(frame);setButton();}
+  function seek(n){stop();progress=n;paint();setButton();}
+  function tick(now){
+    progress=Math.min(100,(now-t0)/35);
+    paint();
+    if(progress>=100)stop();else frame=requestAnimationFrame(tick);
+  }
+  play.onclick=()=>{
+    if(playing){stop();return;}
+    framePlayback(host);
+    if(reducedMotion.matches){seek(100);return;}
+    if(progress>=100)progress=0;
+    activeTimeline=stop;playing=true;t0=performance.now()-progress*35;
+    frame=requestAnimationFrame(tick);setButton();
+  };
+  E("rc-prev").onclick=()=>seek(milestones.findLast(n=>n<progress-.01)??0);
+  E("rc-next").onclick=()=>seek(milestones.find(n=>n>progress+.01)??100);
+  range.oninput=()=>seek(+range.value);
+  E("rc-weight").onchange=e=>{w=+e.target.value;stop();refresh();};
+  E("rc-max").onchange=e=>{maxNorm=+e.target.value;stop();refresh();};
+  E("rc-reset").onclick=()=>{w=1.45;maxNorm=1;E("rc-weight").value="1.45";E("rc-max").value="1";seek(0);refresh();};
+  paint();
 }
 const rnnEndpointWeights=[[[[.65],.45],[[-.52],.35]],[[[.43,-.19],.31],[[.38,.57],-.24]]];
 function traceRnnEndpoints(depth,change){
