@@ -739,6 +739,14 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .dr-board .dw-maps{grid-template-columns:repeat(2,minmax(0,78px));gap:12px}
 .dr-empty{display:grid;place-content:center;text-align:center;min-height:72px;border:1px dashed var(--line);font-size:.69rem;color:var(--muted)}
 #dr-cost{border-inline-start:1px solid var(--line);padding-inline-start:11px;color:var(--ink);font:700 .76rem var(--mono)}
+#lc5-detail{scroll-margin-top:67px}
+.lc5-board figure{margin:3px 0 0;max-width:156px}
+.lc5-board table{font: .77rem var(--mono);border-spacing:2px;text-align:center;table-layout:fixed;width:100%}
+.lc5-board td{width:23px;height:20px;border:1px solid var(--line);border-radius:2px;color:var(--muted)}
+.lc5-board td[data-changed]{background:color-mix(in srgb,var(--accent) 16%,var(--surface));color:var(--ink)}
+.lc5-board td[data-center]{outline:1px solid var(--accent);outline-offset:-1px;color:var(--ink);font-weight:700}
+.lc5-terms{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 14px;list-style:none;padding:0;margin:6px 0 9px;font:.78rem var(--mono);color:var(--ink)}
+.lc5-sum{font-size:.78rem;color:var(--ink)}
 .dw-caption{display:flex;gap:10px;align-items:baseline;margin:9px 0 4px;min-height:1.5em;font-size:.79rem;color:var(--muted)}
 .dw-caption b{color:var(--ink);white-space:nowrap}
 @media(max-width:700px){.dw-board{grid-template-columns:1fr}.dw-stage+.dw-stage{border-inline-start:0;border-block-start:1px solid var(--line)}.dw-caption{display:grid;gap:2px}}
@@ -3956,6 +3964,72 @@ function setupLeNetC3Local(){
   detail.ontoggle=()=>{if(!detail.open)clock.pause()};
   paint(0);
 }
+// Numeric C5 slice: all 16 input maps, one of the 120 output maps, before tanh.
+function traceLeNetC5(n,channel){
+  if(![5,6].includes(n)||![0,15].includes(channel))throw RangeError("C5 trace");
+  const grid=(n,f)=>Array.from({length:n},(_,r)=>Array.from({length:n},(_,c)=>f(r,c)));
+  const x=Array.from({length:16},(_,i)=>grid(n,(r,c)=>(3*i+2*r+3*c)%11-5));
+  const w=Array.from({length:16},(_,i)=>grid(5,(u,v)=>(i+u+2*v)%5-2));
+  const side=n-4,seed=[1,2,-1,3],windows=grid(side,(r,c)=>{
+    let y=1;
+    for(let i=0;i<16;i++)for(let u=0;u<5;u++)for(let v=0;v<5;v++)y+=w[i][u][v]*x[i][r+u][c+v];
+    const g=seed[r*side+c],sample=x[channel][r][c];
+    return {r,c,y,g,sample,contribution:g*sample};
+  }).flat();
+  return {grid:x[channel],weight:w[channel][0][0],side,windows,grad:windows.reduce((s,p)=>s+p.contribution,0)};
+}
+globalThis.NNlabLeNetC5=Object.freeze({trace:traceLeNetC5});
+function setupLeNetC5(){
+  const d=E("lc5-detail"),host=E("lc5-player");
+  host.innerHTML='<p class="pad-subtitle">抽取 C5 的一个输出通道，真实计算 16 张输入图与一个 5×5 核组的卷积。先看卷积结果，不加 tanh。</p>'+
+    '<div class="dw-config"><label for="lc5-size">S4 空间边长 <select id="lc5-size"><option value="5">5 · 论文尺寸</option><option value="6" selected>6 · 放大对照</option></select></label>'+
+    '<label for="lc5-channel">追踪输入 <select id="lc5-channel"><option value="0">S4 第 1 通道</option><option value="15">S4 第 16 通道</option></select></label></div>'+
+    '<div class="dw-board lc5-board" id="lc5-board"></div><div class="dw-caption"><b id="lc5-step"></b><span id="lc5-note"></span></div>'+
+    '<div class="pad-transport" aria-label="C5 播放控制"><button id="lc5-prev">上一步</button><button class="primary" id="lc5-play">连续播放</button><button id="lc5-next">下一步</button>'+timelineMarkup("lc5")+'</div>'+
+    '<p class="pad-foot">所有窗口共用同一套权重。完整 C5 始终有 120 × (16 × 25 + 1) = 48,120 个参数（含偏置）。</p>'+
+    '<details class="stack-code"><summary>PyTorch 对照：卷积、单窗口线性层和反传</summary><pre><code id="lc5-code"></code></pre></details>';
+  let n=6,ch=0,at=0,trace=traceLeNetC5(n,ch);
+  const labels=i=>i===trace.windows.length?"共享参数的梯度":"前向：窗口 "+(i+1)+" / "+trace.windows.length;
+  const signed=n=>n<0?"−"+-n:String(n);
+  const cap=(title,caption,content,active=false)=>'<section class="dw-stage"'+(active?' data-current="true"':'')+'><h3>'+title+'</h3><p>'+caption+'</p>'+content+'</section>';
+  function paint(i){
+    at=i;
+    const {grid,side,windows,weight,grad}=trace,back=i===windows.length;
+    const a=windows[Math.min(i,windows.length-1)];
+    const square='<figure><table aria-label="S4 输入网格"><tbody>'+grid.map((row,r)=>'<tr>'+row.map((v,c)=>{
+      const picked=back?windows.some(p=>p.r===r&&p.c===c):a.r===r&&a.c===c;
+      const inside=!back&&r>=a.r&&r<a.r+5&&c>=a.c&&c<a.c+5;
+      return '<td'+(inside||picked?' data-changed="true"':'')+(picked?' data-center="true"':'')+'>'+signed(v)+'</td>';
+    }).join("")+'</tr>').join("")+'</tbody></table></figure>';
+    const result='<figure><table aria-label="C5 卷积输出"><tbody>'+Array.from({length:side},(_,r)=>'<tr>'+windows.slice(r*side,(r+1)*side).map((p,c)=>{
+      const j=r*side+c;return '<td'+(i===j?' data-center="true"':'')+'>'+(i>=j?signed(p.y):'·')+'</td>';
+    }).join("")+'</tr>').join("")+'</tbody></table></figure>';
+    const rows=windows.map(p=>'<li>'+ (back?'('+signed(p.g)+') × ('+signed(p.sample)+') ＝ '+signed(p.contribution):'·')+'</li>').join("");
+    E("lc5-board").innerHTML=cap("S4 输入 · 第 "+(ch+1)+" 通道",back?"描边的是各窗口左上角":"染色区域是本拍的 5×5 窗口",square,!back)+
+      cap("C5 输出 · 第 1 通道",side+"×"+side+"，每个位置是 400 项乘积加偏置",result,!back)+
+      cap("同一个权重的梯度","上游梯度 × 该窗口左上格",'<ol class="lc5-terms">'+rows+'</ol><b class="lc5-sum">合计 '+(back?signed(grad):'·')+'</b>',back);
+    E("lc5-step").textContent=labels(i);
+    E("lc5-note").textContent=back ?
+      "各窗口都用了同一个 K[第 "+(ch+1)+" 通道, 左上]（值 "+signed(weight)+"）；反传时把这些贡献相加。这里不更新权重。" :
+      "窗口左上是第 "+(a.r+1)+" 行、第 "+(a.c+1)+" 列。"+(side===1?"只有一窗，与同权重的全连接层等价。":"下一窗移动，但不另建一套权重。");
+  }
+  function snippet(){
+    E("lc5-code").textContent="import torch\nfrom torch.nn import functional as F\n\nn = "+n+"\ni = torch.arange(16)[:, None, None]\n"+
+     "r = torch.arange(n)[None, :, None]\nc = torch.arange(n)[None, None, :]\n"+
+     "x = ((3*i + 2*r + 3*c) % 11 - 5).float()[None]\n"+
+     "u = torch.arange(5)[None, :, None]\nv = torch.arange(5)[None, None, :]\n"+
+     "w = ((i + u + 2*v) % 5 - 2).float()[None].requires_grad_()\nb = torch.tensor([1.])\ny = F.conv2d(x, w, b)\n"+
+     "if n == 5:\n    torch.testing.assert_close(y.flatten(1), F.linear(x.flatten(1), w.flatten(1), b))\n"+
+     "g = torch.tensor([1., 2., -1., 3.])[:y.numel()].reshape_as(y)\ny.backward(g)\n"+
+     "print(y, w.grad[0, "+ch+", 0, 0])";
+  }
+  const time=connectTimeline({prefix:"lc5",playId:"lc5-play",prevId:"lc5-prev",nextId:"lc5-next",position:()=>at,end:()=>trace.windows.length,
+    render:paint,interval:1050,label:labels,onStart:()=>framePlayback(d)});
+  E("lc5-size").onchange=E("lc5-channel").onchange=()=>{n=+E("lc5-size").value;ch=+E("lc5-channel").value;trace=traceLeNetC5(n,ch);time.seek(0);snippet()};
+  d.querySelector("summary").onclick=()=>{if(!d.open){activeTimeline?.();requestAnimationFrame(()=>{if(d.open)framePlayback(d)})}};
+  d.ontoggle=()=>{if(!d.open)time.pause()};
+  paint(0);snippet();
+}
 function setupLeNet(){
   const host=E("cnn-lenet");
   host.innerHTML='<section class="lenet-sheet" aria-labelledby="lenet-title"><header class="lenet-head">'+
@@ -3975,6 +4049,7 @@ function setupLeNet(){
     '<details class="stack-code" id="ls-detail"><summary>S2 实验 · 同尺寸，有参数还是无参数？</summary><section class="cnn-stack-sheet" id="ls-player"></section></details>'+
     '<details class="stack-code" id="lse-detail"><summary>S2 五轮训练 · 两个参数怎样学？</summary><section id="lse-player" class="epoch-panel"></section></details>'+
     '<details class="stack-code" id="lc3-detail"><summary>C3 实验 · 改一格，哪些输出受影响？</summary><section id="lc3-player" class="epoch-panel"></section></details>'+
+    '<details class="stack-code" id="lc5-detail"><summary>C5 实验 · 为什么一个全连接能变成滑窗？</summary><section class="epoch-panel" id="lc5-player"></section></details>'+
     '<details class="stack-code" id="lr-detail"><summary>输出实验 · 比较原型距离</summary><section id="lr-player"></section></details>'+
     '<details class="stack-code" id="lre-detail"><summary>五轮训练 · 固定原型，学出特征</summary><section id="lre-player" class="epoch-panel"></section></details>'+
     '<details class="stack-code"><summary>跑一下现代教学变体：保持尺寸，不冒充原版</summary>'+
@@ -4057,7 +4132,7 @@ function setupLeNet(){
     trace=lenetShape(+e.target.value);
     timeline.seek(0);
   };
-  paint(0);setupLeNetReadout();setupLeNetSubsample();setupLeNetS2Epochs();setupLeNetC3Local();setupLeNetProtoEpochs();
+  paint(0);setupLeNetReadout();setupLeNetSubsample();setupLeNetS2Epochs();setupLeNetC3Local();setupLeNetC5();setupLeNetProtoEpochs();
 }
 
 // The original paper's two consecutive 28×28 modules. Counts exclude bias.
