@@ -1,6 +1,7 @@
+import ast
 import unittest
 
-from shape_trial import broadcast, observe, shape_hint
+from shape_trial import broadcast, literal_shape, observe, shape_hint
 
 
 class StaticShapeTest(unittest.TestCase):
@@ -22,6 +23,20 @@ class StaticShapeTest(unittest.TestCase):
                   "What shape has `p`? Is this good?",
                   "Tell me about `p` vs `x` shapes?"):
             self.assertEqual(shape_hint(q, src)["kind"], "clarify")
+
+
+    def test_literal_shape_does_not_execute_or_accept_ragged_values(self):
+        parse = lambda s: ast.parse(s, mode="eval").body
+        self.assertEqual(literal_shape(parse("[[-1.0], [+2]]")), (2, 1))
+        self.assertEqual(literal_shape(parse("[[], []]")), (2, 0))
+        for expr in ("[[1], [2, 3]]", "[[], [1]]", "[lookup()]", "-[2]", "[True]", "1e999"):
+            self.assertIsNone(literal_shape(parse(expr)), expr)
+
+    def test_unnamed_line_and_variable_must_agree_if_both_given(self):
+        src = "from torch import tensor as make\na=make([1,2])\nb=make([[1],[2]])\nz=a+b"
+        self.assertEqual(shape_hint("Which shape on line 4?", src)["shape"], [2, 2])
+        self.assertEqual(shape_hint("Why shape of `b` on line 4?", src)["kind"], "clarify")
+        self.assertEqual(shape_hint("Why shape on line 2 or line 4?", src)["kind"], "clarify")
 
 
 if __name__ == "__main__":

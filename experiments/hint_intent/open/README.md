@@ -168,3 +168,18 @@ dependency, or learner data was added.
 Reference: [PyTorch broadcasting semantics](https://docs.pytorch.org/docs/stable/notes/broadcasting.html).
 The public interface behavior was independently implemented and tested;
 no upstream source copied (PyTorch repository is BSD-3-Clause).
+
+The next candidate covers small rectangular numeric `torch.tensor`
+literals and an explicit source line instead of requiring a result name.
+If both a name and a line are given, they must identify the same result.
+It will not guess dynamic contents, shape-changing calls or ragged input.
+In a new 12-case sealed exercise, the prior version gave five correct
+clarifications; the extension obtained six valid shapes, one conflict and
+the same five clarifications. The prior 12 cases were unaffected. This
+measures narrow draft grounding, not a general question model.
+
+Direct PyTorch comparison matched 16 of 17 literal probes. The one
+intentional abstention was ragged `[[], [1]]`: PyTorch 2.7.1 produced (2,0)
+but the prototype did not reinterpret potentially unintended data.
+The implementation follows the public [torch.tensor input contract](https://docs.pytorch.org/docs/stable/generated/torch.tensor.html)
+and does not copy upstream source or run users' drafts. The HTML is unchanged.

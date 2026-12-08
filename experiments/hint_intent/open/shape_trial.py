@@ -2,14 +2,16 @@
 from __future__ import annotations
 
 import ast
+import math
 import re
 from itertools import zip_longest
 
 from retrieval_trial import explicit_request
 
-MAKERS = {"zeros", "ones", "empty", "rand", "randn"}
+MAKERS = {"zeros", "ones", "empty", "rand", "randn", "tensor"}
 POINTWISE = (ast.Add, ast.Sub, ast.Mult, ast.Div)
 LOCATION = re.compile(r"`([a-zA-Z_]\w*)`")
+LINE = re.compile(r"\bline\s+(\d{1,5})\b|第\s*(\d{1,5})\s*行", re.I)
 DIMENSION = re.compile(r"\b(?:shapes?|axes|axis|dimensions?|broadcast\w*|pair each|against other)\b|形状|维度|广播|逐个配对", re.I)
 EXCLUDE = re.compile(r"\b(?:not asking|don't mean|ignore|learning rate|scheduler)\b|先不管|不是问|学习率", re.I)
 
@@ -40,38 +42,62 @@ def dims(call):
     return None
 
 
-def observe(code, target):
-    if len(code) > 16000:
+def literal_shape(node, depth=0):
+    """Read numeric, rectangular sample data without evaluating it."""
+    if depth > 8:
+        return None
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+        node = node.operand
+        if not isinstance(node, ast.Constant):
+            return None
+    if isinstance(node, ast.Constant) and type(node.value) in (int, float):
+        if type(node.value) is int:
+            return () if -(2**63) < node.value < 2**63 else None
+        return () if math.isfinite(node.value) else None
+    if not isinstance(node, (ast.List, ast.Tuple)):
+        return None
+    if not node.elts:
+        return (0,)
+    kids = [literal_shape(v, depth + 1) for v in node.elts]
+    return (len(kids), *kids[0]) if kids[0] is not None and all(v == kids[0] for v in kids) else None
+
+
+def observe(code, target=None, line=None):
+    if (target is None and line is None) or len(code) > 16000:
         return None
     try:
         body = ast.parse(code).body
     except (SyntaxError, ValueError, RecursionError):
         return None
-    shapes, namespaces, makers = {}, set(), set()
+    shapes, namespaces, makers = {}, set(), {}
     hits, written = [], 0
     for st in body:
         if isinstance(st, ast.Import) and all(a.name == "torch" for a in st.names):
             aliases = {a.asname or a.name for a in st.names}
-            if aliases & (shapes.keys() | makers):
+            if aliases & (shapes.keys() | makers.keys()):
                 return None
             namespaces.update(aliases)
         elif isinstance(st, ast.ImportFrom) and st.module == "torch" and not st.level and all(a.name in MAKERS for a in st.names):
             aliases = {a.asname or a.name for a in st.names}
             if aliases & (shapes.keys() | namespaces):
                 return None
-            makers.update(aliases)
+            makers.update((a.asname or a.name, a.name) for a in st.names)
         elif isinstance(st, ast.Assign) and len(st.targets) == 1 and isinstance(st.targets[0], ast.Name):
             key, value = st.targets[0].id, st.value
             if key in namespaces or key in makers:
                 return None
-            if key == target:
+            selected = (target is None or target == key) and (line is None or line == st.lineno)
+            if selected or target == key:
                 written += 1
             if isinstance(value, ast.Call):
                 func = value.func
-                allowed = (isinstance(func, ast.Name) and func.id in makers or
-                           isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name)
-                           and func.value.id in namespaces and func.attr in MAKERS)
-                shape = dims(value) if allowed else None
+                maker = makers.get(func.id) if isinstance(func, ast.Name) else (
+                    func.attr if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name)
+                    and func.value.id in namespaces and func.attr in MAKERS else None)
+                if maker == "tensor":
+                    shape = literal_shape(value.args[0]) if len(value.args) == 1 and not value.keywords else None
+                else:
+                    shape = dims(value) if maker else None
                 if shape is None:
                     return None
                 shapes[key] = shape
@@ -82,11 +108,11 @@ def observe(code, target):
                     and value.left.id in shapes and value.right.id in shapes):
                 a, b = shapes[value.left.id], shapes[value.right.id]
                 detail = broadcast(a, b)
-                if key == target:
+                if selected:
                     hits.append({"line": st.lineno, "operands": [list(a), list(b)], **detail})
                 if "shape" not in detail:
                     # Subsequent statements would not run under the assumed semantics.
-                    return hits[0] if key == target and written == 1 else None
+                    return hits[0] if selected and written == 1 else None
                 shapes[key] = tuple(detail["shape"])
             else:
                 return None
@@ -101,10 +127,11 @@ def shape_hint(message, code):
     """Return one conditional observation and a non-solution next check."""
     question = explicit_request(message)
     refs = LOCATION.findall(question or "")
-    if (not question or len(refs) != 1 or not DIMENSION.search(question)
-            or EXCLUDE.search(question)):
+    lines = {int(a or b) for a, b in LINE.findall(question or "")}
+    if (not question or len(refs) > 1 or len(lines) > 1 or not (refs or lines)
+            or not DIMENSION.search(question) or EXCLUDE.search(question)):
         return {"kind": "clarify", "next_check": "Which single result should we inspect?"}
-    finding = observe(code, refs[0])
+    finding = observe(code, refs[0] if refs else None, next(iter(lines), None))
     if not finding:
         return {"kind": "clarify", "next_check": "What are the two actual operand shapes on the referenced line?"}
     if "conflict_from_right" in finding:
