@@ -5474,6 +5474,23 @@ function hintGroupNormDiagnostic(raw){
     text:"输入 "+hintTuple(shape)+" 中第 2 轴（索引 1）有 "+shape[1]+" 个值。这是 GroupNorm 读取的通道轴。"+q.text,
     next:"先标明送进这一层的各轴；确认第 2 轴真的是通道。再检查上游是否刚改过通道数。只确认形状，不先改组数或转置。"};
 }
+// These are observations before clipping, not automatic deductions from the draft.
+function hintClipFiniteness(loss,grads){
+  if(loss==="nonfinite")return "先别查裁剪阈值：进入反传前 loss 就不是有限数。用同一批数据查 loss 的输入，分别检查模型输出、目标和损失计算。";
+  if(loss!=="finite")return "先检查同一失败批次的 loss 是否有限；别拿前一批的正常结果代替。";
+  if(grads==="nonfinite")return "loss 有限，但裁剪前至少一份参数梯度已出现 NaN/Inf。先定位第一个异常参数，往前核对生成梯度的运算。若使用 AMP，确认是按当前优化器正确反缩放后的梯度。";
+  if(grads==="finite")return "如果参与裁剪的梯度元素都有限，总范数仍可能在低精度的范数计算中溢出。隔离同一组梯度做更高精度的有限性与范数对照；先不要改变实际更新。";
+  return "loss 有限不等于反向梯度有限。先逐个看本次传给裁剪的非空梯度，不要只看一个参数。";
+}
+function hintClipNonfinite(raw){
+  const s=String(raw??"").trim();
+  if(s.length>330)return null;
+  const m=/^(?:RuntimeError:[ \t]*)?The total norm of order ([+-]?(?:\d{1,6}(?:\.\d{1,8})?(?:e[+-]?\d{1,3})?|inf|nan)) for gradients from `parameters` is non-finite, so it cannot be clipped\.(?: To disable this error and scale the gradients by the non-finite norm anyway, set `error_if_nonfinite=False`\.?)?$/.exec(s);
+  if(!m)return null;
+  return {kind:"clip-nonfinite",title:"传入裁剪的总梯度范数不是有限数",
+    text:"报错指向这批参数梯度的总范数（阶数 "+m[1]+"），不是「梯度偏大但能裁剪」。单凭报错不能判断 loss、某份梯度，还是范数计算先溢出。",
+    next:"先核对同一批 loss 和裁剪前梯度。若用了 AMP，检查裁剪是否发生在反缩放后、更新前。不要先关闭非有限值报错。"};
+}
 // LayerNorm normalizes a suffix, not the channel axis by name.
 function hintLayerNormSuffix(raw){
   const s=String(raw??"").trim();
@@ -5680,7 +5697,7 @@ function hintNumpyPurpose(mode,use){
   return "先选下一步要拿这个值做什么，线索才不会把训练和读数混在一起。";
 }
 function hintPastedDiagnostic(raw){
-  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintPool2dExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintNumpyBoundary(raw)??hintSoftLoss(raw)??hintEmptyOptimizer(raw)??hintOptimizerOverlap(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintLayerNormSuffix(raw)??hintGroupNormDiagnostic(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
+  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintConvExtent(raw)??hintPool2dExtent(raw)??hintBatchProduct(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintNumpyBoundary(raw)??hintSoftLoss(raw)??hintEmptyOptimizer(raw)??hintOptimizerOverlap(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintLayerNormSuffix(raw)??hintGroupNormDiagnostic(raw)??hintClipNonfinite(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
   if(evidence)return evidence;
   const matrix=hintMatmulDiagnostic(raw);
   return matrix?{...matrix,kind:"matrix",title:"矩阵乘法报错"}:null;
@@ -5696,7 +5713,7 @@ function hintTraceback(raw){
   // mistaking it for an error or silently jumping to an earlier cause.
   const last=part.at(-1)??"",frames=part.slice(0,-1);
   const hasFrame=frames.some(s=>/^ {2}File ".+", line [1-9]\d{0,8}(?:, in .+)?$/.test(s));
-  const longDiagnostic=last.length>250&&last.startsWith("RuntimeError:")?(hintSavedVersionDiagnostic(last)??hintFreedGraphDiagnostic(last)):null;
+  const longDiagnostic=last.length>250&&last.startsWith("RuntimeError:")?(hintSavedVersionDiagnostic(last)??hintFreedGraphDiagnostic(last)??hintClipNonfinite(last)):null;
   const match=longDiagnostic?["","RuntimeError"]:/^((?:[A-Za-z_][\w.]*\.)?[A-Za-z_]\w*)(?:: +.{1,250})?$/.exec(last);
   if(!hasFrame||!frames.every(s=>!s.trim()||/^ +\S/.test(s))||!match||!/(?:Error|Exception)$/.test(match[1]))
     return {ambiguous:true};
@@ -5873,6 +5890,23 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
   function showPasted(q,fromDraft=false){
     presentEvidence((q.kind==="grad-observation"||q.kind==="grad-return-observation")?q.title:(fromDraft?"当前运行的":"你贴出的")+q.title,q.text,q.next);
     if(q.kind==="cat")offerConcatCheck(q);
+    if(q.kind==="clip-nonfinite"){
+      const details=document.createElement("details"),summary=document.createElement("summary"),form=document.createElement("form");
+      details.id="hint-clip-details";details.className="hint-helper";form.className="hint-compare hint-grad-compare";
+      summary.textContent="用同一批次的实际有限性定位";
+      const fields=[["loss","反传前的 loss"],["grads","参与裁剪的非空梯度"]].map(([id,title])=>{
+        const label=document.createElement("label"),field=document.createElement("select");
+        field.id="hint-clip-"+id;
+        for(const [value,name] of [["","没检查"],["finite","全是有限值"],["nonfinite","有 NaN / Inf"]])
+          field.add(new Option(name,value));
+        label.append(title,field);form.append(label);return field;
+      });
+      const button=document.createElement("button"),out=document.createElement("p");
+      button.type="submit";button.textContent="核对观察";out.id="hint-clip-clue";out.setAttribute("role","status");
+      form.append(button,out);details.append(summary,form);refine.append(details);
+      form.onsubmit=e=>{e.preventDefault();out.textContent=hintClipFiniteness(...fields.map(x=>x.value))};
+      form.oninput=()=>{out.textContent=""};
+    }
     if(q.kind==="groupnorm-config"){
       const details=document.createElement("details"),summary=document.createElement("summary");
       details.id="hint-groupnorm-details";details.className="hint-helper";
