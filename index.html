@@ -1137,6 +1137,12 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .db-count #db-via-bar{background:var(--accent)}#db-result{display:block;margin-top:6px;font:12px/1.45 var(--mono)}
 .db-side #db-scope{margin:6px 0 0;color:var(--muted);font-size:.73rem}
 @media(max-width:760px){.db-lab{grid-template-columns:1fr}}
+
+.lenet-morph{margin:10px 0 3px;border:1px solid var(--line);border-radius:10px;background:var(--surface);overflow:hidden}
+.lenet-morph canvas{display:block;width:min(100%,920px);height:auto;margin:auto}
+.lenet-morph figcaption{border-top:1px solid var(--line);font-size:.76rem;color:var(--muted);padding:6px 10px}
+.lenet-sheet:has(.lenet-morph) .lenet-strip .lenet-mini{display:none}
+.lenet-sheet:has(.lenet-morph) .lenet-reading{padding-block:7px}
 </style>
 </head>
 <body>
@@ -1317,7 +1323,7 @@ let activeTimeline=null,mlpTimeline=null;
 function timelineMarkup(prefix){
   return '<label class="timeline" for="'+prefix+'-seek"><span>播放进度</span><input id="'+prefix+'-seek" type="range" min="0" max="1" step="1" value="0"><span class="timeline-position" aria-hidden="true"></span></label>';
 }
-function connectTimeline({prefix,playId,prevId,nextId,position,end,render,interval,label,onStart}){
+function connectTimeline({prefix,playId,prevId,nextId,position,end,render,interval,label,onStart,onPause}){
   const button=E(playId),range=E(prefix+"-seek"),counter=range.nextElementSibling;
   let timer=null;
   function sync(){
@@ -1339,7 +1345,7 @@ function connectTimeline({prefix,playId,prevId,nextId,position,end,render,interv
     sync();
   }
   button.onclick=()=>{
-    if(timer!==null){pause();return}
+    if(timer!==null){pause();onPause?.();return}
     activeTimeline?.();
     if(position()>=end())render(0);
     activeTimeline=pause;
@@ -4278,22 +4284,155 @@ function setupLeNetC5(){
   d.ontoggle=()=>{if(!d.open)time.pause()};
   paint(0);snippet();
 }
+// Deterministic teaching kernels; these are not the trained LeNet-5 weights.
+function lenetActivationFlow(n=32){
+  const tanh=z=>1.7159*Math.tanh(2*z/3);
+  const map=(n,f)=>Array.from({length:n*n},(_,i)=>f(i/n|0,i%n));
+  const inMap=map(n,(r,c)=>{
+    const x=(c+.5)/n,y=(r+.5)/n;
+    const stroke=[[.24,.29,.39,.19],[.39,.19,.66,.23],[.66,.23,.70,.38],[.70,.38,.28,.74],[.28,.74,.75,.77]];
+    let d=1;
+    for(const [a,b,e,f] of stroke){
+      const t=Math.max(0,Math.min(1,((x-a)*(e-a)+(y-b)*(f-b))/((e-a)**2+(f-b)**2)));
+      d=Math.min(d,Math.hypot(x-a-t*(e-a),y-b-t*(f-b)));
+    }
+    return Math.exp(-d*d/.0014);
+  });
+  const layers=[{name:"输入",n,planes:[inMap]}];
+  function layer(name,count,k,stride,choose,weights,bias,reduce=false){
+    const last=layers.at(-1),w=Math.floor((last.n-k)/stride)+1;
+    const links=Array.from({length:count},(_,out)=>choose(out));
+    function components(ch,r,c){
+      return links[ch].map(src=>{
+        let v=0;
+        for(let i=0;i<k;i++)for(let j=0;j<k;j++)
+          v+=last.planes[src][(r*stride+i)*last.n+c*stride+j]*weights(ch,src,i,j);
+        return v;
+      });
+    }
+    const planes=links.map((_,ch)=>map(w,(r,c)=>tanh(components(ch,r,c).reduce((a,b)=>a+b,bias(ch)))));
+    layers.push({name,n:w,k,stride,planes,links,components,bias,reduce});
+  }
+  const all=count=>()=>Array.from({length:count},(_,i)=>i);
+  const noBias=()=>0, pool=()=>.25;
+  layer("C1",6,5,1,all(1),(o,_,r,c)=>[
+    (c-2)*.08,(r-2)*.08,(r+c-4)*.055,(r-c)*.055,
+    (r===2&&c===2?.72:-.03),.075
+  ][o],noBias);
+  layer("S2",6,2,2,o=>[o],pool,noBias,true);
+  const kern=(o,s,r,c)=>(((1+o*11+s*7+r*3+c*5)%13)-6)*.019;
+  layer("C3",16,5,1,o=>lenetC3[o],kern,o=>((o%5)-2)*.035);
+  layer("S4",16,2,2,o=>[o],pool,noBias,true);
+  layer("C5",120,5,1,all(16),(o,s,r,c)=>kern(o,s,r,c)*.28,o=>((o%7)-3)*.015);
+  return layers;
+}
+globalThis.NNlabLeNetMorph=Object.freeze({flow:lenetActivationFlow});
+function mountLeNetMorph(){
+  const out=E("lenet-morph"),cv=E("lenet-morph-canvas"),cx=cv.getContext("2d");
+  const ease=x=>x*x*(3-2*x),lerp=(a,b,x)=>a+(b-a)*x;
+  const clamp=x=>Math.max(0,Math.min(1,x));
+  let layers=lenetActivationFlow(),size=32,index=0,ch=0,t=1,raf=0;
+  const box=(x,y,w,h)=>{cx.strokeRect(x+.5,y+.5,w,h)};
+  function draw(){
+    const cs=getComputedStyle(out),ink=cs.getPropertyValue("--ink").trim(),line=cs.getPropertyValue("--line").trim(),
+      accent=cs.getPropertyValue("--accent").trim(),wash=cs.getPropertyValue("--wash").trim(),
+      muted=cs.getPropertyValue("--muted").trim();
+    cx.clearRect(0,0,940,286);
+    cx.font="14px system-ui";cx.textBaseline="middle";
+    function text(s,x,y,c=ink){cx.fillStyle=c;cx.fillText(s,x,y)}
+    function heat(points,n,x,y,d,shown=()=>true){
+      const q=d/n;
+      cx.fillStyle=wash;cx.fillRect(x,y,d,d);
+      for(let i=0;i<points.length;i++){
+        if(!shown(i))continue;
+        const a=points[i];
+        cx.fillStyle=a<0?"#c16f4a":accent;
+        cx.globalAlpha=Math.min(.92,.05+Math.abs(a)*.9);
+        cx.fillRect(x+i%n*q,y+(i/n|0)*q,q+.12,q+.12);
+      }
+      cx.globalAlpha=1;cx.strokeStyle=line;box(x,y,d,d);
+      if(n<=16){cx.strokeStyle=line;cx.globalAlpha=.35;cx.beginPath();for(let i=1;i<n;i++){
+        cx.moveTo(x+i*q,y);cx.lineTo(x+i*q,y+d);cx.moveTo(x,y+i*q);cx.lineTo(x+d,y+i*q);
+      }cx.stroke();cx.globalAlpha=1;}
+    }
+    if(index===0||index>5){
+      const a=layers[index===0?0:5];
+      heat(a.planes[0],a.n,377,30,180);
+      text(a.name+" · "+a.planes.length+" × "+a.n+" × "+a.n,377,231);
+      text(index===0?"输入像素｜播放看窗口如何生成下一层。":"空间切片到 C5 为止；后续 F6 / RBF 用下方原有向量说明。",92,265,muted);
+      return;
+    }
+    const a=layers[index-1],b=layers[index],conn=b.links[ch]??b.links[0],sample=conn.slice(0,6),dst=b.planes[ch]??b.planes[0];
+    const spots=Array.from(new Set([0,Math.min(2,b.n-1),(b.n*b.n/2)|0,b.n*b.n-1]));
+    const s=Math.min(spots.length-1,Math.floor(t*spots.length)),phase=t===1?1:t*spots.length-s;
+    const here=spots[s],r=here/b.n|0,c=here%b.n,earlier=s?spots[s-1]:here;
+    const weight=phase<.23?ease(phase/.23):1;
+    const pr=lerp(earlier/b.n|0,r,weight),pc=lerp(earlier%b.n,c,weight);
+    const d=86,gap=14,first=(940-(sample.length*d+(sample.length-1)*gap))/2;
+    const ds=102,dx=(940-ds)/2,dy=156,tx=dx+(c+.5)*ds/b.n,ty=dy+(r+.5)*ds/b.n;
+    text("上层  "+a.name+"   "+a.planes.length+" × "+a.n+" × "+a.n+"    "+(conn.length>6?"显示参与计算的前 6 / "+conn.length+" 个通道（Σ 含全部）":""),20,13,muted);
+    text("下层  "+b.name+"   "+b.planes.length+" × "+b.n+" × "+b.n,20,180,muted);
+    const fill=phase>=.80||t===1,prior=s?spots[s-1]:-1;
+    heat(dst,b.n,dx,dy,ds,i=>i<=prior||fill&&i<=here);
+    cx.strokeStyle=accent;cx.lineWidth=2;box(dx+c*ds/b.n,dy+r*ds/b.n,ds/b.n,ds/b.n);cx.lineWidth=1;
+    const terms=b.components(ch,r,c),q=d/a.n,travel=ease(clamp((phase-.28)/.53));
+    sample.forEach((src,i)=>{
+      const x=first+i*(d+gap),y=27,sx=x+(pc*b.stride+b.k/2)*q,sy=y+(pr*b.stride+b.k/2)*q;
+      heat(a.planes[src],a.n,x,y,d);text("C"+(src+1)+" · "+terms[i].toFixed(2),x+3,123,muted);
+      cx.strokeStyle=accent;cx.lineWidth=1.8;box(x+pc*b.stride*q,y+pr*b.stride*q,b.k*q,b.k*q);
+      const bend=141;
+      cx.lineWidth=1;cx.globalAlpha=.28;cx.beginPath();cx.moveTo(sx,sy);cx.quadraticCurveTo(sx,bend,tx,ty);cx.stroke();
+      cx.globalAlpha=1;
+      if(phase>.23&&phase<.9){
+        const px=lerp(sx,tx,travel**2),py=(1-travel)**2*sy+2*(1-travel)*travel*bend+travel**2*ty;
+        const side=lerp(b.k*q,Math.min(16,ds/b.n),travel);
+        cx.fillStyle=terms[i]<0?"#c16f4a":accent;
+        cx.globalAlpha=.84;cx.fillRect(px-side/2,py-side/2,side,side);cx.globalAlpha=1;
+      }
+    });
+    text(b.reduce?"2 × 2 → 1":"窗口 → 部分和 → 一格",606,185,accent);
+    text("输出坐标  ("+(r+1)+", "+(c+1)+") · 通道 "+(ch+1),606,212);
+    const z=terms.reduce((v,u)=>v+u,b.bias(ch));
+    text("Σ = "+z.toFixed(3)+"    →    "+(fill?dst[here].toFixed(3):"…"),606,239);
+    text(b.reduce?"四格求均值，再经缩放 tanh；本例比例 1、偏置 0。":"同一输出格只接收连线通道；卷积总和再经缩放 tanh。",20,274,muted);
+  }
+  function stop(){if(raf)cancelAnimationFrame(raf);raf=0}
+  function resume(){
+    if(!index||index>5||t>=1||reducedMotion.matches)return;
+    stop();
+    const start=performance.now()-t*1780;
+    const tick=now=>{
+      if(!cv.isConnected||cv.closest("[hidden]")){raf=0;return;}
+      t=clamp((now-start)/1780);draw();if(t<1)raf=requestAnimationFrame(tick);else raf=0;
+    };
+    raf=requestAnimationFrame(tick);
+  }
+  function show(next,n,c,animate){
+    stop();if(n!==size){size=n;layers=lenetActivationFlow(n);}
+    index=next;ch=next===3?c:0;
+    t=index&&index<=5&&animate&&!reducedMotion.matches?0:1;
+    draw();resume();
+  }
+  return {show,stop,resume};
+}
+
 function setupLeNet(){
   const host=E("cnn-lenet");
   host.innerHTML='<section class="lenet-sheet" aria-labelledby="lenet-title"><header class="lenet-head">'+
     '<div><span class="micro">LeCun et al. / 1998</span><h2 id="lenet-title">从像素到类别</h2></div>'+
     '<label>输入边长 <select id="lenet-input"><option value="32">32 · 论文输入</option><option value="36">36 · 看 C5 滑动</option></select></label></header>'+
     '<div class="lenet-strip" id="lenet-strip" aria-label="逐层选择"></div>'+
+    '<figure class="lenet-morph" id="lenet-morph"><canvas id="lenet-morph-canvas" width="940" height="286" role="img" aria-label="上层真实特征图与下层输出；窗口移动后，贡献流向对应的输出格"></canvas><figcaption>方块沿路径落到输出格；上方各通道标注部分和（橙色负、主题色正）。仅慢放少量取样位置；示例权重非训练权重。</figcaption></figure>'+
+    '<div class="lenet-transport"><button id="lenet-prev">上一步</button><button class="primary" id="lenet-play">连续播放</button><button id="lenet-next">下一步</button>'+timelineMarkup("lenet")+'</div>'+
     '<div class="lenet-reading"><div><span id="lenet-step" class="micro"></span><p id="lenet-summary"></p><p id="lenet-stats"></p></div>'+
     '<figure class="lenet-wires"><figcaption>第 <select id="lenet-output" aria-label="C3 输出通道">'+lenetC3.map((_,i)=>'<option value="'+i+'">'+(i+1)+'</option>').join("")+'</select> 个 C3 输出读取哪些 S2 通道？</figcaption>'+
     '<div id="lenet-channels"></div><small id="lenet-count"></small></figure></div>'+
-    '<div class="lenet-transport"><button id="lenet-prev">上一步</button><button class="primary" id="lenet-play">连续播放</button><button id="lenet-next">下一步</button>'+timelineMarkup("lenet")+'</div>'+
     '<div class="lenet-field" id="lenet-field"><svg id="lenet-field-map" role="img"></svg>'+
     '<div><span class="micro">SPATIAL FOOTPRINT</span><h3>这个输出看到了原图的哪一块？</h3>'+
     '<label>输出行 <select id="lenet-row" aria-label="输出单元所在行"></select></label>'+
     '<label>输出列 <select id="lenet-column" aria-label="输出单元所在列"></select></label>'+
     '<p id="lenet-field-text"></p><p id="lenet-field-jump"></p></div></div>'+
-    '<p class="stack-note">结构动画只演示尺寸与连接，不显示训练过程。显示格式：通道数 × 高 × 宽（省略批次）。<a href="https://bottou.org/papers/lecun-98h">原论文：第 II-B 节、图 2、表 I</a></p></section>'+
+    '<p class="stack-note">空间动画以数值算例演示滑窗和通道连接，不显示训练过程。显示格式：通道数 × 高 × 宽（省略批次）。<a href="https://bottou.org/papers/lecun-98h">原论文：第 II-B 节、图 2、表 I</a></p></section>'+
     '<details class="stack-code" id="ls-detail"><summary>S2 实验 · 同尺寸，有参数还是无参数？</summary><section class="cnn-stack-sheet" id="ls-player"></section></details>'+
     '<details class="stack-code" id="lse-detail"><summary>S2 五轮训练 · 两个参数怎样学？</summary><section id="lse-player" class="epoch-panel"></section></details>'+
     '<details class="stack-code" id="lc3-detail"><summary>C3 实验 · 改一格，哪些输出受影响？</summary><section id="lc3-player" class="epoch-panel"></section></details>'+
@@ -4304,6 +4443,7 @@ function setupLeNet(){
     '<pre id="lenet-torch"><code>import torch\nfrom torch import nn\n\nfeatures = nn.Sequential(\n    nn.Conv2d(1, 6, 5), nn.Tanh(), nn.AvgPool2d(2),\n    nn.Conv2d(6, 16, 5), nn.Tanh(), nn.AvgPool2d(2),\n    nn.Conv2d(16, 120, 5), nn.Tanh(),\n)\nhead = nn.Sequential(nn.Flatten(), nn.Linear(120, 84),\n                     nn.Tanh(), nn.Linear(84, 10))\nfor width in (32, 36):\n    with torch.no_grad():\n        y = features(torch.ones(1, 1, width, width))\n        print(width, tuple(y.shape))\n        if width == 32:\n            print(&quot;logits:&quot;, tuple(head(y).shape))</code></pre>'+
     '<p>这个代码是形状练习：C3 全连接通道、池化无可学习参数，末端改成线性 logits。<a href="#cnn/coding">先手写更小的 CNN →</a></p></details>';
   let at=0,selected=0,trace=lenetShape(32),timeline;
+  const morph=mountLeNetMorph();
   const strip=E("lenet-strip");
   strip.innerHTML=lenetOps.map((d,i)=>'<button type="button" data-lenet-beat="'+i+'"><span class="lenet-symbol">'+d.name+
     '</span><span class="lenet-op">'+d.op+'</span><span class="lenet-mini" aria-hidden="true"><i></i></span><span class="lenet-dim"></span></button>').join("");
@@ -4365,11 +4505,12 @@ function setupLeNet(){
     E("lenet-summary").textContent=f.text+(i===5&&f.w>1?" 此时输出 2×2；原 F6 只收 120 个值，因此演示停在 C5。":"");
     E("lenet-stats").textContent=(f.rf?"在输入上的理论感受野 "+f.rf+" × "+f.rf:"向量长度 "+f.c)+(f.params?" · "+f.params.toLocaleString("en-US")+" 个可训练参数":"");
     drawMask();drawField();
-    if(changed&&!reducedMotion.matches)appearUi("lenet-summary",E("lenet-summary"),3);
+    morph.show(i,trace[0].w,selected,changed||i===3);
   }
   timeline=connectTimeline({prefix:"lenet",playId:"lenet-play",prevId:"lenet-prev",nextId:"lenet-next",
-    position:()=>at,end:()=>trace[6].ready?7:5,render:paint,label:i=>lenetOps[i].name,interval:1250,onStart:()=>{
-      if(field.getBoundingClientRect().bottom>innerHeight)framePlayback(host.firstElementChild);
+    position:()=>at,end:()=>trace[6].ready?7:5,render:paint,label:i=>lenetOps[i].name,interval:1900,onPause:morph.stop,onStart:()=>{
+      morph.resume();
+      if(E("lenet-seek").getBoundingClientRect().bottom>innerHeight)framePlayback(host.firstElementChild);
     }});
   strip.onclick=e=>{const b=e.target.closest("[data-lenet-beat]");if(b&&!b.disabled)timeline.seek(+b.dataset.lenetBeat)};
   E("lenet-output").onchange=e=>{
