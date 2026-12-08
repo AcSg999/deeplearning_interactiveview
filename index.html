@@ -669,6 +669,22 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 #fit-player .head-stage{margin:0 0 8px}
 #fit-player .pad-zero{fill:var(--surface);stroke:var(--muted);stroke-width:.55;stroke-dasharray:2 2}
 #fit-player .pad-foot{min-height:2.4em}
+
+#rf-graph{display:block;width:min(100%,870px);margin:0 auto;background:var(--wash);border-radius:8px}
+@media(max-height:800px){#rf-graph{max-height:245px}#rf-panel .pad-foot{margin-block:4px}}
+#rf-graph text{fill:var(--ink);font:12px ui-monospace,monospace}
+#rf-graph .rf-sub{font-size:10px;fill:var(--muted)}
+.rf-node rect{fill:var(--surface);stroke:var(--line)}
+.rf-node text,.rf-packet text{text-anchor:middle}
+.rf-node.unused{opacity:.56}
+.rf-node.reads rect{stroke:var(--teal)}
+.rf-node.output rect,.rf-node.probe rect{stroke:var(--accent);stroke-width:1.65}
+#rf-links path{fill:none;stroke:var(--teal);stroke-dasharray:3 4;opacity:.46}
+#rf-links .probe{stroke:var(--accent);opacity:.93}
+.rf-packet circle{fill:var(--surface);stroke:var(--teal)}
+.rf-packet.probe circle{stroke:var(--accent);stroke-width:1.5}
+#rf-graph .rf-packet text{font-size:9px}
+
 .pad-window{fill:none;stroke:var(--accent);stroke-width:2}
 .pad-weight p{font-size:.72rem;color:var(--muted);text-align:center;position:absolute;inset:auto 0 3px;pointer-events:none;margin:0}
 .pad-readout{display:grid;grid-template-columns:1fr auto;gap:12px;margin:9px 0 0;padding:8px 0;border-block:1px solid var(--line)}
@@ -3381,6 +3397,7 @@ function setupPaddingLab(){
   E("pad-kernel").onchange=E("pad-mode").onchange=choose;
   E("pad-edge").onclick=()=>t.seek(data.frames.length-1);
   E("lens-sampling").onclick=()=>{t.pause();setupSamplingLab();E("lens-sampling").focus()};
+  E("lens-coverage").onclick=()=>{t.pause();setupCoverageLab();E("lens-coverage").focus()};
   E("lens-fit").onclick=()=>{t.pause();setupFirstFit();E("lens-fit").focus()};
   render(0);writeSnippet();
 }
@@ -3404,7 +3421,8 @@ function samplingTabs(current){
   return '<div class="spatial-lenses" role="group" aria-label="空间参数实验"><span class="micro">选择实验</span>'+
     '<button id="lens-padding" aria-pressed="'+(current==="padding")+'">填充与边界</button>'+
     '<button id="lens-sampling" aria-pressed="'+(current==="sampling")+'">步幅与膨胀</button>'+
-    '<button id="lens-fit" aria-pressed="'+(current==="fit")+'">窗口放不下？</button></div>';
+    '<button id="lens-fit" aria-pressed="'+(current==="fit")+'">窗口放不下？</button>'+
+    '<button id="lens-coverage" aria-pressed="'+(current==="coverage")+'">两层感受野</button></div>';
 }
 // Fixed 4×6 input; decide whether any anchor fits before computing output size.
 function traceFirstFit(d,p,s){
@@ -3484,6 +3502,7 @@ function setupFirstFit(){
   E("fit-stages").querySelectorAll("button").forEach((b,i)=>b.onclick=()=>t.seek(i));
   for(const id of ["fit-d","fit-p","fit-s"])E(id).onchange=()=>{t.pause();t.seek(step)};
   E("lens-padding").onclick=()=>{t.pause();setupPaddingLab();E("lens-padding").focus()};
+  E("lens-coverage").onclick=()=>{t.pause();setupCoverageLab();E("lens-coverage").focus()};
   E("lens-sampling").onclick=()=>{t.pause();setupSamplingLab();E("lens-sampling").focus()};
   view(0);
 }
@@ -3553,9 +3572,94 @@ function setupSamplingLab(){
   }
   E("smp-stride").onchange=E("smp-dilation").onchange=choose;
   E("lens-padding").onclick=()=>{t.pause();setupPaddingLab();E("lens-padding").focus()};
+  E("lens-coverage").onclick=()=>{t.pause();setupCoverageLab();E("lens-coverage").focus()};
   E("lens-fit").onclick=()=>{t.pause();setupFirstFit();E("lens-fit").focus()};
   render(0);snippet();
 }
+// Two 1×3 cross-correlations, no padding, no activation, stride 1.
+function traceCoverage(plan=0,pixel=2,delta=0){
+  if(![0,1].includes(plan)||!Number.isInteger(pixel)||pixel<0||pixel>=11)throw RangeError("Invalid coverage settings");
+  const d=plan?[2,2]:[1,3],weights=[[1,2,1],[2,1,1]];
+  const x=[2,1,4,3,2,6,1,3,5,2,4].map((v,i)=>v+(i===pixel?delta:0));
+  const pass=(a,layer)=>Array.from({length:a.length-2*d[layer]},(_,j)=>
+    weights[layer].reduce((v,w,k)=>v+w*a[j+k*d[layer]],0));
+  const h=pass(x,0),y=pass(h,1);
+  const selected=1,via=weights[1].map((w,k)=>({idx:selected+k*d[1],w}));
+  const taps=via.flatMap(({idx,w})=>weights[0].map((v,c)=>({idx,k:idx+c*d[0],a:v,b:w})));
+  const influence=x.map((_,i)=>taps.reduce((s,t)=>s+(t.k===i?t.a*t.b:0),0));
+  return {x,h,y,d,weights,via,taps,influence,selected};
+}
+function setupCoverageLab(){
+  const host=E("cnn-padding");
+  host.innerHTML=samplingTabs("coverage")+`<section id="rf-panel" class="pad-sheet" aria-labelledby="rf-title">
+  <header class="pad-head"><div><span class="micro">04 / SPATIAL LAB</span><h2 id="rf-title">同样跨 9 格，不一定看见 9 格</h2></div>
+    <div class="pad-selects"><label>两层 dilation<select id="rf-plan"><option value="0">1 → 3 · 连续覆盖</option><option value="1">2 → 2 · 隔格覆盖</option></select></label>
+      <label>输入加 1 的位置<select id="rf-pixel">${Array.from({length:11},(_,i)=>`<option value="${i}" ${i===2?"selected":""}>第 ${i+1} 格</option>`).join("")}</select></label></div></header>
+  <p class="pad-subtitle">两个 1×3 卷积核，步幅 1、不补边。两种组合的理论跨度都是 9。播放时追踪中间输出格依赖的实际路径。</p>
+  <svg id="rf-graph" viewBox="0 0 870 276" role="img" aria-label="输入、第一层与第二层之间移动的加权数值"><g id="rf-links"></g><g id="rf-nodes"></g><g id="rf-packets"></g></svg>
+  <div class="pad-readout"><div><span class="micro">所选输入 +1 的影响</span><strong id="rf-diff"></strong></div><div><span class="micro">同样 9 格跨度</span><strong id="rf-tally"></strong></div></div>
+  <div class="merge-controls in-transport"><button id="rf-play" class="primary" type="button">播放</button><button id="rf-next" type="button">下一拍</button><label class="timeline"><span>播放进度</span><input id="rf-seek" type="range" min="0" max="100" value="0"><span id="rf-time"></span></label></div>
+  <p class="pad-foot" id="rf-note"></p><p class="pad-foot">核权重 [1, 2, 1] 与 [2, 1, 1]。圆点携带的数已乘对应权重；仅展示这个输出格的路径。<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Conv2d.html">PyTorch Conv2d 尺寸与 dilation</a></p>
+  </section>`;
+  const range=E("rf-seek"),play=E("rf-play"),plan=E("rf-plan"),pick=E("rf-pixel");
+  const xat=i=>208+i*56;
+  const tracks=[34,131,228],cap=x=>Math.max(0,Math.min(1,x));
+  let p=0,raf=0,playing=false,start=0,t,packets;
+  const node=(id,x,y,caption,css)=>`<g class="rf-node ${css}"><rect x="${x-21}" y="${y-16}" width="42" height="32" rx="5"/><text x="${x}" y="${y-22}" class="rf-sub">${caption}</text><text x="${x}" y="${y+4}" id="${id}">·</text></g>`;
+  function build(){
+    t=traceCoverage(+plan.value,+pick.value,1);
+    const idx=+pick.value, from=traceCoverage(+plan.value,idx,0);
+    const rows=[["输入 x","11 格"],["第一层 h",t.h.length+" 格"],["第二层 y","3 格"]];
+    E("rf-nodes").innerHTML=rows.map(([a,b],i)=>`<text x="23" y="${tracks[i]}">${a}</text><text x="23" y="${tracks[i]+19}" class="rf-sub">${b}</text>`).join("")+
+      t.x.map((_,i)=>node("rf-x-"+i,xat(i),tracks[0],String(i+1),`${t.influence[i]?"reads":"unused"} ${i===idx?"probe":""}`)).join("")+
+      t.h.map((_,i)=>node("rf-h-"+i,xat(i+t.d[0]),tracks[1],String(i+1),t.via.some(x=>x.idx===i)?"reads":"unused")).join("")+
+      t.y.map((_,i)=>node("rf-y-"+i,xat(i+4),tracks[2],String(i+1),i===t.selected?"output":"unused")).join("");
+    packets=[...t.taps.map((a,i)=>({key:i,l:0,x:xat(a.k),dest:xat(a.idx+t.d[0]),value:t.x[a.k]*a.a,probe:a.k===idx})),
+      ...t.via.map(({idx:j,w},i)=>({key:9+i,l:1,x:xat(j+t.d[0]),dest:xat(t.selected+4),value:t.h[j]*w,probe:t.taps.some(a=>a.idx===j&&a.k===idx)}))];
+    E("rf-links").innerHTML=packets.map(a=>`<path d="M${a.x} ${tracks[a.l]+16} L${a.dest} ${tracks[a.l+1]-16}" class="${a.probe?"probe":""}"/>`).join("");
+    E("rf-packets").innerHTML=packets.map(a=>`<g id="rf-p-${a.key}" class="rf-packet ${a.probe?"probe":""}" visibility="hidden"><circle r="10"/><text y="3">${a.value}</text></g>`).join("");
+    E("rf-diff").textContent=from.y[1]+" → "+t.y[1]+" · 差 "+(t.y[1]-from.y[1])+" · 输入位置 "+(idx+1);
+    E("rf-tally").textContent="1 → 3：9 格   /   2 → 2：5 格";
+  }
+  function draw(){
+    const a=cap((p-5)/37),b=cap((p-50)/39);
+    t.x.forEach((v,i)=>E("rf-x-"+i).textContent=v);
+    t.h.forEach((v,i)=>E("rf-h-"+i).textContent=a===1&&t.via.some(x=>x.idx===i)?v:"·");
+    t.y.forEach((v,i)=>E("rf-y-"+i).textContent=b===1&&i===t.selected?v:"·");
+    for(const k of packets){
+      // Stagger arrivals so the three weighted terms stay readable before summing.
+      const f=cap((k.l?b:a)*1.58-(k.key%3)*.29), n=E("rf-p-"+k.key);
+      const h=f*f*(3-2*f),startY=tracks[k.l]+16,endY=tracks[k.l+1]-16;
+      n.setAttribute("transform",`translate(${k.x+(k.dest-k.x)*h} ${startY+(endY-startY)*h})`);
+      n.setAttribute("visibility",f>0&&f<1?"visible":"hidden");
+    }
+    const label=p<5?"先找第 2 个输出向上读取的三个中间格。空白仍表示未演示这个格子。":
+        p<42?"第一层：每路从输入取三格，乘权重后发往同一个中间格。":
+        p<89?"第二层：只读取图中这三个中间格，不会补读输入里漏掉的位置。":
+        t.influence[+pick.value]?`输入这个格多 1，沿所有实际路径传到第 2 个输出，增加 ${t.influence[+pick.value]}。`:
+        (+pick.value<t.selected||+pick.value>t.selected+8?"选中的输入格在第 2 个输出的跨度外，加 1 不会改变该输出。":"选中的输入格在跨度里却没有路径通到第 2 个输出，加 1 也没有变化。");
+    if(E("rf-note").textContent!==label)E("rf-note").textContent=label;
+    range.value=Math.round(p);range.setAttribute("aria-valuetext",Math.round(p)+"% · "+label);
+    E("rf-time").textContent=Math.round(p)+"%";
+    play.textContent=playing?"暂停":p>=100?"重播":"播放";
+  }
+  function stop(){playing=false;cancelAnimationFrame(raf);draw();}
+  function seek(n){p=n;stop();}
+  function tick(now){p=Math.min(100,(now-start)/36);draw();if(p<100)raf=requestAnimationFrame(tick);else stop();}
+  play.onclick=()=>{
+    if(playing){stop();return;}
+    if(reducedMotion.matches){seek(100);return;}
+    if(p>=100)p=0;
+    playing=true;activeTimeline=stop;draw();start=performance.now()-p*36;raf=requestAnimationFrame(tick);
+  };
+  range.oninput=()=>seek(+range.value);
+  E("rf-next").onclick=()=>seek([42,89,100].find(v=>v>p+.01)??0);
+  plan.onchange=pick.onchange=()=>{build();seek(0)};
+  for(const [name,open] of [["padding",setupPaddingLab],["sampling",setupSamplingLab],["fit",setupFirstFit]])
+    E("lens-"+name).onclick=()=>{stop();activeTimeline=null;open();E("lens-"+name).focus()};
+  build();draw();
+}
+
 // One spatial location, four input and output channels, 1×1 kernel, no bias.
 // Keep the common coefficients fixed while omitting connections across groups.
 const groupInput=[2,-1,3,4];
