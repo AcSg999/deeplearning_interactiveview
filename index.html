@@ -965,6 +965,17 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .rs-tile.rs-live{border-top:2px solid var(--accent);padding-top:8px}
 .rs-tile>small{font-size:11px;color:var(--muted)}.rs-tile>code{font-size:12px}
 .rs-tile>p{font-size:12px;margin:8px 0 0}.rs-blocked>p{color:var(--accent)}
+#res-order-panel .res-mode{gap:14px;margin-bottom:5px}
+#res-order-panel select{font:inherit;font-size:12px;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:4px 7px}
+.ra-lane{margin:7px 0 7px}.ra-lane h4{margin:0 0 6px;font-size:13px;font-weight:650}
+.ra-flow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
+.ra-flow>.rs-tile{min-height:65px;padding:7px 8px}.ra-flow>.rs-live{padding-top:6px}
+.ra-flow code{white-space:nowrap;color:var(--ink)}
+.ra-gradient{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:.35rem 0}
+.ra-gradient div{padding:5px 9px;border-left:2px solid var(--accent);background:var(--surface-2);border-radius:4px;font-size:12px}
+.ra-gradient code{display:block;margin-top:3px}
+@media(max-width:660px){.ra-flow{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
 .rs-cells{display:grid;grid-template-columns:repeat(var(--rs-cols),minmax(0,1fr));gap:2px;max-width:168px;margin-top:3px}
 .rs-cells>span{font:11px/17px monospace;text-align:center;background:color-mix(in srgb,var(--accent) 6%,transparent);border-radius:2px}
 .rs-cells>.rs-hot{background:color-mix(in srgb,var(--accent) 25%,transparent);outline:1px solid var(--accent)}
@@ -3871,6 +3882,58 @@ function setupResSpatial(el){
   paint(0);
 }
 
+const resOrderFixtures=[[-1,.8],[.9,-.75],[0,1]];
+function resOrderTrace(pre=true,caseIndex=0,axis=0){
+  const x=resOrderFixtures[caseIndex],w1=[[.7,-.3],[.4,.6]],w2=[[.5,-.4],[.15,.75]];
+  const a1=[.8,1.2],b1=[-.08,.14],a2=[1.25,.75],b2=[.17,-.06];
+  const map=(w,v)=>w.map(row=>row.reduce((s,a,i)=>s+a*v[i],0));
+  const trans=(w,v)=>w[0].map((_,i)=>w.reduce((s,row,j)=>s+row[i]*v[j],0));
+  const bn=(v,a,b)=>v.map((d,i)=>a[i]*d+b[i]);
+  const pass=(g,a,h)=>g.map((v,i)=>v*a[i]*(h===null||h[i]>0?1:0));
+  const t1=pre?bn(x,a1,b1):bn(map(w1,x),a1,b1);
+  const h=pre?map(w1,t1.map(resRelu)):t1.map(resRelu);
+  const t2=pre?bn(h,a2,b2):null;
+  const f=pre?map(w2,t2.map(resRelu)):bn(map(w2,h),a2,b2);
+  const u=f.map((v,i)=>v+x[i]),y=pre?u:u.map(resRelu);
+  const seed=x.map((_,i)=>+(i===axis));
+  const skip=pre?seed:pass(seed,[1,1],u);
+  const main=pre?pass(trans(w1,pass(trans(w2,skip),a2,t2)),a1,t1):
+    trans(w1,pass(trans(w2,pass(skip,a2,null)),a1,t1));
+  return {x,h,f,u,y,skip,main,dx:skip.map((v,i)=>v+main[i])};
+}
+function setupResOrder(el){
+  E("res-lens-spatial").insertAdjacentHTML("afterend",'<button id="res-lens-order" aria-pressed="false">预激活 · 改顺序</button>');
+  el.insertAdjacentHTML("beforeend",'<section id="res-order-panel" class="sim-card epoch-panel" hidden aria-label="预激活顺序对照">'+
+    '<div class="epoch-title"><div><span class="micro">RESNET / ACTIVATION ORDER</span><h3>把激活移到权重之前</h3></div><span class="phase-tag" id="ra-stage"></span></div>'+
+    '<div class="controls res-mode"><label for="ra-input">同一输入 <select id="ra-input"><option value="0">[−1, 0.8]</option><option value="1">[0.9, −0.75]</option><option value="2">[0, 1]</option></select></label>'+
+    '<label for="ra-axis">反传从哪个输出开始 <select id="ra-axis"><option value="0">y₁</option><option value="1">y₂</option></select></label></div>'+
+    '<div id="ra-lanes"></div><div class="ra-gradient" id="ra-gradient"></div><p class="rs-flow" id="ra-explain" aria-live="polite"></p>'+
+    '<div class="epoch-control"><button id="ra-prev">上一步</button><button id="ra-play" class="primary">播放</button><button id="ra-next">下一步</button>'+timelineMarkup("ra")+'</div>'+
+    '<p class="epoch-note">按 <a href="https://arxiv.org/pdf/1603.05027#page=8">He 等，图 4(a)/(e)</a> 排列。两路用同一组 W；BN 固定推理统计量，简化为逐通道仿射。只看等宽恒等捷径，不比较训练表现。</p></section>');
+  const stages=["同一输入","主路第一段","主路第二段","相加与输出","梯度走哪条路"];
+  let at=0;
+  function paint(i){
+    at=i;
+    const c=+E("ra-input").value,axis=+E("ra-axis").value,
+      labels=[["W₁ → BN → ReLU","W₂ → BN"],["BN → ReLU → W₁","BN → ReLU → W₂"]];
+    const modes=[resOrderTrace(false,c,axis),resOrderTrace(true,c,axis)];
+    const fmt=a=>"["+a.map(v=>Number(v.toFixed(3)).toString().replace("-","−")).join(", ")+"]";
+    const tile=(s,o,value,step)=>'<div class="rs-tile'+(at===step||at===4&&step===3?' rs-live':'')+'"><b>'+s+'</b><small>'+o+'</small><code>'+(at>=step?value:"·")+'</code></div>';
+    E("ra-stage").textContent=(at+1)+" / "+stages.length+" · "+stages[at];
+    E("ra-lanes").innerHTML=modes.map((m,j)=>'<section class="ra-lane"><h4>'+["01 / 原始残差块","02 / 完整预激活块"][j]+'</h4><div class="ra-flow">'+
+      tile("捷径保留 x","恒等传递",fmt(m.x),0)+tile("主路第一段",labels[j][0],fmt(m.h),1)+
+      tile("主路第二段",labels[j][1],fmt(m.f),2)+tile("加法与输出",j?"y = x + F(x)":"y = ReLU(x + F(x))",fmt(m.u)+(j?"":" → "+fmt(m.y)),3)+'</div></section>').join("");
+    E("ra-gradient").innerHTML=at<4?"":modes.map((m,j)=>'<div><b>'+["01 / 原始","02 / 预激活"][j]+' · ∂y'+["₁","₂"][axis]+'/∂x</b><code>'+fmt(m.skip)+' 捷径 + '+fmt(m.main)+' 主路 = '+fmt(m.dx)+'</code></div>').join("");
+    E("ra-explain").textContent=["x 同时流进主路和捷径，捷径不接 BN。","同样的操作换了顺序：原始块先乘 W₁，完整预激活先做 BN 与 ReLU。","预激活第二次 BN 与 ReLU 只在主路，不会裁掉捷径的 x。","原始块让整个和过 ReLU；预激活加完直出。两行主路的数值也不同，不只是删末端 ReLU。",
+      modes[0].skip[axis]?"这个原始输出的和为正，两种块的捷径都通过；主路仍可能不同。换一个输出或输入试试。":"这个原始输出在加号之后被截断，两路都收不到该输出的梯度。完整预激活的恒等捷径仍回传 1。"][at];
+  }
+  const t=connectTimeline({prefix:"ra",playId:"ra-play",prevId:"ra-prev",nextId:"ra-next",position:()=>at,
+    end:()=>4,render:paint,interval:1000,label:i=>stages[i]});
+  E("ra-input").onchange=E("ra-axis").onchange=()=>t.seek(at);
+  E("res-lens-order").onclick=()=>el.residualView("order");
+  paint(0);
+}
+
 function setupResEpochs(el){
   const manual=el.querySelector(".lab"),lead=el.querySelector(".lab-lead");
   lead.insertAdjacentHTML("beforebegin",'<div class="mlp-lenses" role="group" aria-label="残差实验模式">'+
@@ -3929,9 +3992,10 @@ function setupResEpochs(el){
     activeTimeline?.();
     E("res-epoch-panel").hidden=mode!=="epochs";
     E("res-spatial-panel").hidden=mode!=="spatial";
-    E("res-scope-note").hidden=mode==="spatial";
+    E("res-order-panel").hidden=mode!=="order";
+    E("res-scope-note").hidden=mode==="spatial"||mode==="order";
     manual.hidden=mode!=="step";lead.hidden=mode!=="step";
-    ["step","epochs","spatial"].forEach(name=>E("res-lens-"+name).setAttribute("aria-pressed",String(mode===name)));
+    ["step","epochs","spatial","order"].forEach(name=>E("res-lens-"+name).setAttribute("aria-pressed",String(mode===name)));
   };
   E("res-lens-step").onclick=()=>el.residualView("step");
   E("res-lens-epochs").onclick=()=>el.residualView("epochs");
@@ -3997,6 +4061,7 @@ function setupResidualLab(){
   paint();
   setupResEpochs(el);
   setupResSpatial(el);
+  setupResOrder(el);
 }
 
 const epochExamples=[
