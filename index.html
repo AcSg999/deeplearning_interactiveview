@@ -4713,8 +4713,16 @@ function hintImplicitGradDiagnostic(raw){
     text:"至少有一个要反传的输出不是恰好一个元素，且没有给它对应的起始梯度。报错不说明你算的是逐样本损失还是模型输出。",
     next:"先查看传给 backward 或 autograd.grad 的输出 shape 和 numel()，再确认你要优化一个总目标，还是按权重从若干输出回传。先别随意加 mean()。"};
 }
+function hintLeafWriteDiagnostic(raw){
+  const s=String(raw??"").trim();
+  const m=/^(?:RuntimeError:[ \t]*)?a (view of a )?leaf Variable that requires grad is being used in an in-place operation\.$/.exec(s);
+  if(!m)return null;
+  return {kind:"leaf-write",view:Boolean(m[1]),title:m[1]?"原地写入碰到了叶子张量的视图":"原地写入碰到了需要梯度的叶子张量",
+    text:m[1]?"报错当场拦住了写入。这次操作的目标是视图；改它也会改到底层叶子张量。":"报错当场拦住了写入。这次操作要直接修改一个需要梯度的叶子张量。",
+    next:m[1]?"先找写入那一行的视图是从哪个叶子张量切出来的，再问自己是否真的要改原张量。":"先找写入那一行改的是哪个对象，再区分它是前向计算的一步，还是你明确想做的初始化或参数更新。"};
+}
 function hintPastedDiagnostic(raw){
-  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintImplicitGradDiagnostic(raw);
+  const evidence=hintConcatDiagnostic(raw)??hintConvChannels(raw)??hintReshapeDiagnostic(raw)??hintWriteBackDiagnostic(raw)??hintGradDiagnostic(raw)??hintLossBroadcastDiagnostic(raw)??hintDtypeDiagnostic(raw)??hintTruthDiagnostic(raw)??hintNormStatsDiagnostic(raw)??hintSavedVersionDiagnostic(raw)??hintFreedGraphDiagnostic(raw)??hintImplicitGradDiagnostic(raw)??hintLeafWriteDiagnostic(raw);
   if(evidence)return evidence;
   const matrix=hintMatmulDiagnostic(raw);
   return matrix?{...matrix,kind:"matrix",title:"矩阵乘法报错"}:null;
@@ -4876,6 +4884,18 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
       summary.textContent="为什么 eval 不一定解决？";
       detail.textContent="这句提示说的是归一化用了当前输入的统计量，不证明整个模型在训练。比如当 BatchNorm 不保存 running statistics 时，eval 仍会用当前批次。先核对这一层实际用的统计量，再决定训练和推理该怎么处理。";
       details.append(summary,detail);refine.append(details);
+    }
+    if(q.kind==="leaf-write"){
+      const details=document.createElement("details"),summary=document.createElement("summary"),list=document.createElement("ul");
+      details.id="hint-leaf-write";details.className="hint-helper";
+      summary.textContent="按这次写入的用途判断";
+      for(const text of [
+        "如果是前向计算的一步，先找不写回原输入、但仍参与求导的新结果。不要用 detach 或 .data 把报错藏起来。",
+        "如果是初始化或参数更新，把它放到不需要跟踪的步骤，且别改仍被待反传的图使用的值。不要把整个前向包进 no_grad。",
+      ]){
+        const item=document.createElement("li");item.textContent=text;list.append(item);
+      }
+      details.append(summary,list);refine.append(details);
     }
     if(q.kind==="implicit-grad"){
       const details=document.createElement("details"),summary=document.createElement("summary"),list=document.createElement("ul");
