@@ -1077,6 +1077,11 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .packed-row[data-packed=b]>span:has(code){border-bottom:1px solid var(--line)}
 .packed-divider{color:var(--muted);border-top:1px solid var(--line);margin-top:7px;padding-top:4px;font-size:10px;letter-spacing:.04em}
 #packed-note{font-size:12px;min-height:40px;margin:7px 0 3px}
+#po-detail{scroll-margin-top:68px}
+.po-board{grid-template-columns:repeat(4,minmax(0,1fr))}
+.po-rows{list-style:none;margin:6px 0 1px;padding:0;display:grid;gap:3px;color:var(--muted);font:.79rem var(--mono)}
+.po-rows li{display:flex;align-items:center;justify-content:space-between;gap:4px;min-height:24px;padding:2px 7px;border:1px solid var(--line)}
+.po-rows li[data-track]{border-color:var(--accent);color:var(--ink);background:var(--wash)}
 .packed-code{border-top:1px solid var(--line);margin-top:9px;padding-top:7px;text-align:left}
 .packed-code summary{cursor:pointer;font-size:12px;font-weight:650;width:fit-content}
 .packed-code summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
@@ -2063,7 +2068,8 @@ function setupRnnLength(){
     '<details id="packed-code" class="packed-code"><summary>看 PyTorch 代码：打包 → 递推 → 解包</summary>'+
     '<div class="examples-nav" role="group" aria-label="变长序列示例步骤"><button type="button" data-pack-code="0">1. 打包</button><button type="button" data-pack-code="1">2. 递推</button><button type="button" data-pack-code="2">3. 解包</button></div>'+
     '<div class="examples-panel" aria-live="polite"><code class="example-shape" id="packed-code-shape"></code><p class="example-why" id="packed-code-why"></p><pre><code id="packed-code-snippet"></code></pre></div>'+
-    '<footer class="example-tail">三段按顺序在本地 PyTorch 运行；此处只阅读，不会写入练习编辑器。</footer></details>';
+    '<footer class="example-tail">三段按顺序在本地 PyTorch 运行；此处只阅读，不会写入练习编辑器。</footer></details>'+
+    '<details class="stack-code" id="po-detail"><summary>顺序实验 · 打包后，原来的第一条在哪？</summary><section class="epoch-panel" id="po-player"></section></details>';
   const fmt=x=>x.toFixed(4).replace("-","−");
   function row(name,vals,kind,scan=[],hot=-1,diff=[]){
     return '<div class="packed-row" data-packed="'+kind+'"><b>'+name+'</b>'+vals.map((x,t)=>
@@ -2137,7 +2143,67 @@ print(out[valid].shape)                             # 有效位置数 × 2 个�
   E("packed-length").onchange=e=>{length=+e.target.value;t.seek(0);paintCode(rnnPackedTrace(length,pad))};
   E("packed-pad").onchange=e=>{pad=+e.target.value;t.seek(at);paintCode(rnnPackedTrace(length,pad))};
   paintCode(rnnPackedTrace(length,pad));
-  paint(0);
+  paint(0);setupPackedOrder();
+}
+
+// Mapping indices are zero-based as in PyTorch; row names remain stable.
+function tracePackedOrder(caseId,manual=false){
+  if(![0,1].includes(caseId)||typeof manual!=="boolean")throw RangeError("packed order fixture");
+  const lengths=[[2,5,3,4],[4,2,5,3]][caseId],original=[0,1,2,3];
+  const sorted=original.slice().sort((a,b)=>lengths[b]-lengths[a]),inverse=original.map(i=>sorted.indexOf(i));
+  const value=(i,t)=>3*(i+1)+t;
+  const packed=Array.from({length:5},(_,t)=>sorted.filter(i=>t<lengths[i]).map(i=>value(i,t))).flat();
+  const states=original.map(i=>{let h=0;for(let t=0;t<lengths[i];t++)h=Math.tanh(.08*value(i,t)+.4*h);return h});
+  return {lengths,original,sorted,inverse,packed,states,final:manual?sorted:original};
+}
+globalThis.NNlabPackedOrder=Object.freeze({trace:tracePackedOrder});
+function setupPackedOrder(){
+  const d=E("po-detail"),host=E("po-player");
+  host.innerHTML='<p class="pad-subtitle">四个样本跟着各自的长度和最终状态走。比较由 PyTorch 排序与自己先排序。</p>'+
+    '<div class="dw-config"><label for="po-case">输入长度 <select id="po-case"><option value="0">[2, 5, 3, 4]</option><option value="1">[4, 2, 5, 3]</option></select></label>'+
+    '<label for="po-sort">排序方式 <select id="po-sort"><option value="auto">PyTorch 排序</option><option value="manual">手动先排序</option></select></label>'+
+    '<label for="po-watch">追踪样本 <select id="po-watch"><option value="0">A</option><option value="1">B</option><option value="2">C</option><option value="3">D</option></select></label></div>'+
+    '<div class="dw-board po-board" id="po-board"></div><div class="dw-caption"><b id="po-step"></b><span id="po-explain"></span></div>'+
+    '<div class="pad-transport" aria-label="打包顺序播放控制"><button id="po-prev">上一步</button><button class="primary" id="po-play">连续播放</button><button id="po-next">下一步</button>'+timelineMarkup("po")+'</div>'+
+    '<p class="pad-foot">这里用单向单隐藏单元 RNN，固定权重、不训练。索引从 0 开始；字母只表示样本身份。</p>'+
+    '<details class="stack-code"><summary>PyTorch 对照：看哪些输出已恢复顺序</summary><pre><code id="po-code"></code></pre>'+
+    '<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.utils.rnn.pad_packed_sequence.html">PyTorch：解包顺序</a></details>';
+  const beats=["调用者顺序","内部按长度排列","递推得最终状态","检查返回顺序"];
+  let at=0,id=0,watch=0,manual=false;
+  const symbol=j=>"ABCD"[j];
+  function render(i){
+    at=i;const t=tracePackedOrder(id,manual);
+    const column=(title,caption,order,threshold,states)=>'<section class="dw-stage"'+(i===threshold?' data-current="true"':'')+'>'+
+      '<h3>'+title+'</h3><p>'+caption+'</p><ol class="po-rows">'+order.map(j=>'<li'+(j===watch&&i>=threshold?' data-track="true"':'')+'>'+
+      (i>=threshold?'<strong>'+symbol(j)+'</strong><span>'+(states?t.states[j].toFixed(4):"L = "+t.lengths[j])+'</span>':'<span>·</span>')+'</li>').join("")+'</ol></section>';
+    E("po-board").innerHTML=column("原批次","样本与真实长度",t.original,0,false)+
+      column("打包顺序","以真实长度降序",t.sorted,1,false)+
+      column("递推内部","最终状态按打包次序",t.sorted,2,true)+
+      column("返回顺序",manual?"仍是传入的已排序批次":"解包与 hₙ 回到原批次",t.final,3,true);
+    E("po-step").textContent=beats[i];
+    E("po-explain").textContent=[
+      "标签仍跟着原批次 [A, B, C, D]。先认出 "+symbol(watch)+"，再看它在哪一行。",
+      (manual?"手动按 ["+t.sorted.join(", ")+"] 重排；PackedSequence 不记录这次排列。":"sorted_indices = ["+t.sorted.join(", ")+"]，按这些旧行号读取新行。"),
+      "每个样本只算真实步：hₜ = tanh(0.08xₜ + 0.4hₜ₋₁)。这里不是 nn.RNN 已返回的 hₙ。",
+      manual?"若要对齐原标签，调用者需用逆排列 ["+t.inverse.join(", ")+"] 恢复；不要只排输入。":
+        "unsorted_indices = ["+t.inverse.join(", ")+"]。解包输出和 RNN 返回的 hₙ 都已恢复，不要再逆排一次。"
+    ][i];
+  }
+  function example(){
+    const t=tracePackedOrder(id,manual);
+    E("po-code").textContent="import torch\nfrom torch import nn\nfrom torch.nn.utils.rnn import pack_padded_sequence, pad_packed_sequence\n"+
+      "lengths = torch.tensor("+JSON.stringify(t.lengths)+")\nx = (3*torch.arange(1, 5)[:, None] + torch.arange(5))[..., None].double()\n"+
+      "order = "+(manual?"lengths.argsort(descending=True)":"torch.arange(4)")+"\np = pack_padded_sequence(x[order], lengths[order], batch_first=True, enforce_sorted="+(manual?"True":"False")+")\n"+
+      "rnn = nn.RNN(1, 1, batch_first=True, bias=False, dtype=x.dtype)\nwith torch.no_grad():\n"+
+      "    rnn.weight_ih_l0.fill_(0.08)\n    rnn.weight_hh_l0.fill_(0.4)\n    q, h = rnn(p)\n"+
+      "y, returned = pad_packed_sequence(q, batch_first=True)\nprint(p.sorted_indices, p.unsorted_indices, returned, h.flatten())";
+  }
+  const time=connectTimeline({prefix:"po",playId:"po-play",prevId:"po-prev",nextId:"po-next",position:()=>at,end:()=>3,
+    render,interval:1200,label:i=>beats[i],onStart:()=>framePlayback(d)});
+  E("po-case").onchange=E("po-sort").onchange=()=>{id=+E("po-case").value;manual=E("po-sort").value==="manual";time.seek(0);example()};
+  E("po-watch").onchange=e=>{watch=+e.target.value;time.seek(at)};
+  d.querySelector("summary").onclick=()=>{if(!d.open){activeTimeline?.();requestAnimationFrame(()=>{if(d.open)framePlayback(d)})}};
+  d.ontoggle=()=>{if(!d.open)time.pause()};render(0);example();
 }
 
 function setupRnnFuture(host){
