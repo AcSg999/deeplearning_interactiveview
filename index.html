@@ -1145,6 +1145,12 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .lenet-sheet:has(.lenet-morph) .lenet-reading{padding-block:7px}
 .lenet-head-toolbar:not([hidden]){display:grid;grid-template-columns:max-content minmax(0,1fr);gap:12px;align-items:center;padding:4px 0}
 .lenet-head-toolbar select{max-width:120px}.lenet-head-toolbar .timeline{padding:2px 8px}.lenet-head-toolbar output{font: .75rem var(--mono);min-width:96px}
+
+.in-morph{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:14px;background:var(--surface)}
+.in-morph-head{display:flex;gap:10px;align-items:end;justify-content:space-between;flex-wrap:wrap}
+.in-morph-head h2{margin:3px 0 0}.in-morph-options{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.in-morph canvas{display:block;width:min(100%,930px);height:auto;margin:5px auto 0;background:var(--wash);border-radius:8px}
+.in-morph p{margin:4px 0}.in-morph .in-transport{border-top:0;padding-top:6px}
 </style>
 </head>
 <body>
@@ -4824,11 +4830,161 @@ function setupInceptionAuxEpochs(){
   detail.ontoggle=()=>{if(!detail.open)tl.pause()};
   paint(0);
 }
+function inceptionFeatureFlow(shift=0){
+  const n=7,area=n*n, make=f=>Array.from({length:area},(_,i)=>f(i/n|0,i%n));
+  const x=[make((r,c)=>((r*3+c*2)%9-4)/7),make((r,c)=>(c===2||r===4?.9:-.28)+(r===3&&c===3?shift:0))];
+  function conv(src,k,count,seed){
+    const w=Array.from({length:count},(_,o)=>Array.from({length:src.length},(_,c)=>
+      Array.from({length:k*k},(_,i)=>(((seed*5+o*7+c*11+i*3)%17)-8)/(k*k*10))));
+    const b=w.map((_,i)=>(i-.5)*.08),pad=k>>1;
+    const maps=w.map((weights,o)=>make((r,col)=>{
+      let s=b[o];
+      src.forEach((v,c)=>{for(let i=0;i<k*k;i++){
+        const u=r+(i/k|0)-pad,j=col+i%k-pad;
+        if(u>=0&&u<n&&j>=0&&j<n)s+=weights[c][i]*v[u*n+j];
+      }});
+      return Math.max(0,s);
+    }));
+    return {src,maps,w,b,k};
+  }
+  const pool=x.map(v=>make((r,c)=>{
+    let best=-Infinity;
+    for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++)
+      if(r+i>=0&&r+i<n&&c+j>=0&&c+j<n)best=Math.max(best,v[(r+i)*n+c+j]);
+    return best;
+  }));
+  const reduce3=conv(x,1,1,2),reduce5=conv(x,1,1,4);
+  const operations=[conv(x,1,2,1),conv(reduce3.maps,3,2,3),conv(reduce5.maps,5,2,5),conv(pool,1,1,6)];
+  const result=operations.flatMap(o=>o.maps);
+  return {n,x,reduce3,reduce5,pool,operations,result};
+}
+globalThis.NNlabInceptionFlow=Object.freeze({trace:inceptionFeatureFlow});
+function setupInceptionFeatureFlow(){
+  const host=E("in-morph-root");
+  host.innerHTML='<div class="in-morph-head"><div><span class="micro">INCEPTION v1 / FEATURE FLOW</span><h2>同一个输入，四套不同特征</h2></div>'+
+    '<div class="in-morph-options"><button type="button" id="im-show-paper">论文宽度对照</button><label><input id="im-perturb" type="checkbox"> 加强中心像素</label><label>取样 <select id="im-probe"><option value="24">中心 (4,4)</option><option value="0">左上角 (1,1)</option></select></label></div></div>'+
+    '<canvas id="im-canvas" width="940" height="339" role="img" aria-label="两个输入通道分发给四条支路，每路生成不同特征图。特征图沿原通道顺序移动到拼接结果。"></canvas>'+
+    '<div class="in-transport"><button id="im-play" class="primary" type="button">播放</button><button id="im-step" type="button">下一段</button>'+
+    '<label class="timeline"><span>播放进度</span><input id="im-seek" type="range" min="0" max="100" step="1" value="0"><span id="im-time"></span></label></div>'+
+    '<p class="stack-note" id="im-note"></p>'+
+    '<p class="stack-note">这里用 2×7×7 的教学输入和原创示例权重；结构对应 <a href="https://openaccess.thecvf.com/content_cvpr_2015/papers/Szegedy_Going_Deeper_With_2015_CVPR_paper.pdf#page=4">原论文图 2(b)</a>，非论文训练结果。选「论文宽度对照」可查看实际 3a/3b。</p>';
+  const cv=E("im-canvas"),ctx=cv.getContext("2d"),range=E("im-seek"),play=E("im-play"),note=E("im-note");
+  const tune=E("im-perturb"),probe=E("im-probe");
+  const lines=["四路都读这两张输入通道，不是把输入沿通道切成四份。",
+    "1×1 先混合通道；3×3 和 5×5 用不同大小的窗口，池化先在各通道找最大值。",
+    "同一坐标在四路得到不同值。每张输出特征图将移到自己对应的通道位置。",
+    "原样沿 C 排成 2＋2＋2＋1 = 7 张；高宽不变，也没有把四路相加。"];
+  const stops=[0,34,64,100];
+  const cs=()=>getComputedStyle(host),pieces=[[.11,.40,.33],[.69,.39,.23],[.20,.42,.66],[.47,.32,.55]];
+  const mix=(a,b,t)=>a+(b-a)*t,cap=x=>Math.max(0,Math.min(1,x)),smooth=x=>x*x*(3-2*x);
+  const geom={tx:[401,476],lx:[105,299,493,687],outX:215,top:22,mid:145,bot:255};
+  let step=0,playing=false,raf=0,t0=0,data=inceptionFeatureFlow(),phase=-1;
+  function draw(){
+    const g=geom,style=cs(),color=k=>style.getPropertyValue("--"+k).trim();
+    const ink=color("ink"),muted=color("muted"),line=color("line"),wash=color("wash"),paper=color("surface");
+    const dark=style.colorScheme==="dark";
+    const tint=i=>pieces[i].map(v=>Math.round(255*(dark?.29+v*.72:v)));
+    const branch=i=>"rgb("+tint(i).join(",")+")";
+    const cell=+probe.value,row=cell/7|0,col=cell%7;
+    ctx.clearRect(0,0,940,339);ctx.textBaseline="middle";ctx.font="13px system-ui";
+    const text=(s,x,y,i=ink)=>{ctx.fillStyle=i;ctx.fillText(s,x,y)};
+    function tile(a,x,y,d,i,alpha=1,win=1){
+      const h=d/7;
+      ctx.globalAlpha=alpha;ctx.fillStyle=paper;ctx.fillRect(x,y,d,d);
+      for(let j=0;j<a.length;j++){
+        ctx.fillStyle=a[j]<0?"#a65d3c":branch(i);
+        ctx.globalAlpha=alpha*(.085+.83*Math.min(1,Math.abs(a[j])/.85));
+        ctx.fillRect(x+j%7*h,y+(j/7|0)*h,h-.5,h-.5);
+      }
+      ctx.globalAlpha=alpha;ctx.strokeStyle=line;ctx.lineWidth=1;ctx.strokeRect(x+.5,y+.5,d,d);
+      if(win){
+        ctx.strokeStyle=branch(i);ctx.lineWidth=1.5;
+        const pad=win>>1,L=Math.max(0,col-pad),R=Math.min(7,col+pad+1),T=Math.max(0,row-pad),B=Math.min(7,row+pad+1);
+        ctx.strokeRect(x+L*h,y+T*h,(R-L)*h,(B-T)*h);
+      }
+      ctx.lineWidth=1;ctx.globalAlpha=1;
+    }
+    const labels=["1 × 1","1 × 1 → 3 × 3","1 × 1 → 5 × 5","最大池化 → 1 × 1"];
+    text("输入 · 2 × 7 × 7",65,49,muted);
+    text("不同窗口，同行同列",65,72,muted);
+    data.x.forEach((a,i)=>tile(a,g.tx[i],g.top,46,i,1,1));
+    const fan=cap(step/34),arrived=cap((step-55)/38);
+    for(let i=0;i<4;i++){
+      const center=g.lx[i]+49;
+      for(let j=0;j<2;j++){
+        const sx=g.tx[j]+23,sy=g.top+47,ey=g.mid-23,ez=center+(j?8:-8);
+        ctx.strokeStyle=branch(i);ctx.globalAlpha=.20;
+        ctx.beginPath();ctx.moveTo(sx,sy);ctx.bezierCurveTo(sx,98,ez,91,ez,ey);ctx.stroke();ctx.globalAlpha=1;
+        if(fan>0&&fan<1){
+          const t=smooth(fan),z=1-t,
+            x=z*z*z*sx+3*z*z*t*sx+3*z*t*t*ez+t*t*t*ez,
+            y=z*z*z*sy+3*z*z*t*98+3*z*t*t*91+t*t*t*ey;
+          // The same pair fans out together; color and identity stay fixed.
+          tile(data.x[j],x-11,y-11,22,j,.92,0);
+        }
+      }
+      text(labels[i],g.lx[i],g.mid-12,branch(i));
+      const srcStage=i===0?"2→2":i===3?"2→2→1":"2→1→2";
+      text(srcStage,g.lx[i]+108,g.mid-12,muted);
+      const op=data.operations[i],k=i===0?1:i===1?3:i===2?5:3;
+      const isCalculating=step>=28&&step<60;
+      const gain=cap((step-33)/8);
+      if(isCalculating){
+        const prep=i===0?data.x[0]:i===3?data.x[0]:op.src[0];
+        tile(prep,g.lx[i]+116,g.mid+3,42,i,1,k);
+        text(i===3?"池化窗口":i===0?"逐点":"宽核窗口",g.lx[i]+111,g.mid+58,muted);
+      }
+      const pos=[0,2,4,6][i];
+      ctx.globalAlpha=.42;ctx.fillStyle=wash;
+      op.maps.forEach((a,j)=>ctx.fillRect(g.outX+(pos+j)*75,g.bot,44,44));ctx.globalAlpha=1;
+      op.maps.forEach((a,j)=>{
+        const q=smooth(cap((arrived-(i*.045))/(1-i*.045)));
+        const x=mix(g.lx[i]+j*51,g.outX+(pos+j)*75,q),y=mix(g.mid+3,g.bot,q);
+        if(gain>0)tile(a,x,y,44,i,gain,1);
+        if(step>=40&&step<68)text(a[cell].toFixed(3),g.lx[i]+2+j*51,g.mid+59,branch(i));
+        if(step>=94)text(a[cell].toFixed(3),g.outX+(pos+j)*75,g.bot+56,branch(i));
+      });
+    }
+    text("沿 C 拼接",65,278,muted);
+    text("7 × 7 × 7",65,301,muted);
+    text("下方每个值来自上面的同一张图，同一坐标；拼接只改变通道位置。",216,329,muted);
+  }
+  function sync(){
+    range.value=Math.round(step);
+    const k=step<24?0:step<53?1:step<92?2:3;
+    if(k!==phase){phase=k;note.textContent=lines[k];}
+    E("im-time").textContent=Math.round(step)+"%";
+    play.textContent=playing?"暂停":step===100?"重播":"播放";
+    E("im-step").disabled=step===100;
+    draw();
+  }
+  function stop(){playing=false;if(raf)cancelAnimationFrame(raf);raf=0;if(activeTimeline===pause)activeTimeline=null}
+  function pause(){stop();sync()}
+  function tick(now){
+    if(!cv.isConnected||cv.closest("[hidden]")){stop();return}
+    step=Math.min(100,(now-t0)/59);
+    if(step===100)stop();
+    sync();if(playing)raf=requestAnimationFrame(tick);
+  }
+  play.onclick=()=>{
+    if(playing){pause();return}
+    activeTimeline?.();if(step===100)step=0;
+    if(reducedMotion.matches){step=100;sync();return}
+    playing=true;activeTimeline=pause;t0=performance.now()-step*59;
+    sync();raf=requestAnimationFrame(tick);
+  };
+  range.oninput=()=>{stop();step=+range.value;sync()};
+  E("im-step").onclick=()=>{stop();step=stops.find(x=>x>step)??100;sync()};
+  probe.onchange=sync;
+  tune.onchange=()=>{stop();data=inceptionFeatureFlow(tune.checked?.65:0);sync()};
+  sync();
+}
+
 function setupInception(){
   const host=E("cnn-inception");
-  host.innerHTML='<section id="in-player" class="inception-sheet" aria-labelledby="in-title"><header class="in-head">'+
+  host.innerHTML='<section class="in-morph" id="in-morph-root"></section><section id="in-player" class="inception-sheet" aria-labelledby="in-title" hidden><header class="in-head">'+
     '<div><span class="micro">GOOGLENET / INCEPTION</span><h2 id="in-title">一张输入，四条并行支路</h2></div>'+
-    '<div class="in-design"><div class="group-toggle" role="group" aria-label="选择论文模块">'+
+    '<div class="in-design"><button type="button" id="im-return-flow">返回特征流</button><div class="group-toggle" role="group" aria-label="选择论文模块">'+
     '<button type="button" data-in-module="3a">3a · 192 → 256</button><button type="button" data-in-module="3b">3b · 256 → 480</button></div>'+
     '<label><input type="checkbox" id="in-reduce" checked> 宽核前保留 1×1 降维</label></div></header>'+
     '<div class="in-board"><div class="in-input"><b>同一输入</b><code id="in-shape"></code></div>'+
@@ -4846,6 +5002,14 @@ function setupInception(){
     '<details class="stack-code" id="in-aux-epochs-detail"><summary>五轮对照 · 加辅助损失后，主头还会一样吗？</summary><section id="in-aux-epochs" class="epoch-panel"></section></details>'+
     '<details class="stack-code"><summary id="in-torch-label"></summary><pre id="in-torch"><code></code></pre>'+
     '<p>可复制到独立 Python 环境验证形状与权重数；不是整网或预训练权重。<a href="#cnn/coding">先手写一个 CNN →</a></p></details>';
+  setupInceptionFeatureFlow();
+  const chooseView=flow=>{
+    activeTimeline?.();
+    E("in-morph-root").hidden=!flow;E("in-player").hidden=flow;
+    E(flow?"im-show-paper":"im-return-flow").focus();
+  };
+  E("im-show-paper").onclick=()=>chooseView(false);
+  E("im-return-flow").onclick=()=>chooseView(true);
   const lanes=E("in-lanes"),slices=E("in-slices"),nums=v=>v.toLocaleString("en-US");
   const moduleButtons=[...host.querySelectorAll("[data-in-module]")], labels=["输入","四路并行","拼接","整网训练与推理"];
   let at=0,branch=-1,moduleId="3a",reduce=true,trace=traceInception(28),timeline;
