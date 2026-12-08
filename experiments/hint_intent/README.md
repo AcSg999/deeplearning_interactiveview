@@ -117,3 +117,6 @@ do not let a model veto hints in the HTML.
 [Ovadia et al., NeurIPS 2019](https://research.google/pubs/can-you-trust-your-models-uncertainty-evaluating-predictive-uncertainty-under-dataset-shift/)
 motivated testing uncertainty behavior on unfamiliar phrasing separately. No
 method, code, corpus, or weights from the paper are included.
+
+### Browser packaging probe (not production)
+Run `python experiments/hint_intent/dan_runtime_probe.py --chromium /path/to/chromium --output /tmp/nnlab-dan-probe` with NumPy, CPU PyTorch, Node and Playwright. It reuses the existing author-written DAN split and float validation gate, quantizes each tensor symmetrically, and checks an actual offline `file://` page. The reported navigation time includes a batch verification; first inference and steady-state timing are separate. Generated HTML and weights are experiment artifacts, not part of NNlab. Matching float output decisions only validates packaging: the classifier still adds errors on the held-out probes and is not suitable as a default hint router.
