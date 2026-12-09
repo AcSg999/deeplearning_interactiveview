@@ -143,10 +143,14 @@ export function selectiveGradientHint(question,source,policy="balanced"){
   // No semantic guessing for explicit negative scope, competing tasks or qualified object attributes.
   if(negativeFocus.test(question)||crossTask.test(question)||unrelated.test(question))return blocked("pick-one-symptom");
   if(qualified.test(question))return blocked("show-a-local-tensor");
+  return chooseGradientEvidence(question,source,policy,seekCause.test(question));
+}
+
+function chooseGradientEvidence(question,source,policy,hasRequest){
   const named=[...new Set([...question.matchAll(explicit)].map(m=>m[1]))];
   if(named.length>1)return blocked("choose-one-tensor");
   if(named.length===1)return draftGradientHint(question,source);
-  if(!topic.test(question)||!seekCause.test(question))return blocked("confirm-gradient-focus");
+  if(!topic.test(question)||!hasRequest)return blocked("confirm-gradient-focus");
   const model=readGradientGraph(source);
   if(model.kind==="clarify")return {...model,question:"能指出是哪一个张量，以及最后对哪一个损失调用 backward 吗？"};
   const chosen=[...new Set([...question.matchAll(words)].map(m=>m[0]).filter(w=>model.env.has(w)))];
@@ -166,3 +170,42 @@ globalThis.NNlabSelectiveGradientHint=selectiveGradientHint;
 
 globalThis.NNlabGradientEvidence=graphEvidence;
 globalThis.NNlabDraftGradientHint=draftGradientHint;
+
+// Experimental scope gate. No user text leaves this sidecar. Check only
+// explicit discourse cues; they aren't a parser for arbitrary requests.
+const requestCue=/[?？]|为什么|怎么|哪[个一儿里步]|为啥|能否|请问|是否|有没有|吗[？?。]?\s*$|\b(?:why|what|how|where|which|can you|could you|would you|tell me|explain|please trace)\b/i;
+const explicitSkip=/^(?:(?:please\s+)?(?:i (?:am|'m) )?(?:ignore|skip|drop|set aside|forget|leave out|don't worry about|do not discuss|not asking about|not about)\b|(?:先)?(?:别|不)(?:分析|问|讨论|聊|看|查|考虑|管)|(?:先)?(?:搁置|暂不讨论)|与.{1,18}无关)/i;
+const deflect=/\b(?:translate|pronounce|spell|wording|gradient fill|hill|slope|road|worksheet|terrain|shader|drawing|ink|braking)\b|翻译|读音|地形|坡度|配色|底色/i;
+const diagnosisAction=/\b(?:why|where|trace|track|missing|absent|stop|reach|backpropagates?|receives?|gets?|empty|zero|trails?)\b|断|反传|求导|传到|没.{0,5}梯度|收到|有路|走通/i;
+const report=/\b(?:gradient|derivative)\b[^;]{0,65}\b(?:isn't|is not|does not|doesn't|never|absent|missing)\b|(?:没|无).{0,5}(?:反传|梯度)/i;
+
+export function clauseGradientHint(question,source){
+  if(typeof question!=="string"||!question.trim()||question.length>1500)return blocked("describe-the-symptom");
+  // Mask quoted prose, not inline tensor identifiers such as `w.grad`.
+  const prose=question.replace(/"[^"\n]*"|“[^”\n]*”|‘[^’\n]*’/gu," ").trim();
+  if(qualified.test(prose))return blocked("show-a-local-tensor");
+  const pieces=prose
+    .replace(/([?？!！。;；\n])\s*/gu,"$1\n")
+    .replace(/(?:\.(?=\s|$)|\s+[—–]\s+|[,，]\s*(?=(?:why|how|where|which|can you)\b|怎么|为什么|我想问)|\b(?:and|but)\s+(?=(?:why|how|what|where|which|can you|tell me|explain)\b)|(?:并且|同时|以及|另外)(?=\s*(?:为什么|怎么|哪|能否|想知道|如何|请问)))/giu,"\n")
+    .split("\n").map(x=>x.trim()).filter(x=>/[\p{L}\p{N}]/u.test(x));
+  if(!pieces.length)return blocked("describe-the-symptom");
+  const asks=pieces.map((part,i)=>[part,i]).filter(([part])=>!explicitSkip.test(part)&&requestCue.test(part));
+  if(asks.length!==1){
+    if(!asks.length&&pieces.length===1&&!explicitSkip.test(pieces[0])&&report.test(pieces[0])&&!deflect.test(pieces[0]))
+      return selectiveGradientHint(pieces[0],source,"strict");
+    return {...blocked("pick-one-symptom"),question:"你想先查梯度回到哪个张量，还是先处理另一个问题？"};
+  }
+  let [[focus,i]]=asks;
+  if(deflect.test(focus)||crossTask.test(focus)||unrelated.test(focus))return blocked("confirm-gradient-focus");
+  const prior=i>0?pieces[i-1]:"";
+  // Only borrow a bounded symptom from the immediately previous clause; a
+  // quoted identifier or a generic reference alone doesn't establish focus.
+  if(!topic.test(focus)&&!/[.]grad\b/.test(focus)&&report.test(prior)&&!explicitSkip.test(prior)&&
+     /\bwhere (?:would|should|can|do) (?:you|i|we)\b|从哪.{0,5}(?:查|看)/i.test(focus))
+    focus=prior+"; "+focus;
+  if(!diagnosisAction.test(focus)&&!seekCause.test(focus))return blocked("confirm-gradient-focus");
+  // Resolve target using the same strict evidence engine as the baseline.
+  // Allow a natural yes/no question to request evidence, without adding names.
+  return chooseGradientEvidence(focus,source,"strict",true);
+}
+globalThis.NNlabClauseGradientHint=clauseGradientHint;

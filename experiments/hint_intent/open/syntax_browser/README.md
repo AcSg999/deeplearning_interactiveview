@@ -94,3 +94,34 @@ The [SelectiveNet paper](https://proceedings.mlr.press/v97/geifman19a.html)
 motivates comparing answered cases, errors and refusals jointly. This trial
 does not implement their model, use their code or claim their statistical
 guarantees. The benchmark contains no real student requests.
+
+## Clause focus trial (developer only)
+
+Instead of treating every word in a learner's message as the active topic,
+this variant separates requests, background clauses and quoted prose before
+looking at the draft. It uses the same named-leaf evidence check as the
+strict comparator. It defers when two asks compete or no route is provable.
+This is an original, narrow implementation inspired by the distinction
+between discourse relations and their arguments in the [Penn Discourse
+Treebank project](https://catalog.ldc.upenn.edu/LDC2019T05). No LDC corpus,
+manual text, annotation or software is included or required.
+
+Build with `npm run build:gradient`. Run `verify_clause_focus.py` with the
+bundle, Chromium, and a held-out JSON array of rows shaped
+`[family, draft_key, question, expected]` (draft keys from the sibling
+wording probe; expected is `clarify`, `cut:name` or `connected:name`).
+The previously frozen 40 rows are always run as a separate split.
+
+| Policy | New 32 grounded / wrong / missed | Prior 40 grounded / wrong / missed |
+| --- | ---: | ---: |
+| Named leaf + whole-message wording | 7 / 12 / 7 | 13 / 1 / 5 |
+| Allow unnamed single leaf | 7 / 12 / 7 | 16 / 2 / 2 |
+| Clause focus + named leaf | 12 / 0 / 2 | 12 / 1 / 6 |
+
+The new set is authored before running the experiment and targets scope
+contrast, not real-world prevalence. Even though it improves on that set,
+the older split exposed a new wrong answer after an explicit domain change
+and one fewer grounded response than the strict baseline. Do not deploy it.
+Isolated offline HTML: 106,214 bytes with notices; four tabs reported zero
+network requests other than opening the local document. The learner page,
+its default hints, weight handling, and editor are unchanged.
