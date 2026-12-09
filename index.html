@@ -1464,6 +1464,8 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 #in-result{fill:var(--accent);font-size:16px}
 .unpool-map rect{fill:var(--surface);stroke:var(--line)}
 .unpool-map text{fill:var(--ink);font:600 13px var(--mono);text-anchor:middle}
+.mb-map .mb-small{font-size:10px;fill:var(--muted)}
+.mb-map .mb-packet rect{fill:var(--mint);stroke:var(--accent);stroke-width:1.3px}
 .unpool-map .maxu-label text{font-size:13px;fill:var(--muted)}
 .unpool-map .maxu-index{fill:var(--muted);font-size:7px}
 .unpool-map .maxu-key{fill:var(--mint);stroke:var(--accent);stroke-width:1.5}
@@ -6114,6 +6116,104 @@ function setupIgnoreAxis(){
   choose();return t;
 }
 
+// Six fixed samples, one scalar weight and exact mean half-squared loss.
+function traceMicroBatch(split,wrong){
+  const x=[1,.5,1.5,1,2,1.5],y=[1,0,1,0,4,3],rate=.20,N=x.length;
+  let w=0;
+  const groups=[x.slice(0,split).map((_,j)=>j),x.slice(split).map((_,j)=>split+j)];
+  const records=[];
+  for(let epoch=0;epoch<5;epoch++){
+    const residual=x.map((v,j)=>w*v-y[j]),perSample=residual.map((e,j)=>e*x[j]);
+    const loss=residual.reduce((a,v)=>a+v*v/2,0)/N;
+    const means=groups.map(g=>g.reduce((a,j)=>a+perSample[j],0)/g.length);
+    const coeff=groups.map(g=>wrong?1/2:g.length/N);
+    const terms=means.map((m,j)=>m*coeff[j]);
+    const grad=terms[0]+terms[1],next=w-rate*grad;
+    records.push({w,loss,means,coeff,terms,grad,next,perSample});
+    w=next;
+  }
+  return {x,y,rate,records,final:{w,loss:x.reduce((a,v,j)=>a+(w*v-y[j])**2/2,0)/N}};
+}
+
+function setupMicroBatch(){
+  const drawer=E("mb-detail"),host=E("mb-player");
+  host.innerHTML=`<header class="stack-head"><div><span class="micro">OPTIMIZATION / GRADIENT ACCUMULATION</span><h2 id="mb-title">小批次大小不同，梯度还能直接平均吗？</h2></div>
+    <div class="head-controls"><label>六个样本怎么切<select id="mb-split"><option value="4">4 + 2 · 不等长</option><option value="3">3 + 3 · 等长</option></select></label>
+    <label>两份梯度怎么加<select id="mb-weight"><option value="sample">按样本数加权</option><option value="wrong">两批各占一半</option></select></label></div></header>
+    <p class="stack-note">同一组 6 个样本，每轮先积累两份梯度，再用 SGD 更新 1 次。虚线是每轮一次喂入 6 个样本的基准；图里两条曲线都用同一份全批损失衡量。</p>
+    <svg class="unpool-map mb-map" viewBox="0 0 750 233" role="img" aria-labelledby="mb-art mb-desc"><title id="mb-art">两份梯度进入同一个累加槽，五轮初始权重与损失</title><desc id="mb-desc"></desc><g id="mb-static"></g><g id="mb-curve"></g><g id="mb-chips"></g></svg>
+    <p id="mb-note" class="head-detail" aria-live="polite"></p><div class="stack-transport"><button id="mb-prev">上一步</button><button class="primary" id="mb-play">连续播放</button><button id="mb-next">下一步</button>${timelineMarkup("mb")}</div>
+    <details class="stack-code"><summary>PyTorch 对照：两次 backward，只 step 一次</summary><pre><code id="mb-code"></code></pre><p>这里是无权重、可按样本独立相加的损失。忽略标签或类别加权时，用实际有效分母；BatchNorm 这类跨样本算子也未必等价。错误加权不一定让短期全批 loss 更高；判断是否等价，要比较同一权重上的梯度。<a href="https://docs.pytorch.org/tutorials/recipes/recipes/zeroing_out_gradients.html">PyTorch：梯度累积</a></p></details>`;
+  const play=E("mb-play"),bar=E("mb-seek"),pref=matchMedia("(prefers-reduced-motion: reduce)");
+  const txt=(x,y,s,a="")=>'<text x="'+x+'" y="'+y+'" '+a+'>'+s+'</text>';
+  const rect=(x,y,w,h,a="")=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="5" '+a+'/>';
+  const packet=(id,w)=>'<g id="'+id+'" class="mb-packet" aria-hidden="true">'+rect(-w/2,-11,w,22)+txt(0,4,"·")+'</g>';
+  const f=v=>(Math.abs(v)<.00005?0:v).toFixed(3);
+  const ease=t=>{const a=Math.min(1,Math.max(0,t));return a*a*(3-2*a)};
+  const max=500,moments=[0,26,59,81,100,126,159,181,200,226,259,281,300,326,359,381,400,426,459,481,500];
+  let pos=0,raf,start,running=false,obj,ref,split,wrong,last="";
+  E("mb-static").innerHTML=txt(113,23,"每个小批次的平均梯度")+txt(381,23,"同一次更新")+txt(626,23,"全批损失 · 0–5 次更新")+
+    '<path d="M257 28v185 M501 28v185 M550 62v105h171" fill="none" stroke="var(--line-2)"/>'+
+    rect(20,55,185,47)+rect(20,127,185,47)+rect(337,70,134,48)+rect(337,157,134,42)+
+    '<path d="M206 80L363 126 M206 153L363 126 M404 118v38" fill="none" stroke="var(--line-2)" stroke-dasharray="4 4"/>'+
+    txt(112,75,"",'id="mb-a"')+txt(112,146,"",'id="mb-b"')+
+    txt(112,94,"",'id="mb-ag" class="mb-small"')+txt(112,165,"",'id="mb-bg" class="mb-small"')+
+    txt(404,91,".grad 累加槽")+txt(404,111,"",'id="mb-grad"')+
+    txt(404,176,"SGD 更新 w")+txt(404,192,"",'id="mb-w" class="mb-small"')+
+    txt(112,212,"",'id="mb-epoch"')+txt(631,210,"实线 · 所选方式　虚线 · 全批",'class="mb-small"');
+  E("mb-chips").innerHTML=packet("mb-token-a",66)+packet("mb-token-b",66)+packet("mb-token-w",63);
+  function setup(){
+    split=+E("mb-split").value;wrong=E("mb-weight").value==="wrong";
+    obj=traceMicroBatch(split,wrong);ref=traceMicroBatch(split,false);
+    E("mb-code").textContent="import torch\nx = torch.tensor("+JSON.stringify(obj.x)+", dtype=torch.float64)\ny = torch.tensor("+JSON.stringify(obj.y)+", dtype=x.dtype)\nw = torch.zeros((), dtype=x.dtype, requires_grad=True)\nopt = torch.optim.SGD([w], lr=0.2)\ngroups = [slice(0, "+split+"), slice("+split+", len(x))]\nfor epoch in range(5):\n    opt.zero_grad(set_to_none=True)\n    for g in groups:\n        e = w*x[g]-y[g]\n        loss = e.square().mean()/2\n        weight = "+(wrong?"1 / len(groups)":"e.numel() / x.numel()")+"\n        (loss*weight).backward()  # accumulate into w.grad\n    print(epoch+1, w.grad.item())\n    opt.step()\nprint(w.item())";
+  }
+  function token(id,x,y,text,visible){
+    const g=E(id);g.setAttribute("transform","translate("+Math.round(x*100)/100+" "+Math.round(y*100)/100+")");
+    g.style.visibility=visible?"visible":"hidden";g.lastElementChild.textContent=text;
+  }
+  function paint(){
+    const ep=Math.min(4,Math.floor(pos/100)),t=pos-ep*100,q=obj.records[ep],N=6;
+    E("mb-a").textContent="小批 A · "+split+" 个样本";
+    E("mb-b").textContent="小批 B · "+(N-split)+" 个样本";
+    E("mb-ag").textContent="均值 "+f(q.means[0])+" × "+(wrong?"½":split+"/6");
+    E("mb-bg").textContent="均值 "+f(q.means[1])+" × "+(wrong?"½":(N-split)+"/6");
+    const arr=[26,59],begin=[7,39];
+    for(let j=0;j<2;j++){const a=ease((t-begin[j])/(arr[j]-begin[j]));token("mb-token-"+(j?"b":"a"),205+199*a,(j?153:80)+(108-(j?153:80))*a,f(q.terms[j]),t>=begin[j]&&t<arr[j]);}
+    E("mb-grad").textContent=t>=59?f(q.grad):t>=26?f(q.terms[0]):"0（已清空）";
+    const u=ease((t-61)/20);token("mb-token-w",404,111+81*u,f(q.grad),t>=61&&t<81);
+    E("mb-w").textContent=t>=81?f(q.next):f(q.w);
+    E("mb-epoch").textContent="第 "+(ep+1)+" / 5 轮 · lr = 0.20";
+    const base=[...ref.records.map(v=>v.loss),ref.final.loss],test=[...obj.records.map(v=>v.loss),obj.final.loss];
+    const maxLoss=base[0],y=v=>167-100*v/maxLoss,X=(i)=>553+i*31;
+    const path=(arr,k)=>arr.slice(0,k+1).map((v,i)=>(i?"L":"M")+X(i)+" "+y(v)).join(" ");
+    const stop=t>=81?ep+1:ep,marker=Math.min(5,stop);
+    E("mb-curve").innerHTML=txt(536,69,f(maxLoss),'class="mb-small"')+txt(536,167,"0",'class="mb-small"')+
+      Array.from({length:6},(_,i)=>txt(X(i),185,i,'class="mb-small"')).join("")+
+      '<path d="'+path(base,5)+'" fill="none" stroke="var(--muted)" stroke-width="4" stroke-dasharray="3.5 3.5"/>'+
+      '<path d="'+path(test,stop)+'" fill="none" stroke="var(--accent)" stroke-width="2"/>'+
+      '<circle cx="'+X(marker)+'" cy="'+y(test[marker])+'" r="4.2" fill="var(--accent)"/>';
+    const msg=t<26?"同一个 w = "+f(q.w)+"。先把 A 的平均梯度乘它的系数。":t<59?"A 已累加。B 仍用同一个 w，只累加梯度，不提前更新。":
+       t<81?"两份梯度已相加： "+f(q.terms[0])+" + ("+f(q.terms[1])+") = "+f(q.grad)+"。":
+       "更新 "+(ep+1)+" / 5 · w = "+f(q.next)+" · 全批 loss "+f(test[ep+1])+"（整批基准 "+f(base[ep+1])+"）。"+(pos===500?(wrong&&split!==3?" 等权小批让短批每个样本占 1/4，长批每个只占 1/8。":" 每个样本的权重都是 1/6。"):"");
+    if(last!==msg){E("mb-note").textContent=msg;E("mb-desc").textContent=msg;last=msg}
+    bar.max=max;bar.value=Math.round(pos);bar.nextElementSibling.textContent=Math.round(pos/5)+"%";
+    bar.setAttribute("aria-valuetext","第 "+(ep+1)+" 轮；"+msg);
+    play.textContent=running?"暂停":pos===max?"重播":"连续播放";
+    E("mb-prev").disabled=pos===0;E("mb-next").disabled=pos===max;
+  }
+  function pause(){running=false;cancelAnimationFrame(raf);if(activeTimeline===pause)activeTimeline=null;if(host.isConnected)paint();}
+  function seek(v){pos=v;pause();}
+  function tick(now){pos=Math.min(max,(now-start)/22);paint();if(pos<max&&host.isConnected&&drawer.open&&!host.closest("[hidden]"))raf=requestAnimationFrame(tick);else pause();}
+  play.onclick=()=>{if(running){pause();return}activeTimeline?.();framePlayback(host);if(pref.matches){seek(max);return}
+    if(pos===max)pos=0;running=true;activeTimeline=pause;start=performance.now()-22*pos;paint();raf=requestAnimationFrame(tick);};
+  drawer.ontoggle=()=>{if(drawer.isConnected&&!drawer.open)pause()};
+  bar.onpointerdown=pause;bar.oninput=()=>seek(+bar.value);
+  E("mb-prev").onclick=()=>seek([...moments].reverse().find(v=>v<pos-.1)??0);
+  E("mb-next").onclick=()=>seek(moments.find(v=>v>pos+.1)??max);
+  E("mb-split").onchange=E("mb-weight").onchange=()=>{setup();seek(0)};
+  setup();paint();return {pause};
+}
+
 function setupLossMean(){
   E("cnn-stack").innerHTML=stackLenses("mean")+`
 <section class="cnn-stack-sheet" id="mean-player" aria-labelledby="mean-title">
@@ -6137,6 +6237,7 @@ function setupLossMean(){
 <div class="stack-transport"><button id="mean-prev">上一步</button><button class="primary" id="mean-play">连续播放</button><button id="mean-next">下一步</button>${timelineMarkup("mean")}</div></section>
 <details class="stack-code" id="ls-detail"><summary>进阶 · 标签平滑会改变哪个方向的梯度？</summary><section id="ls-player" class="epoch-panel" aria-labelledby="ls-title"></section></details>
 <details class="stack-code" id="ia-detail"><summary>进阶 · 忽略目标行，为什么还会更新 C 列？</summary><section id="ia-player" class="epoch-panel" aria-labelledby="ia-title"></section></details>
+<details class="stack-code" id="mb-detail"><summary>进阶 · 梯度累积：两个小批次，不一定各占一半</summary><section id="mb-player" class="epoch-panel" aria-labelledby="mb-title"></section></details>
 <details class="stack-code mean-detail-table"><summary>查看逐行数值：logits、损失和梯度</summary><table class="stable-board mean-board" aria-label="交叉熵逐样本贡献"><thead><tr><th>样本 / logits</th><th>标签</th><th>权重</th><th>加权损失</th><th>平均损失回传到 logits</th></tr></thead><tbody id="mean-values"></tbody></table></details>
 <details class="stack-code"><summary>PyTorch 对照：逐样本、求和、平均和梯度</summary><pre><code id="mean-code"></code></pre><p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.CrossEntropyLoss.html">CrossEntropyLoss 官方文档</a></p></details>`;
   const steps=["读 logits 与标签","算各样本的贡献","分流到两个汇总槽","计算分母与均值","查看梯度"];
@@ -6190,11 +6291,11 @@ function setupLossMean(){
   }
   const t=connectTimeline({prefix:"mean",playId:"mean-play",prevId:"mean-prev",nextId:"mean-next",position:()=>step,end:()=>4,render:view,interval:920,label:i=>steps[i],
     onStart:()=>{if(E("mean-player").getBoundingClientRect().bottom>innerHeight)framePlayback(E("mean-player"))}});
-  const smoothing=setupSmoothing(),ignoreAxis=setupIgnoreAxis();
+  const smoothing=setupSmoothing(),ignoreAxis=setupIgnoreAxis(),microBatch=setupMicroBatch();
   E("mean-stages").querySelectorAll("button").forEach((b,i)=>b.onclick=()=>t.seek(i));
   E("mean-mask").onchange=E("mean-path").onchange=E("mean-weight").onchange=()=>{t.pause();t.seek(step)};
   for(const [key,setup] of [["stack",setupCnnStack],["head",setupCnnHead],["pool",setupPoolGrad],["stable",setupCnnStable]])
-    E("lens-"+key).onclick=()=>{t.pause();smoothing.pause();ignoreAxis.pause();setup();E("lens-"+key).focus()};
+    E("lens-"+key).onclick=()=>{t.pause();smoothing.pause();ignoreAxis.pause();microBatch.pause();setup();E("lens-"+key).focus()};
   view(0);
 }
 
