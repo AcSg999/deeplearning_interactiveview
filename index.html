@@ -565,6 +565,19 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .ct-morph .ct-chip rect{fill:var(--paper);stroke:var(--accent)}
 .ct-morph .ct-clip-chip rect{stroke:var(--muted);stroke-dasharray:2 3}
 .ct-morph .ct-clip-chip text{fill:var(--muted)}
+.ck-board{display:block;width:min(100%,730px);height:auto;margin:0 auto}
+.ck-board text{fill:var(--ink);font:13px var(--mono)}
+.ck-board .ck-cap{fill:var(--muted);font-family:inherit;font-size:13px}
+.ck-board .ck-tile{fill:var(--wash);stroke:var(--line)}
+.ck-board .ck-tile[data-intensity="1"]{fill:color-mix(in srgb,var(--accent) 12%,var(--paper))}
+.ck-board .ck-tile[data-intensity="2"]{fill:color-mix(in srgb,var(--accent) 25%,var(--paper))}
+.ck-board .ck-tile[data-intensity="3"]{fill:color-mix(in srgb,var(--accent) 36%,var(--paper))}
+.ck-board .ck-tile[data-intensity="4"]{fill:color-mix(in srgb,var(--accent) 47%,var(--paper))}
+.ck-board .ck-tile[data-intensity="5"]{fill:color-mix(in srgb,var(--accent) 62%,var(--paper))}
+.ck-board .ck-center{stroke:var(--muted);stroke-dasharray:3 4;pointer-events:none}
+.ck-board .ck-hot{stroke:var(--accent);stroke-width:2}
+.ck-board #ck-stamp-outline{fill:none;stroke:var(--accent);stroke-width:2;stroke-dasharray:4 3}
+.ck-board .ck-stamp-tile{fill:var(--paper);stroke:var(--accent);opacity:.85}
 .stable-board{width:100%;border-collapse:collapse;table-layout:fixed;font-size:.81rem}
 .stable-board :is(th,td){text-align:left;padding:6px 9px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 .stable-board th:first-child{width:26%}
@@ -3719,9 +3732,112 @@ function traceTransposeConv(outputPadding,variant=0,impulse=-1){
   return {x,weights,length,stride,padding,beats,y:state,counts,outputPadding};
 }
 globalThis.NNlabTransposeConv=traceTransposeConv;
+function traceCheckerboard(option=0,impulse=-1){
+  const k=option===0?3:4,n=k+4;
+  const x=Array.from({length:3},(_,r)=>Array.from({length:3},(_,c)=>Number(impulse<0||r*3+c===impulse)));
+  const w=Array.from({length:k},(_,r)=>Array.from({length:k},(_,c)=>option===2&&r===0&&c===0?2:1));
+  const empty=()=>Array.from({length:n},()=>Array(n).fill(0)),copy=a=>a.map(row=>row.slice());
+  const y=empty(),count=empty(),frames=[];
+  for(let r=0;r<3;r++)for(let c=0;c<3;c++){
+    const before=copy(y);
+    if(x[r][c])for(let u=0;u<k;u++)for(let v=0;v<k;v++){
+      const row=r*2+u,col=c*2+v;
+      y[row][col]+=x[r][c]*w[u][v];
+      count[row][col]++;
+    }
+    frames.push({r,c,before,after:copy(y)});
+  }
+  const trim=k===3?1:2,inside=y.slice(trim,n-trim).flatMap(row=>row.slice(trim,n-trim));
+  return {x,w,k,n,frames,y,count,trim,min:Math.min(...inside),max:Math.max(...inside)};
+}
+globalThis.NNlabCheckerboard=traceCheckerboard;
+function transposeTopics(mode){
+  return '<div class="mlp-lenses" role="group" aria-label="转置卷积的实验"><button id="ct-topic-path" aria-pressed="'+(mode==="path")+'">边界与相加</button><button id="ct-topic-checker" aria-pressed="'+(mode==="checker")+'">棋盘格从哪来</button></div>';
+}
+function setupCheckerboard(){
+  const host=E("cnn-padding");
+  host.innerHTML=samplingTabs("transpose")+transposeTopics("checker")+
+  '<section class="cnn-stack-sheet" id="ck-panel" aria-labelledby="ck-title">'+
+  '<header class="stack-head"><div><span class="micro">TRANSPOSED CONV / OVERLAP</span><h2 id="ck-title">常量输入，为什么输出像棋盘？</h2></div>'+
+  '<div class="head-controls"><label>卷积核<select id="ck-mode"><option value="0">3 × 3 · 全 1</option><option value="1">4 × 4 · 全 1</option><option value="2">4 × 4 · 左上角改 2</option></select></label></div></header>'+
+  '<p class="stack-note">输入 3 × 3 全 1、步幅 2、无填充。一个输入把整块权重送到输出；移动的虚线框标出它真正覆盖的格子。</p>'+
+  '<svg class="ck-board" viewBox="0 0 740 270" role="img" aria-labelledby="ck-svgt ck-svgd"><title id="ck-svgt">二维转置卷积的重叠累加</title><desc id="ck-svgd"></desc>'+
+  '<text x="20" y="22" class="ck-cap">输入 · 3 × 3</text><text x="166" y="22" class="ck-cap">卷积核</text><text x="420" y="22" class="ck-cap">输出 · 当前累加值</text>'+
+  '<g id="ck-input"></g><g id="ck-weight"></g><g id="ck-output"></g><rect id="ck-center" fill="none" rx="2" class="ck-center"/>'+
+  '<g id="ck-stamp" aria-hidden="true"><rect id="ck-stamp-outline" rx="3"/><g id="ck-stamp-values"></g></g>'+
+  '<text id="ck-range" class="ck-cap" x="22" y="197"></text><text class="ck-cap" x="22" y="224">输出虚线内用于比较，外缘不算。</text>'+
+  '<text id="ck-pair" class="ck-cap" x="22" y="248"></text></svg>'+
+  '<p class="head-detail" id="ck-note" aria-live="polite"></p>'+
+  '<div class="stack-transport"><button id="ck-prev">上一步</button><button class="primary" id="ck-play">连续播放</button><button id="ck-next">下一步</button>'+timelineMarkup("ck")+'</div></section>'+
+  '<details class="stack-code"><summary>PyTorch 复核：输出值与重叠次数分开验证</summary><pre><code id="ck-code"></code></pre>'+
+  '<p><a href="https://distill.pub/2016/deconv-checkerboard/">Odena 等：Deconvolution and Checkerboard Artifacts</a> · 这里仅隔离重叠和权重，不代表每个网络中的棋盘纹都来自同一原因。</p></details>';
+  const mode=E("ck-mode"),play=E("ck-play"),bar=E("ck-seek"),prev=E("ck-prev"),next=E("ck-next");
+  const reduced=matchMedia("(prefers-reduced-motion: reduce)"),OX=420,OY=35,S=27;
+  let data,input,out,stamp,p=0,raf=0,running=false,start=0,previous="",lastCell="";
+  const tile=(x,y,sz,v,cls)=>
+    '<g transform="translate('+x+' '+y+')"><rect class="'+cls+'" width="'+(sz-2)+'" height="'+(sz-2)+'" rx="3"/><text x="'+(sz-2)/2+'" y="'+(sz/2+4)+'" text-anchor="middle">'+v+'</text></g>';
+  const grid=(matrix,x,y,d,cls)=>matrix.flatMap((row,r)=>row.map((v,c)=>tile(x+c*d,y+r*d,d,v,cls))).join("");
+  function build(){
+    data=traceCheckerboard(+mode.value);
+    E("ck-input").innerHTML=grid(data.x,20,36,29,"ck-tile");
+    E("ck-weight").innerHTML=grid(data.w,166,36,29,"ck-tile");
+    E("ck-output").innerHTML=grid(data.y.map(row=>row.map(()=>0)),OX,OY,S,"ck-tile");
+    E("ck-stamp-values").innerHTML=grid(data.w,0,0,S,"ck-stamp-tile");
+    input=[...E("ck-input").children];out=[...E("ck-output").children];stamp=E("ck-stamp");
+    const size=data.k*S-1,inside=(data.n-2*data.trim)*S,edge=E("ck-center");
+    for(const [k,v] of Object.entries({x:OX+data.trim*S-1,y:OY+data.trim*S-1,width:inside,height:inside}))edge.setAttribute(k,v);
+    E("ck-stamp-outline").setAttribute("width",size);E("ck-stamp-outline").setAttribute("height",size);
+    E("ck-code").textContent="import torch\nfrom torch.nn import functional as F\nx = torch.ones(1, 1, 3, 3)\nw = torch.tensor("+JSON.stringify(data.w)+", dtype=x.dtype)[None, None]\ny = F.conv_transpose2d(x, w, stride=2)\ncoverage = F.conv_transpose2d(x, torch.ones_like(w), stride=2)\nprint(y[0, 0])\nprint(coverage[0, 0])";
+    lastCell="";
+  }
+  function render(){
+    const t=Math.max(0,(p-3)/10.25),i=Math.min(8,Math.floor(t)),f=Math.min(1,Math.max(0,t-i)),phase=data.frames[i];
+    const live=p>=3&&p<96,landed=p>=96||f>=.78,ft=Math.min(1,Math.max(0,(f-.08)/.58)),e=ft*ft*(3-2*ft);
+    const x=166+(OX+2*phase.c*S-166)*e,y=36+(OY+2*phase.r*S-36)*e;
+    stamp.setAttribute("transform","translate("+x+" "+y+")");
+    stamp.style.opacity=live&&!landed?"1":"0";
+    const stampId=i+":"+landed+":"+live;
+    if(stampId!==lastCell){
+      lastCell=stampId;
+      const z=landed?phase.after:phase.before;
+      input.forEach((cell,j)=>cell.querySelector("rect").classList.toggle("ck-hot",live&&i===j));
+      out.forEach((cell,j)=>{
+        const v=z[Math.floor(j/data.n)][j%data.n];
+        cell.querySelector('rect').dataset.intensity=Math.min(v,5);
+        cell.querySelector('text').textContent=v;
+      });
+      const msg=p<3?"先看同一张全 1 输入；播放后，按输入格的顺序送出权重。":p>=96?
+        (+mode.value===0?"3 × 3 与步幅 2 不整除：内部有的格只被盖 1 次，有的被盖 4 次。":+mode.value===1?
+        "4 × 4 的内部格都被盖 4 次，边缘仍较少。这个例子只有全 1 权重，均匀重叠才得到均匀值。":
+        "重叠次数仍然是 4；只加重左上角后，内部变成 4 和 5。整除步幅也不保证没有棋盘纹。"):
+        "处理输入第 "+(phase.r+1)+" 行、第 "+(phase.c+1)+" 格：核落在输出左上坐标 ("+(2*phase.r)+", "+(2*phase.c)+")，覆盖到的格子累加。";
+      if(msg!==previous){previous=msg;E("ck-note").textContent=msg;E("ck-svgd").textContent=msg}
+      E("ck-range").textContent=p>=96?"内部数值范围："+data.min+"–"+data.max:"输出大小："+data.n+" × "+data.n;
+      E("ck-pair").textContent=p>=96&&+mode.value>0?"内部重叠次数始终是 4。":"";
+    }
+    bar.max=100;bar.value=Math.round(p);bar.nextElementSibling.textContent=Math.round(p)+"%";
+    bar.setAttribute("aria-valuetext",p>=96?"汇总完成":p<3?"准备":"第 "+(i+1)+" / 9 个输入，"+Math.round(p)+"%");
+    play.textContent=running?"暂停":p>=100?"重播":"连续播放";prev.disabled=p<=0;next.disabled=p>=100;
+  }
+  function stop(){running=false;cancelAnimationFrame(raf);if(activeTimeline===stop)activeTimeline=null;render()}
+  function seek(n){p=n;stop()}
+  function tick(now){p=Math.min(100,(now-start)/54);render();if(p<100&&!host.hidden)raf=requestAnimationFrame(tick);else stop()}
+  play.onclick=()=>{if(running){stop();return}activeTimeline?.();if(reduced.matches){seek(100);return}if(p>=100)p=0;
+    running=true;activeTimeline=stop;start=performance.now()-p*54;render();raf=requestAnimationFrame(tick)};
+  bar.onpointerdown=stop;bar.oninput=()=>seek(+bar.value);
+  const marks=[0,...Array.from({length:9},(_,i)=>3+10.25*(i+.86)),100];
+  prev.onclick=()=>seek([...marks].reverse().find(x=>x<p-.1)??0);
+  next.onclick=()=>seek(marks.find(x=>x>p+.1)??100);
+  mode.onchange=()=>{build();seek(0)};
+  E("ct-topic-path").onclick=()=>{stop();setupTransposeConv();E("ct-topic-path").focus()};
+  for(const [tab,open] of [["padding",setupPaddingLab],["sampling",setupSamplingLab],["fit",setupFirstFit],["coverage",setupCoverageLab]])
+    E("lens-"+tab).onclick=()=>{stop();open();E("lens-"+tab).focus()};
+  build();render();
+}
+
 function setupTransposeConv(){
   const host=E("cnn-padding");
-  host.innerHTML=samplingTabs("transpose")+
+  host.innerHTML=samplingTabs("transpose")+transposeTopics("path")+
   '<section class="cnn-stack-sheet" id="ct-panel" aria-labelledby="ct-title">'+
   '<header class="stack-head"><div><span class="micro">SPATIAL LAB / TRANSPOSED CONV</span><h2 id="ct-title">一个输入值，怎样铺到三个输出格？</h2></div>'+
   '<div class="head-controls"><label>output_padding<select id="ct-extent"><option value="0">0 · 输出 5 格</option><option value="1">1 · 输出 6 格</option></select></label></div></header>'+
@@ -3792,6 +3908,7 @@ function setupTransposeConv(){
   mode.onchange=()=>{build();seek(0)};
   for(const [tab,open] of [["padding",setupPaddingLab],["sampling",setupSamplingLab],["fit",setupFirstFit],["coverage",setupCoverageLab]])
     E("lens-"+tab).onclick=()=>{stop();open();E("lens-"+tab).focus()};
+  E("ct-topic-checker").onclick=()=>{stop();setupCheckerboard();E("ct-topic-checker").focus()};
   build();draw();
 }
 
