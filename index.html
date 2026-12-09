@@ -1232,6 +1232,14 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .re-result code{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 #rnn-endpoints-panel .dw-caption{min-height:2.6em}
 #rnn-endpoints-panel .dw-caption b{flex:none}
+.gru-back-detail[open]>summary{margin-bottom:.6rem}
+.gru-back-panel .gt-reset{stroke:var(--muted);stroke-dasharray:4 3;fill:none}
+.gru-back-panel .gt-detail{font:650 12px var(--mono);fill:var(--ink)}
+.gru-back-panel .gru-timeline{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));border:1px solid var(--line);border-radius:5px;text-align:center}
+.gru-timeline span{padding:4px 0;color:var(--muted);font:12px var(--mono)}
+.gru-timeline span+span{border-inline-start:1px solid var(--line)}
+.gru-timeline b{display:block;padding-top:2px;color:var(--ink);font-weight:650}
+.gru-timeline span[data-now]{background:var(--wash);color:var(--accent)}
 .gru-board{width:min(100%,830px);margin:.25rem auto .4rem}
 .gru-board .gt-cap{font:650 13px var(--font);fill:var(--ink)}
 .gru-board .gt-muted{font:12px var(--font);fill:var(--muted)}
@@ -3206,6 +3214,92 @@ function gruGateTrace(zBias=1.65,rBias=-1.65,inputs=gruInputs,h0=0){
   return {cfg,frames,h0};
 }
 globalThis.NNlabGruGates=gruGateTrace;
+// Scalar local Jacobians; the reverse sweep is for J = h_last, not SGD.
+function gruGradientTrace(zBias=1.65,rBias=-1.65,inputs=gruInputs,h0=0,hold=false){
+  const {cfg,frames}=gruGateTrace(zBias,rBias,inputs,h0);
+  let g=1,fixed=1,zOnly=1;
+  return {frames,cfg,rows:frames.map((f,i)=>({f,t:i+1})).reverse().map(({f,t})=>{
+    const dz=f.z*(1-f.z)*cfg.wh[1],dr=f.r*(1-f.r)*cfg.wh[0];
+    const dzTerm=(f.prev-f.n)*dz,k=(1-f.z)*(1-f.n*f.n);
+    const candidateFlat=k*f.r*cfg.wh[2],candidateGate=k*dr*f.prior;
+    const local=[f.z,hold?0:dzTerm,candidateFlat+(hold?0:candidateGate)];
+    const terms=local.map(v=>g*v),from=g;
+    g=terms.reduce((sum,v)=>sum+v,0);
+    fixed*=f.z+candidateFlat;
+    zOnly*=f.z;
+    return {t,from,terms,local,to:g,fixed,zOnly,candidateFlat,candidateGate,dzTerm};
+  })};
+}
+globalThis.NNlabGruGradient=gruGradientTrace;
+function setupGruGradient(biases){
+  const detail=E("gt-grad-detail"),host=E("gt-grad-host"),check=E("gg-freeze"),range=E("gg-seek"),
+    play=E("gg-play"),media=matchMedia("(prefers-reduced-motion: reduce)"),ms=10200;
+  let model,p=0,running=false,raf,start=0,past="";
+  const fmt=v=>(Math.abs(v)<.00005?0:v).toFixed(4);
+  const prep=()=>{
+    const hold=check.checked;
+    model=gruGradientTrace(...biases(),gruInputs,0,hold);
+    const {wi,wh,bi,bh}=model.cfg;
+    E("gg-check-code").textContent=`import torch
+D = torch.float64
+wi = torch.tensor(${JSON.stringify(wi)}, dtype=D)
+wh = torch.tensor(${JSON.stringify(wh)}, dtype=D)
+bi = torch.tensor(${JSON.stringify(bi)}, dtype=D)
+bh = torch.tensor(${JSON.stringify(bh)}, dtype=D)
+states = [torch.tensor(0., dtype=D, requires_grad=True)]
+for x in ${JSON.stringify(gruInputs)}:
+    h = states[-1]
+    r, z = (wi[:2] * x + bi[:2] + wh[:2] * h + bh[:2]).sigmoid()
+${hold?"    r, z = r.detach(), z.detach()\n":""}    n = torch.tanh(wi[2] * x + bi[2] + r * (wh[2] * h + bh[2]))
+    states.append(z * h + (1 - z) * n)
+for t, g in enumerate(torch.autograd.grad(states[-1], states)):
+    print(t, round(float(g), 4))`;
+  };
+  function render(){
+    const n=model.rows.length,t=Math.min(n-1,Math.floor(p*n/100)),f=p>=100?1:p*n/100-t;
+    const row=model.rows[t],closed=f>=.85;
+    const u=Math.max(0,Math.min(1,(f-.20)/.60)),v=u*u*(3-2*u);
+    E("gg-arrow-note").textContent="从 h_"+row.t+" 回到 h_"+(row.t-1);
+    E("gg-from").textContent=fmt(row.from);
+    E("gg-to").textContent=closed?fmt(row.to):"待汇合";
+    row.terms.forEach((num,i)=>{
+      const path=E("gg-path-"+i),dot=E("gg-chip-"+i),xy=path.getPointAtLength(v*path.getTotalLength());
+      dot.setAttribute("transform",`translate(${xy.x} ${xy.y})`);
+      dot.setAttribute("opacity",f>.20&&!closed?1:0);
+      dot.lastElementChild.textContent=fmt(num);
+      E("gg-branch-"+i).textContent="局部 "+fmt(row.local[i]);
+    });
+    E("gg-ledger").innerHTML=Array.from({length:n+1},(_,i)=>{
+      const row=i<n?model.rows[n-1-i]:null,known=i===n||i>=n-t||closed&&i===n-t-1;
+      return `<span ${i===n-t-1?"data-now":""}>h<sub>${i}</sub><b>${known?fmt(row?.to??1):"·"}</b></span>`;
+    }).join("");
+    const note=closed?"三路相加 = "+row.terms.map(fmt).join(" + ")+" = "+fmt(row.to)+"。只把更新门连乘到这里会得到 "+fmt(row.zOnly)+"。":
+      "入站梯度 "+fmt(row.from)+" 分别乘三条支路的局部导数；改写支路经过候选 n，和门值变化是两件事。";
+    const desc=check.checked?"门值当常量：更新门反馈为零；候选仍可直接读取旧状态。":"完整梯度：门对旧状态的依赖也参与反传。";
+    if(note+desc!==past){E("gg-note").textContent=note;E("gg-desc").textContent=desc;past=note+desc}
+    range.max=100;range.value=Math.round(p);range.nextElementSibling.textContent=Math.round(p)+"%";
+    range.setAttribute("aria-valuetext","从 h_"+row.t+" 回到 h_"+(row.t-1)+"，"+Math.round(p)+"%");
+    play.textContent=running?"暂停":p>=100?"重播":"连续播放";
+    E("gg-prev").disabled=p<=0;E("gg-next").disabled=p>=100;
+  }
+  function stop(){running=false;cancelAnimationFrame(raf);if(activeTimeline===stop)activeTimeline=null;render()}
+  function seek(value){p=value;stop()}
+  function tick(now){p=Math.min(100,100*(now-start)/ms);render();if(p<100&&detail.open&&host.isConnected)raf=requestAnimationFrame(tick);else if(host.isConnected)stop()}
+  play.onclick=()=>{if(running){stop();return}activeTimeline?.();if(p>=100)p=0;
+    if(host.getBoundingClientRect().bottom>innerHeight)framePlayback(host);
+    if(media.matches){seek(100);return}
+    running=true;activeTimeline=stop;start=performance.now()-p*ms/100;raf=requestAnimationFrame(tick);render();
+  };
+  range.onpointerdown=stop;range.oninput=()=>seek(+range.value);
+  const marks=[0,...Array.from({length:7},(_,i)=>[100*(i+.44)/7,100*(i+.9)/7]).flat(),100];
+  E("gg-prev").onclick=()=>seek([...marks].reverse().find(v=>v<p-.1)??0);
+  E("gg-next").onclick=()=>seek(marks.find(v=>v>p+.1)??100);
+  detail.querySelector("summary").onclick=()=>{if(!detail.open){activeTimeline?.();requestAnimationFrame(()=>{if(detail.open&&!running)framePlayback(host)})}};
+  detail.ontoggle=()=>{if(!detail.open&&running)stop()};
+  check.onchange=()=>{prep();seek(p)};
+  prep();render();
+  return ()=>{prep();seek(0)};
+}
 function setupGruGates(host){
   host.innerHTML=`
   <header class="stack-head"><div><span class="micro">RNN / GATED RECURRENT UNIT</span><h3>GRU：上一拍的信息从哪条路留下？</h3></div>
@@ -3237,6 +3331,29 @@ function setupGruGates(host){
   </svg>
   <p class="head-detail" id="gt-note" aria-live="polite"></p>
   <div class="stack-transport"><button id="gt-prev">上一步</button><button id="gt-play" class="primary">连续播放</button><button id="gt-next">下一步</button>${timelineMarkup("gt")}</div>
+  <details class="stack-code gru-back-detail" id="gt-grad-detail"><summary>进阶 · GRU 反向：梯度会只乘更新门 z 吗？</summary>
+  <section class="gru-back-panel epoch-panel" id="gt-grad-host">
+    <header class="stack-head"><div><span class="micro">RNN / GRADIENT FLOW</span><h3>从最后一拍向前追，梯度在每拍分三路</h3></div>
+    <label><input type="checkbox" id="gg-freeze">固定 r、z 的值做对照</label></header>
+    <p class="stack-note">沿用上面七拍，令 J = h₇。固定门值只改变反向，不改变任何一拍的前向输出。这里不更新参数。</p>
+    <svg class="ck-board gru-board" viewBox="0 0 830 216" role="img" aria-labelledby="gg-fig gg-desc">
+     <title id="gg-fig">GRU 的直接保留、更新门反馈和候选三条梯度路径</title><desc id="gg-desc"></desc>
+     <text x="18" y="22" class="gt-cap" id="gg-arrow-note"></text>
+     <text x="18" y="200" class="gt-muted">从右往左；三份走完才合并，下一个时间步接着使用合计。</text>
+     <path id="gg-path-0" class="gt-old" d="M646 104C599 104 614 44 475 44H360C234 44 242 104 150 104"/>
+     <path id="gg-path-1" class="gt-reset" d="M646 104H150"/>
+     <path id="gg-path-2" class="gt-new" d="M646 104C599 104 614 165 475 165H360C234 165 242 104 150 104"/>
+     <g transform="translate(647 79)"><rect class="gt-node" width="160" height="50" rx="5"/><text x="80" y="17" text-anchor="middle" class="gt-muted">收到的状态梯度</text><text x="80" y="38" text-anchor="middle" class="gt-detail" id="gg-from"></text></g>
+     <g transform="translate(17 79)"><rect class="gt-current" width="132" height="50" rx="5"/><text x="66" y="31" text-anchor="middle" id="gg-to"></text></g>
+     ${["直达保留 · z","门反馈 · (h旧−n) × ∂z/∂h旧","候选改写 · (1−z) × ∂n/∂h旧"].map((label,i)=>`<text x="420" y="${26+i*60}" text-anchor="middle" class="gt-cap">${label}</text><text x="620" y="${26+i*60}" text-anchor="end" class="gt-muted" id="gg-branch-${i}"></text>`).join("")}
+     ${["gt-old","gt-reset","gt-new"].map((cls,i)=>`<g class="gt-token" id="gg-chip-${i}" aria-hidden="true"><rect class="${cls}" x="-30" y="-10" width="60" height="20" rx="4"/><text text-anchor="middle" y="4"></text></g>`).join("")}
+    </svg>
+    <div id="gg-ledger" class="gru-timeline" aria-label="各时间步收到的状态梯度"></div>
+    <p class="head-detail" id="gg-note"></p>
+    <div class="stack-transport"><button id="gg-prev">上一步</button><button id="gg-play" class="primary">连续播放</button><button id="gg-next">下一步</button>${timelineMarkup("gg")}</div>
+    <p class="stack-note">候选路径里，r 本身也依赖旧状态；固定门值后，r × Wₕₙ 这一部分仍在。</p>
+    <details class="stack-code"><summary>用 PyTorch autograd 复核每拍的梯度</summary><pre><code id="gg-check-code"></code></pre></details>
+  </section></details>
   <details class="stack-code"><summary>用相同的 PyTorch GRUCell 参数复核</summary><pre><code id="gt-code"></code></pre>
     <p>这里让同一层做七次前向，不训练。PyTorch 先做循环项的线性变换，再用 r 乘该结果。参考 <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.GRUCell.html">PyTorch GRUCell</a>。</p></details>`;
   const zs=E("gt-z"),rs=E("gt-r"),range=E("gt-seek"),play=E("gt-play"),reduced=matchMedia("(prefers-reduced-motion: reduce)");
@@ -3294,7 +3411,8 @@ function setupGruGates(host){
   const marks=[0,...Array.from({length:7},(_,i)=>[100*(i+.42)/7,100*(i+.86)/7]).flat(),100];
   E("gt-prev").onclick=()=>seek([...marks].reverse().find(v=>v<p-.1)??0);
   E("gt-next").onclick=()=>seek(marks.find(v=>v>p+.1)??100);
-  zs.onchange=rs.onchange=()=>{build();seek(0)};
+  const resetGradient=setupGruGradient(()=>[+zs.value,+rs.value]);
+  zs.onchange=rs.onchange=()=>{build();seek(0);resetGradient()};
   build();render();
 }
 
