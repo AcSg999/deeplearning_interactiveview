@@ -9393,12 +9393,83 @@ function setupMlpDecay(host){
   E("wd-rate").onchange=E("wd-field").onchange=choose;choose();return tl;
 }
 
+// One scheduler call per optimizer update, not per epoch.
+function mlpScheduleTrace(useSchedule){
+  const peak=.12,floor=.012,warm=3,total=15;
+  const lr=t=>!useSchedule?peak:t<warm?peak*(.25+.75*t/warm):
+    floor+(peak-floor)*.5*(1+Math.cos(Math.PI*(t-warm)/(total-warm)));
+  const loss=p=>epochExamples.reduce((s,q)=>s+differentiate(p,q.x,q.y).loss,0)/3;
+  let p=copy(initial);
+  const data=[{p,mean:loss(p),next:lr(0)}];
+  for(let t=0;t<total;t++){
+    const q=epochExamples[t%3],prior=p,g=differentiate(p,q.x,q.y).grad,rate=lr(t);
+    p=update(p,g,rate);
+    data.push({p,prior,g,lr:rate,next:lr(t+1),mean:loss(p),epoch:Math.floor(t/3)+1,sample:q.id});
+  }
+  return data;
+}
+function setupMlpSchedule(host){
+  host.innerHTML='<header class="stack-head"><div><span class="micro">OPTIMIZER / LR SCHEDULE</span><h2>学习率：这一拍用哪个 η？</h2></div></header>'+
+    '<p class="stack-note">同一 MLP、同一 SGD。固定 0.12 对照线性预热 3 次更新，随后余弦下降。每轮 A → B → C，共 5 轮。</p>'+
+    '<div class="wd-pair"><svg id="sc-map" class="ls-map wd-map" viewBox="0 0 600 216" role="img" aria-label="学习率从计划曲线移到本次参数更新"></svg>'+
+    '<div><span class="micro">每轮平均训练损失 / FIXED · SCHEDULE</span><div id="sc-curve" class="res-epoch-chart"></div><p id="sc-read" class="head-detail"></p></div></div>'+
+    '<p id="sc-note" class="head-detail" aria-live="polite"></p>'+
+    '<div class="stack-transport"><button id="sc-prev">上一步</button><button id="sc-play" class="primary">连续播放</button><button id="sc-next">下一步</button>'+timelineMarkup("sc")+'</div>'+
+    '<details class="stack-code"><summary>PyTorch：如何接上 warmup，再接 cosine？</summary><pre><code id="sc-code"></code></pre>'+
+    '<p>横轴为更新次数，不是 epoch；η₁ 在第一次更新前已设好。<a href="https://docs.pytorch.org/docs/stable/generated/torch.optim.lr_scheduler.SequentialLR.html">SequentialLR</a> · <a href="https://docs.pytorch.org/docs/stable/optim.html#how-to-adjust-learning-rate">官方调用顺序</a></p></details>';
+  const flat=mlpScheduleTrace(false),schedule=mlpScheduleTrace(true),svg=E("sc-map");
+  const fmt=v=>Number(v).toFixed(4).replace("-","−");
+  const px=i=>57+(i-1)*29,py=v=>110-570*v;
+  let at=0,ticket=0;
+  function draw(i,move=false){
+    at=i;cancelAnimationFrame(ticket);const q=schedule[i],used=q.lr??q.next;
+    const j=i||1,x=px(j),y=py(used);
+    const moving=move&&i>0&&!matchMedia("(prefers-reduced-motion: reduce)").matches;
+    svg.innerHTML='<path fill="none" d="M57 22V111H502 M57 '+py(.12)+'H492" class="ls-guide"/>'+
+      '<polyline fill="none" stroke="var(--accent)" stroke-width="2.4" points="'+Array.from({length:16},(_,k)=>px(k+1)+","+py(schedule[k].next)).join(" ")+'"/>'+
+      '<g class="ls-labels"><text x="96" y="24">预热</text><text x="315" y="24">余弦下降</text><text x="497" y="37">固定 η = .12（虚线）</text>'+
+      '<text x="74" y="130">更新 1</text><text x="151" y="130">4</text><text x="492" y="130">16 · 未执行</text></g>'+
+      '<circle cx="'+x+'" cy="'+y+'" r="5" fill="var(--accent)"/><path fill="none" d="M65 174H537" class="ls-guide"/>'+
+      '<g class="ls-labels"><text x="105" y="197">本步 η</text><text x="265" y="197">偏置梯度 g</text><text x="472" y="197">输出偏置 c → c − ηg</text></g>'+
+      '<g id="sc-rate-chip" transform="translate(105 164)"><rect x="-33" y="-12" rx="4" width="66" height="24" class="ls-key"/>'+
+      '<text y="1" dominant-baseline="central">'+fmt(used)+'</text></g>'+
+      '<g class="ls-labels"><text x="265" y="169">'+(i?fmt(q.g.c):"尚未求梯度")+'</text><text x="470" y="169">'+(i?fmt(q.prior.c)+(moving?" → …":" → "+fmt(q.p.c)):fmt(q.p.c))+'</text></g>';
+    const ymax=flat[0].mean*1.10, gx=k=>34+43*k, gy=v=>103-81*v/ymax;
+    E("sc-curve").innerHTML='<svg viewBox="0 0 266 126" role="img" aria-label="固定学习率与调度学习率的轮末训练损失"><path d="M34 15V103H253"/>'+
+      '<text x="17" y="103">0</text>'+Array.from({length:6},(_,k)=>'<text x="'+gx(k)+'" y="119" text-anchor="middle">'+k+'</text>').join("")+
+      [flat,schedule].map((a,k)=>'<polyline style="stroke:'+(k?'var(--accent)':'var(--ink)')+';stroke-dasharray:'+(k?'none':'4 2')+'" points="'+a.filter((_,n)=>n%3===0&&n<=i).map((v,n)=>gx(n)+","+gy(v.mean)).join(" ")+'"/>').join("")+'</svg>';
+    E("sc-read").textContent=(i?"第 "+q.epoch+" 轮 / 5 · 样本 "+q.sample:"训练前")+"｜固定 "+fmt(flat[i].mean)+" · 调度 "+fmt(q.mean);
+    E("sc-note").textContent=!i?"更新前 η = "+fmt(q.next)+"。调度器不算梯度，只给下一次 SGD 设置 η。":
+      "更新 "+i+" 先用 "+fmt(q.lr)+"；optimizer.step() 后，scheduler.step() 才把 η 设为 "+fmt(q.next)+(i===15?"（本实验不执行第 16 步）。":"，供下一步用。");
+    if(!moving)return;
+    const token=E("sc-rate-chip");let t0;
+    function tick(now){
+      if(!token.isConnected)return;
+      t0??=now;const a=Math.min(1,(now-t0)/410),m=a*a*(3-2*a);
+      token.setAttribute("transform","translate("+(x+(105-x)*m)+" "+(y+(164-y)*m)+")");
+      if(a<1)ticket=requestAnimationFrame(tick);else draw(i);
+    }
+    token.setAttribute("transform","translate("+x+" "+y+")");ticket=requestAnimationFrame(tick);
+  }
+  E("sc-code").textContent="import torch\nfrom torch.optim.lr_scheduler import LinearLR, CosineAnnealingLR, SequentialLR\n"+
+    "p = torch.nn.Parameter(torch.tensor(1.0))  # Minimal example, replace with model parameters\n"+
+    "opt = torch.optim.SGD([p], lr=0.12)\n"+
+    "warm = LinearLR(opt, start_factor=0.25, total_iters=3)\n"+
+    "cool = CosineAnnealingLR(opt, T_max=12, eta_min=0.012)\n"+
+    "schedule = SequentialLR(opt, [warm, cool], milestones=[3])\n"+
+    "for epoch in range(5):\n    for y in (0.5, -0.2, 0.8):\n        opt.zero_grad()\n        ((p-y)**2/2).backward()\n        print(opt.param_groups[0]['lr'])  # Used for THIS update\n        opt.step()\n        schedule.step()  # Set step k+1, not step k";
+  connectTimeline({prefix:"sc",playId:"sc-play",prevId:"sc-prev",nextId:"sc-next",position:()=>at,end:()=>15,
+    render:draw,advance:i=>draw(i,true),interval:650,holdLast:true,onStart:()=>framePlayback(host),onPause:()=>draw(at),
+    label:i=>i?"第 "+schedule[i].epoch+" 轮 · 更新 "+i:"训练前"});
+  draw(0);
+}
+
 function setupMlpEpochs(){
   const lab=E("lab");
   const manual=lab.querySelector(".lab");
   const header=lab.querySelector(".lab-lead");
   header.insertAdjacentHTML("afterend",'<div class="mlp-lenses" role="group" aria-label="选择实验">'+
-    '<button id="show-epochs" aria-pressed="true">连续训练 · 5 个 epoch</button><button id="show-step" aria-pressed="false">拆解一步 · 前向与反向</button><button id="show-reduction" aria-pressed="false">合成一批 · mean / sum</button><button id="show-bias" aria-pressed="false">学习率 · 走多远</button><button id="show-momentum" aria-pressed="false">动量 · 跨轮缓冲</button><button id="show-adam" aria-pressed="false">Adam · 初值校正</button><button id="show-decay" aria-pressed="false">AdamW · 解耦衰减</button><button id="show-activation" aria-pressed="false">反传 · 激活门</button></div>'+
+    '<button id="show-epochs" aria-pressed="true">连续训练 · 5 个 epoch</button><button id="show-step" aria-pressed="false">拆解一步 · 前向与反向</button><button id="show-reduction" aria-pressed="false">合成一批 · mean / sum</button><button id="show-bias" aria-pressed="false">学习率 · 走多远</button><button id="show-momentum" aria-pressed="false">动量 · 跨轮缓冲</button><button id="show-adam" aria-pressed="false">Adam · 初值校正</button><button id="show-decay" aria-pressed="false">AdamW · 解耦衰减</button><button id="show-schedule" aria-pressed="false">学习率曲线 · 预热 / 余弦</button><button id="show-activation" aria-pressed="false">反传 · 激活门</button></div>'+
     '<section id="epoch-panel" class="sim-card epoch-panel" aria-label="MLP 五轮训练">'+
     '<div class="epoch-title"><div><span class="micro">训练实验 / MLP</span><h3>同一组参数，五次遍历</h3></div><span class="phase-tag" id="epoch-badge"></span></div>'+
     '<p class="epoch-intro">每轮按 A → B → C 遍历三条样本。每条样本更新一次；轮末用同一组参数对三条样本重新求平均损失，不更新。</p>'+
@@ -9410,7 +9481,7 @@ function setupMlpEpochs(){
     '<section id="red-player" class="sim-card epoch-panel" aria-label="小批量损失归约" hidden></section>'+
     '<section id="bias-player" class="sim-card epoch-panel" aria-label="一维偏置的学习率对照" hidden></section>'+
     '<section id="mom-player" class="sim-card epoch-panel" aria-label="MLP 动量比较" hidden></section>'+
-    '<section id="adam-player" class="sim-card epoch-panel" aria-label="Adam 初值校正比较" hidden></section><section id="wd-player" class="sim-card epoch-panel" aria-label="Adam 与 AdamW 比较" hidden></section><section id="rgt-player" class="sim-card epoch-panel" aria-label="激活门训练对照" hidden></section>');
+    '<section id="adam-player" class="sim-card epoch-panel" aria-label="Adam 初值校正比较" hidden></section><section id="wd-player" class="sim-card epoch-panel" aria-label="Adam 与 AdamW 比较" hidden></section><section id="sc-player" class="sim-card epoch-panel" aria-label="学习率预热与余弦下降" hidden></section><section id="rgt-player" class="sim-card epoch-panel" aria-label="激活门训练对照" hidden></section>');
   header.textContent="先看参数怎样跨轮累积，再放慢，拆开一次更新。";
   const trace=mlpEpochTrace(), points=trace.filter(f=>f.mean!==undefined);
   const max=points[0].mean, fmt4=x=>x.toFixed(4);
@@ -9442,14 +9513,14 @@ function setupMlpEpochs(){
     }});
   const panel=E("epoch-panel");
   const reduction=E("red-player"),bias=E("bias-player");
-  setupMlpReduction();setupMlpBiasStudy();setupMlpMomentum(E("mom-player"));setupMlpAdam(E("adam-player"));setupReluGate(E("rgt-player"));setupMlpDecay(E("wd-player"));
+  setupMlpReduction();setupMlpBiasStudy();setupMlpMomentum(E("mom-player"));setupMlpAdam(E("adam-player"));setupReluGate(E("rgt-player"));setupMlpDecay(E("wd-player"));setupMlpSchedule(E("sc-player"));
   function select(view){
     activeTimeline?.();
-    panel.hidden=view!=="epochs";manual.hidden=view!=="step";reduction.hidden=view!=="reduction";bias.hidden=view!=="bias";E("mom-player").hidden=view!=="momentum";E("adam-player").hidden=view!=="adam";E("rgt-player").hidden=view!=="activation";E("wd-player").hidden=view!=="decay";
-    for(const key of ["epochs","step","reduction","bias","momentum","adam","decay","activation"])E("show-"+key).setAttribute("aria-pressed",String(key===view));
+    panel.hidden=view!=="epochs";manual.hidden=view!=="step";reduction.hidden=view!=="reduction";bias.hidden=view!=="bias";E("mom-player").hidden=view!=="momentum";E("adam-player").hidden=view!=="adam";E("rgt-player").hidden=view!=="activation";E("wd-player").hidden=view!=="decay";E("sc-player").hidden=view!=="schedule";
+    for(const key of ["epochs","step","reduction","bias","momentum","adam","decay","schedule","activation"])E("show-"+key).setAttribute("aria-pressed",String(key===view));
   }
   E("epoch-reset").onclick=()=>epochTimeline.seek(0);
-  for(const key of ["epochs","step","reduction","bias","momentum","adam","decay","activation"])E("show-"+key).onclick=()=>select(key);
+  for(const key of ["epochs","step","reduction","bias","momentum","adam","decay","schedule","activation"])E("show-"+key).onclick=()=>select(key);
   select("epochs");
   paintEpoch(0);
 }
