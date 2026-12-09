@@ -452,6 +452,14 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 #mom-vectors .mom-gradient{fill:var(--accent)}
 #mom-vectors .mom-total{fill:var(--ink)}
 @media(prefers-reduced-motion:reduce){#mom-vectors .mom-piece{transition:none}}
+#adam-flow{display:block;width:100%;height:auto;max-height:132px;margin:4px 0 5px;border:1px solid var(--line);border-radius:6px;background:var(--wash)}
+#adam-flow text{font:10.5px var(--mono);fill:var(--muted);text-anchor:middle;dominant-baseline:middle}
+#adam-flow .flow-guide{stroke:var(--line);stroke-width:1.25;fill:none;stroke-dasharray:3 3}
+#adam-flow .flow-chip{fill:var(--surface);stroke:var(--line)}
+#adam-flow .flow-main{fill:var(--ink);font-weight:700}
+#adam-flow [data-lane="one"] .flow-chip{stroke:var(--accent)}
+#adam-flow [data-out] text{fill:var(--accent);font-weight:700}
+#adam-player .epoch-readout #adam-note{margin:.41rem 0 0}
 
 .epoch-readout p{margin:3px 0;font-size:.82rem;min-height:2.7em;color:var(--muted)}
 .epoch-readout dl{margin:0;font:12px var(--mono)}
@@ -8319,16 +8327,65 @@ function mlpAdamTrace(correct=true){
 globalThis.NNlabAdam=Object.freeze({trace:mlpAdamTrace,examples:()=>structuredClone(epochExamples)});
 function setupMlpAdam(host){
   const adam=mlpAdamTrace(),raw=mlpAdamTrace(false);
-  let at=0,field="c";
+  let at=0,field="c",moves=[];
+  const flow=`<svg id="adam-flow" viewBox="0 0 360 132" role="img">
+    <text x="55" y="17">滑动量</text><text x="166" y="17">校正零初值</text><text x="281" y="17">更新比例</text>
+    <path class="flow-guide" d="M56 53H166L281 46 M56 87H166L281 88 M223 66H337"/>
+    <text x="55" y="34">m / v</text><text id="adam-flow-div" x="166" y="34">÷ (1 − βᵗ)</text>
+    <text x="281" y="33">m̂</text><text x="281" y="104">√v̂ + ε</text>
+    <g data-lane="one"><rect class="flow-chip" x="-45" y="-10" width="90" height="20" rx="4"/>
+      <text class="flow-main" data-state="raw"></text><text class="flow-main" data-state="final"></text></g>
+    <g data-lane="two"><rect class="flow-chip" x="-45" y="-10" width="90" height="20" rx="4"/>
+      <text class="flow-main" data-state="raw"></text><text class="flow-main" data-state="corrected"></text><text class="flow-main" data-state="final"></text></g>
+    <g data-out><text x="281" y="119" id="adam-flow-update"></text></g>
+  </svg>`;
   host.innerHTML='<div class="epoch-title"><div><span class="micro">OPTIMIZER / ADAM</span><h3>两个滑动量，合成一次更新</h3></div><span id="adam-badge" class="phase-tag"></span></div>'+
     '<div class="controls res-mode"><label>观察参数 <select id="adam-field"><option value="c">输出偏置 c</option><option value="v">读出 v₁</option><option value="w">首个权重 W₁₁</option></select></label></div>'+
     '<div class="epoch-body"><figure><figcaption>平均训练损失 · 初始与轮末</figcaption><div class="res-epoch-chart" id="adam-chart"></div><p class="micro"><span style="color:var(--accent)">● Adam</span>　<span style="color:var(--ink)">○ 不校正（教学对照）</span></p><p id="adam-loss"></p></figure>'+
-    '<div class="epoch-readout"><p class="micro">THIS UPDATE</p><strong id="adam-label"></strong><div id="adam-detail" class="res-summary"></div><p id="adam-note"></p></div></div>'+
+    '<div class="epoch-readout"><p class="micro">THIS UPDATE</p><strong id="adam-label"></strong>'+flow+'<div id="adam-detail" class="res-summary"></div><p id="adam-note"></p></div></div>'+
     '<div class="epoch-control"><button id="adam-prev">上一步</button><button id="adam-play" class="primary">连续播放</button><button id="adam-next">下一步</button><button id="adam-reset">复位</button>'+timelineMarkup("adam")+'</div>'+
     '<p class="epoch-note">同初值和样本顺序，5 轮 × 3 步。η = 0.03；β₁ = 0.9，β₂ = 0.999，ε = 10⁻⁸。不校正是自定义对照，并非 PyTorch 开关；无权重衰减。<a href="https://docs.pytorch.org/docs/stable/generated/torch.optim.Adam">PyTorch Adam</a></p>';
   const fmt=x=>x===0?"0":Math.abs(x)<.001?x.toExponential(2):x.toFixed(4);
   const read=p=>field==="c"?p.c:field==="v"?p.v[0]:p.w[0][0],X=k=>38+k*61;
   const max=Math.max(.001,...[adam,raw].flatMap(seq=>seq.filter((_,i)=>i%3===0).map(q=>q.mean)));
+  const motion=matchMedia("(prefers-reduced-motion: reduce)");
+  function drawFlow(q,i){
+    moves.forEach(a=>a.cancel());moves=[];
+    const board=E("adam-flow");
+    const raw=[read(q.m),read(q.v)],corrected=i?[read(q.mHat),read(q.vHat)]:[0,0];
+    const terminal=[corrected[0],i?Math.sqrt(corrected[1])+1e-8:0];
+    const p=i?read(q.prior):read(q.p),delta=read(q.p)-p;
+    const duration=805, easing="cubic-bezier(.26,.65,.30,1)";
+    const anim=(el,frames)=>moves.push(el.animate(frames,{duration,fill:"none"}));
+    const trace=i&&!motion.matches;
+    for(const [j,tag] of ["one","two"].entries()){
+      const node=board.querySelector('[data-lane="'+tag+'"]');
+      const step=[node.querySelector('[data-state="raw"]'),node.querySelector('[data-state="corrected"]'),node.querySelector('[data-state="final"]')];
+      const start=j?87:53,finish=j?88:46, pos=(x,y)=>"translate("+x+"px,"+y+"px)";
+      const place=pos(i?281:56,i?finish:start);
+      node.style.transform=place;
+      node.dataset.raw=raw[j];node.dataset.corrected=corrected[j];node.dataset.output=terminal[j];
+      step[0].textContent=fmt(raw[j]);step[0].style.opacity=i?0:1;
+      if(step[1]){step[1].textContent=fmt(corrected[j]);step[1].style.opacity=0}
+      step[2].textContent=fmt(terminal[j]);step[2].style.opacity=i?1:0;
+      if(trace){
+        anim(node,[{transform:pos(56,start),offset:0},{transform:pos(56,start),offset:.09,easing},
+          {transform:pos(166,start),offset:.43},{transform:pos(166,start),offset:.60,easing},
+          {transform:place,offset:.89},{transform:place,offset:1}]);
+        anim(step[0],[{opacity:1,offset:0},{opacity:1,offset:.43},{opacity:0,offset:.50},{opacity:0,offset:1}]);
+        if(step[1])anim(step[1],[{opacity:0,offset:0},{opacity:0,offset:.43},{opacity:1,offset:.50},{opacity:1,offset:.89},{opacity:0,offset:.95},{opacity:0,offset:1}]);
+        const from=step[1] ? .89 : .43, end=step[1] ? .95 : .50;
+        anim(step[2],[{opacity:0,offset:0},{opacity:0,offset:from},{opacity:1,offset:end},{opacity:1,offset:1}]);
+      }
+    }
+    const result=board.querySelector('[data-out]');
+    E("adam-flow-update").textContent=i?"Δθ "+(delta>0?"+":"")+fmt(delta):"等待梯度";
+    result.dataset.delta=delta;
+    if(trace)anim(result,[{opacity:0,offset:0},{opacity:0,offset:.90},{opacity:1,offset:1}]);
+    board.setAttribute("aria-label",i?"一阶量 "+fmt(raw[0])+" 除以 "+fmt(q.b1)+" 得 "+fmt(corrected[0])+
+      "；二阶量 "+fmt(raw[1])+" 除以 "+fmt(q.b2)+" 得 "+fmt(corrected[1])+"；开方加 ε 得 "+fmt(terminal[1])+
+      "；参数变化 "+fmt(delta):"初始时，两个滑动量均为零。");
+  }
   function paint(i){
     at=i;const a=adam[i],b=raw[i],k=Math.floor(i/3);
     const line=(seq,ink,dash)=>Array.from({length:k+1},(_,n)=>[X(n),114-83*seq[n*3].mean/max])
@@ -8343,12 +8400,13 @@ function setupMlpAdam(host){
     const rows=i?[["当前梯度 g",fmt(read(a.grad))],["一阶量 m → m̂",fmt(read(a.m))+" → "+fmt(read(a.mHat))],
       ["平方梯度 v → v̂",fmt(read(a.v))+" → "+fmt(read(a.vHat))],["Adam 参数",fmt(read(a.prior))+" → "+fmt(read(a.p))],
       ["不校正参数",fmt(read(b.prior))+" → "+fmt(read(b.p))]]:[["共同参数初值",fmt(read(a.p))],["两个滑动量 m、v","0 · 0"]];
+    drawFlow(a,i);
     E("adam-detail").innerHTML=rows.map(([name,val])=>'<div><b>'+name+'</b><code>'+val+'</code></div>').join("");
     E("adam-note").textContent=!i?"m 累积梯度方向；v 累积平方梯度，不是梯度方差。":
       "本步分别除以 "+fmt(a.b1)+" 和 "+fmt(a.b2)+"，再用 m̂ / (√v̂ + ε) 更新。"+(i===1?"零初值对首步影响最大。":"步数和两个滑动量跨轮保留。");
   }
   const tl=connectTimeline({prefix:"adam",playId:"adam-play",prevId:"adam-prev",nextId:"adam-next",position:()=>at,end:()=>15,
-    render:paint,interval:620,label:i=>i?"第 "+adam[i].epoch+" 轮，样本 "+adam[i].sample:"初始权重",onStart:()=>framePlayback(host)});
+    render:paint,interval:950,label:i=>i?"第 "+adam[i].epoch+" 轮，样本 "+adam[i].sample:"初始权重",onStart:()=>framePlayback(host)});
   E("adam-field").onchange=e=>{field=e.target.value;paint(at)};
   E("adam-reset").onclick=()=>{field="c";E("adam-field").value="c";tl.seek(0)};
   paint(0);
