@@ -1477,6 +1477,10 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .ls-map .q rect{stroke:var(--accent);stroke-dasharray:2 2}
 .ls-map .ls-plus{fill:var(--mint);stroke:var(--accent)}
 .ls-map .ls-minus{stroke:var(--accent);stroke-dasharray:3 2}
+.cam-map{max-height:270px}
+.cam-map .cam-pos{fill:var(--mint);stroke:var(--accent)}
+.cam-map .cam-neg{fill:var(--surface);stroke:var(--backward);stroke-dasharray:3 2}
+.cam-map .cam-chip rect{stroke-width:1.7}
 .ia-map{max-height:280px}
 .ia-map .ia-closed{fill:var(--wash);stroke-dasharray:3 3}
 .ia-map .ia-loss{fill:var(--accent)}
@@ -5819,6 +5823,95 @@ function setupLossMean(){
   view(0);
 }
 
+// Identity for an affine classifier directly after global average pooling:
+// logit_c = b_c + mean_xy(sum_k(w_ck * A_kxy)). No gradients or rectification.
+function traceCam(c,useBias){
+  const maps=[[[4,3,0],[1,0,1]],[[0,1,4],[0,3,1]]];
+  const weights=[[1.5,-.75],[-.5,1.25]][c],bias=useBias?[.4,-.4][c]:0;
+  const channels=maps.map(m=>m.flat()),products=channels.map((m,k)=>m.map(v=>v*weights[k]));
+  const heat=products[0].map((v,i)=>v+products[1][i]),avg=x=>x.reduce((a,b)=>a+b,0)/x.length;
+  return {maps,channels,weights,bias,products,heat,pooled:channels.map(avg),raw:avg(heat),logit:avg(heat)+bias};
+}
+function setupCamLab(){
+  const panel=E("cam-player"),detail=E("cam-detail");
+  panel.innerHTML='<header class="stack-head"><div><span class="micro">GAP / CLASS ACTIVATION MAP</span>'+
+    '<h2 id="cam-title">同一组特征，不同类别看的是哪里？</h2></div>'+
+    '<div class="head-controls"><label>类别<select id="cam-class"><option value="0">类别 A</option><option value="1">类别 B</option></select></label>'+
+    '<label>Linear 偏置<select id="cam-bias"><option value="1">使用偏置</option><option value="0">偏置置零</option></select></label></div></header>'+
+    '<p class="stack-note">上层是同一输入的两个通道。先乘选中类别的 Linear 权重，再把两个通道<strong>同一格</strong>的贡献搬到下层相加。</p>'+
+    '<svg id="cam-map" class="ls-map cam-map" viewBox="0 0 704 254" role="img" aria-labelledby="cam-art-title"></svg>'+
+    '<p id="cam-note" class="head-detail" aria-live="polite"></p>'+
+    '<div class="stack-transport"><button id="cam-prev">上一步</button><button id="cam-play" class="primary">连续播放</button>'+
+    '<button id="cam-next">下一步</button>'+timelineMarkup("cam")+'</div>'+
+    '<details class="stack-code"><summary>PyTorch 对照：验证 CAM 均值与 GAP → Linear</summary><pre><code id="cam-code"></code></pre>'+
+    '<p>原始 CAM（不是 Grad-CAM）只把这类线性分类头的权重投回特征图，不等同于像素分割或因果证据。这里是自编特征、没有训练。<a href="https://openaccess.thecvf.com/content_cvpr_2016/html/Zhou_Learning_Deep_Features_CVPR_2016_paper.html">Zhou 等，CVPR 2016</a></p></details>';
+  const svg=E("cam-map"),reduce=matchMedia("(prefers-reduced-motion: reduce)");
+  let step=0,frameId=0,d=traceCam(0,true);
+  const fmt=n=>Number(n.toFixed(3)).toString().replace("-","−");
+  const xy=(k,i)=>[(k===0?152:k===1?408:280)+(i%3)*68,(k===2?177:58)+Math.floor(i/3)*42];
+  const kind=v=>v>0?"cam-pos":v<0?"cam-neg":"";
+  const atom=(x,y,txt,cls,attr="")=>'<g '+attr+' transform="translate('+x+' '+y+')">'+
+    '<rect x="-27" y="-15" width="54" height="30" rx="4" class="'+cls+'"/><text y="1" dominant-baseline="central">'+txt+'</text></g>';
+  const tag=i=>"("+(1+Math.floor(i/3))+","+(1+i%3)+")";
+  function paint(f,move=false){
+    cancelAnimationFrame(frameId);step=f;
+    const i=f-2,animated=move&&!reduce.matches&&i>=0&&i<6,final=f===8;
+    const channelText=f===0?"原特征值":"乘权重后的值";
+    svg.innerHTML='<title id="cam-art-title">两个特征通道的同一格合成有符号 CAM</title>'+
+      '<g class="ls-labels"><text x="68" y="60">'+channelText+'</text><text x="220" y="23">C₁ × '+fmt(d.weights[0])+
+      '</text><text x="476" y="23">C₂ × '+fmt(d.weights[1])+'</text><text x="74" y="179">CAM</text>'+
+      '<text x="74" y="220">正／负贡献</text></g><path d="M113 131H590" class="ls-guide"/>'+
+      d.products.map((m,k)=>m.map((v,j)=>atom(...xy(k,j),fmt(f? v:d.channels[k][j]),j===i?"ls-key":"",
+        'data-cam-source="'+k+','+j+'"')).join("")).join("")+
+      d.heat.map((v,j)=>{const visible=j<=i&&!(animated&&j===i);
+        return atom(...xy(2,j),visible?fmt(v):"·",visible?kind(v):"",
+          'data-cam-heat="'+j+'"')}).join("")+
+      '<g class="ls-labels"><text x="563" y="176">均值 + 偏置</text></g>'+
+      atom(565,219,final?fmt(d.logit):"·",final?"ls-key":"","data-cam-logit");
+    E("cam-note").textContent=f===0?"切换类别，检查上排特征是否改变。两个通道的原值不变，变的是分类头读取它们的权重。":
+      f===1?"两张通道图先分别乘权重："+fmt(d.weights[0])+" 与 "+fmt(d.weights[1])+"。负权重会产生负贡献，不截成 0。":
+      final?"CAM 六格均值 "+fmt(d.raw)+"，再加偏置 "+fmt(d.bias)+" = logit "+fmt(d.logit)+
+        "，与先 GAP 再 Linear 完全相同。偏置不属于任何格。":
+      "空间格 "+tag(i)+"：两个通道贡献 "+fmt(d.products[0][i])+" 与 "+fmt(d.products[1][i])+"，相加得到 "+fmt(d.heat[i])+"。";
+    if(!animated)return;
+    const [tx,ty]=xy(2,i);
+    const moving=[0,1].map(k=>{
+      const [x,y]=xy(k,i),v=d.products[k][i],g=document.createElementNS("http://www.w3.org/2000/svg","g");
+      g.classList.add("cam-chip");g.dataset.channel=k;
+      g.setAttribute("transform","translate("+x+" "+y+")");
+      g.innerHTML='<rect x="-23" y="-12" width="46" height="24" rx="4" class="'+kind(v)+'"/>'+
+        '<text y="1" dominant-baseline="central">'+fmt(v)+'</text>';
+      svg.append(g);return {g,x,y};
+    });
+    let start;
+    function tick(now){
+      if(!moving[0].g.isConnected)return;
+      start??=now;const t=Math.min(1,(now-start)/570),u=t*t*(3-2*t);
+      for(const {g,x,y} of moving){
+        g.setAttribute("transform","translate("+(x+(tx-x)*u)+" "+(y+(ty-y)*u-10*Math.sin(Math.PI*u))+")");
+        if(t>.8)g.style.opacity=String(1-(t-.8)*3);
+      }
+      if(t<1)frameId=requestAnimationFrame(tick);else paint(f);
+    }
+    frameId=requestAnimationFrame(tick);
+  }
+  const t=connectTimeline({prefix:"cam",playId:"cam-play",prevId:"cam-prev",nextId:"cam-next",position:()=>step,end:()=>8,
+    render:paint,advance:i=>paint(i,true),interval:790,holdLast:true,
+    label:i=>i===0?"原特征":i===1?"乘分类权重":i===8?"空间平均并加偏置":"合成 CAM 格 "+tag(i-2),
+    onStart:()=>framePlayback(panel),onPause:()=>paint(step)});
+  function choose(){
+    d=traceCam(+E("cam-class").value,E("cam-bias").value==="1");t.seek(0);
+    E("cam-code").textContent="import torch\nfrom torch import nn\nx = torch.tensor("+JSON.stringify(d.maps)+
+      ", dtype=torch.float64)\nw = torch.tensor("+JSON.stringify(d.weights)+", dtype=x.dtype)\nb = torch.tensor("+d.bias+", dtype=x.dtype)\n"+
+      "cam = torch.einsum('c,chw->hw', w, x)\ngap = nn.AdaptiveAvgPool2d(1)(x[None]).flatten(1)\n"+
+      "head = nn.Linear(2, 1).double()\nwith torch.no_grad():\n    head.weight.copy_(w[None])\n    head.bias.copy_(b[None])\n"+
+      "logit = head(gap).squeeze()\ntorch.testing.assert_close(logit, cam.mean() + b)\nprint(cam, logit.item())";
+  }
+  E("cam-class").onchange=E("cam-bias").onchange=choose;
+  detail.ontoggle=()=>{if(!detail.open){t.pause();paint(step)}};
+  choose();return t;
+}
+
 function setupCnnHead(){
   E("cnn-stack").innerHTML=stackLenses("head")+
     '<section class="cnn-stack-sheet" id="cnn-head-player" aria-labelledby="head-demo-title">'+
@@ -5834,6 +5927,7 @@ function setupCnnHead(){
     '<div class="head-detail" id="head-explain"></div>'+
     '<div class="stack-transport"><button id="head-prev">上一步</button><button class="primary" id="head-play">连续播放</button><button id="head-next">下一步</button>'+timelineMarkup("head")+'</div>'+
     '<p class="stack-note">平均池化不保留值的位置，也不保证整个网络接受任意尺寸。本例只算一个样本的损失，不更新权重。</p></section>'+
+    '<details class="stack-code" id="cam-detail"><summary>进阶 · 把类别分数投回特征图：CAM</summary><section id="cam-player" class="epoch-panel" aria-labelledby="cam-title"></section></details>'+
     '<details class="stack-code"><summary>PyTorch 对照：用同一批特征跑两条路</summary><pre><code id="head-demo-code"></code></pre>'+
     '<p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.AdaptiveAvgPool2d.html">AdaptiveAvgPool2d</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.CrossEntropyLoss.html">CrossEntropyLoss</a> · <a href="#cnn/coding">去手写 CNN →</a></p></details>';
   const steps=["读特征图","展平或平均","检查输入宽度","输出类别分数","概率与损失","回传分数梯度","回到特征图"];
@@ -5916,15 +6010,16 @@ function setupCnnHead(){
   const t=connectTimeline({prefix:"head",playId:"head-play",prevId:"head-prev",nextId:"head-next",
     position:()=>frame,end:()=>steps.length-1,render:paint,label:i=>steps[i],interval:1040,
     onStart:()=>{if(E("cnn-head-player").getBoundingClientRect().bottom>innerHeight)framePlayback(E("cnn-head-player"))}});
+  const cam=setupCamLab();
   E("head-steps").onclick=e=>{const b=e.target.closest("[data-head-stage]");if(b)t.seek(+b.dataset.headStage)};
   for(const id of ["head-shape","head-batch","head-swap","head-target"])E(id).onchange=()=>{
     size=E("head-shape").value;sample=Number(E("head-batch").value);swap=E("head-swap").value==="1";target=+E("head-target").value;
     s=traceCnnHead(size,sample,swap);t.seek(frame);code();
   };
-  E("lens-stack").onclick=()=>{t.pause();setupCnnStack();E("lens-stack").focus()};
-  E("lens-pool").onclick=()=>{t.pause();setupPoolGrad();E("lens-pool").focus()};
-  E("lens-mean").onclick=()=>{t.pause();setupLossMean();E("lens-mean").focus()};
-  E("lens-stable").onclick=()=>{t.pause();setupCnnStable();E("lens-stable").focus()};
+  E("lens-stack").onclick=()=>{t.pause();cam.pause();setupCnnStack();E("lens-stack").focus()};
+  E("lens-pool").onclick=()=>{t.pause();cam.pause();setupPoolGrad();E("lens-pool").focus()};
+  E("lens-mean").onclick=()=>{t.pause();cam.pause();setupLossMean();E("lens-mean").focus()};
+  E("lens-stable").onclick=()=>{t.pause();cam.pause();setupCnnStable();E("lens-stable").focus()};
   paint(0);code();
 }
 
