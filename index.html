@@ -1305,10 +1305,14 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .db-board,.db-side{padding:15px}
 .db-width{margin:0 0 10px}.db-width output{white-space:nowrap;font:12px var(--mono)}
 .db-lane{padding:9px 0 11px;border-top:1px solid var(--line)}.db-lane h3{margin:0 0 5px;font-size:.88rem}
-.db-track{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
-.db-cell{min-width:0;padding:6px;border:1px solid var(--line);border-radius:4px;background:var(--paper)}
-.db-cell span,.db-cell b{display:block}.db-cell span{font-size:.71rem;color:var(--muted)}.db-cell b{font:700 .84rem var(--mono)}
-.db-cell.here{border-color:var(--accent);box-shadow:inset 0 -2px var(--accent);background:var(--wash)}
+.db-flow{display:block;width:100%;height:auto;background:var(--wash);border:1px solid var(--line);border-radius:5px}
+.db-flow text{fill:var(--muted);font:12px var(--mono)}.db-flow .db-rail{stroke:var(--line);stroke-width:1.35;fill:none}
+.db-flow .db-band{transition:transform .4s cubic-bezier(.26,.73,.24,1),opacity .3s}
+.db-flow .db-band rect{transition:width .4s cubic-bezier(.26,.73,.24,1);height:13px;rx:3;stroke-width:1}
+.db-flow .db-keep rect{stroke:var(--muted);fill:color-mix(in srgb,var(--muted) 18%,var(--paper))}
+.db-flow .db-path rect{stroke:var(--accent);fill:color-mix(in srgb,var(--accent) 34%,var(--paper))}
+.db-flow .db-count-label{font-size:12px;font-weight:700;fill:var(--ink)}
+@media(prefers-reduced-motion:reduce){.db-flow .db-band,.db-flow .db-band rect{transition:none}}
 .db-controls{padding:8px 0 0}.db-side h3{margin:2px 0}.db-side p{margin:5px 0 10px;font-size:.87rem}
 .db-count{display:grid;grid-template-columns:1fr max-content;gap:2px 8px;align-items:center;font:12px var(--mono)}
 .db-count i{grid-column:1/-1;height:3px;background:var(--muted);border-radius:2px;align-self:start;margin:1px 0 5px}
@@ -2062,10 +2066,20 @@ function denseBottleneckCost(layer){
 function setupDenseBottleneck(){
   const host=E("densenet-bottleneck"),steps=["读已有通道","只在支路投影","两路各生成新特征","拼接回旧通道"];
   let at=0,layer=9;
+  const diagram=isB=>`<svg class="db-flow" id="db-${isB?"via":"basic"}" viewBox="0 0 510 142" role="img">
+    <path class="db-rail" d="M25 44H475 M25 44 Q48 83 65 83 H330 Q350 83 365 44"/>
+    <text x="25" y="20">读入</text><text x="150" y="20">${isB?"1×1 混合":"直接送入"}</text>
+    <text x="260" y="20">3×3 提取</text><text x="365" y="20">沿 C 拼接</text>
+    <text x="25" y="130">灰：原有通道，条宽表示通道数</text><text x="260" y="130">彩：计算支路</text>
+    <g data-band="old" class="db-band db-keep"><rect x="0" y="0"/><text class="db-count-label" x="0" y="30"></text></g>
+    <g data-band="branch" class="db-band db-path"><rect x="0" y="0"/><text class="db-count-label" x="0" y="30"></text></g>
+    <text class="db-count-label" data-together="true" x="365" y="69" opacity="0"></text>
+  </svg>`;
+
   host.innerHTML=`<div class="lab db-lab"><section class="sim-card epoch-panel db-board" aria-label="基本层与 DenseNet-B 的宽度对照">
     <label class="timeline db-width" for="db-layer"><span>块内层号</span><input id="db-layer" type="range" min="1" max="12" value="9" step="1"><output id="db-layer-val"></output></label>
-    <div class="db-lane"><h3>基本层</h3><div id="db-basic" class="db-track"></div></div>
-    <div class="db-lane"><h3>DenseNet-B</h3><div id="db-via" class="db-track"></div></div>
+    <div class="db-lane"><h3>基本层</h3>${diagram(false)}</div>
+    <div class="db-lane"><h3>DenseNet-B</h3>${diagram(true)}</div>
     <div class="sim-controls db-controls"><button id="db-prev">上一步</button><button class="primary" id="db-play">连续播放</button><button id="db-next">下一步</button>${timelineMarkup("db")}</div>
     </section><aside class="sim-card db-side"><span class="micro" id="db-beat"></span><h3 id="db-title"></h3><p id="db-copy"></p>
     <div class="db-count" id="db-count"><span>基本层</span><output id="db-direct"></output><i id="db-direct-bar"></i>
@@ -2075,10 +2089,27 @@ function setupDenseBottleneck(){
   const n=v=>v.toLocaleString("en-US");
   function paint(){
     const q=denseBottleneckCost(layer),{c,k,b,next,direct,project,local,via,spatial}=q;
-    const cells=(isB)=>[["旧通道","C = "+c,0],isB?["1×1 投影","→ "+b,1]:["不做投影","→ "+c,0],
-      ["3×3 新特征","+ "+k,2],["拼接输出","C = "+next,3]].map(([label,value,step])=>
-        '<div class="db-cell'+(step===at?' here':'')+'" '+(step===at?'aria-current="step"':'')+'><span>'+label+'</span><b>'+value+'</b></div>').join("");
-    E("db-basic").innerHTML=cells(false);E("db-via").innerHTML=cells(true);
+    // Geometry encodes channel count; these are tensors, not individual sample values.
+    const bandWidth=channels=>channels*.65;
+    for(const isB of [false,true]){
+      const board=E(isB?"db-via":"db-basic");
+      const same=board.querySelector('[data-band="old"]'),fresh=board.querySelector('[data-band="branch"]');
+      const shape=(g,x,y,channels,visible,label)=>{
+        g.style.transform="translate("+x+"px,"+y+"px)";
+        g.style.opacity=visible?"1":"0";
+        g.querySelector("rect").style.width=bandWidth(channels)+"px";
+        g.dataset.channels=channels;
+        g.querySelector("text").textContent=label?channels+" 通道":"";
+      };
+      const branchCount=at>=2?k:at===1&&isB?b:c;
+      shape(same,[25,147,260,365][at],39,c,true,at<3);
+      shape(fresh,[25,150,260,365+bandWidth(c)][at],at===0||at===3?39:78,branchCount,at>0,at>0&&at<3);
+      const total=board.querySelector('[data-together]');
+      total.textContent=c+" + "+k+" = "+next;
+      total.setAttribute("opacity",at===3?"1":"0");
+      board.setAttribute("aria-label",(isB?"DenseNet-B":"基本层")+"，旧通道 "+c+
+        "，支路 "+branchCount+"，输出 "+next+"，高宽保持 16×16");
+    }
     E("db-layer-val").textContent="第 "+layer+" 层";
     E("db-layer").setAttribute("aria-valuetext","第 "+layer+" 层，输入 "+c+" 通道");
     E("db-beat").textContent="0"+(at+1)+" / 04";
@@ -2095,7 +2126,7 @@ function setupDenseBottleneck(){
     E("db-result").textContent=(via<direct?"B 少 "+n(direct-via)+" 个权重":via>direct?"B 反而多 "+n(via-direct)+" 个权重":"两者权重数相同")+" · 每张图 "+n(direct*spatial*spatial)+" / "+n(via*spatial*spatial)+" MAC";
   }
   const clock=connectTimeline({prefix:"db",playId:"db-play",prevId:"db-prev",nextId:"db-next",
-    position:()=>at,end:()=>3,render:i=>{at=i;paint()},interval:1150,label:i=>steps[i]});
+    position:()=>at,end:()=>3,render:i=>{at=i;paint()},interval:1050,label:i=>steps[i],onStart:()=>{if(host.getBoundingClientRect().bottom>innerHeight)framePlayback(host)}});
   E("db-layer").oninput=e=>{layer=Number(e.target.value);clock.seek(at)};
   paint();
 }
