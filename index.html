@@ -1447,6 +1447,12 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 #rms-chart #rms-cells text{font-size:11px}
 #rms-chart [data-rms-numerator]{fill:var(--muted)}
 #rms-chart .in-active rect,#in-chart .in-focus rect,#in-chart .in-active rect{fill:var(--mint);stroke:var(--accent)}
+#do-svg .do-gate,#do-svg .do-gate rect{fill:var(--wash);stroke:var(--line)}
+#do-svg .do-packet rect{fill:var(--mint);stroke:var(--accent)}
+#do-svg .do-off,#do-svg .do-off rect{fill:var(--rose);stroke:var(--muted);stroke-dasharray:3 2}
+#do-svg g.do-off{fill:inherit;stroke:none}#do-svg text{stroke:none}
+#do-svg [id^="do-out"] text,#do-svg .do-packet text{font-size:10.5px}
+#do-panel>.stack-code{margin-top:10px}
 #bi-svg .bi-target rect{fill:var(--mint);stroke:var(--accent)}
 #bi-svg [data-bi-term] text,#bi-svg [data-bi-out] text{font-size:11px}
 #bi-panel>.stack-code{margin-top:10px}
@@ -6628,6 +6634,88 @@ function setupCnnStable(){
   sync();render(0);
 }
 
+// Recorded from torch 2.6 CPU for input [1..12] in shape (1,3,2,2).
+// These are illustrative Bernoulli draws, not a browser RNG or Torch runtime.
+const dropoutMasks={"pixel:0.25:3":"111010000111","pixel:0.25:7":"101111101111","pixel:0.5:3":"101010000111","pixel:0.5:7":"100111101101","channel:0.25:3":"111","channel:0.25:7":"101","channel:0.5:3":"101","channel:0.5:7":"100"};
+function traceDropoutGate(mode,p,seed,train){
+  const chosen=dropoutMasks[mode+":"+p+":"+seed],input=Array.from({length:12},(_,j)=>j+1);
+  const mask=input.map((_,i)=>train?Number(chosen[mode==="channel"?i>>2:i]):1);
+  const gain=train?1/(1-p):1;
+  return {input,mask,gain,output:input.map((v,i)=>mask[i]*v*gain)};
+}
+function setupDropoutGate(){
+  const host=E("do-panel"),drawer=E("do-detail");
+  host.innerHTML='<header class="stack-head"><div><span class="micro">REGULARIZATION / DROPOUT</span><h2 id="do-title">它丢的是一格，还是一整张图？</h2></div><div class="head-controls"><label>掩码粒度<select id="do-mode"><option value="channel">Dropout2d · 整通道</option><option value="pixel">Dropout · 逐元素</option></select></label><label>阶段<select id="do-train"><option value="train">训练</option><option value="eval">评估</option></select></label><label>丢弃概率<select id="do-p"><option value="0.5">0.50</option><option value="0.25">0.25</option></select></label><label>示例抽样<select id="do-seed"><option value="3">样本 A</option><option value="7">样本 B</option></select></label></div></header>'+
+    '<p class="stack-note">一个样本有三张 2 × 2 特征图。掩码为 0 的数在中间停止；保留的数通过后补偿缩放。左右张量形状相同。</p>'+
+    '<svg id="do-svg" class="unpool-map" viewBox="0 0 750 257" role="img" aria-labelledby="do-vt do-vd"><title id="do-vt">逐元素与逐通道随机丢弃</title><desc id="do-vd"></desc><g id="do-grid"></g><g id="do-move" aria-hidden="true"></g></svg>'+
+    '<p class="head-detail" id="do-note" aria-live="polite"></p><div class="stack-transport"><button id="do-prev">上一步</button><button id="do-play" class="primary">连续播放</button><button id="do-next">下一步</button>'+timelineMarkup("do")+'</div>'+
+    '<details class="stack-code"><summary>PyTorch 对照：实际随机掩码与 eval()</summary><pre><code id="do-code"></code></pre><p>图中掩码来自 PyTorch 2.6 CPU 的固定种子，不是在网页里运行 PyTorch。其它环境的随机结果可能不同。<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Dropout.html">Dropout</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Dropout2d.html">Dropout2d</a></p></details>';
+  const read=k=>E("do-"+k).value,play=E("do-play"),bar=E("do-seek"),pref=matchMedia("(prefers-reduced-motion: reduce)");
+  const xy=(i,x)=>[x+30*(i%2),59+72*(i>>2)+29*((i>>1)%2)];
+  const txt=(x,y,v,attr="")=>'<text x="'+x+'" y="'+y+'" '+attr+'>'+v+'</text>';
+  const slot=(x,y,v,attr="",cls="")=>'<g transform="translate('+x+' '+y+')" '+attr+' class="'+cls+'"><rect x="-15" y="-12" width="30" height="24" rx="3"/><text y="4">'+v+'</text></g>';
+  const fmt=v=>String(Number(v.toFixed(2))),ease=t=>{const a=Math.max(0,Math.min(1,t));return a*a*(3-2*a)};
+  let q,p=0,raf,start,last="",running=false,tr,mode;
+  function build(){
+    mode=read("mode");tr=read("train")==="train";q=traceDropoutGate(mode,+read("p"),+read("seed"),tr);
+    let svg=txt(133,20,"输入 · 1 × 3 × 2 × 2")+txt(367,20,"掩码筛选")+txt(611,20,"输出 · 1 × 3 × 2 × 2");
+    svg+='<path d="M260 33v204 M480 33v204" stroke="var(--line)"/>';
+    for(let c=0;c<3;c++){
+      svg+=txt(52,76+72*c,"C"+(c+1));
+      if(mode==="channel")svg+='<rect x="318" y="'+(45+72*c)+'" width="96" height="54" rx="5" class="do-gate" id="do-gate-'+c+'"/>'+txt(366,76+72*c,"·",'id="do-channel-'+c+'"');
+    }
+    for(let i=0;i<12;i++){
+      svg+=slot(...xy(i,118),q.input[i])+slot(...xy(i,596),"·",'id="do-out-'+i+'"');
+      if(mode==="pixel")svg+=slot(...xy(i,351),"·",'id="do-bit-'+i+'"','do-gate');
+    }
+    E("do-grid").innerHTML=svg;
+    E("do-move").innerHTML=q.input.map((v,i)=>slot(...xy(i,118),v,'id="do-inflight-'+i+'"','do-packet')).join("");
+    E("do-code").textContent="import torch\nfrom torch import nn\nx = torch.arange(1, 13, dtype=torch.float64).reshape(1, 3, 2, 2)\nlayer = nn."+(mode==="channel"?"Dropout2d":"Dropout")+"(p="+read("p")+")\nlayer."+(tr?"train":"eval")+"()\ntorch.manual_seed("+read("seed")+")\ny = layer(x)\nprint((y != 0).int()[0])\nprint(y[0])";
+  }
+  function paint(){
+    const u=ease((p-13)/31),v=ease((p-56)/34);
+    for(let i=0;i<12;i++){
+      const [x,y]=xy(i,118),[a]=xy(i,351),[b]=xy(i,596),token=E("do-inflight-"+i),output=E("do-out-"+i);
+      const good=q.mask[i];
+      token.setAttribute("transform","translate("+(x+(a-x)*u+(good?(b-a)*v:0))+" "+y+")");
+      token.style.visibility=p>=10&&p<90&&(good||p<49)?"visible":"hidden";
+      token.classList.toggle("do-off",p>=44&&!good);
+      token.lastElementChild.textContent=p>=57?fmt(q.output[i]):q.input[i];
+      output.lastElementChild.textContent=p>=90?fmt(q.output[i]):p>=53&&!good?"0":"·";
+      output.classList.toggle("do-off",p>=53&&!good);
+      if(mode==="pixel"){
+        const g=E("do-bit-"+i);g.lastElementChild.textContent=p<45?"·":good;
+        g.classList.toggle("do-off",p>=45&&!good);
+      }
+    }
+    if(mode==="channel")for(let c=0;c<3;c++){
+      E("do-channel-"+c).textContent=p<45?"·":q.mask[4*c]?"1 · 全留":"0 · 全丢";
+      E("do-gate-"+c).classList.toggle("do-off",p>=45&&!q.mask[4*c]);
+    }
+    const live=q.mask.reduce((a,b)=>a+b,0),factor=fmt(q.gain);
+    const msg=p<44?"数值移动到筛选处。"+(mode==="channel"?"同一张特征图共用一位掩码。":"每个格子独立抽一个掩码位。"):
+      p<56?(!tr?"评估态不抽掩码，全部通过。":"为 0 的掩码阻断数据；p 是概率，不是每次规定要丢的格数。"):
+      p<90?"通过的值乘 "+factor+(tr?"（1 ÷ (1 − p)），使训练时每格的期望输出等于原值。":"；评估态无需再乘一次。"):
+      "本次保留 "+live+" / 12 格。"+(tr?"换一次示例抽样，看同样的 p 如何产生另一组掩码。":"评估输出与输入逐格相同。");
+    if(last!==msg){E("do-note").textContent=msg;E("do-vd").textContent=msg;last=msg}
+    bar.max=100;bar.value=Math.round(p);bar.nextElementSibling.textContent=Math.round(p)+"%";
+    bar.setAttribute("aria-valuetext",Math.round(p)+"%；"+msg);
+    play.textContent=running?"暂停":p===100?"重播":"连续播放";
+    E("do-prev").disabled=p===0;E("do-next").disabled=p===100;
+  }
+  function stop(){running=false;cancelAnimationFrame(raf);if(activeTimeline===stop)activeTimeline=null;paint()}
+  function seek(v){p=v;stop()}
+  function tick(t){p=Math.min(100,(t-start)/46);paint();if(p<100&&host.isConnected&&!host.closest("[hidden]")&&drawer.open)raf=requestAnimationFrame(tick);else stop()}
+  play.onclick=()=>{if(running){stop();return}activeTimeline?.();framePlayback(host);if(pref.matches){seek(100);return}
+    if(p===100)p=0;running=true;activeTimeline=stop;start=performance.now()-46*p;paint();raf=requestAnimationFrame(tick)};
+  drawer.ontoggle=()=>{if(drawer.isConnected&&!drawer.open)stop()};
+  bar.onpointerdown=stop;bar.oninput=()=>seek(+bar.value);
+  const marks=[0,13,44,56,90,100];
+  E("do-prev").onclick=()=>seek([...marks].reverse().find(x=>x<p-.1)??0);
+  E("do-next").onclick=()=>seek(marks.find(x=>x>p+.1)??100);
+  for(const k of ["mode","train","p","seed"])E("do-"+k).onchange=()=>{build();seek(0)};
+  build();paint();return {pause:stop};
+}
 function setupCnnStack(){
   const host=E("cnn-stack");
   host.innerHTML=stackLenses("stack")+'<section class="cnn-stack-sheet" aria-labelledby="stack-title"><header class="stack-head">'+
@@ -6640,6 +6728,7 @@ function setupCnnStack(){
     '<div><label>输出通道 <select id="stack-channel"></select></label><label>输出行 <input id="stack-row" type="range" min="1" step="1"></label><label>输出列 <input id="stack-col" type="range" min="1" step="1"></label></div></div>'+
     '<div class="stack-transport"><button id="stack-prev">上一步</button><button class="primary" id="stack-play">连续播放</button><button id="stack-next">下一步</button>'+timelineMarkup("stack")+'</div>'+
     '<p class="stack-note">青绿色框是理论感受野：网络结构允许读取的位置。实际影响只可能沿池化选中的位置、激活的 ReLU 和非零权重传播；不是框里的格子都参与同一个输出。</p></section>'+
+    '<details class="stack-code" id="do-detail"><summary>进阶 · Dropout 和 Dropout2d 的掩码</summary><section id="do-panel" class="cnn-stack-sheet" aria-labelledby="do-title"></section></details>'+
     '<details class="stack-code"><summary>PyTorch 对照：保留批次与通道轴</summary><pre><code>import torch\nfrom torch import nn\n\nnet = nn.Sequential(\n    nn.Conv2d(1, 2, 3), nn.ReLU(),\n    nn.MaxPool2d(2, stride=2),\n    nn.Conv2d(2, 3, 3), nn.ReLU(),\n)\nx = torch.ones(1, 1, 12, 12)\nwith torch.no_grad():\n    for layer in net:\n        x = layer(x)\n        print(tuple(x.shape))</code></pre>'+
     '<p>此片段复现张量形状，不复现图中的固定权重。<a href="#cnn/coding">去手写 CNN →</a> · <a href="https://arxiv.org/abs/1603.07285">卷积尺寸参考：Dumoulin &amp; Visin</a></p></details>';
   const grids=E("stack-grid");
@@ -6712,10 +6801,11 @@ function setupCnnStack(){
   grids.onclick=e=>{const b=e.target.closest("[data-stack-stage]");if(b)timeline.seek(reverse?3-(+b.dataset.stackStage):+b.dataset.stackStage)};
   timeline=connectTimeline({prefix:"stack",playId:"stack-play",prevId:"stack-prev",nextId:"stack-next",position:()=>at,end:()=>trace.length-1,
     render:paint,label:i=>stackLayers[reverse?3-i:i].name,interval:1350,onStart:()=>framePlayback(host.querySelector(".cnn-stack-sheet")),onPause:()=>E("stack-packets").replaceChildren()});
-  E("lens-head").onclick=()=>{timeline.pause();setupCnnHead();E("lens-head").focus()};
-  E("lens-pool").onclick=()=>{timeline.pause();setupPoolGrad();E("lens-pool").focus()};
-  E("lens-mean").onclick=()=>{timeline.pause();setupLossMean();E("lens-mean").focus()};
-  E("lens-stable").onclick=()=>{timeline.pause();setupCnnStable();E("lens-stable").focus()};
+  const dropout=setupDropoutGate();
+  E("lens-head").onclick=()=>{timeline.pause();dropout.pause();setupCnnHead();E("lens-head").focus()};
+  E("lens-pool").onclick=()=>{timeline.pause();dropout.pause();setupPoolGrad();E("lens-pool").focus()};
+  E("lens-mean").onclick=()=>{timeline.pause();dropout.pause();setupLossMean();E("lens-mean").focus()};
+  E("lens-stable").onclick=()=>{timeline.pause();dropout.pause();setupCnnStable();E("lens-stable").focus()};
   function setDirection(mode){
     reverse=mode;E("stack-fwd").setAttribute("aria-pressed",String(!mode));E("stack-rev").setAttribute("aria-pressed",String(mode));
     E("stack-middle-label").hidden=!mode;
