@@ -1228,6 +1228,21 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .re-result code{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 #rnn-endpoints-panel .dw-caption{min-height:2.6em}
 #rnn-endpoints-panel .dw-caption b{flex:none}
+.gru-board{width:min(100%,830px);margin:.25rem auto .4rem}
+.gru-board .gt-cap{font:650 13px var(--font);fill:var(--ink)}
+.gru-board .gt-muted{font:12px var(--font);fill:var(--muted)}
+.gru-board .gt-rule{stroke:var(--line);fill:none;stroke-width:1.2}
+.gru-board .gt-guide{stroke:var(--muted);stroke-width:1.3;stroke-dasharray:4 4;fill:none}
+.gru-board .gt-old{stroke:var(--accent);fill:none}
+.gru-board .gt-new{stroke:var(--ink);fill:none}
+.gru-board .gt-node{fill:var(--paper);stroke:var(--line)}
+.gru-board .gt-token rect{fill:var(--paper);stroke-width:1.65}
+.gru-board .gt-token text{font-weight:720}
+.gru-board .gt-dot{stroke:var(--paper);stroke-width:1.4;fill:var(--accent)}
+.gru-board .gt-current{fill:var(--ink);stroke:var(--line)}
+.gru-board .gt-current+text{fill:var(--paper);font-weight:720}
+#gru-panel .head-detail{min-height:2.65em;margin:.35em 0}
+#gru-panel .epoch-note{margin-bottom:.1rem}
 .packed-code{border-top:1px solid var(--line);margin-top:9px;padding-top:7px;text-align:left}
 .packed-code summary{cursor:pointer;font-size:12px;font-weight:650;width:fit-content}
 .packed-code summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
@@ -3170,10 +3185,119 @@ assert torch.allclose(top, torch.stack((output[0, -1, 0], output[0, 0, 1])))`;
   paint(0);example();
 }
 
+const gruInputs=[1,0,0,-.45,0,.36,0];
+// Parameters are shared across time. GRUCell weight packing order is r, z, n.
+function gruGateTrace(zBias=1.65,rBias=-1.65,inputs=gruInputs,h0=0){
+  const cfg={wi:[.70,-5,1.7],wh:[.30,.15,1.25],bi:[rBias,zBias,-.25],bh:[0,0,.35]};
+  let h=h0;
+  const frames=inputs.map(x=>{
+    const prev=h,s=a=>1/(1+Math.exp(-a));
+    const rLogit=cfg.wi[0]*x+cfg.bi[0]+cfg.wh[0]*prev+cfg.bh[0],
+      zLogit=cfg.wi[1]*x+cfg.bi[1]+cfg.wh[1]*prev+cfg.bh[1],
+      r=s(rLogit),z=s(zLogit),prior=cfg.wh[2]*prev+cfg.bh[2],gate=r*prior,
+      n=Math.tanh(cfg.wi[2]*x+cfg.bi[2]+gate),keep=z*prev,write=(1-z)*n;
+    h=keep+write;
+    return {x,prev,r,z,prior,gate,n,keep,write,h};
+  });
+  return {cfg,frames,h0};
+}
+globalThis.NNlabGruGates=gruGateTrace;
+function setupGruGates(host){
+  host.innerHTML=`
+  <header class="stack-head"><div><span class="micro">RNN / GATED RECURRENT UNIT</span><h3>GRU：上一拍的信息从哪条路留下？</h3></div>
+  <div class="head-controls"><label>更新门偏置<select id="gt-z"><option value="1.65">偏向保留</option><option value="-1.3">偏向改写</option></select></label>
+  <label>重置门偏置<select id="gt-r"><option value="-1.65">候选少看旧值</option><option value="1.65">候选多看旧值</option></select></label></div></header>
+  <p class="stack-note">同一个 h 的两份贡献先乘权再相加。z 决定两份怎样混合；r 只改变候选的计算，不直接切断保留这条路。</p>
+  <svg class="ck-board gru-board" viewBox="0 0 830 246" role="img" aria-labelledby="gt-fig gt-desc">
+   <title id="gt-fig">GRU 单步双路与七拍隐藏状态</title><desc id="gt-desc"></desc>
+   <text x="12" y="20" class="gt-cap">分出旧值与候选</text><text x="522" y="20" class="gt-cap">隐藏状态沿时间递推</text>
+   <path class="gt-rule" d="M496 14v217"/>
+   <text x="12" y="48" class="gt-muted" id="gt-input-label"></text>
+   <path class="gt-rule" d="M129 95h30m-15 0v95h15"/>
+   <path class="gt-old" id="gt-kept-path" d="M271 95C319 95 340 125 392 125"/>
+   <path class="gt-new" id="gt-write-path" d="M271 190C319 190 340 151 392 151"/>
+   <g transform="translate(12 75)"><rect class="gt-node" width="117" height="40" rx="6"/><text x="9" y="15" class="gt-muted">上一步 h</text><text x="9" y="32" id="gt-old-label"></text></g>
+   <g transform="translate(160 75)"><rect class="gt-node" width="112" height="40" rx="6"/><text x="9" y="15" class="gt-muted">旧值 × z</text><text x="9" y="32" id="gt-keep-label"></text></g>
+   <g transform="translate(160 170)"><rect class="gt-node" width="112" height="40" rx="6"/><text x="9" y="15" class="gt-muted">候选 n × (1−z)</text><text x="9" y="32" id="gt-write-label"></text></g>
+   <text x="160" y="157" class="gt-muted" id="gt-candidate"></text>
+   <g transform="translate(393 115)"><rect class="gt-current" width="79" height="44" rx="6"/><text x="39.5" y="26" text-anchor="middle" id="gt-sum-label"></text></g>
+   <g id="gt-token-a" class="gt-token" aria-hidden="true"><rect class="gt-old" x="-29" y="-11" width="58" height="22" rx="4"/><text text-anchor="middle" y="4"></text></g>
+   <g id="gt-token-b" class="gt-token" aria-hidden="true"><rect class="gt-new" x="-29" y="-11" width="58" height="22" rx="4"/><text text-anchor="middle" y="4"></text></g>
+   <text x="12" y="231" class="gt-muted" id="gt-gate-label"></text>
+   <path class="gt-rule" d="M542 55v142M542 125h262M542 196h262"/>
+   <text x="521" y="59" class="gt-muted">1</text><text x="521" y="129" class="gt-muted">0</text><text x="517" y="199" class="gt-muted">−1</text>
+   <path id="gt-alt-line" class="gt-guide"/>
+   <path id="gt-state-line" class="gt-old" stroke-width="2.2"/>
+   <g id="gt-state-dots"></g><g id="gt-axis"></g>
+   <text x="542" y="238" class="gt-muted">实线：当前 z 偏置　虚线：另一偏置</text>
+  </svg>
+  <p class="head-detail" id="gt-note" aria-live="polite"></p>
+  <div class="stack-transport"><button id="gt-prev">上一步</button><button id="gt-play" class="primary">连续播放</button><button id="gt-next">下一步</button>${timelineMarkup("gt")}</div>
+  <details class="stack-code"><summary>用相同的 PyTorch GRUCell 参数复核</summary><pre><code id="gt-code"></code></pre>
+    <p>这里让同一层做七次前向，不训练。PyTorch 先做循环项的线性变换，再用 r 乘该结果。参考 <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.GRUCell.html">PyTorch GRUCell</a>。</p></details>`;
+  const zs=E("gt-z"),rs=E("gt-r"),range=E("gt-seek"),play=E("gt-play"),reduced=matchMedia("(prefers-reduced-motion: reduce)");
+  let data,other,p=0,raf=0,start=0,running=false,last="";
+  const fps=9200,gx=i=>546+i*36,gy=h=>125-h*70;
+  const fmt=x=>(Math.abs(x)<.0005?0:x).toFixed(3).replace("-","−");
+  E("gt-axis").innerHTML=Array.from({length:8},(_,i)=>`<text x="${gx(i)}" y="214" text-anchor="middle" class="gt-muted">${i}</text>`).join("");
+  function build(){
+    const z=+zs.value,r=+rs.value;
+    data=gruGateTrace(z,r);other=gruGateTrace(z===1.65?-1.3:1.65,r);
+    const c=data.cfg,L=a=>JSON.stringify(a.map(x=>[x]));
+    E("gt-code").textContent="import torch\ncell = torch.nn.GRUCell(1, 1).double()\nwith torch.no_grad():\n    cell.weight_ih.copy_(torch.tensor("+L(c.wi)+", dtype=torch.float64))\n    cell.weight_hh.copy_(torch.tensor("+L(c.wh)+", dtype=torch.float64))\n    cell.bias_ih.copy_(torch.tensor("+JSON.stringify(c.bi)+", dtype=torch.float64))\n    cell.bias_hh.copy_(torch.tensor("+JSON.stringify(c.bh)+", dtype=torch.float64))\n    h = torch.zeros(1, dtype=torch.float64)\n    for x in "+JSON.stringify(gruInputs)+":\n        h = cell(torch.tensor([x], dtype=torch.float64), h)\n        print(float(h[0]))";
+    last="";
+  }
+  function move(id,track,amount,s,yes){
+    const dot=E(id),path=E(track),pos=path.getPointAtLength(s*path.getTotalLength());
+    dot.setAttribute("transform",`translate(${pos.x} ${pos.y})`);dot.setAttribute("opacity",yes?1:0);
+    dot.lastElementChild.textContent=fmt(amount);
+  }
+  function plot(id,d,done){
+    const hs=[d.h0,...d.frames.slice(0,done).map(f=>f.h)];
+    E(id).setAttribute("d",hs.map((h,i)=>(i?"L":"M")+gx(i)+" "+gy(h)).join(" "));
+    if(id==="gt-state-line")E("gt-state-dots").innerHTML=hs.map((h,i)=>`<circle cx="${gx(i)}" cy="${gy(h)}" r="${i===done?4.5:3}" class="gt-dot"><title>t = ${i} · h = ${fmt(h)}</title></circle>`).join("");
+  }
+  function render(){
+    const T=p*7/100,t=Math.min(6,Math.floor(T)),f=p===100?1:T-t,q=data.frames[t],show=p>=100||f>=.78;
+    const a=Math.max(0,Math.min(1,(f-.26)/.46)),u=a*a*(3-2*a),done=t+(show?1:0);
+    const rolling=p>0&&!show&&f>=.26;
+    E("gt-input-label").textContent="第 "+(t+1)+" 拍　x = "+fmt(q.x);
+    E("gt-old-label").textContent=fmt(q.prev);
+    E("gt-keep-label").textContent=fmt(q.prev)+" × "+fmt(q.z);
+    E("gt-write-label").textContent=fmt(q.n)+" × "+fmt(1-q.z);
+    E("gt-candidate").textContent="r × 旧状态线性项 = "+fmt(q.gate);
+    E("gt-gate-label").textContent="r = "+fmt(q.r)+"　z = "+fmt(q.z)+"　n = "+fmt(q.n);
+    E("gt-sum-label").textContent=show?"h = "+fmt(q.h):"相加";
+    move("gt-token-a","gt-kept-path",q.keep,u,rolling);
+    move("gt-token-b","gt-write-path",q.write,u,rolling);
+    const note=p===100?"第 7 拍 h = "+fmt(q.h)+"；改用另一个 z 偏置得到 "+fmt(other.frames.at(-1).h)+"。每次都用上一拍的新 h，不是一条固定比例的直线。":
+      show?"旧项 "+fmt(q.keep)+" 与新项 "+fmt(q.write)+" 相加得到 "+fmt(q.h)+"；下一拍用它作为旧状态。":
+      rolling?"旧项 "+fmt(q.keep)+"，新项 "+fmt(q.write)+"。两项都由本拍真实数值算出。":
+      "r 先把候选的旧状态线性项从 "+fmt(q.prior)+" 缩到 "+fmt(q.gate)+"；旧值直达相加的支路并不乘 r。";
+    if(note!==last){E("gt-note").textContent=note;E("gt-desc").textContent=note;last=note}
+    plot("gt-state-line",data,done);plot("gt-alt-line",other,done);
+    range.max=100;range.value=Math.round(p);range.nextElementSibling.textContent=Math.round(p)+"%";
+    range.setAttribute("aria-valuetext","第 "+(t+1)+" 拍，"+(show?"隐藏状态已更新":"处理两个分支")+"，"+Math.round(p)+"%");
+    play.textContent=running?"暂停":p===100?"重播":"连续播放";
+    E("gt-prev").disabled=p<=0;E("gt-next").disabled=p>=100;
+  }
+  function stop(){running=false;cancelAnimationFrame(raf);if(activeTimeline===stop)activeTimeline=null;render()}
+  function seek(v){p=v;stop()}
+  function tick(time){p=Math.min(100,100*(time-start)/fps);render();if(p<100&&!host.hidden&&host.isConnected)raf=requestAnimationFrame(tick);else if(host.isConnected)stop()}
+  play.onclick=()=>{if(running){stop();return}activeTimeline?.();if(reduced.matches){seek(100);return}if(p===100)p=0;
+    running=true;activeTimeline=stop;start=performance.now()-p*fps/100;render();raf=requestAnimationFrame(tick)};
+  range.onpointerdown=stop;range.oninput=()=>seek(+range.value);
+  const marks=[0,...Array.from({length:7},(_,i)=>[100*(i+.42)/7,100*(i+.86)/7]).flat(),100];
+  E("gt-prev").onclick=()=>seek([...marks].reverse().find(v=>v<p-.1)??0);
+  E("gt-next").onclick=()=>seek(marks.find(v=>v>p+.1)??100);
+  zs.onchange=rs.onchange=()=>{build();seek(0)};
+  build();render();
+}
+
 function setupRecurrentEpochs(el){
   const manual=E("rnn-player");
   manual.insertAdjacentHTML("beforebegin",'<div class="mlp-lenses" role="group" aria-label="循环实验模式">'+
-    '<button id="rnn-lens-step" aria-pressed="true">拆解一步 · 双向时间图</button><button id="rnn-lens-epochs" aria-pressed="false">连续训练 · 5 个 epoch</button><button id="rnn-lens-future" aria-pressed="false">对照 · 未来输入</button><button id="rnn-lens-lstm" aria-pressed="false">LSTM · 记忆与读出</button><button id="rnn-lens-clip" aria-pressed="false">梯度放大与裁剪</button><button id="rnn-lens-endpoints" aria-pressed="false">读出 · 双向终态</button></div>'+
+    '<button id="rnn-lens-step" aria-pressed="true">拆解一步 · 双向时间图</button><button id="rnn-lens-epochs" aria-pressed="false">连续训练 · 5 个 epoch</button><button id="rnn-lens-future" aria-pressed="false">对照 · 未来输入</button><button id="rnn-lens-lstm" aria-pressed="false">LSTM · 记忆与读出</button><button id="rnn-lens-clip" aria-pressed="false">梯度放大与裁剪</button><button id="rnn-lens-endpoints" aria-pressed="false">读出 · 双向终态</button><button id="rnn-lens-gru" aria-pressed="false">GRU · 两路记忆</button></div>'+
     '<section id="rnn-epoch-panel" class="sim-card epoch-panel" hidden aria-label="双向 RNN 五轮训练">'+
     '<div class="epoch-title"><div><span class="micro">训练实验 / BiRNN</span><h3>同一个 w，汇总三个时间位的梯度</h3></div><span class="phase-tag" id="rnn-epoch-badge"></span></div>'+
     '<div class="controls res-mode" role="group" aria-label="循环网络层数"><button id="rnn-epoch-one" aria-pressed="true">单层双向</button><button id="rnn-epoch-two" aria-pressed="false">双层双向</button></div>'+
@@ -3193,6 +3317,8 @@ function setupRecurrentEpochs(el){
   setupRnnClip(E("rnn-clip-panel"));
   E("rnn-clip-panel").insertAdjacentHTML("afterend",'<section id="rnn-endpoints-panel" class="sim-card epoch-panel" hidden aria-label="双向终态与时间位对照"></section>');
   setupRnnEndpoints(E("rnn-endpoints-panel"));
+  E("rnn-endpoints-panel").insertAdjacentHTML("afterend",'<section id="gru-panel" class="cnn-stack-sheet" hidden aria-label="GRU 更新和重置门"></section>');
+  setupGruGates(E("gru-panel"));
   let depth=1,dir=0,at=0,trace=rnnEpochTrace(),timeline;
   const dec=n=>n.toFixed(5),row=(label,value)=>'<div><b>'+label+'</b><code>'+value+'</code></div>';
   function paint(i){
@@ -3235,8 +3361,8 @@ function setupRecurrentEpochs(el){
     E("rnn-epoch-panel").hidden=mode!=="epochs";E("rnn-future-panel").hidden=mode!=="future";
     E("rnn-film").hidden=manual.hidden;el.querySelector(".rnn-details").hidden=manual.hidden;
     E("lstm-panel").hidden=mode!=="lstm";E("rnn-clip-panel").hidden=mode!=="clip";
-    E("rnn-endpoints-panel").hidden=mode!=="endpoints";
-    for(const key of ["step","epochs","future","lstm","clip","endpoints"])E("rnn-lens-"+key).setAttribute("aria-pressed",String(key===mode));
+    E("rnn-endpoints-panel").hidden=mode!=="endpoints";E("gru-panel").hidden=mode!=="gru";
+    for(const key of ["step","epochs","future","lstm","clip","endpoints","gru"])E("rnn-lens-"+key).setAttribute("aria-pressed",String(key===mode));
   }
   function changeDepth(value){
     depth=value;trace=rnnEpochTrace(depth);
@@ -3245,7 +3371,7 @@ function setupRecurrentEpochs(el){
   }
   E("rnn-lens-step").onclick=()=>view("step");E("rnn-lens-epochs").onclick=()=>view("epochs");
   E("rnn-lens-future").onclick=()=>view("future");E("rnn-lens-lstm").onclick=()=>view("lstm");E("rnn-lens-clip").onclick=()=>view("clip");
-  E("rnn-lens-endpoints").onclick=()=>view("endpoints");
+  E("rnn-lens-endpoints").onclick=()=>view("endpoints");E("rnn-lens-gru").onclick=()=>view("gru");
   E("rnn-epoch-one").onclick=()=>changeDepth(1);E("rnn-epoch-two").onclick=()=>changeDepth(2);
   for(const [i,key] of ["rnn-epoch-arrow-forward","rnn-epoch-arrow-back"].entries())E(key).onclick=()=>{timeline.pause();dir=i;paint(at)};
   E("rnn-epoch-reset").onclick=()=>timeline.seek(0);
