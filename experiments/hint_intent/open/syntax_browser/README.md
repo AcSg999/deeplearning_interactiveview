@@ -62,3 +62,35 @@ Semantics checked against the [PyTorch detach API](https://docs.pytorch.org/docs
 and [autograd mechanics](https://docs.pytorch.org/docs/stable/notes/autograd.html).
 PyTorch is BSD-3-Clause; no PyTorch source was copied or shipped. The browser
 module reuses the same MIT Lezer grammar as the prior syntax-only trial.
+
+## Wording and abstention trial (developer only)
+
+After `npm run build:gradient`, run `python verify_selective_gradient.py
+--bundle gradient-probe.js --chromium /path/to/chromium`. Four offline tabs
+replay a frozen 40-question synthetic wording set, including matched drafts
+where the same question should get different evidence. The gate uses explicit
+scope and a traced leaf, not a neural network. The strict variant requires a
+named leaf; the balanced variant permits an unnamed target only if the parsed
+draft has exactly one leaf identity (aliases count as one). Mixed or unclear
+cases can get a question asking which tensor to inspect, not a diagnosis.
+
+| Policy | Grounded | Incorrect on negative scopes | Valid requests deferred | Correctly deferred |
+| --- | ---: | ---: | ---: | ---: |
+| Explicit field only | 2 | 1 | 16 | 21 |
+| Named leaf + wording | 13 | 1 | 5 | 21 |
+| Add unique-leaf inference | 16 | 2 | 2 | 20 |
+
+The broader gate rejects the original mixed shape/gradient overreach, but
+still answers a negation involving autograd and, with unnamed inference,
+mistakes a terrain-slope question for code. This fails the deployment bar.
+The prototype also defers plural-derivative phrasing and a question mentioning
+both leaves even where the requested target is named. None of the policies
+predict numerical gradient values. First in-tab analysis: 6.8 ms median
+after navigation; max sampled isolated page JS heap 4.24 MB (not actual
+peak or process RSS). HTML 103,899 B with MIT notices; bundle 99,332 B.
+The production HTML and hints are unchanged.
+
+The [SelectiveNet paper](https://proceedings.mlr.press/v97/geifman19a.html)
+motivates comparing answered cases, errors and refusals jointly. This trial
+does not implement their model, use their code or claim their statistical
+guarantees. The benchmark contains no real student requests.
