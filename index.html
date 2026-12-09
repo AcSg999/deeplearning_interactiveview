@@ -783,6 +783,10 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 #sampling-player .pad-window{stroke-dasharray:4 3;stroke-width:1.5}
 #sampling-player .smp-gap{fill:var(--surface);stroke:var(--accent);stroke-dasharray:2 3;stroke-width:1}
 #sampling-player .smp-anchor{fill:var(--accent)}
+.smp-flow{position:relative}
+.smp-flight{position:absolute;inset:0;pointer-events:none;z-index:2}
+.smp-chip{position:absolute;inset:0 auto auto 0;min-width:20px;padding:2px 4px;text-align:center;font:700 12px var(--mono);border:1px solid var(--accent);border-radius:4px;color:var(--ink);background:var(--surface)}
+
 #sampling-player .pad-readout{grid-template-columns:minmax(0,1.05fr) minmax(0,1fr)}
 #sampling-player .pad-readout strong{overflow-wrap:anywhere}
 @media(max-width:700px){#sampling-player .pad-readout{grid-template-columns:1fr}}
@@ -3956,13 +3960,13 @@ function setupSamplingLab(){
     '<div class="pad-selects"><label>步幅 stride<select id="smp-stride"><option>1</option><option>2</option></select></label>'+
     '<label>膨胀 dilation<select id="smp-dilation"><option>1</option><option selected>2</option></select></label></div></header>'+
     '<p class="pad-subtitle">固定 4 × 5 输入和四个核权重，不补边。<b>先只改步幅</b>看锚点怎样移动，再只改膨胀看窗口内取哪些点。</p>'+
-    '<div class="pad-flow"><figure><figcaption><span>01 / 输入与采样</span><b>4 × 5</b></figcaption><div id="smp-input"></div></figure>'+
+    '<div class="pad-flow smp-flow"><div class="smp-flight" aria-hidden="true"></div><figure><figcaption><span>01 / 输入与采样</span><b>4 × 5</b></figcaption><div id="smp-input"></div></figure>'+
     '<figure class="pad-weight"><figcaption><span>02 / 固定核</span><b>2 × 2</b></figcaption><div id="smp-weights"></div><p>4 个权重不变</p></figure>'+
     '<figure><figcaption><span>03 / 输出</span><b id="smp-shape"></b></figcaption><div id="smp-output"></div></figure></div>'+
     '<div class="pad-readout"><div><span class="micro" id="smp-location"></span><strong id="smp-terms"></strong><small id="smp-samples"></small></div>'+
     '<div><span class="micro">覆盖范围 / 输出高 × 宽</span><strong id="smp-size"></strong><small id="smp-anchor-path"></small></div></div>'+
     '<div class="pad-transport"><button id="smp-prev">上一步</button><button class="primary" id="smp-play">连续播放</button><button id="smp-next">下一步</button>'+timelineMarkup("smp")+'</div>'+
-    '<p class="pad-foot">实色格参与相乘；虚框内的空心格未被采样，不是填零。坐标从 0 开始，幅度在高和宽两个轴上相同。</p></section>'+
+    '<p class="pad-foot">数字从实色格出发，在核上乘权重，再在目标格相加。虚框内的空心格未取样，不是填零。坐标从 0 开始。</p></section>'+
     '<details class="stack-code"><summary>PyTorch 对照：切换 stride 与 dilation</summary><pre><code id="smp-code"></code></pre>'+
     '<p><a href="https://docs.pytorch.org/docs/2.15/generated/torch.nn.Conv2d.html">PyTorch Conv2d：采样间隔和输出尺寸</a></p></details>';
   let step=0,stride=1,dilation=2,s=traceSampling(stride,dilation);
@@ -3977,8 +3981,14 @@ function setupSamplingLab(){
           (dot?'<circle class="smp-anchor" cx="'+(px+6)+'" cy="'+(py+6)+'" r="2.5"/>':"")+'</g>';
       }).join("")).join("")+overlay(d)+'</g></svg>';
   }
-  function render(i){
-    step=i;
+  let settle=null,product=null;
+  const layer=host.querySelector(".smp-flight");
+  function clearFlight(){
+    clearTimeout(settle);clearTimeout(product);
+    layer.replaceChildren();
+  }
+  function render(i,inFlight=false){
+    clearFlight();step=i;
     const {image,kernel,span,rows,cols,frames}=s,f=frames[i],[ay,ax]=f.anchor;
     const tapped=(r,c)=>f.terms.some(t=>t.r===r&&t.c===c);
     E("smp-input").innerHTML=grid(image.length,image[0].length,"当前锚点 "+coord(ay,ax)+"，采样 "+f.terms.map(t=>coord(t.r,t.c)).join("、"),(r,c)=>{
@@ -3988,14 +3998,46 @@ function setupSamplingLab(){
     E("smp-weights").innerHTML=grid(2,2,"同一组权重，位置不交换",()=>["pad-cell",false],(r,c)=>fmt(kernel[r][c]));
     E("smp-output").innerHTML=grid(rows,cols,"累计输出，当前 "+coord(f.row,f.col)+" 为 "+f.total,
       (r,c)=>[r===f.row&&c===f.col?"pad-scan":"pad-cell",false],
-      (r,c)=>r*cols+c<=i?fmt(frames[r*cols+c].total):"·");
+      (r,c)=>(r*cols+c<i||(!inFlight&&r*cols+c===i))?fmt(frames[r*cols+c].total):"·");
     E("smp-shape").textContent=rows+" × "+cols;
     E("smp-location").textContent="输出 "+coord(f.row,f.col)+" / 输入锚点 "+coord(ay,ax);
-    E("smp-terms").textContent=f.terms.map(t=>fmt(t.v)+"×"+(t.k<0?"("+fmt(t.k)+")":t.k)).join(" + ")+" = "+fmt(f.total);
+    E("smp-terms").textContent=f.terms.map(t=>fmt(t.v)+"×"+(t.k<0?"("+fmt(t.k)+")":t.k)).join(" + ")+(inFlight?" → 求和中":" = "+fmt(f.total));
     E("smp-samples").textContent="采样坐标："+f.terms.map(t=>coord(t.r,t.c)).join("  ");
     E("smp-size").textContent=span+" × "+span+" 覆盖 · (⌊(4−"+span+")/"+stride+"⌋+1) × (⌊(5−"+span+")/"+stride+"⌋+1)";
     const next=frames[i+1];
     E("smp-anchor-path").textContent=next?"锚点 "+coord(ay,ax)+" → "+coord(...next.anchor)+(next.row!==f.row?"（换行）":""):"最后一个合法窗口，不越界。";
+  }
+  function transfer(i){
+    if(reducedMotion.matches){render(i);return;}
+    render(i,true);
+    const f=s.frames[i],base=layer.getBoundingClientRect();
+    const point=(id,index)=>{
+      const box=E(id).querySelectorAll("svg g > g > rect")[index].getBoundingClientRect();
+      return [box.x+box.width/2-base.x,box.y+box.height/2-base.y];
+    };
+    const end=point("smp-output",i);
+    const chips=f.terms.map((term,k)=>{
+      const start=point("smp-input",term.r*s.image[0].length+term.c);
+      const via=point("smp-weights",k);
+      const chip=document.createElement("span");
+      chip.className="smp-chip";
+      chip.textContent=fmt(term.v);
+      chip.dataset.term=String(k);
+      layer.append(chip);
+      const xy=(x,y,scale)=>"translate("+x+"px,"+y+"px) translate(-50%,-50%) scale("+scale+")";
+      chip.animate([
+        {transform:xy(...start,1),opacity:1,offset:0},
+        {transform:xy(...via,1),opacity:1,offset:.41},
+        {transform:xy(...via,1),opacity:1,offset:.55},
+        {transform:xy(end[0]+(k%2?3:-3),end[1]+(k<2?-3:3),.72),opacity:1,offset:.91},
+        {transform:xy(...end,.48),opacity:0,offset:1},
+      ],{duration:590,fill:"both",easing:"linear"});
+      return chip;
+    });
+    product=setTimeout(()=>chips.forEach((chip,k)=>{
+      const {v,k:w}=f.terms[k];chip.textContent=fmt(v*w);
+    }),252);
+    settle=setTimeout(()=>{if(step===i)render(i)},590);
   }
   function snippet(){
     E("smp-code").textContent="import torch\nfrom torch import nn\n\nx = torch.tensor("+JSON.stringify(s.image)+", dtype=torch.float32)[None, None]\n"+
@@ -4004,9 +4046,9 @@ function setupSamplingLab(){
       "y = conv(x)\nprint(y.shape, y[0, 0])";
   }
   const t=connectTimeline({prefix:"smp",playId:"smp-play",prevId:"smp-prev",nextId:"smp-next",
-    position:()=>step,end:()=>s.frames.length-1,render,interval:380,
+    position:()=>step,end:()=>s.frames.length-1,render,advance:transfer,interval:820,holdLast:true,onPause:()=>render(step),
     label:i=>"输入锚点 "+coord(...s.frames[i].anchor),
-    onStart:()=>{if(E("sampling-player").getBoundingClientRect().bottom>innerHeight)framePlayback(E("sampling-player"))}});
+    onStart:()=>{if(E("sampling-player").getBoundingClientRect().bottom>innerHeight)framePlayback(E("sampling-player"));transfer(step)}});
   function choose(){
     stride=Number(E("smp-stride").value);dilation=Number(E("smp-dilation").value);
     s=traceSampling(stride,dilation);step=0;t.seek(0);snippet();
