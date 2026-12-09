@@ -494,6 +494,10 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 @media(max-width:650px){.epoch-body{grid-template-columns:1fr;gap:9px}}
 #cnn-pool-player{scroll-margin-block-start:68px}
 #cnn-pool-player .pad-flow svg{height:145px}
+.pool-arc{position:relative;isolation:isolate}
+.pool-transfers{position:absolute;inset:0;z-index:2;pointer-events:none;overflow:hidden}
+.pool-transfer{position:absolute;top:0;left:0;opacity:0;display:grid;place-items:center;min-width:26px;height:20px;padding-inline:3px;border-radius:4px;background:var(--surface);color:var(--accent);border:1px solid currentColor;font:700 11px var(--mono);box-shadow:0 1px 4px #0002}
+.pool-transfer[data-flow="forward"]{min-width:20px}
 .pool-arc .pool-hit{fill:color-mix(in srgb,var(--accent) 30%,var(--surface));stroke:var(--accent);stroke-width:1.55}
 .pool-arc .pool-tie{fill:var(--surface);stroke:var(--accent);stroke-width:1.5;stroke-dasharray:2 3}
 .pool-phase{display:flex;gap:5px;margin:7px 0}
@@ -1526,7 +1530,7 @@ let activeTimeline=null,mlpTimeline=null;
 function timelineMarkup(prefix){
   return '<label class="timeline" for="'+prefix+'-seek"><span>播放进度</span><input id="'+prefix+'-seek" type="range" min="0" max="1" step="1" value="0"><span class="timeline-position" aria-hidden="true"></span></label>';
 }
-function connectTimeline({prefix,playId,prevId,nextId,position,end,render,interval,label,onStart,onPause,holdLast=false}){
+function connectTimeline({prefix,playId,prevId,nextId,position,end,render,interval,label,onStart,onPause,holdLast=false,advance=render}){
   const button=E(playId),range=E(prefix+"-seek"),counter=range.nextElementSibling;
   let timer=null;
   function sync(){
@@ -1556,7 +1560,7 @@ function connectTimeline({prefix,playId,prevId,nextId,position,end,render,interv
     timer=setInterval(()=>{
       if(!range.isConnected||range.closest("[hidden]")){pause();return}
       if(holdLast&&position()>=end()){pause();return;}
-      render(Math.min(end(),position()+1));
+      advance(Math.min(end(),position()+1));
       if(!holdLast&&position()>=end())pause();else sync();
     },interval);
     sync();
@@ -4645,11 +4649,11 @@ function setupPoolGrad(){
     '<header class="stack-head"><div><span class="micro">03 / POOLING BACKWARD</span><h2 id="pool-title">池化：梯度回到哪一格？</h2></div>'+
     '<div class="head-controls"><label>算子<select id="pool-kind"><option value="max">最大池化</option><option value="avg">平均池化</option></select></label><label>步幅<select id="pool-stride"><option>1</option><option>2</option></select></label>'+
     '<label>输入<select id="pool-tie"><option value="0">原始特征图</option><option value="1">加一个并列最大值</option></select></label></div></header>'+
-    '<p class="stack-note">同一特征图、同一组上游梯度。最大池化选一格；平均池化把梯度平分给四格。切换算子，对比同一拍。</p>'+
+    '<p class="stack-note">同一特征图、同一组上游梯度。最大池化选一格；平均池化把梯度平分给四格。连续播放可看到数值移动；暂停或拖动可查看本拍结果。</p>'+
     '<div class="pool-phase" role="group" aria-label="跳到阶段"><button id="pool-start">01 前向计算池化值</button><button id="pool-back">02 反向累加梯度</button></div>'+
     '<div class="pad-flow pool-arc"><figure><figcaption><span>输入 x</span><b>3 × 4</b></figcaption><div id="pool-x"></div></figure>'+
     '<figure><figcaption><span>输出 y / 上游梯度</span><b id="pool-output-shape"></b></figcaption><div id="pool-y"></div></figure>'+
-    '<figure><figcaption><span>输入梯度 ∂L/∂x</span><b>3 × 4</b></figcaption><div id="pool-dx"></div></figure></div>'+
+    '<figure><figcaption><span>输入梯度 ∂L/∂x</span><b>3 × 4</b></figcaption><div id="pool-dx"></div></figure><div class="pool-transfers" aria-hidden="true"></div></div>'+
     '<div class="head-detail" id="pool-window-copy"></div>'+
     '<div class="stack-transport"><button id="pool-prev">上一步</button><button class="primary" id="pool-play">连续播放</button><button id="pool-next">下一步</button>'+timelineMarkup("pool")+'</div>'+
     '<p class="stack-note"><span id="pool-kind-note"></span></p></section>'+
@@ -4663,12 +4667,54 @@ function setupPoolGrad(){
     return '<svg viewBox="0 0 187 126" role="img" aria-label="'+name+'"><g transform="translate('+ox+' '+oy+')">'+
       Array.from({length:rows},(_,r)=>Array.from({length:cols},(_,c)=>{
         const [value,style,sub]=cell(r,c),x=c*d,y=r*d;
-        return '<g><rect class="'+style+'" x="'+(x+1)+'" y="'+(y+1)+'" width="33" height="33" rx="3"/>'+
+        return '<g data-cell="'+r+','+c+'"><rect class="'+style+'" x="'+(x+1)+'" y="'+(y+1)+'" width="33" height="33" rx="3"/>'+
           '<text x="'+(x+17.5)+'" y="'+(y+(sub!=null?13:17.5))+'" dominant-baseline="central" text-anchor="middle"'+(value.length>=4?' style="font-size:11px"':'')+'>'+value+'</text>'+
           (sub!=null?'<text x="'+(x+17.5)+'" y="'+(y+26)+'" style="font-size:8px" text-anchor="middle">'+subLabel+n(sub)+'</text>':'')+'</g>';
       }).join("")).join("")+'</g></svg>';
   }
-  function render(at){
+  const transfers=E("cnn-pool-player").querySelector(".pool-transfers");
+  function animateTransfer(q,p,avg){
+    if(matchMedia("(prefers-reduced-motion: reduce)").matches||!transfers.animate)return;
+    const back=p.back;
+    const cell=(id,r,c)=>E(id).querySelector('[data-cell="'+r+','+c+'"]');
+    const midpoint=(item,selector)=>{
+      const box=item.querySelector(selector).getBoundingClientRect(),origin=transfers.getBoundingClientRect();
+      return [box.left+box.width/2-origin.left,box.top+box.height/2-origin.top];
+    };
+    const place=(x,y)=>'translate('+x+'px,'+y+'px) translate(-50%,-50%)';
+    const paths=back?q.hits.map(([r,c])=>[
+      cell("pool-y",q.row,q.col),cell("pool-dx",r,c),"text:last-child","rect",q.delta
+    ]):avg?q.cells.map(([r,c],i)=>[
+      cell("pool-x",r,c),cell("pool-y",q.row,q.col),"rect","rect",q.values[i]/4
+    ]):[[cell("pool-x",q.r,q.c),cell("pool-y",q.row,q.col),"rect","rect",q.value]];
+    const restore=[];
+    for(const [i,[source,dest,from,to,value]] of paths.entries()){
+      const [x,y]=midpoint(source,from),[a,b]=midpoint(dest,to);
+      const lane=avg?(i-1.5)*20:-9;
+      const number=dest.querySelector("text");
+      if(back||i===0){
+        restore.push([number,number.textContent]);
+        number.textContent=back?n(p.previous[i]):"·";
+      }
+      const chip=document.createElement("span");
+      chip.className="pool-transfer";chip.dataset.flow=back?"backward":"forward";
+      chip.textContent=(back&&value>0?"+":"")+n(value);
+      transfers.append(chip);
+      const flight=chip.animate([
+        {transform:place(x,y),opacity:0},
+        {transform:place(x+.22*(a-x),y+.22*(b-y)+lane),opacity:1,offset:.22},
+        {transform:place(x+.76*(a-x),y+.76*(b-y)+lane),opacity:1,offset:.76},
+        {transform:place(a,b),opacity:0}
+      ],{duration:415,delay:avg?i*42:0,fill:"backwards",easing:"cubic-bezier(.25,.2,.2,1)"});
+      flight.onfinish=()=>{
+        if(!chip.isConnected)return;
+        chip.remove();
+        if(!avg||i===paths.length-1)for(const [e,v] of restore)e.textContent=v;
+      };
+    }
+  }
+  function render(at,moving=false){
+    transfers.replaceChildren();
     frame=at;
     const {x,ops,passes,rows,cols}=data,p=passes[at],q=ops[p.i],back=p.back,avg=kind==="avg";
     const hit=(r,c)=>q.hits.some(([a,b])=>a===r&&b===c);
@@ -4686,11 +4732,12 @@ function setupPoolGrad(){
     E("pool-kind-note").textContent=avg?
       "这里无 padding，窗口固定 2 × 2，每个值的权重都是 ¼。同一格收到几个窗口的贡献就加几次，不再除以窗口数。":
       "虚框是并列但未被选中的格。这里验证了 PyTorch CPU 的选择，不把它当作跨框架保证。";
+    if(moving)animateTransfer(q,p,avg);
     if(avg){
       const i=Math.max(0,q.hits.findIndex(([r,c])=>r===1&&c===1)),[r,c]=q.hits[i];
       E("pool-window-copy").innerHTML=back?
         '<strong>反向</strong>　输出 '+out+' 的 '+n(q.grad)+' ÷ 4 = '+n(q.delta)+'，加给四格。输入 '+pair(r,c)+'：'+n(p.previous[i])+' + ('+n(q.delta)+') = '+n(p.dx[r][c])+'。':
-        '<strong>前向</strong>　输出 '+out+' = ('+q.values.map(n).join(' + ')+') ÷ 4 = '+n(q.value)+'。四格各占 ¼，不记录最大值位置。';
+        '<strong>前向</strong>　输出 '+out+' = ('+q.values.map(n).join(' + ')+') ÷ 4 = '+n(q.value)+'。四格各占 ¼；移动的四份加起来就是均值。';
       return;
     }
     E("pool-window-copy").innerHTML=back?
@@ -4709,7 +4756,11 @@ function setupPoolGrad(){
   const t=connectTimeline({prefix:"pool",playId:"pool-play",prevId:"pool-prev",nextId:"pool-next",
     position:()=>frame,end:()=>data.passes.length-1,render,interval:690,
     label:i=>{const p=data.passes[i],q=data.ops[p.i];return (p.back?"反向累加，来源 ":"前向窗口，输出 ")+pair(q.row,q.col)},
-    onStart:()=>{if(E("cnn-pool-player").getBoundingClientRect().bottom>innerHeight)framePlayback(E("cnn-pool-player"))}});
+    onPause:()=>render(frame),holdLast:true,advance:i=>render(i,true),
+    onStart:()=>{
+      if(E("cnn-pool-player").getBoundingClientRect().bottom>innerHeight)framePlayback(E("cnn-pool-player"));
+      render(frame,true);
+    }});
   E("pool-start").onclick=()=>t.seek(0);E("pool-back").onclick=()=>t.seek(data.ops.length);
   E("pool-stride").onchange=E("pool-tie").onchange=()=>{
     stride=+E("pool-stride").value;tie=E("pool-tie").value==="1";
