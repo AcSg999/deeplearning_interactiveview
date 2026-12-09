@@ -685,7 +685,7 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 #pp-player{padding-top:10px;scroll-margin-top:66px}
 #pp-player .epoch-title{flex-wrap:wrap}
 .pyr-pair-controls{display:flex;gap:5px 12px;flex-wrap:wrap;font-size:.78rem;color:var(--muted)}
-.pyr-pair-board{display:grid;gap:4px;padding:7px 0;border-block:1px solid var(--line)}
+.pyr-pair-board{position:relative;display:grid;gap:4px;padding:7px 0;border-block:1px solid var(--line)}
 .pp-row{display:grid;grid-template-columns:78px minmax(0,1fr);gap:7px;align-items:center}
 .pp-row b{font-size:.8rem}
 .pp-row b small{display:block;font:11px var(--mono);color:var(--muted)}
@@ -696,6 +696,10 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .pp-tiles [data-placeholder]{border:1px dashed var(--accent);background:none;color:var(--muted)}
 .pp-tiles [data-dropped]{text-decoration:line-through;color:var(--muted);border-style:dashed}
 .pp-tiles[data-wait]{opacity:.38}
+.pp-tiles [data-lane="1"],.pp-morph[data-lane="1"]{background:color-mix(in srgb,var(--accent) 12%,var(--surface))}
+.pp-morph{position:absolute;z-index:1;display:grid;place-items:center;pointer-events:none;border:1px solid var(--line);border-radius:3px;background:var(--wash);color:var(--ink);font:700 12px var(--mono);will-change:transform;transform-origin:0 0}
+.pp-morph[data-discard]{border-style:dashed;color:var(--muted)}
+
 #pp-pick{font:12px var(--mono);margin:2px 0;min-height:2.1em}
 .cnn-stack-sheet,.stack-code{padding:14px 16px;border:1px solid var(--line);background:var(--surface);border-radius:15px}
 .stack-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
@@ -2548,7 +2552,36 @@ function setupPyramidPairs(){
     const r=data[level].rows[idx];if(!r)return "";
     return "第 "+(level+1)+" 排第 "+(idx+1)+" 格 · ["+r.data.join(", ")+"] · 来源 "+r.source.map(sub).join("、");
   }
+  function moveSources(levelId){
+    if(matchMedia("(prefers-reduced-motion: reduce)").matches||typeof Element.prototype.animate!=="function")return;
+    const from=rows.querySelectorAll('[data-pair-level="'+(levelId-1)+'"] [data-source]');
+    const finished=new Map([...rows.querySelectorAll('[data-pair-level="'+levelId+'"] [data-source]')]
+      .filter(p=>p.dataset.source!=="0").map(p=>[p.dataset.source,p]));
+    const board=rows.getBoundingClientRect();
+    for(const source of from){
+      if(source.dataset.source==="0")continue;
+      const target=finished.get(source.dataset.source),a=source.getBoundingClientRect(),b=target?.getBoundingClientRect();
+      if(a.width===0||a.height===0)continue;
+      const chip=document.createElement("span");
+      chip.className="pp-morph";chip.textContent=source.textContent;chip.dataset.motionSource=source.dataset.source;
+      chip.dataset.lane=target?.dataset.lane??source.dataset.lane;
+      if(!target)chip.dataset.discard="";
+      Object.assign(chip.style,{left:(a.left-board.left)+"px",top:(a.top-board.top-rows.clientTop)+"px",width:a.width+"px",height:a.height+"px"});
+      rows.append(chip);
+      const keyframes=b?
+        [{transform:"none"},{transform:"translate("+(b.left-a.left)+"px,"+(b.top-a.top)+"px) scale("+b.width/a.width+","+b.height/a.height+")"}]:
+        [{transform:"none",opacity:1},{transform:"translateY(19px) scale(.78)",opacity:0}];
+      const anim=chip.animate(keyframes,{duration:b?610:450,easing:"cubic-bezier(.24,.62,.28,1)",fill:"both"});
+      anim.onfinish=()=>chip.remove();
+      if(target)target.animate([{opacity:0,offset:0},{opacity:0,offset:.83},{opacity:1,offset:1}],{duration:610});
+    }
+    // Placeholder is drawn at its destination, never launched from a data row.
+    for(const empty of rows.querySelectorAll('[data-pair-level="'+levelId+'"] [data-placeholder]')){
+      empty.animate([{opacity:0,offset:0},{opacity:0,offset:.58},{opacity:1,offset:1}],{duration:610});
+    }
+  }
   function draw(i,refocus=false){
+    const previous=at;
     at=i;
     const pad=E("pp-mode").value==="pad",n=+E("pp-n").value,levels=pyramidPairs(n,pad),max=Math.min(i,2);
     const final=levels[2].rows.flatMap(r=>r.source),dropped=levels.flatMap(l=>l.discarded);
@@ -2557,7 +2590,7 @@ function setupPyramidPairs(){
       const tiles=l.rows.map((r,k)=>'<button type="button" data-pair-level="'+j+'" data-pair-index="'+k+'"'+
         (active?'':' disabled')+(chosen?.[0]===j&&chosen?.[1]===k?' aria-pressed="true"':' aria-pressed="false"')+
         (showDrop&&k===l.rows.length-1?' data-dropped':'')+' style="grid-column:span '+r.source.length+'">'+
-        r.source.map(s=>'<span'+(!s?' data-placeholder':'')+'>'+sub(s)+'</span>').join("")+'</button>').join("");
+        r.source.map((s,slot)=>'<span data-source="'+s+'" data-lane="'+(j?Math.floor(slot/(r.source.length/2)):k%2)+'"'+(!s?' data-placeholder':'')+'>'+sub(s)+'</span>').join("")+'</button>').join("");
       return '<div class="pp-row"><b>'+marks[j]+'<small>'+l.rows.length+' × '+l.rows[0].data.length+'</small></b><div class="pp-tiles"'+(active?'':' data-wait')+'>'+tiles+'</div></div>';
     }).join("");
     const desc=chosen&&chosen[0]<=max?describe(...chosen,levels):"";
@@ -2570,6 +2603,7 @@ function setupPyramidPairs(){
         final.includes(0)?"保留尾部的代价是加入 "+final.filter(x=>x===0).length+" 个占位来源。最终共有 "+final.filter(Boolean).length+" 个真实来源。":
         "这次没有奇数余项；两种策略会保留同样的真实来源。"
     ][i];
+    if(!refocus&&i===previous+1&&i<=2)moveSources(i);
     if(refocus&&chosen)rows.querySelector('[data-pair-level="'+chosen[0]+'"][data-pair-index="'+chosen[1]+'"]')?.focus();
   }
   const t=connectTimeline({prefix:"pp",playId:"pp-play",prevId:"pp-prev",nextId:"pp-next",position:()=>at,
