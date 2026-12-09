@@ -578,6 +578,17 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .ck-board .ck-hot{stroke:var(--accent);stroke-width:2}
 .ck-board #ck-stamp-outline{fill:none;stroke:var(--accent);stroke-width:2;stroke-dasharray:4 3}
 .ck-board .ck-stamp-tile{fill:var(--paper);stroke:var(--accent);opacity:.85}
+.rz-board{width:min(100%,810px)}
+.rz-board .rz-label{font-family:inherit;font-size:14px;fill:var(--ink);font-weight:680}
+.rz-board .rz-caption{font-family:inherit;font-size:12px;fill:var(--muted)}
+.rz-board .rz-rule{stroke:var(--line);stroke-width:1;fill:none}
+.rz-board .rz-edge{stroke:var(--muted);stroke-dasharray:2 3}
+.rz-board .rz-ghost{fill:var(--paper);stroke:var(--accent);stroke-width:1.7}
+.rz-board .rz-flow{stroke:var(--accent);stroke-width:1.5;stroke-dasharray:4 4;fill:none}
+.rz-board .rz-window{fill:none;stroke:var(--accent);stroke-width:2;pointer-events:none}
+.rz-board .rz-token rect{fill:var(--paper);stroke:var(--accent);stroke-width:1.6}
+.rz-board .rz-token text{font-weight:700}
+.rz-lesson #rz-note{min-height:2.7em; margin-block:.35rem}
 .stable-board{width:100%;border-collapse:collapse;table-layout:fixed;font-size:.81rem}
 .stable-board :is(th,td){text-align:left;padding:6px 9px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 .stable-board th:first-child{width:26%}
@@ -3751,8 +3762,146 @@ function traceCheckerboard(option=0,impulse=-1){
   return {x,w,k,n,frames,y,count,trim,min:Math.min(...inside),max:Math.max(...inside)};
 }
 globalThis.NNlabCheckerboard=traceCheckerboard;
+function traceResizeConv(x=[[1,1],[1,1]],edge="replicate",w=[[1,1,1],[1,1,1],[1,1,1]]){
+  const r=x.length,c=x[0].length,h=2*r,b=2*c;
+  const grid=(a,d,f)=>Array.from({length:a},(_,i)=>Array.from({length:d},(_,j)=>f(i,j)));
+  const up=grid(h,b,(i,j)=>x[i>>1][j>>1]);
+  const pad=grid(h+2,b+2,(i,j)=>{
+    if(i>=1&&i<=h&&j>=1&&j<=b)return up[i-1][j-1];
+    return edge==="zero"?0:up[Math.min(h-1,Math.max(0,i-1))][Math.min(b-1,Math.max(0,j-1))];
+  });
+  const windows=[],y=grid(h,b,(i,j)=>{
+    const terms=w.flatMap((row,k)=>row.map((v,l)=>v*pad[i+k][j+l]));
+    const value=terms.reduce((a,b)=>a+b,0);
+    windows.push({i,j,terms,value});
+    return value;
+  });
+  const trans=grid(h,b,()=>0);
+  x.forEach((row,i)=>row.forEach((v,j)=>w.forEach((line,k)=>line.forEach((weight,l)=>{
+    const u=i*2-1+k,t=j*2-1+l;
+    if(u>=0&&u<h&&t>=0&&t<b)trans[u][t]+=v*weight;
+  }))));
+  return {x,up,pad,y,windows,trans};
+}
+globalThis.NNlabResizeConv=traceResizeConv;
+function setupResizeConv(){
+  const host=E("cnn-padding");
+  host.innerHTML=samplingTabs("transpose")+transposeTopics("resize")+`
+  <section class="cnn-stack-sheet rz-lesson" id="rz-panel" aria-labelledby="rz-title">
+    <header class="stack-head"><div><span class="micro">SPATIAL LAB / RESIZE–CONVOLUTION</span>
+      <h2 id="rz-title">先放大，再卷积，棋盘纹去哪了？</h2></div>
+      <div class="head-controls">
+        <label>输入<select id="rz-input-mode"><option value="flat">全 1</option><option value="step">左右跳变 1 → 3</option></select></label>
+        <label>填充<select id="rz-padding"><option value="replicate">复制边缘</option><option value="zero">补零</option></select></label>
+      </div></header>
+    <p class="stack-note">每个输入先复制成 2 × 2，再让全 1 的 3 × 3 核逐格求和。右侧用同一输入、同尺寸输出对照转置卷积。</p>
+    <svg class="ck-board rz-board" viewBox="0 0 760 249" role="img" aria-labelledby="rz-figure rz-description">
+      <title id="rz-figure">最近邻复制、卷积滑窗和转置卷积结果对照</title><desc id="rz-description"></desc>
+      <text x="22" y="25" class="rz-label">原输入</text><text x="22" y="46" class="rz-caption">2 × 2</text>
+      <text x="180" y="25" class="rz-label">最近邻放大</text><text x="180" y="46" class="rz-caption">4 × 4，加一圈填充</text>
+      <text x="411" y="25" class="rz-label">普通卷积</text><text x="411" y="46" class="rz-caption">步幅 1 · 4 × 4</text>
+      <path class="rz-rule" d="M582 14v192"/>
+      <text x="606" y="25" class="rz-label">转置卷积</text><text x="606" y="46" class="rz-caption">步幅 2 · 4 × 4</text>
+      <g id="rz-src"></g><g id="rz-up"></g><g id="rz-out"></g><g id="rz-trans"></g>
+      <rect id="rz-win" class="rz-window" rx="4" width="86" height="86" opacity="0"/>
+      <path id="rz-flow" class="rz-flow" opacity="0"/>
+      <g id="rz-copies" aria-hidden="true"></g>
+      <g id="rz-token" class="rz-token" aria-hidden="true" opacity="0"><rect width="33" height="23" rx="4"/><text x="16.5" y="16" text-anchor="middle"></text></g>
+      <text x="22" y="239" class="rz-caption" id="rz-svg-note"></text>
+    </svg>
+    <p class="head-detail" id="rz-note" aria-live="polite"></p>
+    <div class="stack-transport"><button id="rz-prev">上一步</button><button class="primary" id="rz-play">连续播放</button><button id="rz-next">下一步</button>${timelineMarkup("rz")}</div>
+  </section>
+  <details class="stack-code"><summary>PyTorch 对照：让两种输出都是 4 × 4</summary><pre><code id="rz-code"></code></pre>
+    <p><a href="https://distill.pub/2016/deconv-checkerboard/">Odena 等：Deconvolution and Checkerboard Artifacts</a> · 复制边界保存常量输入；补零会改变边缘。这个例子说明重叠这一个机制，不保证学到的模型不会出现其他伪影。</p></details>`;
+  const mode=E("rz-input-mode"),padSelect=E("rz-padding"),range=E("rz-seek"),play=E("rz-play");
+  const reduced=matchMedia("(prefers-reduced-motion: reduce)"),copyBeats=4,total=21,duration=8400;
+  const S=29,ax=22,ay=83,aS=37,bx=180,by=54,cx=411,cy=83;
+  let running=false,p=0,start=0,raf=0,q,source,middle,out,glyphs,previous="";
+  const tile=(x,y,size,value,pad=false)=>`<g transform="translate(${x} ${y})"><rect class="ck-tile${pad?" rz-edge":""}" width="${size-2}" height="${size-2}" rx="3"/><text x="${(size-2)/2}" y="${size/2+4}" text-anchor="middle">${value}</text></g>`;
+  const grid=(m,x,y,d,f,values)=>m.flatMap((row,r)=>row.map((v,c)=>tile(x+c*d,y+r*d,d,values?v:"",!!f?.(r,c)))).join("");
+  const paint=(el,val,scale,hot=false)=>{
+    const rect=el.firstElementChild;
+    rect.dataset.intensity=val===""?0:Math.min(5,Math.max(1,Math.ceil(Math.abs(val)*5/scale)));
+    rect.classList.toggle("ck-hot",hot);
+    el.lastElementChild.textContent=val;
+  };
+  function build(){
+    q=traceResizeConv(mode.value==="step"?[[1,3],[1,3]]:[[1,1],[1,1]],padSelect.value);
+    E("rz-src").innerHTML=grid(q.x,ax,ay,aS,null,true);
+    E("rz-up").innerHTML=grid(q.pad,bx,by,S,(r,c)=>r===0||r===5||c===0||c===5,false);
+    E("rz-out").innerHTML=grid(q.y,cx,cy,S,null,false);
+    E("rz-trans").innerHTML=grid(q.trans,606,83,S,null,true);
+    E("rz-copies").innerHTML=Array.from({length:4},()=>'<g><rect class="rz-ghost" width="26" height="26" rx="4"/><text x="13" y="18" text-anchor="middle"></text></g>').join("");
+    source=[...E("rz-src").children];middle=[...E("rz-up").children];out=[...E("rz-out").children];glyphs=[...E("rz-copies").children];
+    [...E("rz-trans").children].forEach((el,j)=>paint(el,q.trans.flat()[j],Math.max(...q.trans.flat())));
+    const fill=padSelect.value==="zero"?"constant":"replicate";
+    E("rz-code").textContent="import torch\nfrom torch.nn import functional as F\nx = torch.tensor("+JSON.stringify(q.x)+", dtype=torch.float32)[None, None]\nw = torch.ones(1, 1, 3, 3)\nup = F.interpolate(x, scale_factor=2, mode='nearest')\nresize = F.conv2d(F.pad(up, (1, 1, 1, 1), mode='"+fill+"'), w)\ntranspose = F.conv_transpose2d(x, w, stride=2, padding=1, output_padding=1)\nprint(resize[0, 0], transpose[0, 0], sep='\\n')";
+    previous="";
+  }
+  const mix=(a,b,f)=>a+(b-a)*f;
+  const ease=v=>{const a=Math.min(1,Math.max(0,v));return a*a*(3-2*a)};
+  function render(){
+    const t=p*total/100,i=Math.floor(t),f=t-i,src=Math.min(3,i);
+    const copying=i<copyBeats&&p>0,showBorder=i>=5||(i===4&&f>=.45),live=i>=5&&i<total;
+    const win=q.windows[Math.max(0,Math.min(15,i-5))],filled=live&&f>=.83;
+    const stage=copying?Math.min(4,i+(f>=.77?1:0)):p===0?0:Math.min(4,i);
+    const complete=Math.max(0,Math.min(16,i-5+(filled?1:0)));
+    const moving=ease((f-.12)/.61),origX=ax+(src%2)*aS+4,origY=ay+(src>>1)*aS+4;
+    source.forEach((el,j)=>paint(el,q.x.flat()[j],3,copying&&j===src));
+    middle.forEach((el,j)=>{
+      const r=Math.floor(j/6),c=j%6,edge=r===0||r===5||c===0||c===5;
+      const sourceIndex=((r-1)>>1)*2+((c-1)>>1);
+      paint(el,(edge?showBorder:sourceIndex<stage)?q.pad[r][c]:"",3);
+    });
+    out.forEach((el,j)=>paint(el,j<complete?q.y.flat()[j]:"",Math.max(...q.y.flat()),live&&i-5===j));
+    glyphs.forEach((el,j)=>{
+      const r=(src>>1)*2+1+(j>>1),c=(src%2)*2+1+(j%2);
+      el.setAttribute("transform","translate("+mix(origX,bx+c*S,moving)+" "+mix(origY,by+r*S,moving)+")");
+      el.lastElementChild.textContent=q.x.flat()[src];
+    });
+    E("rz-copies").setAttribute("opacity",copying&&f<.77?1:0);
+    const wx=bx+win.j*S,wy=by+win.i*S,ox=cx+win.j*S,oy=cy+win.i*S;
+    const z=E("rz-win"),flow=E("rz-flow"),token=E("rz-token");
+    z.setAttribute("transform","translate("+wx+" "+wy+")");
+    z.setAttribute("opacity",live?1:0);
+    flow.setAttribute("d",`M${wx+65} ${wy+42} C${wx+100} ${wy+42} ${ox-30} ${oy+14} ${ox+12} ${oy+14}`);
+    flow.setAttribute("opacity",live&&!filled?1:0);
+    token.setAttribute("transform","translate("+mix(wx+31,ox-2,moving)+" "+mix(wy+30,oy+3,moving)+")");
+    token.lastElementChild.textContent=win.value;
+    token.setAttribute("opacity",live&&!filled&&f>.16?1:0);
+    const ending=mode.value==="step"?"跳变被平滑，输出仍有真实的左右差别。":padSelect.value==="zero"?"补零只让边缘变暗；中间四格仍同值。":"复制边缘让 16 个窗口的九项都是 1，所以输出全 9。";
+    const phase=p===0?"准备":i<4?"复制 "+(i+1)+" / 4":i===4?"填充边缘":i<total?"滑窗 "+(i-4)+" / 16":"完成";
+    const note=p===0?"右侧先给出转置卷积的完整结果。播放看看另一条路径怎样产生同样大小的输出。":
+      i<4?"把第 "+(i+1)+" 个输入格原样复制到对应的 2 × 2 方块，暂时不做乘加。":
+      i===4?(padSelect.value==="zero"?"在 4 × 4 图外补一圈 0，不改变内部的复制值。":"在 4 × 4 图外复制最近的边缘格，不改变内部的复制值。"):
+      i<total?"第 "+(win.i+1)+" 行第 "+(win.j+1)+" 列：同一组权重，窗口内求和 "+win.terms.join(" + ")+" = "+win.value+"。":
+      ending+" 右侧是把核按步幅 2 分送后相加，不是先复制再滑窗。";
+    if(note!==previous){E("rz-note").textContent=note;E("rz-description").textContent=note;previous=note}
+    E("rz-svg-note").textContent=phase+"   ·   虚线方格表示填充   ·   颜色深浅只在同一张图内比较";
+    range.max=100;range.value=Math.round(p);range.nextElementSibling.textContent=Math.round(p)+"%";
+    range.setAttribute("aria-valuetext",phase+"，"+Math.round(p)+"%");
+    play.textContent=running?"暂停":p===100?"重播":"连续播放";
+    E("rz-prev").disabled=p<=0;E("rz-next").disabled=p>=100;
+  }
+  function stop(){running=false;cancelAnimationFrame(raf);if(activeTimeline===stop)activeTimeline=null;render()}
+  function seek(v){p=v;stop()}
+  function tick(time){p=Math.min(100,100*(time-start)/duration);render();if(p<100&&!host.hidden)raf=requestAnimationFrame(tick);else stop()}
+  play.onclick=()=>{if(running){stop();return}activeTimeline?.();if(reduced.matches){seek(100);return}if(p===100)p=0;
+    running=true;activeTimeline=stop;start=performance.now()-p*duration/100;render();raf=requestAnimationFrame(tick)};
+  range.onpointerdown=stop;range.oninput=()=>seek(+range.value);
+  const marks=[0,...Array.from({length:total},(_,i)=>100*(i+.9)/total),100];
+  E("rz-prev").onclick=()=>seek([...marks].reverse().find(v=>v<p-.1)??0);
+  E("rz-next").onclick=()=>seek(marks.find(v=>v>p+.1)??100);
+  mode.onchange=padSelect.onchange=()=>{build();seek(0)};
+  for(const [id,open] of [["ct-topic-path",setupTransposeConv],["ct-topic-checker",setupCheckerboard],
+    ["lens-padding",setupPaddingLab],["lens-sampling",setupSamplingLab],["lens-fit",setupFirstFit],["lens-coverage",setupCoverageLab]])
+    E(id).onclick=()=>{stop();open();E(id).focus()};
+  build();render();
+}
+
 function transposeTopics(mode){
-  return '<div class="mlp-lenses" role="group" aria-label="转置卷积的实验"><button id="ct-topic-path" aria-pressed="'+(mode==="path")+'">边界与相加</button><button id="ct-topic-checker" aria-pressed="'+(mode==="checker")+'">棋盘格从哪来</button></div>';
+  return '<div class="mlp-lenses" role="group" aria-label="转置卷积的实验"><button id="ct-topic-path" aria-pressed="'+(mode==="path")+'">边界与相加</button><button id="ct-topic-checker" aria-pressed="'+(mode==="checker")+'">棋盘格从哪来</button><button id="ct-topic-resize" aria-pressed="'+(mode==="resize")+'">先放大，再卷积</button></div>';
 }
 function setupCheckerboard(){
   const host=E("cnn-padding");
@@ -3830,6 +3979,7 @@ function setupCheckerboard(){
   next.onclick=()=>seek(marks.find(x=>x>p+.1)??100);
   mode.onchange=()=>{build();seek(0)};
   E("ct-topic-path").onclick=()=>{stop();setupTransposeConv();E("ct-topic-path").focus()};
+  E("ct-topic-resize").onclick=()=>{stop();setupResizeConv();E("ct-topic-resize").focus()};
   for(const [tab,open] of [["padding",setupPaddingLab],["sampling",setupSamplingLab],["fit",setupFirstFit],["coverage",setupCoverageLab]])
     E("lens-"+tab).onclick=()=>{stop();open();E("lens-"+tab).focus()};
   build();render();
@@ -3909,6 +4059,7 @@ function setupTransposeConv(){
   for(const [tab,open] of [["padding",setupPaddingLab],["sampling",setupSamplingLab],["fit",setupFirstFit],["coverage",setupCoverageLab]])
     E("lens-"+tab).onclick=()=>{stop();open();E("lens-"+tab).focus()};
   E("ct-topic-checker").onclick=()=>{stop();setupCheckerboard();E("ct-topic-checker").focus()};
+  E("ct-topic-resize").onclick=()=>{stop();setupResizeConv();E("ct-topic-resize").focus()};
   build();draw();
 }
 
