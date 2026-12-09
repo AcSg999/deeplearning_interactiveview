@@ -1050,6 +1050,13 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 #lc3-value{display:block;color:var(--accent);font:700 .8rem/1.45 var(--mono);margin:8px 0}
 @media(max-width:670px){.lc3-grid{grid-template-columns:1fr}.lc3-read{border-left:0;padding-left:0}}
 #lse-loss svg{height:146px}#lse-caption,#lse-update{font-size:.84rem;margin:5px 0}#lse-values{margin:5px 0}
+#lse-flow{display:block;width:100%;height:auto;max-height:156px;margin:6px 0;border:1px solid var(--line);border-radius:6px;background:var(--wash)}
+#lse-flow text{font:11px var(--mono);fill:var(--muted);text-anchor:middle;dominant-baseline:middle}
+#lse-flow .s2-trace{stroke:var(--line);stroke-dasharray:3 3;fill:none}
+#lse-flow .s2-chip{fill:var(--surface);stroke:var(--line)}
+#lse-flow .s2-active .s2-chip{stroke:var(--accent)}
+#lse-flow .s2-val{fill:var(--ink);font-weight:700}
+#lse-flow [data-s2-result] .s2-val{fill:var(--accent)}
 #lre-space svg{height:172px}#lre-loss svg{height:78px}
 .res-epoch-chart circle{fill:var(--violet)}
 .res-epoch-chart text{font:11px var(--mono);fill:var(--muted)}
@@ -5812,14 +5819,51 @@ function lenetS2EpochTrace(){
 globalThis.NNlabS2Epochs=Object.freeze({trace:lenetS2EpochTrace,examples:()=>structuredClone(lenetS2Training)});
 function setupLeNetS2Epochs(){
   const detail=E("lse-detail"),el=E("lse-player"),trace=lenetS2EpochTrace();
-  let at=0,id=0;
+  let at=0,id=0,coeff="a",effects=[];
+  const starts=[[57,53],[57,83],[172,53],[172,83],[287,53],[287,83]];
+  const flow=`<svg id="lse-flow" viewBox="0 0 345 148" role="img">
+    <text x="57" y="18">A · 两个窗口</text><text x="172" y="18">B · 两个窗口</text><text x="287" y="18">C · 两个窗口</text>
+    ${starts.map(([x,y])=>`<path class="s2-trace" d="M${x} ${y} Q${x} 108 172 108"/>`).join("")}
+    ${starts.map((_,k)=>`<g data-s2-term="${k}"><rect class="s2-chip" x="-35" y="-10" width="70" height="20" rx="4"/><text class="s2-val"></text></g>`).join("")}
+    <g data-s2-result><text class="s2-val" x="172" y="111" id="lse-total"></text><text x="172" y="132" id="lse-param-step"></text></g>
+  </svg>`;
   el.innerHTML=`<header class="epoch-title"><div><span class="micro">LENET-5 / LEARNABLE S2</span><h3>六个窗口，更新同一对参数</h3></div><span id="lse-badge" class="phase-tag"></span></header>
-    <div class="epoch-body"><figure><figcaption>每轮后的平均损失 · 虚线固定在初值</figcaption><div id="lse-loss" class="res-epoch-chart"></div><p id="lse-caption"></p></figure>
+    <div class="epoch-body"><figure><figcaption>每轮后的平均损失 · 虚线固定在初值</figcaption><div id="lse-loss" class="res-epoch-chart"></div><p id="lse-caption"></p>
+    <label>看哪一组梯度 <select id="lse-coeff"><option value="a">系数 a</option><option value="b">偏置 b</option></select></label>${flow}</figure>
     <div class="epoch-readout"><label>追踪 C1 特征图 <select id="lse-sample"><option value="0">样本 A</option><option value="1">样本 B</option><option value="2">样本 C</option></select></label>
     <div id="lse-values" class="res-summary"></div><p id="lse-update"></p></div></div>
     <div class="epoch-control"><button id="lse-prev">上一步</button><button id="lse-play" class="primary">连续播放</button><button id="lse-next">下一步</button>${timelineMarkup("lse")}</div>
-    <p class="epoch-note">三个固定的 2×4 特征图，每张切两个 2×2 窗。单通道共享 a、b；用人工目标与半均方误差，每轮遍历六窗后更新一次（SGD，η = 0.30）。只训练 S2 的一对参数，不是原版整网训练。<a href="https://leon.bottou.org/papers/lecun-98h">原论文 §II-B →</a></p>`;
+    <p class="epoch-note">三个固定的 2×4 特征图，每张切两个 2×2 窗。单通道共享 a、b；四格求和的系数 a 等于均值写法系数的 1/4。用人工目标与半均方误差，每轮遍历六窗后更新一次（SGD，η = 0.30）。只训练 S2 的一对参数，不是原版整网训练。<a href="https://leon.bottou.org/papers/lecun-98h">原论文 §II-B →</a></p>`;
   const f=v=>v.toFixed(3),colors="var(--accent)",limit=trace[0].loss*1.14;
+  const reduced=matchMedia("(prefers-reduced-motion: reduce)");
+  const signed=v=>(v>0?"+":"")+f(v);
+  function gradientFlow(current,previous){
+    effects.forEach(a=>a.cancel());effects=[];
+    const board=E("lse-flow"),range=previous?.samples.flat(),result=board.querySelector("[data-s2-result]");
+    const move=(x,y)=>"translate("+x+"px,"+y+"px)";
+    const anim=(n,k)=>effects.push(n.animate(k,{duration:1030,fill:"none"}));
+    const canMove=previous&&!reduced.matches;
+    starts.forEach(([x,y],k)=>{
+      const node=board.querySelector('[data-s2-term="'+k+'"]'),v=previous?range[k]["d"+coeff]:0;
+      node.dataset.value=v;
+      node.classList.toggle("s2-active",Math.floor(k/2)===id);
+      node.querySelector("text").textContent=previous?signed(v):"—";
+      node.style.transform=move(x,y);
+      if(canMove)anim(node,[{transform:move(x,y),opacity:1,offset:0},
+        {transform:move(x,y),opacity:1,offset:.18,easing:"cubic-bezier(.24,.58,.25,1)"},
+        {transform:move(172,108),opacity:.82,offset:.76},
+        {transform:move(172,108),opacity:0,offset:.84},
+        {transform:move(x,y),opacity:0,offset:.86},{transform:move(x,y),opacity:1,offset:1}]);
+    });
+    const g=previous?previous["d"+coeff]:0;
+    const from=previous?previous[coeff]:current[coeff],to=current[coeff];
+    result.dataset.total=g;result.dataset.from=from;result.dataset.to=to;
+    E("lse-total").textContent=previous?"Σ ∂L/∂"+coeff+" = "+signed(g):"六个窗口共享 "+coeff;
+    E("lse-param-step").textContent=previous?coeff+": "+f(from)+" − 0.30 × ("+signed(g)+") = "+f(to):"到第一轮才更新";
+    if(canMove)anim(result,[{opacity:0,offset:0},{opacity:0,offset:.78},{opacity:1,offset:.96},{opacity:1,offset:1}]);
+    board.setAttribute("aria-label",previous?"六窗梯度："+range.map(w=>signed(w["d"+coeff])).join("，")+
+      "，和为 "+signed(g)+"；参数由 "+f(from)+" 更新到 "+f(to):"初值尚未更新");
+  }
   function paint(i){
     at=i;const q=trace[i],was=i?trace[i-1]:null;
     const x=k=>66+49*k,y=loss=>132-loss/limit*102;
@@ -5830,6 +5874,7 @@ function setupLeNetS2Epochs(){
       '<polyline points="'+points.map(p=>p.join(",")).join(" ")+'" style="fill:none;stroke:'+colors+'"/>'+
       points.map(([x,y],j)=>'<circle cx="'+x+'" cy="'+y+'" r="'+(j===i?4:2.6)+'" style="fill:'+colors+'"/>').join("")+
       trace.map((_,j)=>'<text x="'+x(j)+'" y="150" text-anchor="middle">'+(j||"初始")+'</text>').join("")+'</svg>';
+    gradientFlow(q,was);
     E("lse-badge").textContent=i?"EPOCH "+i+" / 5":"INITIAL";
     E("lse-caption").textContent="平均损失 "+q.loss.toFixed(5)+(was?" · 上一轮 "+was.loss.toFixed(5):" · 还没更新参数");
     E("lse-values").innerHTML=q.samples[id].map((r,j)=>
@@ -5839,7 +5884,8 @@ function setupLeNetS2Epochs(){
       "先看初始输出。播放后，每轮会合并六个窗口给共享参数的梯度。";
   }
   const clock=connectTimeline({prefix:"lse",playId:"lse-play",prevId:"lse-prev",nextId:"lse-next",
-    position:()=>at,end:()=>5,render:paint,interval:1050,label:i=>i?"第 "+i+" 轮":"开始前",onStart:()=>framePlayback(detail)});
+    position:()=>at,end:()=>5,render:paint,interval:1420,label:i=>i?"第 "+i+" 轮":"开始前",onStart:()=>framePlayback(detail)});
+  E("lse-coeff").onchange=e=>{coeff=e.target.value;paint(at)};
   E("lse-sample").onchange=e=>{id=+e.target.value;paint(at)};
   detail.querySelector("summary").onclick=()=>{if(!detail.open){activeTimeline?.();requestAnimationFrame(()=>{
     if(detail.open&&detail.getBoundingClientRect().bottom>innerHeight)framePlayback(detail);
