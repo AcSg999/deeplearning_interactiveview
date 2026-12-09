@@ -1439,6 +1439,18 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .rgt-lane svg path{stroke:var(--line);stroke-width:1.4;fill:none}
 .rgt-lane svg .rgt-gate{stroke:var(--accent);stroke-width:2}
 .rgt-lane svg polyline{fill:none;stroke-width:1.7}
+
+.unpool-map{display:block;width:100%;max-height:258px;background:var(--wash);border:1px solid var(--line);border-radius:5px;margin:9px 0}
+.unpool-map rect{fill:var(--surface);stroke:var(--line)}
+.unpool-map text{fill:var(--ink);font:600 13px var(--mono);text-anchor:middle}
+.unpool-map .maxu-label text{font-size:13px;fill:var(--muted)}
+.unpool-map .maxu-index{fill:var(--muted);font-size:7px}
+.unpool-map .maxu-key{fill:var(--mint);stroke:var(--accent);stroke-width:1.5}
+.unpool-map .maxu-window{fill:var(--wash);stroke:var(--accent)}
+.unpool-map .maxu-quiet{opacity:.76}
+.unpool-map .maxu-join{fill:none;stroke:var(--accent);stroke-width:1}
+.unpool-map .maxu-flying rect{fill:var(--mint);stroke:var(--accent);stroke-width:2}
+#maxu-player{scroll-margin-top:62px}
 </style>
 </head>
 <body>
@@ -5094,6 +5106,93 @@ function setupAdaptivePool(){
   paint(0);example();return t;
 }
 
+// Pool indices are flattened within one input channel. This fixture uses
+// non-overlapping 2×2 windows, so there are no duplicate write indices.
+function traceMaxUnpool(alternative=false){
+  const x=[[1,2,3,8],[9,4,5,2],[1,7,2,3],[5,0,6,4]];
+  const peaks=[];
+  for(let r=0;r<4;r+=2)for(let c=0;c<4;c+=2){
+    const cells=[[r,c],[r,c+1],[r+1,c],[r+1,c+1]];
+    const [i,j]=cells.reduce(([a,b],[u,v])=>x[u][v]>x[a][b]?[u,v]:[a,b]);
+    peaks.push({i,j,k:4*i+j,value:x[i][j]});
+  }
+  if(alternative)for(let r=0;r<4;r++)for(let c=0;c<4;c++)
+    if(!peaks.some(p=>p.i===r&&p.j===c))x[r][c]-=10;
+  const back=Array.from({length:4},()=>[0,0,0,0]);
+  for(const p of peaks)back[p.i][p.j]=p.value;
+  return {x,peaks,back};
+}
+function setupMaxUnpool(){
+  const box=E("maxu-player"),detail=E("maxu-detail");
+  box.innerHTML='<header class="stack-head"><div><span class="micro">MAX POOL / SAVED INDICES</span>'+
+    '<h2 id="maxu-title">反池化：位置能回来，细节回不来</h2></div>'+
+    '<div class="head-controls"><label>对照输入<select id="maxu-input"><option value="0">A · 原图</option>'+
+    '<option value="1">B · 只改非最大值</option></select></label></div></header>'+
+    '<p class="stack-note">窗口 2 × 2，步幅 2。前向保存最大值和原坐标，反池化只把这四个值送回去。</p>'+
+    '<svg id="maxu-svg" class="unpool-map" viewBox="0 0 666 202" role="img" aria-label="输入、带索引的池化结果、稀疏反池化。"></svg>'+
+    '<p class="head-detail" id="maxu-note"></p>'+
+    '<div class="stack-transport"><button id="maxu-prev">上一步</button><button id="maxu-play" class="primary">连续播放</button>'+
+    '<button id="maxu-next">下一步</button>'+timelineMarkup("maxu")+'</div>'+
+    '<details class="stack-code"><summary>PyTorch 对照：证明不同的输入可以得到同一个结果</summary>'+
+    '<pre><code id="maxu-code"></code></pre><p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.MaxUnpool2d.html">MaxUnpool2d 文档</a> · '+
+    '这里选不重叠窗口。重叠窗口可能重复写入同一个索引，不能直接套用这个确定性示例。</p></details>';
+  const svg=E("maxu-svg"),d=36;
+  let at=0,data=traceMaxUnpool(),ticket=0;
+  const point=(panel,r,c)=>[panel===0?29+c*d+18:panel===1?291+c*d+18:491+c*d+18,(panel===1?78:42)+r*d+18];
+  const cell=(cx,cy,value,cls,idx="")=>'<g transform="translate('+cx+' '+cy+')"><rect class="'+cls+
+    '" x="-17" y="-17" width="34" height="34" rx="3"/><text y="'+(idx?-3:1)+'" dominant-baseline="central">'+value+
+    '</text>'+(idx?'<text class="maxu-index" y="11">'+idx+'</text>':'')+'</g>';
+  function render(frame,moving=false){
+    cancelAnimationFrame(ticket);at=frame;
+    const forward=frame>0&&frame<=4,back=frame>=5,j=forward?frame-1:back?frame-5:-1;
+    const p=data.peaks[j],have=forward?frame:back?4:0,writes=back?frame-4:0;
+    const animate=Boolean(p&&moving&&!matchMedia("(prefers-reduced-motion: reduce)").matches);
+    svg.innerHTML='<g class="maxu-label"><text x="101" y="22">输入 x · 4 × 4</text><text x="327" y="22">最大值 / #索引 · 2 × 2</text>'+
+      '<text x="563" y="22">反池化 · 4 × 4</text></g><g class="maxu-join"><path d="M192 113h67m132 0h72"/>'+
+      '<path d="m253 108 6 5-6 5m204-10 6 5-6 5"/></g>'+
+      data.x.map((row,r)=>row.map((v,c)=>cell(...point(0,r,c),v,
+        (p&&p.i===r&&p.j===c?"maxu-key":p&&forward&&Math.floor(r/2)===Math.floor(p.i/2)&&Math.floor(c/2)===Math.floor(p.j/2)?"maxu-window":""))).join("")).join("")+
+      data.peaks.map((q,k)=>cell(...point(1,k>>1,k%2),k<have&&!(animate&&forward&&k===j)?q.value:"·",p===q?"maxu-key":"",k<have&&!(animate&&forward&&k===j)?"#"+q.k:"")).join("")+
+      data.back.map((row,r)=>row.map((v,c)=>{
+        const k=data.peaks.findIndex(q=>q.i===r&&q.j===c);
+        const live=k>=0&&k<writes&&!(animate&&back&&k===j);
+        return cell(...point(2,r,c),back?(live?v:0):"·",live?"maxu-key":back?"maxu-quiet":"");
+      }).join("")).join("");
+    const stepId=j>=0?"("+Math.floor(j/2)+", "+(j%2)+")":"";
+    E("maxu-note").textContent=forward?
+      "窗口 "+stepId+" 取 "+p.value+"，坐标 ("+p.i+", "+p.j+") 存成 #"+p.k+"：行号 × 4 + 列号。":
+      back?(frame===8?"只放回 4 个最大值，另 12 格置零。切换 A / B，池化值、索引和反池化结果都相同。":
+      "取池化值 "+p.value+"，用 #"+p.k+" 找回 ("+p.i+", "+p.j+")。写回这个值，不是算梯度。"):
+      "先观察左侧：切换 A / B，只改没有被选中的 12 格。猜猜右侧结果会不会变？";
+    if(!animate)return;
+    const ns="http://www.w3.org/2000/svg",ghost=document.createElementNS(ns,"g");
+    ghost.id="maxu-flying";ghost.classList.add("maxu-flying");
+    ghost.innerHTML='<rect x="-15" y="-13" width="30" height="26" rx="4"/><text y="1" dominant-baseline="central">'+p.value+'</text>';
+    svg.append(ghost);
+    const source=forward?point(0,p.i,p.j):point(1,j>>1,j%2),dest=forward?point(1,j>>1,j%2):point(2,p.i,p.j);
+    let start;
+    function fly(now){
+      if(!ghost.isConnected)return;
+      start??=now;
+      const t=Math.min(1,(now-start)/460),s=t*t*(3-2*t);
+      ghost.setAttribute("transform","translate("+(source[0]+s*(dest[0]-source[0]))+" "+(source[1]+s*(dest[1]-source[1])-Math.sin(Math.PI*t)*18)+")");
+      if(t<1)ticket=requestAnimationFrame(fly);else render(frame);
+    }
+    ticket=requestAnimationFrame(fly);
+  }
+  const transport=connectTimeline({prefix:"maxu",playId:"maxu-play",prevId:"maxu-prev",nextId:"maxu-next",
+    position:()=>at,end:()=>8,label:i=>i===0?"两张输入对照":i<=4?"取值并保存索引":"按索引写回",
+    render,advance:i=>render(i,true),interval:820,holdLast:true,onPause:()=>render(at),onStart:()=>framePlayback(box)});
+  E("maxu-input").onchange=()=>{data=traceMaxUnpool(E("maxu-input").value==="1");transport.seek(at);};
+  E("maxu-code").textContent="import torch\nfrom torch import nn\n\na = torch.tensor("+JSON.stringify(traceMaxUnpool().x)+", dtype=torch.float64)[None, None]\n"+
+    "b = a.new_tensor("+JSON.stringify(traceMaxUnpool(true).x)+")[None, None]\n"+
+    "pool = nn.MaxPool2d(2, stride=2, return_indices=True)\nunpool = nn.MaxUnpool2d(2, stride=2)\ny, idx = pool(a)\nz, other_idx = pool(b)\n"+
+    "assert not torch.equal(a, b)\nassert torch.equal(y, z) and torch.equal(idx, other_idx)\n"+
+    "restored = unpool(y, idx, output_size=a.shape)\nprint(idx[0, 0], restored[0, 0])";
+  detail.ontoggle=()=>{if(!detail.open){transport.pause();render(at)}};
+  render(0);return transport;
+}
+
 function setupPoolGrad(){
   E("cnn-stack").innerHTML=stackLenses("pool")+
     '<section class="cnn-stack-sheet" id="cnn-pool-player" aria-labelledby="pool-title">'+
@@ -5108,6 +5207,7 @@ function setupPoolGrad(){
     '<div class="head-detail" id="pool-window-copy"></div>'+
     '<div class="stack-transport"><button id="pool-prev">上一步</button><button class="primary" id="pool-play">连续播放</button><button id="pool-next">下一步</button>'+timelineMarkup("pool")+'</div>'+
     '<p class="stack-note"><span id="pool-kind-note"></span></p></section>'+
+    '<details class="stack-code" id="maxu-detail"><summary>进阶 · 反池化能不能恢复原图？</summary><section id="maxu-player" class="epoch-panel"></section></details>'+
     '<details class="stack-code" id="ap-detail"><summary>进阶 · 自适应平均池化为什么会重叠？</summary><section id="ap-player" class="epoch-panel"></section></details>'+
     '<details class="stack-code"><summary>PyTorch 对照：复现当前算子和 backward</summary><pre><code id="pool-demo-code"></code></pre>'+
     '<p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.MaxPool2d.html">MaxPool2d</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.AvgPool2d.html">AvgPool2d</a> · <a href="#cnn/coding">去手写 CNN →</a></p></details>';
@@ -5220,8 +5320,8 @@ function setupPoolGrad(){
   E("pool-kind").onchange=()=>{
     kind=E("pool-kind").value; data=tracePoolGrad(stride,tie,kind);t.seek(frame);snippet();
   };
-  const adaptive=setupAdaptivePool();
-  const pause=()=>{t.pause();adaptive.pause()};
+  const adaptive=setupAdaptivePool(),unpool=setupMaxUnpool();
+  const pause=()=>{t.pause();adaptive.pause();unpool.pause()};
   E("lens-stack").onclick=()=>{pause();setupCnnStack();E("lens-stack").focus()};
   E("lens-head").onclick=()=>{pause();setupCnnHead();E("lens-head").focus()};
   E("lens-mean").onclick=()=>{pause();setupLossMean();E("lens-mean").focus()};
