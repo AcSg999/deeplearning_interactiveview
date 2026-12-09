@@ -1572,6 +1572,16 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .bb-map .bb-token.bb-return rect,.bb-map .bb-db.bb-selected rect{stroke:var(--backward)}
 #bb-note{min-height:2.8em}
 
+
+.he-map{display:block;width:100%;max-height:330px;border:1px solid var(--line);border-radius:6px;background:var(--surface)}
+.he-map text{text-anchor:middle;fill:var(--ink);font:12px var(--mono)}
+.he-map .he-tag{font:600 12px system-ui,sans-serif}.he-map .he-small{font-size:10px;fill:var(--muted)}
+.he-map .he-left{text-anchor:start}.he-map .he-right{text-anchor:end}
+.he-map .he-grid,.he-map .he-one,.he-map .he-cursor{stroke:var(--line)}.he-map .he-one{stroke:var(--muted);stroke-dasharray:4 5}
+.he-map .he-path{fill:none;stroke-width:2.2}
+.he-map .he-chip{fill:var(--wash);stroke:var(--line)}
+#he-note{min-height:2.8em}
+
 </style>
 </head>
 <body>
@@ -10748,12 +10758,124 @@ function setupMlpSchedule(host){
   draw(0);
 }
 
+function heInitFixture(width=32,depth=8,seed=2026){
+  if(![16,32,64].includes(width)||![4,8,12].includes(depth)||![2026,71].includes(seed))throw RangeError("Initialization fixture");
+  const batch=20;let n=seed>>>0,spare=null;
+  const u=()=>{n=(Math.imul(1664525,n)+1013904223)>>>0;return (n+.5)/4294967296};
+  const normal=()=>{
+    if(spare!==null){const v=spare;spare=null;return v}
+    const r=Math.sqrt(-2*Math.log(u())),a=2*Math.PI*u();
+    spare=r*Math.sin(a);return r*Math.cos(a);
+  };
+  return {width,depth,batch,x:Array.from({length:batch*width},normal),w:Array.from({length:depth},()=>Array.from({length:width*width},normal))};
+}
+function traceHeInit(width=32,depth=8,seed=2026,sigma=.08){
+  if(![.08,.45].includes(sigma))throw RangeError("Initialization baseline");
+  const q=heInitFixture(width,depth,seed);
+  const scales=[sigma,Math.sqrt(2/width)];
+  const summarize=x=>({rms:Math.sqrt(x.reduce((sum,v)=>sum+v*v,0)/x.length),first:x.slice(0,8),positive:x.filter(v=>v>0).length/x.length});
+  const tracks=scales.map(k=>{
+    let a=q.x;
+    const trace=[summarize(a)];
+    for(const W of q.w){
+      const next=Array(a.length).fill(0);
+      for(let n=0;n<q.batch;n++)for(let c=0;c<width;c++){
+        let sum=0;
+        for(let j=0;j<width;j++)sum+=W[c*width+j]*a[n*width+j];
+        next[n*width+c]=Math.max(0,k*sum);
+      }
+      a=next;trace.push(summarize(a));
+    }
+    return trace;
+  });
+  return {width,depth,batch:q.batch,scales,tracks};
+}
+globalThis.NNlabHeInit={fixture:heInitFixture,trace:traceHeInit};
+function setupHeInit(){
+  const host=E("he-player");
+  host.innerHTML=`<header class="stack-head"><div><span class="micro">MLP / SIGNAL AT INITIALIZATION</span><h2 id="he-title">还没训练，为什么信号已快消失？</h2></div><div class="head-controls">
+    <label>每层宽度<select id="he-width"><option value="16">16</option><option value="32" selected>32</option><option value="64">64</option></select></label>
+    <label>层数<select id="he-depth"><option value="4">4</option><option value="8" selected>8</option><option value="12">12</option></select></label>
+    <label>固定 σ<select id="he-sigma"><option value="0.08">0.08 · 小</option><option value="0.45">0.45 · 大</option></select></label>
+    <label>样本种子<select id="he-seed"><option>2026</option><option>71</option></select></label></div></header>
+    <p class="stack-note">两路用同一批输入、同一套标准正态抽样，只改变权重尺度。每一层做 Linear → ReLU，偏置为 0。圆点是整批 RMS，下面是同一例的前 8 个通道。</p>
+    <svg class="he-map" viewBox="0 0 820 281" role="img" aria-labelledby="he-vt he-vd"><title id="he-vt">固定标准差与 He 初始化逐层激活 RMS 对照</title><desc id="he-vd"></desc><g id="he-base"></g><g id="he-trace"></g><g id="he-probe"></g><g id="he-sample"></g></svg>
+    <p id="he-note" class="head-detail" aria-live="polite"></p><div class="stack-transport"><button id="he-prev">上一层</button><button class="primary" id="he-play">连续播放</button><button id="he-next">下一层</button>${timelineMarkup("he")}</div>
+    <details class="stack-code"><summary>PyTorch 对照：固定 σ 和 Kaiming 正态</summary><pre><code id="he-code"></code></pre><p>纵轴是 RMS（平方均值的平方根），不是对 ReLU 后非零均值求标准差。He 以 fan_in 和 ReLU 增益 √2 缩放标准差；假设权重独立且零均值，控制的是典型规模，不保证每次抽样、每一层都恰好不变。这里只前向，不训练。<a href="https://docs.pytorch.org/docs/stable/nn.init.html#torch.nn.init.kaiming_normal_">PyTorch kaiming_normal_</a></p></details>`;
+  const get=k=>E("he-"+k),bar=get("seek"),play=get("play");
+  const clamp=t=>Math.min(1,Math.max(0,t)),e=t=>{t=clamp(t);return t*t*(3-2*t)};
+  const f=v=>Math.abs(v)<.001&&v!==0||v>=10000?v.toExponential(2):String(Number(v.toFixed(3)));
+  const tx=(x,y,t,cl="")=>`<text x="${x}" y="${y}" class="${cl}">${t}</text>`;
+  const cs=["var(--backward)","var(--forward)"],A=77,W=695;
+  let q,scale,p=0,playing=false,raf,start=0,last="",shown=-1;
+  const V=v=>Math.log10(Math.max(1e-15,v)), X=i=>A+i/q.depth*W, Y=v=>140-(V(v)-scale.lo)/(scale.hi-scale.lo)*106;
+  function build(){
+    q=traceHeInit(+get("width").value,+get("depth").value,+get("seed").value,+get("sigma").value);
+    get("title").textContent=q.scales[0]<.1?"还没训练，为什么信号已快消失？":"还没训练，信号为什么会越传越大？";
+    const ext=q.tracks.flatMap(t=>t.map(a=>V(a.rms)));
+    const lo=Math.min(-1,Math.floor(Math.min(...ext))),hi=Math.max(1,Math.ceil(Math.max(...ext)));
+    scale={lo,hi};shown=-1;
+    let s=tx(17,16,"整批 RMS · 对数刻度","he-left he-tag");
+    for(let i=Math.ceil(lo);i<=hi;i++)if(i===0||i===lo||i===hi||i%Math.ceil((hi-lo)/5)===0){
+      const y=Y(Math.pow(10,i));
+      s+=`<path d="M${A} ${y}H${A+W}" class="${i===0?"he-one":"he-grid"}"/>`+tx(A-14,y+4,i===0?"1":"10^"+i,"he-right he-small");
+    }
+    for(let i=0;i<=q.depth;i++)if(i===0||i===q.depth||q.depth<=8||i%2===0)s+=tx(X(i),159,i===0?"输入":String(i),"he-small");
+    s+=tx(24,190,"当层同一样本 · 前 8 个通道","he-left he-tag");
+    get("base").innerHTML=s;
+    const num=q.scales[0];
+    get("code").textContent="import torch\nimport torch.nn.functional as F\ng = torch.Generator().manual_seed("+get("seed").value+")\nn, depth = "+q.width+", "+q.depth+"\nx = torch.randn("+q.batch+", n, generator=g)\nbase = [torch.randn(n, n, generator=g) for _ in range(depth)]\nhe = torch.nn.init.calculate_gain('relu') / n ** 0.5\nfor std in ("+num+", he):\n    h = x\n    for w in base:\n        h = F.relu(F.linear(h, w * std))\n        print(round(h.square().mean().sqrt().item(), 6))\n# PyTorch 的 RNG 不同，复现对照方法，不是页面的具体数字。";
+  }
+  function paint(){
+    const j=Math.min(q.depth,Math.floor(p*q.depth/100+1e-7)),t=p*q.depth/100-j,u=e(t),xp=X(j+u);
+    const line=(a,k)=>{
+      const head=a[j],tail=a[Math.min(j+1,q.depth)],yp=Y(head.rms)+(Y(tail.rms)-Y(head.rms))*u;
+      const points=a.slice(0,j+1).map((a,i)=>X(i)+","+Y(a.rms)).concat(xp+","+yp);
+      return [`<polyline points="${points.join(" ")}" class="he-path" style="stroke:${cs[k]}"/>`,
+        `<circle cx="${xp}" cy="${yp}" r="5" fill="${cs[k]}" data-he-probe="${k}" />`];
+    };
+    const lines=q.tracks.map(line);
+    get("trace").innerHTML=lines.map(x=>x[0]).join("");
+    get("probe").innerHTML=`<path d="M${xp} 32v112" class="he-cursor"/>`+lines.map(x=>x[1]).join("");
+    if(j!==shown){
+      shown=j;
+      const limit=Math.max(1,...q.tracks.flatMap(a=>a[j].first.map(Math.abs)));
+      get("sample").innerHTML=q.tracks.map((a,k)=>{
+        const q0=a[j],y=218+k*32,color=cs[k],ttl=k?"He / σ "+f(q.scales[k]):"固定 / σ "+f(q.scales[k]);
+        return tx(25,y+4,ttl,"he-left he-tag")+q0.first.map((v,i)=>{
+          const x=192+i*62;
+          return `<g><rect x="${x-27}" y="${y-11}" width="54" height="22" rx="3" class="he-chip"/>
+           <rect x="${x-27}" y="${y+8}" width="${Math.min(54,54*Math.abs(v)/limit)}" height="3" fill="${color}"/>${tx(x,y+4,f(v),"he-small")}</g>`;
+        }).join("")+tx(786,y+4,"RMS "+f(q0.rms),"he-right he-tag");
+      }).join("");
+    }
+    const msg=j===0?"两路输入相同。从第 1 层开始，ReLU 把负值压到 0。":
+      "第 "+j+" 层：固定 σ 的 RMS = "+f(q.tracks[0][j].rms)+"，He 的 RMS = "+f(q.tracks[1][j].rms)+"。"+
+      (j===q.depth?"换一个宽度或种子，检查结论是否依赖这一次抽样。":"底部每格都是该层重新混合后的输出，不是上一层同编号通道的复制。");
+    if(msg!==last){get("note").textContent=msg;get("vd").textContent=msg;last=msg}
+    bar.max=100;bar.value=Math.round(p);bar.nextElementSibling.textContent=j+" / "+q.depth;
+    bar.setAttribute("aria-valuetext",msg);
+    get("prev").disabled=p===0;get("next").disabled=p===100;play.textContent=playing?"暂停":p===100?"重播":"连续播放";
+  }
+  function pause(){playing=false;cancelAnimationFrame(raf);if(activeTimeline===pause)activeTimeline=null;if(host.isConnected)paint()}
+  function seek(v){p=v;pause()}
+  const factor=()=>Math.max(49,5.9*q.depth);
+  function tick(now){p=Math.min(100,(now-start)/factor());paint();if(p<100&&host.isConnected&&!host.closest("[hidden]"))raf=requestAnimationFrame(tick);else pause()}
+  play.onclick=()=>{if(playing){pause();return}activeTimeline?.();framePlayback(host);if(matchMedia("(prefers-reduced-motion: reduce)").matches){seek(100);return}
+    if(p===100)p=0;playing=true;activeTimeline=pause;start=performance.now()-factor()*p;paint();raf=requestAnimationFrame(tick)};
+  get("prev").onclick=()=>seek(Math.max(0,(Math.ceil(p*q.depth/100-1e-7)-1)*100/q.depth));
+  get("next").onclick=()=>seek(Math.min(100,(Math.floor(p*q.depth/100+1e-7)+1)*100/q.depth));
+  for(const id of ["width","depth","seed","sigma"])get(id).onchange=()=>{pause();build();seek(0)};
+  bar.onpointerdown=pause;bar.oninput=()=>seek(+bar.value);
+  build();paint();
+}
+
 function setupMlpEpochs(){
   const lab=E("lab");
   const manual=lab.querySelector(".lab");
   const header=lab.querySelector(".lab-lead");
   header.insertAdjacentHTML("afterend",'<div class="mlp-lenses" role="group" aria-label="选择实验">'+
-    '<button id="show-epochs" aria-pressed="true">连续训练 · 5 个 epoch</button><button id="show-step" aria-pressed="false">拆解一步 · 前向与反向</button><button id="show-reduction" aria-pressed="false">合成一批 · mean / sum</button><button id="show-bias" aria-pressed="false">学习率 · 走多远</button><button id="show-momentum" aria-pressed="false">动量 · 跨轮缓冲</button><button id="show-adam" aria-pressed="false">Adam · 初值校正</button><button id="show-decay" aria-pressed="false">AdamW · 解耦衰减</button><button id="show-schedule" aria-pressed="false">学习率曲线 · 预热 / 余弦</button><button id="show-activation" aria-pressed="false">反传 · 激活门</button></div>'+
+    '<button id="show-epochs" aria-pressed="true">连续训练 · 5 个 epoch</button><button id="show-step" aria-pressed="false">拆解一步 · 前向与反向</button><button id="show-reduction" aria-pressed="false">合成一批 · mean / sum</button><button id="show-bias" aria-pressed="false">学习率 · 走多远</button><button id="show-momentum" aria-pressed="false">动量 · 跨轮缓冲</button><button id="show-adam" aria-pressed="false">Adam · 初值校正</button><button id="show-decay" aria-pressed="false">AdamW · 解耦衰减</button><button id="show-schedule" aria-pressed="false">学习率曲线 · 预热 / 余弦</button><button id="show-activation" aria-pressed="false">反传 · 激活门</button><button id="show-he" aria-pressed="false">初始化 · 深层信号</button></div>'+
     '<section id="epoch-panel" class="sim-card epoch-panel" aria-label="MLP 五轮训练">'+
     '<div class="epoch-title"><div><span class="micro">训练实验 / MLP</span><h3>同一组参数，五次遍历</h3></div><span class="phase-tag" id="epoch-badge"></span></div>'+
     '<p class="epoch-intro">每轮按 A → B → C 遍历三条样本。每条样本更新一次；轮末用同一组参数对三条样本重新求平均损失，不更新。</p>'+
@@ -10765,7 +10887,7 @@ function setupMlpEpochs(){
     '<section id="red-player" class="sim-card epoch-panel" aria-label="小批量损失归约" hidden></section>'+
     '<section id="bias-player" class="sim-card epoch-panel" aria-label="一维偏置的学习率对照" hidden></section>'+
     '<section id="mom-player" class="sim-card epoch-panel" aria-label="MLP 动量比较" hidden></section>'+
-    '<section id="adam-player" class="sim-card epoch-panel" aria-label="Adam 初值校正比较" hidden></section><section id="wd-player" class="sim-card epoch-panel" aria-label="Adam 与 AdamW 比较" hidden></section><section id="sc-player" class="sim-card epoch-panel" aria-label="学习率预热与余弦下降" hidden></section><section id="rgt-player" class="sim-card epoch-panel" aria-label="激活门训练对照" hidden></section>');
+    '<section id="adam-player" class="sim-card epoch-panel" aria-label="Adam 初值校正比较" hidden></section><section id="wd-player" class="sim-card epoch-panel" aria-label="Adam 与 AdamW 比较" hidden></section><section id="sc-player" class="sim-card epoch-panel" aria-label="学习率预热与余弦下降" hidden></section><section id="rgt-player" class="sim-card epoch-panel" aria-label="激活门训练对照" hidden></section><section id="he-player" class="cnn-stack-sheet" aria-label="初始化深层信号对照" hidden></section>');
   header.textContent="先看参数怎样跨轮累积，再放慢，拆开一次更新。";
   const trace=mlpEpochTrace(), points=trace.filter(f=>f.mean!==undefined);
   const max=points[0].mean, fmt4=x=>x.toFixed(4);
@@ -10797,14 +10919,14 @@ function setupMlpEpochs(){
     }});
   const panel=E("epoch-panel");
   const reduction=E("red-player"),bias=E("bias-player");
-  setupMlpReduction();setupMlpBiasStudy();setupMlpMomentum(E("mom-player"));setupMlpAdam(E("adam-player"));setupReluGate(E("rgt-player"));setupMlpDecay(E("wd-player"));setupMlpSchedule(E("sc-player"));
+  setupMlpReduction();setupMlpBiasStudy();setupMlpMomentum(E("mom-player"));setupMlpAdam(E("adam-player"));setupReluGate(E("rgt-player"));setupMlpDecay(E("wd-player"));setupMlpSchedule(E("sc-player"));setupHeInit();
   function select(view){
     activeTimeline?.();
-    panel.hidden=view!=="epochs";manual.hidden=view!=="step";reduction.hidden=view!=="reduction";bias.hidden=view!=="bias";E("mom-player").hidden=view!=="momentum";E("adam-player").hidden=view!=="adam";E("rgt-player").hidden=view!=="activation";E("wd-player").hidden=view!=="decay";E("sc-player").hidden=view!=="schedule";
-    for(const key of ["epochs","step","reduction","bias","momentum","adam","decay","schedule","activation"])E("show-"+key).setAttribute("aria-pressed",String(key===view));
+    panel.hidden=view!=="epochs";manual.hidden=view!=="step";reduction.hidden=view!=="reduction";bias.hidden=view!=="bias";E("mom-player").hidden=view!=="momentum";E("adam-player").hidden=view!=="adam";E("rgt-player").hidden=view!=="activation";E("wd-player").hidden=view!=="decay";E("sc-player").hidden=view!=="schedule";E("he-player").hidden=view!=="he";
+    for(const key of ["epochs","step","reduction","bias","momentum","adam","decay","schedule","activation","he"])E("show-"+key).setAttribute("aria-pressed",String(key===view));
   }
   E("epoch-reset").onclick=()=>epochTimeline.seek(0);
-  for(const key of ["epochs","step","reduction","bias","momentum","adam","decay","schedule","activation"])E("show-"+key).onclick=()=>select(key);
+  for(const key of ["epochs","step","reduction","bias","momentum","adam","decay","schedule","activation","he"])E("show-"+key).onclick=()=>select(key);
   select("epochs");
   paintEpoch(0);
 }
