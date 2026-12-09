@@ -9567,33 +9567,128 @@ function decideRnnHint(question,choice,_source,recent=null){
     "还不能确定你想检查哪个表达式。可以指明草稿行号，或给一个最小例子：哪一步的实际结果和你预期不同？":
     "可以描述你在序列运算中卡在哪，也可以选一个卡点。不必贴整个模型。"};
 }
-// A short, explicit API name is already a useful clue. Match the whole
-// question so alternatives, quotations, opt-outs, or other symptoms keep
-// their existing routes. Do not guess which layer a learner intends.
-const shortApiClues=Object.freeze({
-  linear:{
-    label:"nn.Linear · 全连接层",
-    steps:["如果你要定义全连接层，用 nn.Linear，L 要大写。先看输入张量的最后一维：有几个特征？",
-      "刚数出的特征数是 in_features。out_features 看这一层应该产出几项；批次大小不是这两个参数之一。"]},
-  functional:{
-    label:"torch.nn.functional.linear · 线性运算",
-    steps:["如果权重已经在别处准备好了，可以用 functional.linear（小写 l）做一次计算。先确认你的权重是已有张量，还是应该由模型层创建。",
-      "对齐输入最后一维和权重最后一维。权重第一维表示这一层输出几个特征。"]},
-  conv2d:{
-    label:"nn.Conv2d · 二维卷积层",
-    steps:["如果你要在图像的高和宽上滑动卷积核，用 nn.Conv2d。第一步先从输入的 N、C、H、W 中找出 C。",
-      "输入的 C 对应 in_channels。out_channels 看你希望产生多少张特征图，不等于图片宽度。"]},
-  module:{
-    label:"nn.Module · 模型基类",
-    steps:["如果你在定义自己的 PyTorch 模型类，通常继承 nn.Module。先区分整个模型和模型里面使用的一层。",
-      "看你的类声明：模型基类在类名的括号里；具体的层是在初始化方法里创建的部件。"]}
-});
-function shortApiHint(question){
-  if(typeof question!=="string"||question.length>120)return null;
-  const q=question.normalize("NFKC").trim();
-  const m=q.match(/^(?:(?:应该用|要用|可以用|是不是用|是用|用|是不是|请问|什么是|what is|should i use|do i use|is it)\s*)?(`?)(?:(torch\.nn\.functional|nn\.functional|f)\.(linear)|((?:torch\.)?nn)\.(linear|conv2d|module))\1\s*(?:\(\s*\))?\s*(?:吗|么|对吗|是不是)?\s*[?!。]*$/i);
-  if(!m)return null;
-  return shortApiClues[m[3]?"functional":m[5].toLowerCase()];
+// Small offline reference organized by PyTorch API; hints are original, not
+// copied docstrings. A short question isn't assumed to be a request for code.
+const namedApiCards=new Map();
+for(const [names,first,second] of [
+  [["nn.Linear"],"如果你要定义全连接层，用 nn.Linear，L 要大写。先看输入张量的最后一维：有几个特征？","刚数出的特征数是 in_features。out_features 看这层要产出几项；它们都不是批次大小。"],
+  [["nn.functional.linear"],"权重已经由别处提供时，可以用 functional.linear 做一次计算。先确认你的权重从哪里来。","对齐输入和权重的最后一维；权重第一维是输出特征数。"],
+  [["nn.Conv2d","nn.functional.conv2d"],"二维卷积处理的是高和宽。先从输入的 N、C、H、W 找出 C；别把图片宽度当通道数。","再确认卷积核有几个输出通道；如果是函数式调用，查权重第 0 维。"],
+  [["nn.ConvTranspose1d","nn.ConvTranspose2d","nn.functional.conv_transpose1d","nn.functional.conv_transpose2d"],"先写输入、目标输出的空间尺寸，确定是哪一个轴要放大。转置卷积不是把原卷积反过来恢复图像。","对照步幅和 padding；output_padding 用于消除形状歧义，不是往输出补零。"],
+  [["nn.Module"],"如果你在定义自己的模型类，通常继承 nn.Module。先区分整个模型和里面用的一层。","基类放在类名后的括号，具体层通常在初始化方法创建。"],
+  [["nn.ModuleList"],"需要保存一组子模块并让它们被登记时，先检查这一组里放的是层对象，而不是计算结果。","ModuleList 不会自动逐层前向；找出你打算在哪儿按顺序调用它们。"],
+  [["nn.Sequential"],"先把层排成单一路径，并检查前一层的输出能不能交给后一层。","如果有分支或中间结果需要复用，先画出那条支路；顺序容器不会帮你自动连分支。"],
+  [["nn.Parameter"],"先判断这项张量要不要随优化器学习，以及它应不应该登记在模型上。","确认优化器读取的是前向实际用的那个参数对象，不只看同名变量。"],
+  [["nn.ReLU","torch.relu","nn.functional.relu"],"先在一小组输入里圈出负值。ReLU 把这些值变成零，但不改张量形状。","如果在排查梯度，先回看该元素在激活前是正还是负。"],
+  [["nn.Tanh","torch.tanh"],"如果你想保留正负方向，先代入一个负数、一个零、一个正数，观察它们变到什么范围。","较大的输入会靠近饱和值；排查梯度时先看这个单元有没有落在饱和区。"],
+  [["nn.MaxPool2d","nn.functional.max_pool2d"],"先沿一个通道画出窗口，找最大值和它的原位置。池化不会把不同通道加在一起。","步幅决定下一窗从哪里开始；反向先找正向记录的最大值位置。"],
+  [["nn.AvgPool2d","nn.functional.avg_pool2d"],"先列一格输出覆盖哪些输入。没有 padding 时，它是窗口里这些值的平均。","若窗口重叠，反向时同一输入可能收到多份贡献，最后应相加。"],
+  [["nn.AdaptiveAvgPool2d","nn.functional.adaptive_avg_pool2d"],"先写你希望的输出高和宽，而不是先猜 kernel_size。","输入高宽不能整除目标时，检查相邻输出窗口有没有共用输入格。"],
+  [["nn.Flatten","torch.flatten","Tensor.flatten"],"先划出要合并的轴，再把它们的尺寸相乘。保留批次轴时，别把第 0 维乘进去。","先写合并前后的形状。展平本身不等于创建一个新的全连接层。"],
+  [["nn.Dropout","nn.functional.dropout"],"先看是在训练还是验证：模块版的行为随模式变化，函数式调用要核对 training 参数。","用同一输入在验证模式试一次；不要把训练时随机留下一部分特征当成形状错误。"],
+  [["nn.BatchNorm1d","nn.BatchNorm2d","nn.functional.batch_norm"],"先分开训练和验证，并写清同一通道有哪些位置参与统计。","训练通常用当前批次的统计，验证默认读保存的统计；别把它和仅冻结梯度混为一谈。"],
+  [["nn.LayerNorm","nn.functional.layer_norm"],"先从输入末尾圈出 normalized_shape 匹配的轴，别从批次维开始数。","拿两条样本比较：每条样本沿圈出的轴各自算统计量。"],
+  [["nn.GroupNorm","nn.functional.group_norm"],"先核对通道数能否被组数整除。画出一组，别按 batch 把样本分组。","圈出参与均值和方差计算的通道与空间位置；不同样本不会共享统计量。"],
+  [["nn.CrossEntropyLoss","nn.functional.cross_entropy"],"先核对送入的是原始类别分数，不要先做一次 softmax。如果目标是类编号，检查整数类型和取值范围。","如果你用的是概率分布目标，核对它与分数的形状；不要用类编号的形状规则套它。"],
+  [["nn.MSELoss","nn.functional.mse_loss"],"先对齐预测和目标的形状，再挑一对对应的数看误差。","确认两边不是靠意外广播凑成的形状；下一步才检查按什么方式归约。"],
+  [["nn.RNN","nn.GRU","nn.LSTM"],"先写输入三个轴分别是什么，再看 batch_first。把逐时间步输出和最终隐藏状态分开。","层数和方向数影响最终状态的第一个轴；不要把双向直接当作时间更长。"],
+  [["nn.RNNCell","nn.GRUCell","nn.LSTMCell"],"先画一个时间步：输入和上一拍状态分别从哪里来？Cell 一次处理一拍。","把这一拍的新状态传给下一拍；LSTM 要跟踪隐藏状态和细胞状态两份。"],
+  [["nn.Embedding","nn.functional.embedding"],"先看输入是否是索引，而不是 one-hot 或浮点特征。","检查最小和最大索引能否落在词表行数以内；每个索引最终换成一条向量。"],
+  [["nn.functional.log_softmax","torch.log_softmax","nn.LogSoftmax","nn.Softmax","torch.softmax","nn.functional.softmax"],"先确定哪些项应该合成一个分布，也就是归一化沿哪一维做。","如果后续用 CrossEntropyLoss，先查它期待的是不是原始分数，别重复归一化。"],
+  [["nn.functional.one_hot"],"先核对输入是整数类别编号，且编号在可用类数内。","看最后新增的类别轴；每个原始编号会换成一条指示向量。"],
+  [["nn.functional.pad"],"先画出原张量最末两维，用四周空格标记要补的位置。","二维空间补边通常先写最后一维两侧，再写倒数第二维两侧；和 H、W 的口头顺序别混。"],
+  [["nn.functional.interpolate"],"先写希望的输出空间尺寸，分清它是改变大小还是改变通道。","比较插值方式时只改一个选项；若使用双线性模式，再查采样坐标对齐方式。"],
+  [["torch.cat"],"先选拼接轴，并对比其他轴尺寸是否一致。拼接会保留各组原有的值。","输出只在拼接轴变长。如果你想新加一个轴，才和 stack 对比。"],
+  [["torch.stack"],"先核对每个输入形状相同，再决定插入一条新轴的位置。","新轴长度等于输入张量数量；已有轴尺寸不变，与 cat 不同。"],
+  [["torch.tensor"],"先写出想构造的数据和 dtype；形状由嵌套层次决定。","从已有张量构造时，先确认你是想继续保留梯度连接，还是有意创建新的副本。"],
+  [["torch.arange"],"先写你希望的头两个值和最后一个值；检查停止值是否应该被包含。","检查步长是否能到达你预期的位置；区间默认不包含停止值。"],
+  [["torch.zeros","torch.ones","torch.randn"],"先写你希望张量具有的形状，再看设备和 dtype 是否和相邻计算一致。","如果是随机值，先确认是在初始化实验输入，而不是想构造固定的全零或全一状态。"],
+  [["torch.zeros_like","torch.ones_like"],"先选择用来复制形状的参考张量。通常也沿用它的 dtype 和设备。","如果唯一目的是建一个形状相同的空状态，别先手动重抄全部维度。"],
+  [["torch.Size","torch.Tensor.shape"],"先给每一个轴起名，例如批次、通道、高、宽。大小信息本身不是数值数据。","比较形状时先圈出第一处不一致的轴，再回到上一步找是哪次运算改变了它。"],
+  [["torch.float32","torch.float64","torch.long","torch.uint8","Tensor.to","Tensor.long","Tensor.float"],"先分清这个张量存的是浮点数值、整数索引还是掩码。不同角色对 dtype 的要求不同。","先打印这一项的 dtype 和 device；只改需要改变的那一项。"],
+  [["torch.equal","torch.allclose","torch.testing.assert_close","torch.all"],"先确定是在比“每项完全一样”、允许小数误差，还是判断条件是否全成立。","查两边的形状，再看第一处不一致；浮点比较时才考虑误差容差。"],
+  [["Tensor.view","Tensor.reshape"],"先确认目标形状包含的元素数和原来一致。改变形状不应莫名多出元素。","若尺寸相同但 view 仍报错，查前面是否换过轴，以及张量的存储步幅；不要假定 reshape 一定共享存储。"],
+  [["Tensor.transpose","Tensor.permute"],"先给当前每一个轴编号，再写出这些轴要排成什么顺序。","transpose 通常交换两个轴；permute 给出全部轴的顺序，它们都不是简单把维度数写成目标形状。"],
+  [["Tensor.unsqueeze","Tensor.squeeze"],"先标出要添加或删除的是哪一条长度为 1 的轴。","去掉空轴时优先明确指定那条轴，避免批次恰好为 1 时也被删掉。"],
+  [["Tensor.detach","Tensor.contiguous","Tensor.clone"],"先想清你要改变的是梯度关系、内存布局，还是要一份新存储。它们不是同一件事。","detach 通常切断反向联系但仍共享存储；clone 拷贝数据却不一定断开梯度；contiguous 只针对布局。"],
+  [["Tensor.backward","torch.autograd.backward","torch.autograd.grad","Tensor.retain_grad","Tensor.requires_grad_"],"先选定要对哪个输出求导、要观察哪个输入，并确认它们之间是否有计算路径。","检查输入是不是叶子；backward 默认累积到叶子的 .grad，autograd.grad 则返回指定梯度。"],
+  [["torch.no_grad","nn.Module.train","nn.Module.eval"],"先判断你想改变的是模块的训练状态，还是停止记录求导图。这两个开关相互独立。","Dropout 和 BatchNorm 会随模型模式变化；eval 本身不关闭梯度记录。"],
+  [["torch.optim.SGD","torch.optim.Adam","torch.optim.AdamW","torch.optim.Optimizer.step","torch.optim.Optimizer.zero_grad","nn.Module.parameters"],"先找出优化器实际管理哪些参数对象，再区分清梯度、算梯度和更新值这三步。","先用同一权重对比 step 前后；如果更换过参数对象，核对优化器仍指向哪一份。"],
+  [["torch.save","torch.load","nn.Module.state_dict","nn.Module.load_state_dict","torch.optim.Optimizer.state_dict","torch.optim.Optimizer.load_state_dict"],"先确认你想保存的是模型参数，还是还要续训时所需的优化器状态。","加载时先核对参数名、形状和设备；续训不只把模型权重读回来。"],
+  [["torch.utils.data.Dataset","torch.utils.data.DataLoader","torch.utils.data.TensorDataset"],"先明确一条样本包含哪些张量，再把单条形状和打包后的批次形状分开。","Dataset 负责取样本，DataLoader 负责取一批；先用一条样本核对顺序。"],
+  [["nn.utils.rnn.pack_padded_sequence","nn.utils.rnn.pad_packed_sequence"],"先记录每条序列的真实长度，不要把补零后的长度当成真实长度。","核对长度顺序和 batch_first；打包与还原前先确认样本顺序和对齐方式。"],
+  [["nn.utils.clip_grad_norm_"],"先确认要限制梯度范数的是哪一组参数，剪裁针对已有的梯度。","一般先反传再剪裁，之后再更新；别把剪裁当成生成梯度的一步。"],
+  [["nn"],"先区分你需要的是一个可以保存参数的层，还是一个只做计算的函数。","nn 模块里找可复用的层；nn.functional 里找函数式运算，再对照练习任务。"],
+  [["nn.functional"],"先确认这个运算的权重和其它状态已经在哪里准备了。","函数式算子不会替模型登记参数；如果要反复用同一份参数，先找出它存在哪个模型部件。"],
+  [["nn.utils"],"先明确要辅助的是序列打包、梯度处理还是别的操作。","可把用到的具体成员名发出来，只看那个成员的输入和输出。"],
+  [["torch.utils.data"],"先分清“一条样本怎么取”和“一批样本怎么拼”。","样本定义通常由 Dataset 处理；批次、打乱和迭代通常看 DataLoader。"],
+  [["Tensor.detach"],"先决定你是否想让这条支路不再参与反传。detach 会切断梯度连接，但通常仍共享原存储。","回到 loss 的输入追一遍：有没有路径绕过 detach 仍能到达原张量？"],
+  [["Tensor.contiguous"],"先核对前面是否换了轴，再看下一个算子是否真要求连续布局。","连续化主要改变布局，不是断开梯度，也不会改变元素的逻辑顺序。"],
+  [["Tensor.clone"],"先判断是不是需要独立存储。clone 会复制数据，但不会自动切断反传。","若还要阻断梯度，把复制存储与断开梯度这两个目标分开检查。"],
+  [["Tensor.grad"],"先记这个张量的 grad 是 None，还是一个值为零的张量。这两种情况不能用同一个原因解释。","确认你看的是真正参与 loss 的张量，并在 backward 之后、zero_grad 之前观察。"],
+  [["nn.Module.eval"],"如果要验证，先确认模型处在评估模式：Dropout 和 BatchNorm 的行为会变。","eval 不关梯度记录；如果只是推理，再单独决定是否使用 no_grad。"],
+  [["nn.Module.train"],"先确认你准备开始训练，还是只看预测。train 改的是模块的训练模式。","它不会分配优化器或更新权重；权重更新还需要反传和优化器步骤。"],
+  [["torch.no_grad"],"想跑推理而不记录求导图时，先圈出不需要梯度的那段前向。","no_grad 不会改 Dropout 或 BatchNorm 的模式；验证时另检查模型是否 eval。"],
+  [["torch.optim.Optimizer.zero_grad"],"先确认哪些梯度要清，以及你是否有意跨多个小批次累积。","一般在下一轮反传前清理旧梯度；清梯度不会重置权重。"],
+  [["torch.optim.Optimizer.step"],"先确定优化器实际管理的是前向用的哪些参数，并检查这些参数是否已收到梯度。","比较同一个参数在 step 前后的值。仅调用 backward 只算梯度，不代表权重已更新。"],
+]){
+  for(const name of names){
+    const path=name.replace(/^nn(?=\.)|^nn$/,"torch.nn").replace(/^Tensor(?=\.)/,"torch.Tensor");
+    namedApiCards.set(path.toLowerCase(),{label:name,steps:[first,second]});
+  }
+}
+const namedApiQuestion=/^(?:(?:应该用|要用|可以用|是不是用|是用|用|是不是|请问|什么是|what is|should i use|do i use|is it)\s*)?(`?)([a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*){0,6})\1\s*(?:\(\s*\))?\s*(?:的?\s*(?:参数怎么填|怎么用|有什么用|怎么选\s*dim|(?:dim|维度)\s*怎么选|是干嘛的)|吗|么|对吗|是不是)?\s*[?!。]*$/i;
+function namedApiPath(token,source){
+  const [owner,...tail]=token.split("."),low=owner.toLowerCase();
+  let ns=({nn:"torch.nn",f:"torch.nn.functional",torch:"torch",optim:"torch.optim",tensor:"torch.Tensor"})[low];
+  // Prefer an explicit unambiguous alias in the local draft. Only simple
+  // whole-line imports; never infer a type from an arbitrary assignment.
+  const found=new Set();
+  if(source?.length<=12000)for(const line of source.split(/\r?\n/)){
+    const m=line.match(/^(?:import (torch(?:\.nn(?:\.functional)?|\.optim)?)|from (torch(?:\.nn)?) import (nn|functional|optim)) as ([a-zA-Z_]\w*)\s*(?:#.*)?$/);
+    if(m&&m[4]===owner)found.add(m[1]??m[2]+"."+m[3]);
+  }
+  if(found.size>1)return null;
+  if(found.size===1)ns=[...found][0];
+  const leaf=tail.join(".");
+  if(ns){
+    const obj=ns+(leaf?"."+leaf:"");
+    return {key:obj.toLowerCase(),path:obj};
+  }
+  if(tail.length===0){
+    // Use bare class names when conventional, not generic words like
+    // "linear" on its own, which can refer to a function, layer or concept.
+    if(/^[A-Z]/.test(owner)&&namedApiCards.has("torch.nn."+low))return {key:"torch.nn."+low};
+    if(/^[A-Z]/.test(owner)&&namedApiCards.has("torch.optim."+low))return {key:"torch.optim."+low};
+    return null;
+  }
+  if(tail.length!==1)return null;
+  const prop=leaf.toLowerCase();
+  if(namedApiCards.has("torch.tensor."+prop))return {key:"torch.tensor."+prop,conditional:"如果 "+owner+" 是张量："};
+  if(/^(?:m|model|net|self)$/.test(low)&&namedApiCards.has("torch.nn.module."+prop))return {key:"torch.nn.module."+prop,conditional:"如果 "+owner+" 是模型："};
+  if(/^(?:opt|optimizer)$/.test(low)&&namedApiCards.has("torch.optim.optimizer."+prop))return {key:"torch.optim.optimizer."+prop,conditional:"如果 "+owner+" 是优化器："};
+  return null;
+}
+function shortApiHint(question,source=""){
+  if(typeof question!=="string"||question.length>170)return null;
+  const q=question.normalize("NFKC").trim(),m=q.match(namedApiQuestion);
+  if(!m){
+    const pair=q.replace(/^(?:用|应该用|should i use)\s+/i,"").replace(/[?!。]+$/,"").split(/\s*(?:还是|和)\s*|\s+(?:or|vs\.?)\s+/i);
+    if(pair.length!==2||pair.some(v=>!/^(`?)[A-Za-z_]\w*(?:\.[A-Za-z_]\w*){0,6}\1$/.test(v)))return null;
+    const paths=pair.map(v=>namedApiPath(v.replace(/`/g,""),source));
+    const cards=paths.map(h=>h&&namedApiCards.get(h.key));
+    if(cards.some(c=>!c)||paths[0].key===paths[1].key)return null;
+    return {label:cards.map(c=>c.label).join(" / "),
+      steps:[cards.map(c=>c.label+"："+c.steps[0]).join(" "), "先说你现在要的是哪种效果，再按你选的那个 API 核对输入。"]};
+  }
+  const hit=namedApiPath(m[2],source);
+  if(!hit)return null;
+  const card=namedApiCards.get(hit.key);
+  if(card)return hit.conditional?{...card,steps:[hit.conditional+card.steps[0],card.steps[1]]}:card;
+  if(!hit.path)return null;
+  return {label:"还未收录的 API",steps:[
+    "离线索引没收录 "+m[2]+"，不能确认它的行为。先核对这段名字在哪个模块导入，再贴出你准备调用的那一行或它实际给出的报错。"
+  ]};
 }
 function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,jump=()=>{}){
   let decision=null,level=0;
@@ -10247,7 +10342,7 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
       if(!choice.value&&!pauseHintRequest(question.value.trim())){
         const location=hintMentionedLine(question.value,editor.value)??hintMentionedBinding(question.value,editor.value);
         if(location)return {location};
-        const clue=shortApiHint(question.value);
+        const clue=shortApiHint(question.value,editor.value);
         if(clue)return {shortApi:clue};
       }
       return resolve(question.value,choice.value,editor.value,context());
