@@ -9567,6 +9567,34 @@ function decideRnnHint(question,choice,_source,recent=null){
     "还不能确定你想检查哪个表达式。可以指明草稿行号，或给一个最小例子：哪一步的实际结果和你预期不同？":
     "可以描述你在序列运算中卡在哪，也可以选一个卡点。不必贴整个模型。"};
 }
+// A short, explicit API name is already a useful clue. Match the whole
+// question so alternatives, quotations, opt-outs, or other symptoms keep
+// their existing routes. Do not guess which layer a learner intends.
+const shortApiClues=Object.freeze({
+  linear:{
+    label:"nn.Linear · 全连接层",
+    steps:["如果你要定义全连接层，用 nn.Linear，L 要大写。先看输入张量的最后一维：有几个特征？",
+      "刚数出的特征数是 in_features。out_features 看这一层应该产出几项；批次大小不是这两个参数之一。"]},
+  functional:{
+    label:"torch.nn.functional.linear · 线性运算",
+    steps:["如果权重已经在别处准备好了，可以用 functional.linear（小写 l）做一次计算。先确认你的权重是已有张量，还是应该由模型层创建。",
+      "对齐输入最后一维和权重最后一维。权重第一维表示这一层输出几个特征。"]},
+  conv2d:{
+    label:"nn.Conv2d · 二维卷积层",
+    steps:["如果你要在图像的高和宽上滑动卷积核，用 nn.Conv2d。第一步先从输入的 N、C、H、W 中找出 C。",
+      "输入的 C 对应 in_channels。out_channels 看你希望产生多少张特征图，不等于图片宽度。"]},
+  module:{
+    label:"nn.Module · 模型基类",
+    steps:["如果你在定义自己的 PyTorch 模型类，通常继承 nn.Module。先区分整个模型和模型里面使用的一层。",
+      "看你的类声明：模型基类在类名的括号里；具体的层是在初始化方法里创建的部件。"]}
+});
+function shortApiHint(question){
+  if(typeof question!=="string"||question.length>120)return null;
+  const q=question.normalize("NFKC").trim();
+  const m=q.match(/^(?:(?:应该用|要用|可以用|是不是用|是用|用|是不是|请问|什么是|what is|should i use|do i use|is it)\s*)?(`?)(?:(torch\.nn\.functional|nn\.functional|f)\.(linear)|((?:torch\.)?nn)\.(linear|conv2d|module))\1\s*(?:\(\s*\))?\s*(?:吗|么|对吗|是不是)?\s*[?!。]*$/i);
+  if(!m)return null;
+  return shortApiClues[m[3]?"functional":m[5].toLowerCase()];
+}
 function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,jump=()=>{}){
   let decision=null,level=0;
   const question=E("hint-question"),choice=E("hint-topic"),output=E("hint-result"),follow=E("hint-more"),refine=E("hint-refine");
@@ -10151,6 +10179,13 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
   function show(){
     output.replaceChildren();refine.replaceChildren();follow.hidden=true;
     if(!decision)return;
+    if(decision.shortApi){
+      const {label,steps}=decision.shortApi,heading=document.createElement("small"),p=document.createElement("p");
+      heading.textContent=label+" · 第 "+(level+1)+" 层";
+      p.textContent=steps[level];output.append(heading,p);appearUi("hint-result",output,3);
+      follow.hidden=level>=steps.length-1;
+      return;
+    }
     if(decision.pasted){
       showPasted(decision.pasted,Boolean(decision.draftRun));
       const run=decision.draftRun;
@@ -10212,12 +10247,17 @@ function initHints(editor,rules=hintRules,resolve=decideHint,context=()=>null,ju
       if(!choice.value&&!pauseHintRequest(question.value.trim())){
         const location=hintMentionedLine(question.value,editor.value)??hintMentionedBinding(question.value,editor.value);
         if(location)return {location};
+        const clue=shortApiHint(question.value);
+        if(clue)return {shortApi:clue};
       }
       return resolve(question.value,choice.value,editor.value,context());
     })();
     level=0;show();
   };
-  follow.onclick=()=>{if(decision?.key&&level<rules[decision.key].steps.length-1){level++;show()}};
+  follow.onclick=()=>{
+    const steps=decision?.shortApi?.steps??(decision?.key?rules[decision.key].steps:null);
+    if(steps&&level<steps.length-1){level++;show()}
+  };
   question.onkeydown=e=>{
     if(e.key==="Enter"&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.isComposing&&e.keyCode!==229){
       e.preventDefault();E("hint-form").requestSubmit();
