@@ -1210,7 +1210,7 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .po-rows li{display:flex;align-items:center;justify-content:space-between;gap:4px;min-height:24px;padding:2px 7px;border:1px solid var(--line)}
 .po-rows li[data-track]{border-color:var(--accent);color:var(--ink);background:var(--wash)}
 #ap-detail{scroll-margin-top:68px}
-.ap-grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,.75fr) minmax(0,1.25fr);border:1px solid var(--line);border-radius:8px}
+.ap-grid{position:relative;display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,.75fr) minmax(0,1.25fr);border:1px solid var(--line);border-radius:8px}
 .ap-grid figure{min-width:0;margin:0;padding:8px}
 .ap-grid figure+figure{border-inline-start:1px solid var(--line)}
 .ap-grid figcaption{min-height:2.1em;font-size:.78rem;font-weight:650}
@@ -1218,6 +1218,13 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .ap-grid td{height:34px;border:1px solid var(--line);color:var(--ink);text-align:center;font:.73rem var(--mono)}
 .ap-grid td[data-focus=true]{background:var(--wash);box-shadow:inset 0 -2px var(--accent);font-weight:700}
 .ap-grid small{display:block;color:var(--muted);font-size:.83em}
+.ap-grid td[data-probe=true]{outline:1px dashed var(--accent);outline-offset:-3px}
+.ap-grid table{margin-block:0}
+#ap-transfers{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.ap-transfer{position:absolute;inset:0 auto auto 0;z-index:1;padding:2px 6px;border:1px solid var(--accent);border-radius:4px;background:var(--surface);color:var(--ink);font:700 .7rem var(--mono);white-space:nowrap}
+#ap-tally{margin:6px 0 0;font:.74rem var(--mono);color:var(--muted);min-height:1.35em}
+#ap-player .dw-config{margin-block:6px}
+#ap-player .dw-caption{margin-block:8px}
 #ap-player .dw-caption{min-height:2.6em}
 #ap-player .dw-caption b{flex:none}
 .re-grid{width:100%;table-layout:fixed;border:1px solid var(--line);border-collapse:collapse;font-size:.78rem}
@@ -4706,7 +4713,9 @@ function traceAdaptivePool(shape){
     for(let r=a;r<b;r++)for(let s=c;s<d;s++){sum+=x[r][s];dx[r][s]+=share;uses[r][s]++}
     return {a,b,c,d,size,share,sum,grad,y:sum/size};
   }));
-  return {x,h,w,g,dx,uses,windows};
+  const probe=shape===0?[1,1]:[2,2];
+  const contributions=windows.flatMap((o,i)=>probe[0]>=o.a&&probe[0]<o.b&&probe[1]>=o.c&&probe[1]<o.d?[{i,share:o.share}]:[]);
+  return {x,h,w,g,dx,uses,windows,probe,contributions};
 }
 globalThis.NNlabAdaptivePool=Object.freeze({trace:traceAdaptivePool});
 function setupAdaptivePool(){
@@ -4716,48 +4725,100 @@ function setupAdaptivePool(){
     '<label for="ap-focus">追踪输出格 <select id="ap-focus">'+Array.from({length:6},(_,i)=>'<option value="'+i+'">('+(i/3|0)+', '+i%3+')</option>').join("")+'</select></label></div>'+
     '<div class="ap-grid"><figure><figcaption>输入与当前窗口</figcaption><div id="ap-x"></div></figure>'+
     '<figure><figcaption>输出均值 / 上游梯度</figcaption><div id="ap-y"></div></figure>'+
-    '<figure><figcaption id="ap-grad-title">输入梯度</figcaption><div id="ap-dx"></div></figure></div>'+
+    '<figure><figcaption id="ap-grad-title">输入梯度</figcaption><div id="ap-dx"></div></figure><div id="ap-transfers" aria-hidden="true"></div></div><p id="ap-tally"></p>'+
     '<div class="dw-caption"><b id="ap-beat"></b><span id="ap-note"></span></div>'+
     '<div class="pad-transport"><button id="ap-prev">上一步</button><button id="ap-play" class="primary">连续播放</button><button id="ap-next">下一步</button>'+timelineMarkup("ap")+'</div>'+
     '<details class="stack-code"><summary>PyTorch 对照 · 固定输出形状</summary><pre><code id="ap-code"></code></pre>'+
     '<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.AdaptiveAvgPool2d.html">PyTorch：AdaptiveAvgPool2d</a></details>';
-  const beats=["定输出","找窗口","求均值","分回当前窗","加总重叠"];
-  let shape=0,focus=0,at=0,data=traceAdaptivePool(0);
-  const number=v=>Number(v.toFixed(3)).toString();
+  const beats=["定输出","找窗口","求均值","分回当前窗","重叠格逐项累加"];
+  let shape=0,focus=0,at=0,data=traceAdaptivePool(0),settle=null;
+  const number=v=>Number(v.toFixed(3)).toString(),pair=(r,c)=>"("+r+", "+c+")";
+  const label=i=>beats[Math.min(4,i)];
+  const last=()=>4+data.contributions.length;
+  const cell=(id,r,c)=>E(id).querySelector('[data-cell="'+r+','+c+'"]');
+  const overlay=E("ap-transfers");
   function grid(values,label,entry){
     return '<table aria-label="'+label+'"><tbody>'+values.map((row,r)=>'<tr>'+row.map((v,c)=>{
-      const [value,marked,sub]=entry(v,r,c);
-      return '<td'+(marked?' data-focus="true"':'')+'><span>'+value+'</span>'+(sub==null?"":'<small>'+sub+'</small>')+'</td>';
+      const [value,marked,sub,probe]=entry(v,r,c);
+      return '<td data-cell="'+r+','+c+'"'+(marked?' data-focus="true"':'')+(probe?' data-probe="true"':'')+'><span>'+value+'</span>'+
+        (sub==null?"":'<small>'+sub+'</small>')+'</td>';
     }).join("")+'</tr>').join("")+'</tbody></table>';
   }
-  function paint(i){
-    at=i;
-    const {x,g,dx,uses,windows}=data,o=windows[focus],hit=(r,c)=>r>=o.a&&r<o.b&&c>=o.c&&c<o.d;
-    E("ap-x").innerHTML=grid(x,"输入图",(v,r,c)=>[v,i>=1&&hit(r,c)]);
-    E("ap-y").innerHTML=grid(g,"池化输出",(v,r,c)=>[i>=2?number(windows[3*r+c].y):"·",i>=1&&r*3+c===focus,i>=3?"g "+v:null]);
-    E("ap-grad-title").textContent=i===3?"当前窗的梯度贡献":i===4?"总输入梯度（n = 覆盖窗口数）":"输入梯度";
+  function stopFlight(){
+    settle?.();settle=null;
+    for(const c of overlay.children)for(const a of c.getAnimations())a.cancel();
+    overlay.replaceChildren();
+  }
+  function move(paths,phase,finish){
+    if(!paths.length||!overlay.animate||matchMedia("(prefers-reduced-motion: reduce)").matches){finish();return;}
+    const origin=overlay.getBoundingClientRect();
+    const center=e=>{const b=e.getBoundingClientRect();return [b.left+b.width/2-origin.left,b.top+b.height/2-origin.top]};
+    const place=(x,y)=>"translate("+x+"px,"+y+"px) translate(-50%,-50%)";
+    settle=finish;
+    for(const [i,[from,to,amount]] of paths.entries()){
+      const [x,y]=center(from),[a,b]=center(to),lane=(i-(paths.length-1)/2)*9;
+      const chip=document.createElement("span");chip.className="ap-transfer";chip.dataset.phase=phase;chip.textContent=amount;
+      overlay.append(chip);
+      const animation=chip.animate([
+        {transform:place(x,y),opacity:0},
+        {transform:place(x+.22*(a-x),y+.22*(b-y)+lane),opacity:1,offset:.22},
+        {transform:place(x+.77*(a-x),y+.77*(b-y)+lane),opacity:1,offset:.77},
+        {transform:place(a,b),opacity:0}
+      ],{duration:470,delay:i*24,fill:"backwards",easing:"cubic-bezier(.33,0,.22,1)"});
+      animation.onfinish=()=>{if(!chip.isConnected)return;chip.remove();if(i===paths.length-1){finish();settle=null}};
+    }
+  }
+  function paint(i,moving=false){
+    stopFlight();at=i;
+    const {x,g,dx,uses,windows,probe,contributions}=data,[pr,pc]=probe;
+    const added=contributions.slice(0,Math.max(0,i-3)),event=i>=4&&i<last()?added.at(-1):null;
+    const total=i===last(),index=event?.i??focus,o=windows[index],row=(index/3)|0,col=index%3;
+    const hit=(r,c)=>r>=o.a&&r<o.b&&c>=o.c&&c<o.d;
+    const sum=added.reduce((acc,q)=>acc+q.share,0),before=sum-(event?.share??0),isProbe=(r,c)=>r===pr&&c===pc;
+    const reached=(phase)=>!moving||matchMedia("(prefers-reduced-motion: reduce)").matches||!overlay.animate||i!==phase;
+    E("ap-x").innerHTML=grid(x,"输入图",(v,r,c)=>[v,i>=1&&!total&&hit(r,c),null,i>=4&&isProbe(r,c)]);
+    E("ap-y").innerHTML=grid(g,"池化输出",(v,r,c)=>[i>=2&& (reached(2)||r*3+c!==index)?number(windows[3*r+c].y):"·",
+      i>=1&&!total&&r*3+c===index,i>=3?"g "+v:null]);
+    E("ap-grad-title").textContent=i===3?"当前窗的梯度贡献":total?"总输入梯度 / 覆盖次数":i>=4?"同一输入格的收件箱":"输入梯度";
     E("ap-dx").innerHTML=grid(dx,"输入梯度",(v,r,c)=>[
-      i===4?number(v):i===3?number(hit(r,c)?o.share:0):"·",
-      i===3?hit(r,c):i===4&&uses[r][c]>1,i===4?"n "+uses[r][c]:null]);
-    E("ap-beat").textContent=beats[i];
-    E("ap-note").textContent=[
-      "先指定输出 2 × 3，再按输入尺寸推算每个窗口；每个通道单独做。本例使用一张固定的教学特征图，不训练参数。",
-      "行取 ["+o.a+", "+o.b+")，列取 ["+o.c+", "+o.d+")。左端向下取整，右端向上取整；从 0 数，右端不含。",
-      "当前格取 "+o.size+" 项的均值："+o.sum+" ÷ "+o.size+" = "+number(o.y)+"。",
-      "只追踪选中输出：上游梯度 "+o.grad+" ÷ "+o.size+" ≈ "+number(o.share)+"，写给它覆盖的每一格。",
-      shape?"尺寸不能整除，输入格可能被多个窗口覆盖。高亮 n > 1；各窗贡献相加，不再取一次平均。":"这组尺寸可整除，每个输入只被覆盖一次。切到 5 × 7，对照为什么会出现额外的梯度。"
-    ][i];
+      total?number(v):i===3?number(reached(3)&&hit(r,c)?o.share:0):i>=4&&isProbe(r,c)?number(moving?before:sum):"·",
+      i===3?hit(r,c):total?uses[r][c]>1:i>=4&&isProbe(r,c),total?"n "+uses[r][c]:null,i>=4&&isProbe(r,c)]);
+    E("ap-beat").textContent=total?"完整输入梯度":label(i);
+    const tally=E("ap-tally"),sumCopy=items=>items.length?items.map(q=>windows[q.i].grad+"/"+windows[q.i].size).join(" + ")+" = "+number(items.reduce((a,q)=>a+q.share,0)):"0";
+    const updateTally=items=>tally.textContent=i>=4?"输入 "+pair(pr,pc)+"： "+sumCopy(items):"";
+    updateTally(moving&&event?added.slice(0,-1):added);
+    E("ap-note").textContent=total?
+      (shape?"输出 2 × 3 不变，但窗口会重叠。虚线格收到四次贡献，把它们相加，不再取平均。":"对照可整除的 4 × 6：每格只收到一个窗口的贡献。切到 5 × 7 看四个窗口共用一格。"):
+      event?"输出格 "+pair(row,col)+" 平分 "+o.grad+" 给 "+o.size+" 个输入格；这里只追踪它送到 "+pair(pr,pc)+" 的那一份。":
+      ["先指定输出 2 × 3，再按输入尺寸划窗；各通道独立。本例不训练参数。",
+       "行 ["+o.a+", "+o.b+")，列 ["+o.c+", "+o.d+")。左端向下取整，右端向上取整；从 0 数，右端不含。",
+       "输出 "+pair(row,col)+"：每格按 1/"+o.size+" 加权，汇成 "+o.sum+" ÷ "+o.size+" = "+number(o.y)+"。",
+       "从选中的输出往回看："+o.grad+" ÷ "+o.size+"，同样大小的梯度写给窗口覆盖的每一格。"][i];
+    if(!moving)return;
+    const sites=Array.from({length:o.size},(_,k)=>[o.a+Math.floor(k/(o.d-o.c)),o.c+k%(o.d-o.c)]);
+    const output=cell("ap-y",row,col);
+    if(i===2){
+      move(sites.map(([r,c])=>[cell("ap-x",r,c),output,number(x[r][c]/o.size)]),"forward",
+        ()=>output.firstElementChild.textContent=number(o.y));
+    }else if(i===3){
+      move(sites.map(([r,c])=>[output.lastElementChild,cell("ap-dx",r,c),number(o.share)]),"spread",
+        ()=>sites.forEach(([r,c])=>cell("ap-dx",r,c).firstElementChild.textContent=number(o.share)));
+    }else if(event){
+      move([[output.lastElementChild,cell("ap-dx",pr,pc),"+"+number(event.share)]],"add",()=>{
+        cell("ap-dx",pr,pc).firstElementChild.textContent=number(sum);updateTally(added);
+      });
+    }
   }
   function example(){
     E("ap-code").textContent="import torch\nfrom torch import nn\nx = torch.tensor("+JSON.stringify(data.x)+", dtype=torch.float64, requires_grad=True)\n"+
       "y = nn.AdaptiveAvgPool2d((2, 3))(x[None, None])\ng = x.new_tensor("+JSON.stringify(data.g)+")[None, None]\ny.backward(g)\nprint(y[0, 0])\nprint(x.grad)";
   }
   const t=connectTimeline({prefix:"ap",playId:"ap-play",prevId:"ap-prev",nextId:"ap-next",
-    position:()=>at,end:()=>4,render:paint,interval:1050,label:i=>beats[i],onStart:()=>framePlayback(detail)});
+    position:()=>at,end:last,render:paint,advance:i=>paint(i,true),interval:1030,label,onPause:stopFlight,onStart:()=>framePlayback(detail)});
   E("ap-shape").onchange=()=>{shape=+E("ap-shape").value;data=traceAdaptivePool(shape);t.seek(0);example()};
   E("ap-focus").onchange=()=>{focus=+E("ap-focus").value;t.seek(at)};
   detail.querySelector("summary").onclick=()=>{if(!detail.open){activeTimeline?.();requestAnimationFrame(()=>{if(detail.open)framePlayback(detail)})}};
-  detail.ontoggle=()=>{if(detail.isConnected&&!detail.open)t.pause()};
+  detail.ontoggle=()=>{if(detail.isConnected&&!detail.open){stopFlight();t.pause()}};
   paint(0);example();return t;
 }
 
