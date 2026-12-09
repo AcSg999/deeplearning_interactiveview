@@ -1468,6 +1468,17 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .pdc-map .focus,.pdc-map .moving rect{fill:var(--mint);stroke:var(--accent);stroke-width:1.5}
 .pdc-map .faint,.pdc-map .faint+text{opacity:.55}
 #pdc-player{scroll-margin-top:62px}
+.ls-map{display:block;width:100%;max-height:266px;background:var(--wash);border:1px solid var(--line);border-radius:5px;margin:9px 0}
+.ls-map rect{fill:var(--surface);stroke:var(--line)}
+.ls-map text{fill:var(--ink);font:600 14px var(--mono);text-anchor:middle}
+.ls-map .ls-labels text{font-size:13px;fill:var(--muted)}
+.ls-map .ls-guide{stroke:var(--line);stroke-width:1;stroke-dasharray:4 4}
+.ls-map .ls-key,.ls-map .p rect{fill:var(--mint);stroke:var(--accent)}
+.ls-map .q rect{stroke:var(--accent);stroke-dasharray:2 2}
+.ls-map .ls-plus{fill:var(--mint);stroke:var(--accent)}
+.ls-map .ls-minus{stroke:var(--accent);stroke-dasharray:3 2}
+#ls-player{scroll-margin-top:62px}
+
 #ceilp-player{scroll-margin-top:62px}
 #maxu-player{scroll-margin-top:62px}
 </style>
@@ -5543,6 +5554,82 @@ function traceLossMean(mode,weighted,probability=false){
   return {labels,z,w,used,den,losses,sum,mean,grads,counted,weightedDen,probability};
 }
 globalThis.NNlabLossMean=traceLossMean;
+function traceSmoothing(epsilon,sharp){
+  const z=sharp?[5,0,-1,-2]:[1.2,1,-.2,-.5],m=Math.max(...z);
+  const exp=z.map(v=>Math.exp(v-m)),sum=exp.reduce((a,b)=>a+b,0);
+  const p=exp.map(v=>v/sum),q=z.map((_,i)=>epsilon/4+(i===0?1-epsilon:0));
+  const g=p.map((v,i)=>v-q[i]),loss=-q.reduce((s,v,i)=>s+v*Math.log(p[i]),0);
+  return {z,p,q,g,loss,epsilon};
+}
+function setupSmoothing(){
+  const panel=E("ls-player"),detail=E("ls-detail");
+  panel.innerHTML='<header class="stack-head"><div><span class="micro">CROSS ENTROPY / LABEL SMOOTHING</span>'+
+    '<h2 id="ls-title">预测太自信时，标签平滑会把梯度往哪推？</h2></div>'+
+    '<div class="head-controls"><label>平滑 ε <select id="ls-epsilon"><option value="0">0 · 硬标签</option><option value=".2" selected>0.20</option><option value=".5">0.50</option></select></label>'+
+    '<label>预测 <select id="ls-confidence"><option value="sharp">对 A 极有把握</option><option value="near">A、B 接近</option></select></label></div></header>'+
+    '<p class="stack-note">固定正确类 A。ε 的概率质量均匀分给 <strong>所有四个类别</strong>，包括 A：所以 ε = 0.20 时，A 是 0.85，其他类各 0.05。</p>'+
+    '<svg id="ls-map" class="ls-map" viewBox="0 0 700 225" role="img" aria-label="四类概率、软目标与交叉熵梯度。"></svg>'+
+    '<p id="ls-note" class="head-detail"></p>'+
+    '<div class="stack-transport"><button id="ls-prev">上一步</button><button id="ls-play" class="primary">连续播放</button>'+
+    '<button id="ls-next">下一步</button>'+timelineMarkup("ls")+'</div>'+
+    '<details class="stack-code"><summary>PyTorch 对照：损失、标签平滑和 logits 梯度</summary>'+
+    '<pre><code id="ls-code"></code></pre><p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.CrossEntropyLoss.html">CrossEntropyLoss 文档</a>'+
+    ' · 单样本、不加类别权重；这里只演示梯度，不修改参数。</p></details>';
+  const svg=E("ls-map"),reduce=matchMedia("(prefers-reduced-motion: reduce)");
+  let f=0,d=traceSmoothing(.2,true),ticket=0;
+  const coord=(i,y)=>[206+126*i,y],fmt=n=>n.toFixed(3).replace("-", "−");
+  const cell=(i,y,n,style="",attr="")=>'<g '+attr+' transform="translate('+coord(i,y).join(" ")+')">'+
+    '<rect x="-36" y="-16" width="72" height="32" class="'+style+'" rx="4"/><text y="1" dominant-baseline="central">'+n+'</text></g>';
+  function paint(frame,move=false){
+    cancelAnimationFrame(ticket);f=frame;
+    const k=f-1,animated=k>=0&&move&&!reduce.matches,g=d.g[k];
+    svg.innerHTML='<g class="ls-labels"><text x="84" y="76">预测 p</text><text x="84" y="126">目标 q</text><text x="84" y="192">梯度 p − q</text>'+
+      ['A（正确）','B','C','D'].map((a,i)=>'<text x="'+coord(i,0)[0]+'" y="33">'+a+'</text>').join("")+'</g>'+
+      '<path class="ls-guide" d="M138 153H630"/>'+
+      d.p.map((x,i)=>cell(i,72,fmt(x),i===k?"ls-key":"",'data-ls-p="'+i+'"')).join("")+
+      d.q.map((x,i)=>cell(i,122,fmt(x),i===k?"ls-key":"",'data-ls-q="'+i+'"')).join("")+
+      d.g.map((x,i)=>cell(i,185,i<f&&!(animated&&i===k)?fmt(x):"·",
+        i<f&&!(animated&&i===k)?x>=0?"ls-plus":"ls-minus":"",'data-ls-g="'+i+'"')).join("");
+    const letter="ABCD"[k];
+    E("ls-note").textContent=k<0?"先观察同一组预测：切换 ε 只会改目标，不会改 logits 或预测概率。":
+      letter+"： "+fmt(d.p[k])+" − "+fmt(d.q[k])+" = "+fmt(g)+"。若把各 logits 当成独立变量沿梯度下降，"+
+      "这一项会"+(g>0?"降低":g<0?"提高":"保持")+letter+" 的 logit。"+
+      (f===4&&!animated?" 四项梯度加总为 0；当前损失 "+fmt(d.loss)+"。":"");
+    if(!animated)return;
+    const create=(val,cls)=>{
+      const t=document.createElementNS("http://www.w3.org/2000/svg","g");t.classList.add("ls-chip",cls);
+      t.innerHTML='<rect x="-28" y="-12" width="56" height="24" rx="4"/><text y="1" dominant-baseline="central">'+val+'</text>';
+      svg.append(t);return t;
+    };
+    const a=create(fmt(d.p[k]),"p"),b=create("− "+fmt(d.q[k]),"q"),x=coord(k,0)[0];
+    a.setAttribute("transform","translate("+x+" 72)");b.setAttribute("transform","translate("+x+" 122)");
+    let start;
+    function tick(now){
+      if(!a.isConnected)return;
+      start??=now;const t=Math.min(1,(now-start)/500),u=t*t*(3-2*t),spread=25*Math.sin(Math.PI*t);
+      a.setAttribute("transform","translate("+(x-spread)+" "+(72+113*u)+")");
+      b.setAttribute("transform","translate("+(x+spread)+" "+(122+63*u)+")");
+      if(t>.75)a.style.opacity=b.style.opacity=String(1-(t-.75)*2.5);
+      if(t<1)ticket=requestAnimationFrame(tick);else paint(frame);
+    }
+    ticket=requestAnimationFrame(tick);
+  }
+  const t=connectTimeline({prefix:"ls",playId:"ls-play",prevId:"ls-prev",nextId:"ls-next",position:()=>f,end:()=>4,
+    render:paint,advance:i=>paint(i,true),interval:850,holdLast:true,label:i=>i?"算类别 "+"ABCD"[i-1]+" 的梯度":"预测与目标",
+    onStart:()=>framePlayback(panel),onPause:()=>paint(f)});
+  function choose(){
+    d=traceSmoothing(+E("ls-epsilon").value,E("ls-confidence").value==="sharp");t.seek(0);
+    E("ls-code").textContent="import torch\nimport torch.nn.functional as F\nz = torch.tensor(["+JSON.stringify(d.z)+"], dtype=torch.float64, requires_grad=True)\n"+
+      "eps = "+d.epsilon+"\ny = torch.tensor([0])\nloss = F.cross_entropy(z, y, label_smoothing=eps)\nloss.backward()\n"+
+      "p = z.detach().softmax(dim=1)\nq = (1 - eps) * F.one_hot(y, 4).to(z.dtype) + eps / 4\n"+
+      "print(q, loss.item(), z.grad)\ntorch.testing.assert_close(z.grad, p - q)";
+  }
+  // Make the comparison snippet use the same precision as logits.
+  E("ls-epsilon").onchange=E("ls-confidence").onchange=choose;
+  detail.ontoggle=()=>{if(!detail.open){t.pause();paint(f)}};
+  choose();return t;
+}
+
 function setupLossMean(){
   E("cnn-stack").innerHTML=stackLenses("mean")+`
 <section class="cnn-stack-sheet" id="mean-player" aria-labelledby="mean-title">
@@ -5564,6 +5651,7 @@ function setupLossMean(){
 </g><g id="mean-chips" aria-hidden="true"></g></svg>
 <p class="head-detail" id="mean-summary" aria-live="polite"></p>
 <div class="stack-transport"><button id="mean-prev">上一步</button><button class="primary" id="mean-play">连续播放</button><button id="mean-next">下一步</button>${timelineMarkup("mean")}</div></section>
+<details class="stack-code" id="ls-detail"><summary>进阶 · 标签平滑会改变哪个方向的梯度？</summary><section id="ls-player" class="epoch-panel" aria-labelledby="ls-title"></section></details>
 <details class="stack-code mean-detail-table"><summary>查看逐行数值：logits、损失和梯度</summary><table class="stable-board mean-board" aria-label="交叉熵逐样本贡献"><thead><tr><th>样本 / logits</th><th>标签</th><th>权重</th><th>加权损失</th><th>平均损失回传到 logits</th></tr></thead><tbody id="mean-values"></tbody></table></details>
 <details class="stack-code"><summary>PyTorch 对照：逐样本、求和、平均和梯度</summary><pre><code id="mean-code"></code></pre><p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.CrossEntropyLoss.html">CrossEntropyLoss 官方文档</a></p></details>`;
   const steps=["读 logits 与标签","算各样本的贡献","分流到两个汇总槽","计算分母与均值","查看梯度"];
@@ -5617,6 +5705,7 @@ function setupLossMean(){
   }
   const t=connectTimeline({prefix:"mean",playId:"mean-play",prevId:"mean-prev",nextId:"mean-next",position:()=>step,end:()=>4,render:view,interval:920,label:i=>steps[i],
     onStart:()=>{if(E("mean-player").getBoundingClientRect().bottom>innerHeight)framePlayback(E("mean-player"))}});
+  const smoothing=setupSmoothing();
   E("mean-stages").querySelectorAll("button").forEach((b,i)=>b.onclick=()=>t.seek(i));
   E("mean-mask").onchange=E("mean-path").onchange=E("mean-weight").onchange=()=>{t.pause();t.seek(step)};
   for(const [key,setup] of [["stack",setupCnnStack],["head",setupCnnHead],["pool",setupPoolGrad],["stable",setupCnnStable]])
