@@ -1558,6 +1558,17 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .tb-state rect,.tb-grad rect,.tb-total rect{fill:var(--wash);stroke:var(--line)}
 .tb-map .tb-live rect,.tb-map .tb-total rect{fill:var(--surface);stroke:var(--forward);stroke-width:1.7}
 .tb-map .tb-live.k1 rect,.tb-map .tb-total.k1 rect{stroke:var(--backward)}
+
+.er-map{max-height:300px}
+.er-slot rect{fill:var(--surface);stroke:var(--line)}
+.er-map .er-flow{fill:none;stroke:var(--line);stroke-width:1.4;stroke-dasharray:2 4}
+.er-token rect{stroke-width:2}
+.er-token.forward rect{stroke:var(--forward);fill:var(--wash)}
+.er-token.reverse rect,.er-token.stop rect{stroke:var(--backward);fill:var(--wash)}
+.er-token.stop rect{stroke-dasharray:4 2}
+.er-dim{opacity:.45}
+#er-note{min-height:3em}
+
 #tb-note{min-height:2.7em}
 
 
@@ -3903,10 +3914,104 @@ function setupRnnTruncate(host){
   build();paint();
 }
 
+function embeddingRowTrace(variant=0,pad=true,scale=false){
+  const ids=[[2,0,2,1],[1,1,0,1],[3,2,1,0]][variant];
+  if(!ids)throw RangeError("Embedding fixture");
+  const W=[[0,0],[.4,-.1],[-.2,.7],[.8,.3]],dy=[[1,2],[-2,1],[4,-3],[3,2]];
+  const reads=ids.map(id=>W[id].slice()),counts=W.map((_,i)=>ids.filter(id=>id===i).length);
+  const back=ids.map((id,i)=>pad&&id===0?[0,0]:dy[i].map(v=>v/(scale?counts[id]:1)));
+  const grad=W.map((_,r)=>[0,1].map(d=>back.reduce((a,g,i)=>a+(ids[i]===r?g[d]:0),0)));
+  return {W,ids,dy,reads,counts,back,grad,pad,scale};
+}
+globalThis.NNlabEmbeddingRowTrace=embeddingRowTrace;
+function setupEmbeddingRows(host){
+  host.innerHTML=`<header class="stack-head"><div><span class="micro">EMBEDDING / LOOKUP &amp; GRADIENT</span><h2>同一个词出现两次，哪一行收梯度？</h2></div><div class="head-controls">
+    <label>一组词元编号<select id="er-input"><option value="0">[2, 0, 2, 1]</option><option value="1">[1, 1, 0, 1]</option><option value="2">[3, 2, 1, 0]</option></select></label>
+    <label>重复编号<select id="er-scale"><option value="0">按出现次数求和</option><option value="1">除以该编号的次数</option></select></label>
+    <label>编号 0<select id="er-pad"><option value="1">保留为 padding</option><option value="0">普通词元</option></select></label></div></header>
+    <p class="stack-note">上面是词表的 4 行，每行 2 维；下面是序列的 4 个位置。先按编号取行，再把每个位置的上游梯度送回原行。两个轴长度恰好都为 4，但含义不同。</p>
+    <svg class="tb-map er-map" viewBox="0 0 820 250" role="img" aria-labelledby="er-title er-desc"><title id="er-title">Embedding 查表与按行累加梯度</title><desc id="er-desc"></desc><g id="er-lines" aria-hidden="true"></g><g id="er-slots"></g><g id="er-motion" aria-hidden="true"></g></svg>
+    <p id="er-note" class="head-detail" aria-live="polite"></p>
+    <div class="stack-transport"><button id="er-prev">上一步</button><button id="er-play" class="primary">连续播放</button><button id="er-next">下一步</button>${timelineMarkup("er")}</div>
+    <details class="stack-code"><summary>PyTorch 对照：用上游梯度检验梯度表</summary><pre><code id="er-code"></code></pre><p>动画分次写入是为了看清累加，不代表框架每次必须按这个顺序执行。<code>padding_idx</code> 只阻断该表项的反传，本例采用初始为零的 pad 行；它并不替代下游序列的掩码。<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Embedding.html">Embedding 文档</a>。</p></details>`;
+  const get=k=>E("er-"+k),xx=i=>192+161*i,yTop=66,yLow=167;
+  const pair=v=>"["+v.map(x=>String(+x.toFixed(3))).join(", ")+"]";
+  const mark=[0,10,19,28,37,46,51,61,70,79,88,100];
+  const clamp01=x=>Math.min(1,Math.max(0,x)),ease=t=>{t=clamp01(t);return t*t*(3-2*t)};
+  const from=i=>4+i*9,backAt=i=>52+i*9;
+  const text=(x,y,v,cl="")=>`<text x="${x}" y="${y}" class="${cl}">${v}</text>`;
+  const slot=(x,y,id,label)=>`<g id="er-${id}" class="er-slot" transform="translate(${x} ${y})"><rect x="-49" y="-13" width="98" height="26" rx="4"/><text y="4">${label}</text></g>`;
+  let data,at=0,run=false,raf=0,started=0,caption;
+  function build(){
+    data=embeddingRowTrace(+get("input").value,get("pad").value==="1",get("scale").value==="1");
+    const {ids,W,pad,scale,dy,counts}=data;
+    get("slots").innerHTML=text(16,31,"权重表 · W","tb-tag")+text(16,106,"累加到 · ∂L/∂W","tb-tag")+
+      text(16,171,"输出 · Y","tb-tag")+text(16,215,"上游 · ∂L/∂Y","tb-tag")+
+      W.map((v,i)=>text(xx(i),39,"行 "+i+(pad&&i===0?" · PAD":""),"tb-meta")+slot(xx(i),yTop,"w-"+i,pair(v))+
+        slot(xx(i),103,"g-"+i,"—")+text(xx(i),145,"位置 "+(i+1)+" · id "+ids[i],"tb-meta")+
+        slot(xx(i),yLow,"out-"+i,"—")+slot(xx(i),213,"dy-"+i,pair(dy[i]))).join("");
+    get("lines").innerHTML=ids.map((r,i)=>`<path class="er-flow" d="M${xx(r)},119 C${xx(r)},138 ${xx(i)},123 ${xx(i)},150"/>`).join("");
+    get("motion").innerHTML=ids.map((_,i)=>slot(0,0,"token-"+i,"")).join("");
+    get("code").textContent=`import torch
+from torch import nn
+ids = torch.tensor(${JSON.stringify(ids)})
+e = nn.Embedding(4, 2, padding_idx=${pad?0:"None"},
+                 scale_grad_by_freq=${scale?"True":"False"})
+with torch.no_grad():
+    e.weight.copy_(torch.tensor(${JSON.stringify(W)}))
+dy = torch.tensor(${JSON.stringify(dy)}, dtype=e.weight.dtype)
+y = e(ids)
+(y * dy).sum().backward()
+print(y.detach())      # 按位置排列
+print(e.weight.grad)  # 按词表行排列`;
+  }
+  function paint(){
+    const {ids,reads,grad,pad,scale,W,dy,back,counts}=data;
+    const accum=W.map(()=>[0,0]);
+    const p=get("play"),r=get("seek");
+    for(let i=0;i<4;i++){
+      const f=from(i),b=backAt(i),stop=pad&&ids[i]===0;
+      const token=get("token-"+i),forward=at>=f&&at<f+8,reverse=at>=b&&at<b+8;
+      const q=ease(forward?(at-f)/8:(at-b)/8);
+      const x0=forward?xx(ids[i]):xx(i),x1=forward?xx(i):xx(ids[i]),y0=forward?yTop:213,y1=forward?yLow:stop?133:103;
+      token.style.display=forward||reverse?"":"none";
+      token.setAttribute("class","er-slot er-token "+(forward?"forward":stop?"stop":"reverse"));
+      token.setAttribute("transform",`translate(${x0+(x1-x0)*q} ${y0+(y1-y0)*q})`);
+      token.lastElementChild.textContent=forward?pair(reads[i]):stop?"PAD · 截止":pair(back[i]);
+      get("out-"+i).lastElementChild.textContent=at>=f+8?pair(reads[i]):"—";
+      get("dy-"+i).classList.toggle("er-dim",at<47);
+      if(at>=b+8)back[i].forEach((v,k)=>{accum[ids[i]][k]+=v});
+    }
+    accum.forEach((v,i)=>get("g-"+i).lastElementChild.textContent=at<49?"—":pair(v));
+    const i=Math.max(0,Math.min(3,Math.floor((at-52)/9))),id=ids[i];
+    const msg=at<4?"沿序列编号，从权重表复制整行。词表自己不会因为查表而改变。":
+      at<46?"同一行可以被多个位置读取；这些位置的上游梯度不必相同。":
+      at<52?"前向完成，输出形状 [4, 2]。准备把四个位置各自的梯度送回。":
+      at<88?(pad&&id===0?"位置 "+(i+1)+" 是 padding：前向照样取得该行，但反传不写入梯度表。":
+        "位置 "+(i+1)+" → 行 "+id+"："+pair(dy[i])+(scale?" ÷ "+counts[id]+"（这个编号在本批出现的次数）":" 直接累加。")):
+      "∂L/∂W = "+grad.map(pair).join(" · ")+"。未查到的行没有梯度贡献；开启 padding 后第 0 行也没有。";
+    if(caption!==msg){get("desc").textContent=msg;get("note").textContent=msg;caption=msg}
+    r.max=100;r.value=Math.round(at);r.nextElementSibling.textContent=r.value+"%";
+    r.setAttribute("aria-valuetext",r.value+"%；"+msg);
+    get("prev").disabled=at===0;get("next").disabled=at===100;p.textContent=run?"暂停":at===100?"重播":"连续播放";
+  }
+  function pause(){run=false;cancelAnimationFrame(raf);if(activeTimeline===pause)activeTimeline=null;if(host.isConnected)paint()}
+  function seek(n){at=n;pause()}
+  function tick(t){at=Math.min(100,(t-started)/66);paint();if(at<100&&host.isConnected&&!host.closest("[hidden]"))raf=requestAnimationFrame(tick);else pause()}
+  get("play").onclick=()=>{if(run){pause();return}activeTimeline?.();framePlayback(host);
+    if(matchMedia("(prefers-reduced-motion: reduce)").matches){seek(100);return}
+    if(at===100)at=0;run=true;activeTimeline=pause;started=performance.now()-at*66;paint();raf=requestAnimationFrame(tick)};
+  get("prev").onclick=()=>seek([...mark].reverse().find(n=>n<at-.1)??0);
+  get("next").onclick=()=>seek(mark.find(n=>n>at+.1)??100);
+  const range=get("seek");range.onpointerdown=pause;range.oninput=()=>seek(+range.value);
+  for(const k of ["input","pad","scale"])get(k).onchange=()=>{build();seek(0)};
+  build();paint();
+}
+
 function setupRecurrentEpochs(el){
   const manual=E("rnn-player");
   manual.insertAdjacentHTML("beforebegin",'<div class="mlp-lenses" role="group" aria-label="循环实验模式">'+
-    '<button id="rnn-lens-step" aria-pressed="true">拆解一步 · 双向时间图</button><button id="rnn-lens-epochs" aria-pressed="false">连续训练 · 5 个 epoch</button><button id="rnn-lens-future" aria-pressed="false">对照 · 未来输入</button><button id="rnn-lens-lstm" aria-pressed="false">LSTM · 记忆与读出</button><button id="rnn-lens-clip" aria-pressed="false">梯度放大与裁剪</button><button id="rnn-lens-truncate" aria-pressed="false">分段反传 · detach</button><button id="rnn-lens-endpoints" aria-pressed="false">读出 · 双向终态</button><button id="rnn-lens-gru" aria-pressed="false">GRU · 两路记忆</button></div>'+
+    '<button id="rnn-lens-step" aria-pressed="true">拆解一步 · 双向时间图</button><button id="rnn-lens-epochs" aria-pressed="false">连续训练 · 5 个 epoch</button><button id="rnn-lens-future" aria-pressed="false">对照 · 未来输入</button><button id="rnn-lens-lstm" aria-pressed="false">LSTM · 记忆与读出</button><button id="rnn-lens-clip" aria-pressed="false">梯度放大与裁剪</button><button id="rnn-lens-truncate" aria-pressed="false">分段反传 · detach</button><button id="rnn-lens-endpoints" aria-pressed="false">读出 · 双向终态</button><button id="rnn-lens-gru" aria-pressed="false">GRU · 两路记忆</button><button id="rnn-lens-embedding" aria-pressed="false">Embedding · 重复编号</button></div>'+
     '<section id="rnn-epoch-panel" class="sim-card epoch-panel" hidden aria-label="双向 RNN 五轮训练">'+
     '<div class="epoch-title"><div><span class="micro">训练实验 / BiRNN</span><h3>同一个 w，汇总三个时间位的梯度</h3></div><span class="phase-tag" id="rnn-epoch-badge"></span></div>'+
     '<div class="controls res-mode" role="group" aria-label="循环网络层数"><button id="rnn-epoch-one" aria-pressed="true">单层双向</button><button id="rnn-epoch-two" aria-pressed="false">双层双向</button></div>'+
@@ -3926,6 +4031,8 @@ function setupRecurrentEpochs(el){
   setupRnnClip(E("rnn-clip-panel"));
   E("rnn-clip-panel").insertAdjacentHTML("afterend",'<section id="rnn-tb-panel" class="cnn-stack-sheet" hidden aria-label="分段反向传播"></section>');
   setupRnnTruncate(E("rnn-tb-panel"));
+  E("rnn-tb-panel").insertAdjacentHTML("afterend",'<section id="rnn-embedding-panel" class="cnn-stack-sheet" hidden aria-label="Embedding 查表与梯度"></section>');
+  setupEmbeddingRows(E("rnn-embedding-panel"));
   E("rnn-clip-panel").insertAdjacentHTML("afterend",'<section id="rnn-endpoints-panel" class="sim-card epoch-panel" hidden aria-label="双向终态与时间位对照"></section>');
   setupRnnEndpoints(E("rnn-endpoints-panel"));
   E("rnn-endpoints-panel").insertAdjacentHTML("afterend",'<section id="gru-panel" class="cnn-stack-sheet" hidden aria-label="GRU 更新和重置门"></section>');
@@ -3972,8 +4079,8 @@ function setupRecurrentEpochs(el){
     E("rnn-epoch-panel").hidden=mode!=="epochs";E("rnn-future-panel").hidden=mode!=="future";
     E("rnn-film").hidden=manual.hidden;el.querySelector(".rnn-details").hidden=manual.hidden;
     E("lstm-panel").hidden=mode!=="lstm";E("rnn-clip-panel").hidden=mode!=="clip";E("rnn-tb-panel").hidden=mode!=="truncate";
-    E("rnn-endpoints-panel").hidden=mode!=="endpoints";E("gru-panel").hidden=mode!=="gru";
-    for(const key of ["step","epochs","future","lstm","clip","truncate","endpoints","gru"])E("rnn-lens-"+key).setAttribute("aria-pressed",String(key===mode));
+    E("rnn-endpoints-panel").hidden=mode!=="endpoints";E("gru-panel").hidden=mode!=="gru";E("rnn-embedding-panel").hidden=mode!=="embedding";
+    for(const key of ["step","epochs","future","lstm","clip","truncate","endpoints","gru","embedding"])E("rnn-lens-"+key).setAttribute("aria-pressed",String(key===mode));
   }
   function changeDepth(value){
     depth=value;trace=rnnEpochTrace(depth);
@@ -3982,7 +4089,7 @@ function setupRecurrentEpochs(el){
   }
   E("rnn-lens-step").onclick=()=>view("step");E("rnn-lens-epochs").onclick=()=>view("epochs");
   E("rnn-lens-future").onclick=()=>view("future");E("rnn-lens-lstm").onclick=()=>view("lstm");E("rnn-lens-clip").onclick=()=>view("clip");E("rnn-lens-truncate").onclick=()=>view("truncate");
-  E("rnn-lens-endpoints").onclick=()=>view("endpoints");E("rnn-lens-gru").onclick=()=>view("gru");
+  E("rnn-lens-endpoints").onclick=()=>view("endpoints");E("rnn-lens-gru").onclick=()=>view("gru");E("rnn-lens-embedding").onclick=()=>view("embedding");
   E("rnn-epoch-one").onclick=()=>changeDepth(1);E("rnn-epoch-two").onclick=()=>changeDepth(2);
   for(const [i,key] of ["rnn-epoch-arrow-forward","rnn-epoch-arrow-back"].entries())E(key).onclick=()=>{timeline.pause();dir=i;paint(at)};
   E("rnn-epoch-reset").onclick=()=>timeline.seek(0);
