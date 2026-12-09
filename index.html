@@ -1447,6 +1447,10 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 #rms-chart #rms-cells text{font-size:11px}
 #rms-chart [data-rms-numerator]{fill:var(--muted)}
 #rms-chart .in-active rect,#in-chart .in-focus rect,#in-chart .in-active rect{fill:var(--mint);stroke:var(--accent)}
+#wf-svg .wf-key rect{fill:var(--mint);stroke:var(--accent)}
+#wf-svg .wf-chip rect{fill:var(--surface);stroke:var(--muted)}
+#wf-svg .wf-hole rect{stroke-dasharray:3 2;fill:var(--surface)}
+#wf-player>.stack-code{margin-top:10px}
 #in-chart .in-change rect{stroke:var(--violet);stroke-width:2}
 #in-result{fill:var(--accent);font-size:16px}
 .unpool-map rect{fill:var(--surface);stroke:var(--line)}
@@ -4023,6 +4027,89 @@ function setupPaddingCopies(){
   render(0);return t;
 }
 
+function traceWindowFold(stride,delta){
+  const pixels=[1,2,3,4,5+delta,6,7,8,9],columns=[];
+  for(let r=0;r<=1;r+=stride)for(let c=0;c<=1;c+=stride)columns.push([r*3+c,r*3+c+1,r*3+c+3,r*3+c+4]);
+  const counts=pixels.map((_,i)=>columns.filter(col=>col.includes(i)).length);
+  const sums=pixels.map((v,i)=>v*counts[i]);
+  return {pixels,columns,counts,sums};
+}
+function setupWindowFold(){
+  const host=E("wf-player");
+  host.innerHTML='<header class="stack-head"><div><span class="micro">CONVOLUTION / WINDOW COLUMNS</span><h2 id="wf-title">窗口摊开，再叠回去</h2></div><div class="head-controls"><label>步幅<select id="wf-stride"><option value="1">1 · 窗口重叠</option><option value="2">2 · 漏掉边缘</option></select></label><label>中心格<select id="wf-delta"><option value="0">原值 5</option><option value="4">加 4</option></select></label><label>右侧网格<select id="wf-view"><option value="sum">叠加值</option><option value="count">覆盖次数</option><option value="restore">除回原值</option></select></label></div></header>'+
+    '<p class="stack-note">每个 2 × 2 窗口按行摊成一列。着色方格始终跟踪同一个中心像素。</p>'+
+    '<svg id="wf-svg" class="unpool-map" viewBox="0 0 740 202" role="img" aria-labelledby="wf-vt wf-vd"><title id="wf-vt">Unfold 复制窗口到列，Fold 把列元素加回原位置</title><desc id="wf-vd"></desc><g id="wf-base"></g><g id="wf-tokens" aria-hidden="true"></g></svg>'+
+    '<p id="wf-note" class="head-detail" aria-live="polite"></p>'+
+    '<div class="stack-transport"><button id="wf-prev">上一步</button><button id="wf-play" class="primary">连续播放</button><button id="wf-next">下一步</button>'+timelineMarkup("wf")+'</div>'+
+    '<details class="stack-code"><summary>PyTorch 对照：输出、覆盖次数与可恢复格</summary><pre><code id="wf-code"></code></pre><p>参考 <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Fold.html">Fold</a> 与 <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Unfold.html">Unfold</a>。这里只给原窗口复制出来再叠回去；任意编辑窗口之后，除以次数得到的是覆盖值的平均，不保证是原图。</p></details>';
+  const stride=E("wf-stride"),delta=E("wf-delta"),view=E("wf-view"),play=E("wf-play"),bar=E("wf-seek");
+  const pref=matchMedia("(prefers-reduced-motion: reduce)");
+  const loc=(i,x)=>[x+i%3*37,73+(i/3|0)*37],middle=(c,k)=>[369+(c-(q.columns.length-1)/2)*40,68+k*33];
+  const txt=(x,y,v,attrs="")=>'<text x="'+x+'" y="'+y+'" '+attrs+'>'+v+'</text>';
+  const slot=(x,y,v,cls="",attrs="")=>'<g transform="translate('+x+' '+y+')" class="'+cls+'" '+attrs+'><rect x="-16" y="-13" width="32" height="26" rx="3"/><text y="4">'+v+'</text></g>';
+  let q,p=0,playing=false,start,raf,last="";
+  const smooth=t=>{t=Math.min(1,Math.max(0,t));return t*t*(3-2*t)};
+  function build(){
+    q=traceWindowFold(+stride.value,+delta.value);
+    let bg=txt(132,23,"01  输入 · 3 × 3")+txt(369,23,"02  窗口列 · 4 × "+q.columns.length)+txt(603,23,"03  叠回 · 3 × 3");
+    bg+='<path d="M231 100h44l-6 -5m6 5l-6 5M476 100h44l-6 -5m6 5l-6 5" stroke="var(--muted)" fill="none"/>';
+    for(let i=0;i<9;i++){
+      bg+=slot(...loc(i,95),q.pixels[i],i===4?"wf-key":"");
+      bg+=slot(...loc(i,566),"·",i===4?"wf-key":"","data-wf-out='"+i+"'");
+    }
+    let movers="";
+    q.columns.forEach((col,c)=>{
+      bg+=txt(middle(c,0)[0],47,"W"+(c+1));
+      col.forEach((i,k)=>{
+        bg+=slot(...middle(c,k),"·",i===4?"wf-key":"","data-wf-col='"+c+"-"+k+"'");
+        movers+=slot(...loc(i,95),q.pixels[i],i===4?"wf-key":"wf-chip","data-wf-token='"+c+"-"+k+"'");
+      });
+    });
+    bg+=txt(604,183,"","id='wf-center'");
+    E("wf-base").innerHTML=bg;E("wf-tokens").innerHTML=movers;
+    E("wf-code").textContent="import torch\nfrom torch.nn import functional as F\nx = torch.tensor("+JSON.stringify(q.pixels)+", dtype=torch.float64).reshape(1, 1, 3, 3)\nargs = dict(kernel_size=2, stride="+stride.value+")\ncols = F.unfold(x, **args)\nfold = lambda blocks: F.fold(blocks, (3, 3), **args)\nsummed, count = fold(cols), fold(torch.ones_like(cols))\nrestored = torch.where(count > 0, summed / count.clamp_min(1), torch.nan)\nprint(cols[0], summed[0, 0], count[0, 0], restored[0, 0], sep='\\n')";
+  }
+  function paint(){
+    const hits=Array(9).fill(0);
+    q.columns.forEach((col,c)=>col.forEach((i,k)=>{
+      const [x,y]=loc(i,95),[u,v]=middle(c,k),[a,b]=loc(i,566);
+      const f=smooth((p-(9+c*5))/23),g=smooth((p-(52+c*6))/20);
+      const token=host.querySelector("[data-wf-token='"+c+"-"+k+"']");
+      const cell=host.querySelector("[data-wf-col='"+c+"-"+k+"']");
+      token.setAttribute("transform","translate("+(x+(u-x)*f+(a-u)*g)+" "+(y+(v-y)*f+(b-v)*g)+")");
+      token.style.visibility=(f>0&&f<1)||(g>0&&g<1)?"visible":"hidden";
+      cell.lastElementChild.textContent=f>=1?q.pixels[i]:"·";
+      if(g>=1)hits[i]++;
+    }));
+    const m=view.value;
+    for(let i=0;i<9;i++){
+      const cell=host.querySelector("[data-wf-out='"+i+"']");
+      cell.lastElementChild.textContent=p<53?"·":m==="count"?hits[i]:m==="restore"?(hits[i]?q.pixels[i]:(p>=93?"—":"·")):hits[i]*q.pixels[i];
+      cell.classList.toggle("wf-hole",p>=93&&hits[i]===0);
+    }
+    const n=hits[4],z=q.pixels[4];
+    E("wf-center").textContent=p<53?"":m==="restore"?"中心："+(n?z*n+" ÷ "+n+" = "+z:"—"):m==="count"?"中心覆盖 "+n+" 次":"中心："+z+" × "+n+" = "+z*n;
+    const msg=p<9?"两个窗口可以共享同一格；先看各列里有几个来自中心的副本。":p<47?"Unfold：窗口内四个实际数值从原图复制到一列。":p<53?"列数就是滑窗数；同一格出现多次不代表生成了新像素。":p<93?"Fold：把列元素送回各自位置；每到一份就累加，不做平均。":
+      q.columns.length===1?"只得到左上 2 × 2；零次覆盖的五格不可恢复，除回原值视图用「—」标记。":"中心被四个窗口复制，Fold 得到 4 × "+z+"。切换「除回原值」，可以用每格的覆盖次数还原。";
+    if(last!==msg){E("wf-note").textContent=msg;E("wf-vd").textContent=msg;last=msg}
+    bar.max=100;bar.value=Math.round(p);bar.nextElementSibling.textContent=Math.round(p)+"%";
+    bar.setAttribute("aria-valuetext",Math.round(p)+"%；"+msg);
+    play.textContent=playing?"暂停":p===100?"重播":"连续播放";
+    E("wf-prev").disabled=p===0;E("wf-next").disabled=p===100;
+  }
+  function stop(){playing=false;cancelAnimationFrame(raf);if(activeTimeline===stop)activeTimeline=null;paint()}
+  function seek(v){p=v;stop()}
+  function tick(t){p=Math.min(100,(t-start)/49);paint();if(p<100&&host.isConnected&&!host.closest("[hidden]")&&E("wf-detail").open)raf=requestAnimationFrame(tick);else stop()}
+  play.onclick=()=>{if(playing){stop();return}activeTimeline?.();if(pref.matches){seek(100);return}
+    if(p===100)p=0;framePlayback(host);playing=true;activeTimeline=stop;start=performance.now()-49*p;paint();raf=requestAnimationFrame(tick)};
+  const layer=E("wf-detail");layer.ontoggle=()=>{if(layer.isConnected&&!layer.open)stop()};
+  bar.onpointerdown=stop;bar.oninput=()=>seek(+bar.value);view.onchange=paint;
+  const marks=[0,9,47,53,93,100];
+  E("wf-prev").onclick=()=>seek([...marks].reverse().find(x=>x<p-.1)??0);
+  E("wf-next").onclick=()=>seek(marks.find(x=>x>p+.1)??100);
+  stride.onchange=delta.onchange=()=>{build();seek(0)};
+  build();paint();return {pause:stop};
+}
 function setupPaddingLab(){
   const host=E("cnn-padding");
   host.innerHTML=samplingTabs("padding")+'<section class="pad-sheet" id="pad-player" aria-labelledby="pad-title">'+
@@ -4038,6 +4125,7 @@ function setupPaddingLab(){
     '<div><span class="micro">尺寸核对 / H × W</span><strong id="pad-size-equation"></strong><small id="pad-sides"></small></div></div>'+
     '<div class="pad-transport" aria-label="滑窗播放"><button id="pad-prev">上一步</button><button class="primary" id="pad-play">连续播放</button><button id="pad-next">下一步</button><button id="pad-edge">看右下角</button>'+timelineMarkup("pad")+'</div>'+
     '<p class="pad-foot">输入一张图、一个通道；只演示<strong>左到右、上到下</strong>的窗口。真实框架可以并行计算这些位置。</p></section>'+
+    '<details class="stack-code" id="wf-detail"><summary>进阶 · Unfold 窗口列和 Fold 重叠相加</summary><section id="wf-player" class="cnn-stack-sheet" aria-labelledby="wf-title"></section></details>'+
     '<details class="stack-code" id="pdc-detail"><summary>进阶 · 镜像和复制填充怎样反传？</summary><section id="pdc-player" class="epoch-panel" aria-labelledby="pdc-title"></section></details>'+
     '<details class="stack-code"><summary>PyTorch 对照：复现图里的全部数值</summary><pre><code id="pad-code"></code></pre>'+
     '<p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.functional.conv2d.html">PyTorch Conv2d 文档</a> · <a href="#cnn/stack">接着看卷积与池化层叠 →</a></p></details>';
@@ -4096,12 +4184,12 @@ function setupPaddingLab(){
     data=tracePadding(size,mode);t.seek(0);writeSnippet();
   }
   E("pad-kernel").onchange=E("pad-mode").onchange=choose;
-  const copies=setupPaddingCopies();
+  const copies=setupPaddingCopies(),windowFold=setupWindowFold();
   E("pad-edge").onclick=()=>t.seek(data.frames.length-1);
-  E("lens-sampling").onclick=()=>{t.pause();copies.pause();setupSamplingLab();E("lens-sampling").focus()};
-  E("lens-coverage").onclick=()=>{t.pause();copies.pause();setupCoverageLab();E("lens-coverage").focus()};
-  E("lens-transpose").onclick=()=>{t.pause();copies.pause();setupTransposeConv();E("lens-transpose").focus()};
-  E("lens-fit").onclick=()=>{t.pause();copies.pause();setupFirstFit();E("lens-fit").focus()};
+  E("lens-sampling").onclick=()=>{t.pause();copies.pause();windowFold.pause();setupSamplingLab();E("lens-sampling").focus()};
+  E("lens-coverage").onclick=()=>{t.pause();copies.pause();windowFold.pause();setupCoverageLab();E("lens-coverage").focus()};
+  E("lens-transpose").onclick=()=>{t.pause();copies.pause();windowFold.pause();setupTransposeConv();E("lens-transpose").focus()};
+  E("lens-fit").onclick=()=>{t.pause();copies.pause();windowFold.pause();setupFirstFit();E("lens-fit").focus()};
   render(0);writeSnippet();
 }
 // With no padding: stride advances the anchor; dilation spaces taps relative to it.
