@@ -1474,6 +1474,12 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .nm-map .nm-pick-0 rect,.nm-map .nm-path-0 rect{stroke:var(--accent);stroke-width:2}
 .nm-map .nm-pick-1 rect,.nm-map .nm-path-1 rect{stroke:var(--blue);stroke-width:2;stroke-dasharray:4 1}
 .nm-map .nm-token rect{fill:var(--surface)}
+.cm-map .cm-small{font-size:10px;fill:var(--muted)}
+.cm-map .cm-a rect{fill:color-mix(in srgb,var(--accent) 11%,var(--surface))}
+.cm-map .cm-b rect{fill:color-mix(in srgb,var(--blue) 16%,var(--surface))}
+.cm-map .cm-pad rect{stroke:var(--amber);stroke-dasharray:3 2}
+.cm-map .cm-pick rect,.cm-map .cm-fly rect{stroke:var(--accent);stroke-width:1.7px}
+.cm-map .cm-b.cm-pick rect,.cm-map .cm-b.cm-fly rect{stroke:var(--blue)}
 .unpool-map .maxu-label text{font-size:13px;fill:var(--muted)}
 .unpool-map .maxu-index{fill:var(--muted);font-size:7px}
 .unpool-map .maxu-key{fill:var(--mint);stroke:var(--accent);stroke-width:1.5}
@@ -4129,6 +4135,105 @@ function setupWindowFold(){
   stride.onchange=delta.onchange=()=>{build();seek(0)};
   build();paint();return {pause:stop};
 }
+function traceConvMatmul(stride,pad,biasOn,delta=0){
+  const x=[[[1,2,0],[3,4+delta,1],[0,2,5]],[[2,0,1],[1,3,2],[4,1,0]]];
+  const kernels=[[1,0,-1,2,0,1,1,-1],[0,-2,1,0,2,1,-1,1]];
+  const bias=biasOn?[1,-2]:[0,0],n=1+Math.floor((3+2*pad-2)/stride);
+  const cols=Array.from({length:n*n},(_,i)=>Array.from({length:8},(_,j)=>{
+    const ch=j>>2,r=(i/n|0)*stride-pad+((j%4)>>1),c=i%n*stride-pad+j%2;
+    const valid=x[ch][r]?.[c]!==undefined;
+    return {ch,r,c,valid,value:valid?x[ch][r][c]:0};
+  }));
+  const products=cols.map(col=>kernels.map(k=>k.map((a,j)=>a*col[j].value)));
+  const out=kernels.map((_,k)=>products.map(prod=>prod[k].reduce((a,b)=>a+b,bias[k])));
+  return {x,kernels,bias,n,cols,products,out};
+}
+function setupConvMatmul(){
+  const host=E("cm-panel"),drawer=E("cm-detail");
+  host.innerHTML='<header class="stack-head"><div><span class="micro">CONVOLUTION / UNFOLD × WEIGHTS</span><h2 id="cm-title">卷积为什么能写成一次矩阵乘法？</h2></div>'+
+    '<div class="head-controls"><label>窗口配置<select id="cm-size"><option value="1,0">stride=1 · 无填充</option><option value="2,1">stride=2 · padding=1</option><option value="2,0">stride=2 · 无填充</option></select></label>'+
+    '<label>追踪输出格<select id="cm-pick"></select></label><label>核偏置<select id="cm-bias"><option value="yes">[1, −2]</option><option value="no">关闭</option></select></label>'+
+    '<label>输入 A 的中心<select id="cm-delta"><option value="0">4</option><option value="4">8</option></select></label></div></header>'+
+    '<p class="stack-note">两个输入通道，各取同一位置的 2×2 窗口，按通道排成一列。两组卷积核各做一次点积，写到两张输出图的同一位置。</p>'+
+    '<svg class="unpool-map cm-map" viewBox="0 0 755 240" role="img" aria-labelledby="cm-vt cm-vd"><title id="cm-vt">滑窗复制到列，分别乘积求和，写入两张输出图</title><desc id="cm-vd"></desc><g id="cm-base"></g><g id="cm-moving" aria-hidden="true"></g></svg>'+
+    '<p class="head-detail" id="cm-note" aria-live="polite"></p><div class="stack-transport"><button id="cm-prev">上一步</button><button id="cm-play" class="primary">连续播放</button><button id="cm-next">下一步</button>'+timelineMarkup("cm")+'</div>'+
+    '<details class="stack-code"><summary>PyTorch 对照：Conv2d = Unfold + matmul + reshape</summary><pre><code id="cm-code"></code></pre><p>这里是 CNN 用的互相关，不翻核。Unfold 按 C、核行、核列展平；核的展平顺序必须相同。这个等式不代表生产实现一定显式创建 Unfold 矩阵。<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.modules.fold.Unfold.html">PyTorch Unfold 文档</a></p></details>';
+  const read=k=>E("cm-"+k).value,play=E("cm-play"),bar=E("cm-seek"),pref=matchMedia("(prefers-reduced-motion: reduce)");
+  const text=(x,y,s,a="")=>'<text x="'+x+'" y="'+y+'" '+a+'>'+s+'</text>';
+  const sq=(x,y,s,a="",cls="")=>'<g transform="translate('+x+' '+y+')" class="'+cls+'" '+a+'><rect x="-14" y="-9.5" width="28" height="19" rx="3"/><text y="4">'+s+'</text></g>';
+  const src=(ch,r,c)=>[52+113*ch+29*c,80+25*r],row=j=>55+j*22,
+    out=(k,r,c)=>[629+33*c,76+95*k+24*r],from=(a,b,t)=>a+(b-a)*t,
+    ease=v=>{const t=Math.max(0,Math.min(1,v));return t*t*(3-2*t)};
+  let q,k,p=0,run=false,start,raf,last="",token=[];
+  const marks=[0,9,42,57,72,91,100];
+  function setup(reset){
+    const [stride,pad]=read("size").split(",").map(Number),bias=read("bias")==="yes";
+    q=traceConvMatmul(stride,pad,bias,+read("delta"));
+    if(reset){
+      E("cm-pick").innerHTML=q.cols.map((_,j)=>'<option value="'+j+'">第 '+(1+Math.floor(j/q.n))+' 行，第 '+(1+j%q.n)+' 列</option>').join("");
+      E("cm-pick").value=q.n===2&&pad===0?1:0;
+    }
+    k=+read("pick");
+    let html=text(108,23,"01  原图 · 两个通道")+text(293,23,"02  窗口列")+text(464,23,"03  对应相乘")+text(645,23,"04  写回输出");
+    html+='<path d="M238 30v193 M338 30v193 M575 30v193" stroke="var(--line)" fill="none"/>';
+    for(let ch=0;ch<2;ch++){
+      html+=text(80+113*ch,53,ch?"通道 B":"通道 A",'class="cm-small"');
+      for(let r=0;r<3;r++)for(let c=0;c<3;c++){
+        const picked=q.cols[k].some(v=>v.valid&&v.ch===ch&&v.r===r&&v.c===c);
+        html+=sq(...src(ch,r,c),q.x[ch][r][c],"",(ch?"cm-b":"cm-a")+(picked?" cm-pick":""));
+      }
+      html+=text(80+113*ch,169,"补零",'class="cm-small"')+
+        sq(80+113*ch,190,"0","","cm-pad");
+      html+=text(645,51+95*ch,"核 "+(ch+1)+" · "+q.n+"×"+q.n,'class="cm-small"');
+      for(let j=0;j<q.n*q.n;j++)html+=sq(...out(ch,Math.floor(j/q.n),j%q.n),j===k?"·":q.out[ch][j],'id="cm-out-'+ch+'-'+j+'"',j===k?"cm-pick":"");
+    }
+    html+=text(290,235,"8 × "+q.cols.length,'class="cm-small"')+text(460,235,"权重（2 × 8） · 乘积",'class="cm-small"')+
+      text(647,230,"(2 × 8) · (8 × "+q.cols.length+")",'class="cm-small"');
+    html+=text(410,41,"核 1",'class="cm-small"')+text(449,41,"核 2",'class="cm-small"')+text(495,41,"积 1",'class="cm-small"')+text(535,41,"积 2",'class="cm-small"');
+    for(const [i,v] of q.cols[k].entries()){
+      html+=sq(290,row(i),"·",'id="cm-col-'+i+'"',(v.ch?"cm-b":"cm-a")+(v.valid?"":" cm-pad"));
+      for(let j=0;j<2;j++)html+=sq(410+j*39,row(i),q.kernels[j][i])+sq(495+j*40,row(i),"·",'id="cm-product-'+j+'-'+i+'"',j?"cm-b":"cm-a");
+    }
+    E("cm-base").innerHTML=html;
+    E("cm-moving").innerHTML=q.cols[k].map((v,i)=>sq(0,0,v.value,'id="cm-copy-'+i+'" style="visibility:hidden"','cm-fly '+(v.ch?"cm-b":"cm-a"))).join("")+
+      q.out.map((v,i)=>sq(0,0,v[k],'id="cm-return-'+i+'" style="visibility:hidden"','cm-fly '+(i?"cm-b":"cm-a"))).join("");
+    E("cm-code").textContent="import torch\nfrom torch.nn import functional as F\nx = torch.tensor("+JSON.stringify(q.x)+", dtype=torch.float64)[None]\nW = torch.tensor("+JSON.stringify(q.kernels)+", dtype=x.dtype).reshape(2, 2, 2, 2)\nb = torch.tensor("+JSON.stringify(q.bias)+", dtype=x.dtype)\nargs = dict(stride="+stride+", padding="+pad+")\ncols = F.unfold(x, kernel_size=2, **args)\nz = W.flatten(1) @ cols + b[None, :, None]\ny = z.reshape(1, 2, "+q.n+", "+q.n+")\nprint(cols[0, :, "+k+"], y)\ntorch.testing.assert_close(y, F.conv2d(x, W, b, **args))";
+  }
+  const place=(id,x,y,visible)=>{const g=E(id);g.setAttribute("transform","translate("+x+" "+y+")");g.style.visibility=visible?"visible":"hidden"};
+  function paint(){
+    for(const [i,v] of q.cols[k].entries()){
+      const st=9+1.05*i,end=st+22,a=ease((p-st)/22),s=v.valid?src(v.ch,v.r,v.c):[80+113*v.ch,190];
+      place("cm-copy-"+i,from(s[0],290,a),from(s[1],row(i),a),p>=st&&p<end);
+      E("cm-col-"+i).lastElementChild.textContent=p>=end?v.value:"·";
+      for(let j=0;j<2;j++)E("cm-product-"+j+"-"+i).lastElementChild.textContent=p>=44+1.8*i?q.products[k][j][i]:"·";
+    }
+    for(let ch=0;ch<2;ch++){
+      const end=out(ch,Math.floor(k/q.n),k%q.n),a=ease((p-72)/19);
+      place("cm-return-"+ch,from(510+32*ch,end[0],a),from(207,end[1],a),p>=72&&p<91);
+      E("cm-out-"+ch+"-"+k).lastElementChild.textContent=p>=91?q.out[ch][k]:"·";
+    }
+    const pair=q.products[k].map(a=>a.reduce((s,v)=>s+v,0)),msg=p<35?"从相同的空间位置取两个 2×2 窗口：先 A 的四格，再 B 的四格。缺的输入位置复制零。":
+      p<57?"每个核的八个权重和同一列逐项相乘；这列输入同时服务两个输出通道。":
+      p<91?"乘积和分别是 "+pair.join("、")+"，加上对应偏置 "+q.bias.join("、")+"，送到两张图的同一格。":
+      "输出同一格：核 1 是 "+q.out[0][k]+"，核 2 是 "+q.out[1][k]+"。把所有 "+q.cols.length+" 列一次算完，再 reshape 回两张图。";
+    if(msg!==last){E("cm-note").textContent=msg;E("cm-vd").textContent=msg;last=msg}
+    bar.max=100;bar.value=Math.round(p);bar.nextElementSibling.textContent=Math.round(p)+"%";bar.setAttribute("aria-valuetext",Math.round(p)+"%；"+msg);
+    E("cm-prev").disabled=p===0;E("cm-next").disabled=p===100;play.textContent=run?"暂停":p===100?"重播":"连续播放";
+  }
+  function pause(){run=false;cancelAnimationFrame(raf);if(activeTimeline===pause)activeTimeline=null;if(host.isConnected)paint()}
+  function seek(v){p=v;pause()}
+  function tick(now){p=Math.min(100,(now-start)/49);paint();if(p<100&&host.isConnected&&drawer.open&&!host.closest("[hidden]"))raf=requestAnimationFrame(tick);else pause()}
+  play.onclick=()=>{if(run){pause();return}activeTimeline?.();framePlayback(host);if(pref.matches){seek(100);return}
+   if(p===100)p=0;run=true;activeTimeline=pause;start=performance.now()-49*p;paint();raf=requestAnimationFrame(tick)};
+  E("cm-prev").onclick=()=>seek([...marks].reverse().find(i=>i<p-.1)??0);
+  E("cm-next").onclick=()=>seek(marks.find(i=>i>p+.1)??100);
+  E("cm-size").onchange=()=>{setup(true);seek(0)};
+  for(const key of ["pick","delta","bias"])E("cm-"+key).onchange=()=>{setup(false);seek(0)};
+  drawer.ontoggle=()=>{if(drawer.isConnected&&!drawer.open)pause()};
+  bar.onpointerdown=pause;bar.oninput=()=>seek(+bar.value);
+  setup(true);paint();return {pause};
+}
+
 function setupPaddingLab(){
   const host=E("cnn-padding");
   host.innerHTML=samplingTabs("padding")+'<section class="pad-sheet" id="pad-player" aria-labelledby="pad-title">'+
@@ -4145,6 +4250,7 @@ function setupPaddingLab(){
     '<div class="pad-transport" aria-label="滑窗播放"><button id="pad-prev">上一步</button><button class="primary" id="pad-play">连续播放</button><button id="pad-next">下一步</button><button id="pad-edge">看右下角</button>'+timelineMarkup("pad")+'</div>'+
     '<p class="pad-foot">输入一张图、一个通道；只演示<strong>左到右、上到下</strong>的窗口。真实框架可以并行计算这些位置。</p></section>'+
     '<details class="stack-code" id="wf-detail"><summary>进阶 · Unfold 窗口列和 Fold 重叠相加</summary><section id="wf-player" class="cnn-stack-sheet" aria-labelledby="wf-title"></section></details>'+
+    '<details class="stack-code" id="cm-detail"><summary>进阶 · Unfold 为什么能把卷积变成矩阵乘法？</summary><section id="cm-panel" class="cnn-stack-sheet" aria-labelledby="cm-title"></section></details>'+
     '<details class="stack-code" id="pdc-detail"><summary>进阶 · 镜像和复制填充怎样反传？</summary><section id="pdc-player" class="epoch-panel" aria-labelledby="pdc-title"></section></details>'+
     '<details class="stack-code"><summary>PyTorch 对照：复现图里的全部数值</summary><pre><code id="pad-code"></code></pre>'+
     '<p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.functional.conv2d.html">PyTorch Conv2d 文档</a> · <a href="#cnn/stack">接着看卷积与池化层叠 →</a></p></details>';
@@ -4203,12 +4309,12 @@ function setupPaddingLab(){
     data=tracePadding(size,mode);t.seek(0);writeSnippet();
   }
   E("pad-kernel").onchange=E("pad-mode").onchange=choose;
-  const copies=setupPaddingCopies(),windowFold=setupWindowFold();
+  const copies=setupPaddingCopies(),windowFold=setupWindowFold(),convMatmul=setupConvMatmul();
   E("pad-edge").onclick=()=>t.seek(data.frames.length-1);
-  E("lens-sampling").onclick=()=>{t.pause();copies.pause();windowFold.pause();setupSamplingLab();E("lens-sampling").focus()};
-  E("lens-coverage").onclick=()=>{t.pause();copies.pause();windowFold.pause();setupCoverageLab();E("lens-coverage").focus()};
-  E("lens-transpose").onclick=()=>{t.pause();copies.pause();windowFold.pause();setupTransposeConv();E("lens-transpose").focus()};
-  E("lens-fit").onclick=()=>{t.pause();copies.pause();windowFold.pause();setupFirstFit();E("lens-fit").focus()};
+  E("lens-sampling").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();setupSamplingLab();E("lens-sampling").focus()};
+  E("lens-coverage").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();setupCoverageLab();E("lens-coverage").focus()};
+  E("lens-transpose").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();setupTransposeConv();E("lens-transpose").focus()};
+  E("lens-fit").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();setupFirstFit();E("lens-fit").focus()};
   render(0);writeSnippet();
 }
 // With no padding: stride advances the anchor; dilation spaces taps relative to it.
