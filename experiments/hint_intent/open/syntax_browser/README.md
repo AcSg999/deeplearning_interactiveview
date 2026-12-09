@@ -125,3 +125,46 @@ and one fewer grounded response than the strict baseline. Do not deploy it.
 Isolated offline HTML: 106,214 bytes with notices; four tabs reported zero
 network requests other than opening the local document. The learner page,
 its default hints, weight handling, and editor are unchanged.
+
+## One follow-up about optimizer parameter identity (developer only)
+
+Two drafts use an identical scalar Linear layer and differ only in whether
+SGD reads the model parameters before or after a direct weight replacement.
+In CPU PyTorch both gradients equal 1. The old optimizer's parameter is
+a different object, so the current weight stays at 1. If SGD reads the
+replacement weight afterward, it becomes approximately 0.9. Both plots
+can look like a training or learning-rate problem without an exception.
+
+The sidecar parses only an unambiguous short top-level program with explicit
+PyTorch imports and known module, parameter and SGD calls. It does not
+execute the draft. The first hint points to the order of two observations,
+not a corrected patch. One following check can refer to those observations
+only if the draft and lesson are unchanged and the question asks exactly for
+the next check. The harness invalidates the anchor on every edit and route
+change, even if the previous text returns. Opt-outs and new questions
+consume the anchor without reusing it. This is not a general optimizer or
+multiple-turn interpreter.
+
+In 20 offline desktop dialogues frozen before the run (one problem family,
+including equivalent wordings and negatives), the developer trial grounded
+17 first replies and 5 of 7 intended follow-ups, deferred both other
+intended follow-ups and all 13 negative follow-up controls. The shipped
+form's follow-ups did not give a code-specific next check on this set.
+Remembering only the line identifies a location, not which parameter object
+or value to compare. No default hint behavior or model changed.
+
+To reproduce: after installing the locked developer dependencies, bundle
+`optimizer_followup.mjs` with
+`npx --no-install esbuild optimizer_followup.mjs --bundle --format=iife --minify --legal-comments=eof --outfile=optimizer-followup.js`.
+From the project root run `verify_optimizer_turns.py` with the bundle,
+Chromium path and an authored holdout JSON file. Each row is
+`[family, draft_key, question1, question2, expect1, expect2, optional_edit]`.
+Draft keys and oracle cases are defined in the verifier. Do not use learner
+drafts with the oracle. The verifier exercises the existing form and the
+isolated sidecar separately and checks that neither modifies the editor or
+makes an external request.
+
+Reference: [PyTorch's swap_tensors tutorial](https://docs.pytorch.org/tutorials/recipes/recipes/swap_tensors.html)
+explicitly distinguishes parameter identity from values. No source or text
+was copied, and no swap behavior was tested or assumed here. Lezer is used
+with its MIT notices in the offline harness.
