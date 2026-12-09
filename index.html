@@ -1447,6 +1447,9 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 #rms-chart #rms-cells text{font-size:11px}
 #rms-chart [data-rms-numerator]{fill:var(--muted)}
 #rms-chart .in-active rect,#in-chart .in-focus rect,#in-chart .in-active rect{fill:var(--mint);stroke:var(--accent)}
+#bi-svg .bi-target rect{fill:var(--mint);stroke:var(--accent)}
+#bi-svg [data-bi-term] text,#bi-svg [data-bi-out] text{font-size:11px}
+#bi-panel>.stack-code{margin-top:10px}
 #wf-svg .wf-key rect{fill:var(--mint);stroke:var(--accent)}
 #wf-svg .wf-chip rect{fill:var(--surface);stroke:var(--muted)}
 #wf-svg .wf-hole rect{stroke-dasharray:3 2;fill:var(--surface)}
@@ -4550,6 +4553,95 @@ function traceResizeConv(x=[[1,1],[1,1]],edge="replicate",w=[[1,1,1],[1,1,1],[1,
   return {x,up,pad,y,windows,trans};
 }
 globalThis.NNlabResizeConv=traceResizeConv;
+function traceBilinearResize(n,align,boost){
+  const input=[0,8+boost,4,16];
+  const at=i=>align?i/(n-1):(i+.5)*2/n-.5;
+  const y=Array.from({length:n*n},(_,i)=>{
+    const raw=[at(i%n),at(i/n|0)],clamped=raw.map(v=>Math.max(0,Math.min(1,v)));
+    const [x,y]=clamped,w=[(1-x)*(1-y),x*(1-y),(1-x)*y,x*y];
+    const terms=input.map((a,k)=>a*w[k]);return {raw,clamped,w,terms,output:terms.reduce((a,b)=>a+b)};
+  });
+  return {input,y};
+}
+function setupBilinearResize(){
+  const host=E("bi-panel"),drawer=E("bi-detail");
+  host.innerHTML='<header class="stack-head"><div><span class="micro">UPSAMPLING / BILINEAR</span><h2 id="bi-title">同一输出格，为什么取样点不同？</h2></div><div class="head-controls"><label>对齐角点中心<select id="bi-align"><option value="false">False · 像素外边界</option><option value="true">True · 角点中心</option></select></label><label>输出宽高<select id="bi-size"><option value="4">4 × 4</option><option value="5">5 × 5</option></select></label><label>追踪位置<select id="bi-pick"><option value="inner">第 2 行第 2 列</option><option value="edge">第 1 行第 2 列</option><option value="corner">左上角</option></select></label><label>源图右上格<select id="bi-shift"><option value="0">原值 8</option><option value="8">加 8</option></select></label></div></header>'+
+    '<p class="stack-note">把选中的输出格反投影回原图，再按横纵距离分配四个角的权重。右侧只动画一个格，结束时显示全图。</p>'+
+    '<svg class="unpool-map" id="bi-svg" viewBox="0 0 750 227" role="img" aria-labelledby="bi-vt bi-vd"><title id="bi-vt">双线性插值：输出格、源图坐标、四角加权</title><desc id="bi-vd"></desc><g id="bi-bg"></g><g id="bi-move" aria-hidden="true"></g></svg>'+
+    '<p class="head-detail" id="bi-note" aria-live="polite"></p><div class="stack-transport"><button id="bi-prev">上一步</button><button id="bi-play" class="primary">连续播放</button><button id="bi-next">下一步</button>'+timelineMarkup("bi")+'</div>'+
+    '<details class="stack-code"><summary>PyTorch 对照：相同的坐标约定和输出尺寸</summary><pre><code id="bi-code"></code></pre><p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.functional.interpolate.html">PyTorch interpolate 文档</a>。本次放大中两者都保留角像素值。输出索引 i 映射到输入坐标：True 用 i·(I−1)/(O−1)，False 用 (i+0.5)·I/O−0.5；False 越界按边缘处理，不补零。图中小数有四舍五入。</p></details>';
+  const read=id=>E("bi-"+id).value, bar=E("bi-seek"),play=E("bi-play"),pref=matchMedia("(prefers-reduced-motion: reduce)");
+  const src=i=>[98+i%2*105,68+(i>>1)*99];
+  const tray=i=>[320,68+i*34];
+  const dst=i=>[545+i%n*36,62+(i/n|0)*30];
+  const txt=(x,y,v,attr="")=>'<text x="'+x+'" y="'+y+'" '+attr+'>'+v+'</text>';
+  const slot=(x,y,v,w,attrs="",cls="")=>'<g transform="translate('+x+' '+y+')" '+attrs+' class="'+cls+'"><rect width="'+w+'" height="25" x="'+(-w/2)+'" y="-12.5" rx="3"/><text y="4">'+v+'</text></g>';
+  const fmt=x=>String(Number(x.toFixed(3))),ease=t=>{const a=Math.min(1,Math.max(0,t));return a*a*(3-2*a)};
+  const move=(id,x,y)=>E(id).setAttribute("transform","translate("+x+" "+y+")");
+  let n,q,k,b,z,prior,p=0,running=false,raf,start,last="";
+  function build(){
+    n=+read("size");q=traceBilinearResize(n,read("align")==="true",+read("shift"));
+    k={inner:n+1,edge:1,corner:0}[read("pick")];b=q.y[k];prior=traceBilinearResize(n,read("align")!=="true",+read("shift")).y[k].output;
+    z=dst(k);
+    let grid=txt(150,22,"01  原图 · 2 × 2")+txt(320,22,"02  四角加权")+txt(617,22,"03  输出 · "+n+" × "+n);
+    grid+='<rect x="98" y="68" width="105" height="99" rx="2" fill="none" stroke="var(--muted)" stroke-dasharray="4 3"/>';
+    grid+='<path stroke="var(--line)" d="M251 14v180M430 14v180"/>';
+    for(let i=0;i<4;i++){
+      grid+=slot(...src(i),q.input[i],29,"","bi-source");
+      grid+=slot(...tray(i),"·",120,'data-bi-term="'+i+'"');
+    }
+    q.y.forEach((_,i)=>{grid+=slot(...dst(i),"·",34,'data-bi-out="'+i+'"',i===k?"bi-target":"")});
+    grid+=txt(152,203,"","id='bi-xy'")+txt(320,218,"","id='bi-sum'")+txt(617,218,"","id='bi-other'");
+    E("bi-bg").innerHTML=grid;
+    E("bi-move").innerHTML='<g id="bi-pin"><circle r="6" fill="var(--accent)" stroke="var(--surface)" stroke-width="2"/></g>'+
+      q.input.map((v,i)=>slot(...src(i),v,36,'id="bi-fly-'+i+'"','bi-target')).join("")+
+      slot(320,190,"",47,'id="bi-total"','bi-target');
+    E("bi-code").textContent="import torch\nfrom torch.nn import functional as F\nx = torch.tensor("+JSON.stringify(q.input)+", dtype=torch.float64).reshape(1, 1, 2, 2)\ny = F.interpolate(x, size=("+n+", "+n+"), mode='bilinear', align_corners="+(read("align")==="true"?"True":"False")+")\nprint(y[0, 0])\nprint(y.flatten()["+k+"])";
+  }
+  function paint(){
+    const u=98+105*b.clamped[0],v=68+99*b.clamped[1],a=ease((p-7)/29);
+    move("bi-pin",z[0]+(u-z[0])*a,z[1]+(v-z[1])*a);
+    E("bi-pin").style.visibility=p<4?"hidden":"visible";
+    for(let i=0;i<4;i++){
+      const A=src(i),B=tray(i),h=ease((p-40-i*3)/25),el=E("bi-fly-"+i);
+      move("bi-fly-"+i,A[0]+(B[0]-A[0])*h,A[1]+(B[1]-A[1])*h);
+      el.style.visibility=h>0&&h<1&&b.w[i]>0?"visible":"hidden";
+      el.lastElementChild.textContent=fmt(h<.30?q.input[i]:b.terms[i]);
+      host.querySelector('[data-bi-term="'+i+'"] text').textContent=h>=1?fmt(q.input[i])+" × "+fmt(b.w[i])+(Number(fmt(b.w[i]))===b.w[i]&&Number(fmt(b.terms[i]))===b.terms[i]?" = ":" ≈ ")+fmt(b.terms[i]):"·";
+    }
+    const g=ease((p-76)/17);
+    move("bi-total",320+(z[0]-320)*g,190+(z[1]-190)*g);
+    E("bi-total").style.visibility=p>=76&&g<1?"visible":"hidden";
+    E("bi-total").lastElementChild.textContent=fmt(b.output);
+    host.querySelectorAll("[data-bi-out]").forEach((el,i)=>el.lastElementChild.textContent=p>=97||(p>=93&&i===k)?fmt(q.y[i].output):"·");
+    const coords=q=>q.map(fmt).join(", ");
+    const changed=b.raw.some((x,i)=>x!==b.clamped[i]);
+    E("bi-xy").textContent=p<34?"":"("+coords(b.raw)+")"+(changed?" → ("+coords(b.clamped)+")":"");
+    E("bi-sum").textContent=p<76?"":b.terms.map(fmt).join(" + ")+" = "+fmt(b.output);
+    E("bi-other").textContent=p<97?"":"换另一种对齐："+fmt(prior);
+    const mode=read("align")==="true"?"把角像素的中心对齐。":"对齐像素外边界，再找输出格中心。";
+    const msg=p<36?mode+" 圆点反投影到源图。":p<40?(changed?"某一轴越界，贴到最近的边缘值；没有补零。":"投影在四角中心之间，不需要边界处理。"):
+      p<76?"每个角只送出自己的乘积，四个权重之和为 1。":p<97?"四个乘积相加，再把结果放回选中的输出格。":
+      "当前格是 "+fmt(b.output)+"；另一种对齐是 "+fmt(prior)+"。算法没有换，变的是从输出映射回输入的坐标。";
+    if(last!==msg){E("bi-note").textContent=msg;E("bi-vd").textContent=msg;last=msg}
+    bar.max=100;bar.value=Math.round(p);bar.nextElementSibling.textContent=Math.round(p)+"%";
+    bar.setAttribute("aria-valuetext",Math.round(p)+"%；"+msg);
+    play.textContent=running?"暂停":p===100?"重播":"连续播放";
+    E("bi-prev").disabled=p===0;E("bi-next").disabled=p===100;
+  }
+  function stop(){running=false;cancelAnimationFrame(raf);if(activeTimeline===stop)activeTimeline=null;paint()}
+  function seek(v){p=v;stop()}
+  function tick(t){p=Math.min(100,(t-start)/49);paint();if(p<100&&host.isConnected&&!host.closest("[hidden]")&&drawer.open)raf=requestAnimationFrame(tick);else stop()}
+  play.onclick=()=>{if(running){stop();return}activeTimeline?.();framePlayback(host);if(pref.matches){seek(100);return}
+    if(p===100)p=0;running=true;activeTimeline=stop;start=performance.now()-49*p;paint();raf=requestAnimationFrame(tick)};
+  drawer.ontoggle=()=>{if(drawer.isConnected&&!drawer.open)stop()};
+  bar.onpointerdown=stop;bar.oninput=()=>seek(+bar.value);
+  const marks=[0,7,36,40,76,93,100];
+  E("bi-prev").onclick=()=>seek([...marks].reverse().find(x=>x<p-.1)??0);
+  E("bi-next").onclick=()=>seek(marks.find(x=>x>p+.1)??100);
+  for(const key of ["size","align","shift","pick"])E("bi-"+key).onchange=()=>{build();seek(0)};
+  build();paint();return {pause:stop};
+}
 function setupResizeConv(){
   const host=E("cnn-padding");
   host.innerHTML=samplingTabs("transpose")+transposeTopics("resize")+`
@@ -4578,6 +4670,7 @@ function setupResizeConv(){
     <p class="head-detail" id="rz-note" aria-live="polite"></p>
     <div class="stack-transport"><button id="rz-prev">上一步</button><button class="primary" id="rz-play">连续播放</button><button id="rz-next">下一步</button>${timelineMarkup("rz")}</div>
   </section>
+  <details class="stack-code" id="bi-detail"><summary>进阶 · 双线性插值的角点对齐</summary><section id="bi-panel" class="cnn-stack-sheet" aria-labelledby="bi-title"></section></details>
   <details class="stack-code"><summary>PyTorch 对照：让两种输出都是 4 × 4</summary><pre><code id="rz-code"></code></pre>
     <p><a href="https://distill.pub/2016/deconv-checkerboard/">Odena 等：Deconvolution and Checkerboard Artifacts</a> · 复制边界保存常量输入；补零会改变边缘。这个例子说明重叠这一个机制，不保证学到的模型不会出现其他伪影。</p></details>`;
   const mode=E("rz-input-mode"),padSelect=E("rz-padding"),range=E("rz-seek"),play=E("rz-play");
@@ -4660,10 +4753,11 @@ function setupResizeConv(){
   E("rz-prev").onclick=()=>seek([...marks].reverse().find(v=>v<p-.1)??0);
   E("rz-next").onclick=()=>seek(marks.find(v=>v>p+.1)??100);
   mode.onchange=padSelect.onchange=()=>{build();seek(0)};
+  const bilinear=setupBilinearResize();
   for(const [id,open] of [["ct-topic-path",setupTransposeConv],["ct-topic-checker",setupCheckerboard],
     ["lens-padding",setupPaddingLab],["lens-sampling",setupSamplingLab],["lens-fit",setupFirstFit],["lens-coverage",setupCoverageLab]])
-    E(id).onclick=()=>{stop();open();E(id).focus()};
-  E("ct-topic-pixel").onclick=()=>{stop();setupPixelLab();E("ct-topic-pixel").focus()};
+    E(id).onclick=()=>{stop();bilinear.pause();open();E(id).focus()};
+  E("ct-topic-pixel").onclick=()=>{stop();bilinear.pause();setupPixelLab();E("ct-topic-pixel").focus()};
   build();render();
 }
 
