@@ -1560,6 +1560,18 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .tb-map .tb-live.k1 rect,.tb-map .tb-total.k1 rect{stroke:var(--backward)}
 #tb-note{min-height:2.7em}
 
+
+.bb-map{display:block;width:100%;max-height:320px;border:1px solid var(--line);border-radius:6px;background:var(--surface)}
+.bb-map text{text-anchor:middle;fill:var(--ink);font:12px var(--mono)}
+.bb-map .bb-meta{font:11px system-ui,sans-serif;fill:var(--muted)}
+.bb-map .bb-tag{font:600 13px system-ui,sans-serif}
+.bb-map .bb-left{text-anchor:start}.bb-map .bb-right{text-anchor:end}
+.bb-map rect{fill:var(--wash);stroke:var(--line)}.bb-map .bb-rule{stroke:var(--line)}
+.bb-map .bb-target rect{fill:color-mix(in srgb,var(--blue) 13%,var(--surface));stroke:var(--line-2,var(--line))}
+.bb-map .bb-token rect,.bb-map .bb-selected rect{fill:var(--surface);stroke:var(--forward);stroke-width:1.6}
+.bb-map .bb-token.bb-return rect,.bb-map .bb-db.bb-selected rect{stroke:var(--backward)}
+#bb-note{min-height:2.8em}
+
 </style>
 </head>
 <body>
@@ -13767,10 +13779,113 @@ function setupTorchAccumulation(){
     onPause:()=>E("ta-stage").querySelectorAll(".ta-token").forEach(n=>n.remove())});
   paint(0);
 }
+// Fixed NCHW tensor. Only the bias tensor and its broadcast reduction change.
+function traceBroadcastBias(kind="channel",gradient="signed"){
+  if(!["channel","spatial","sample"].includes(kind)||!["signed","ones"].includes(gradient))throw RangeError("Broadcast fixture");
+  const specs={channel:{shape:[1,3,1,1],axis:"N、H、W",count:3},
+    spatial:{shape:[1,1,2,2],axis:"N、C",count:4},sample:{shape:[2,1,1,1],axis:"C、H、W",count:2}};
+  const {shape,axis,count}=specs[kind],b=Array.from({length:count},(_,i)=>2+2*i),db=Array(count).fill(0);
+  const cells=Array.from({length:24},(_,id)=>{
+    const n=Math.floor(id/12),c=Math.floor(id/4)%3,s=id%4;
+    const i=kind==="channel"?c:kind==="spatial"?s:n;
+    const x=n*12+c*4+s-6,g=gradient==="ones"?1:(n===0?1:-1)*(c+1)+Number(s===0);
+    db[i]+=g;
+    return {id,n,c,s,i,x,g,y:x+b[i]};
+  });
+  return {b,db,shape,axis,cells};
+}
+globalThis.NNlabBroadcastBias=traceBroadcastBias;
+function setupBroadcastBias(){
+  const drawer=document.createElement("details");drawer.id="bb-detail";drawer.className="stack-code";
+  drawer.innerHTML=`<summary>张量实验 · 广播出去的偏置，梯度怎么收回来？</summary><section id="bb-panel" class="cnn-stack-sheet" aria-labelledby="bb-title">
+    <header class="stack-head"><div><span class="micro">PYTORCH / BROADCAST BACKWARD</span><h2 id="bb-title">一个偏置被用八次，梯度为什么要相加？</h2></div><div class="head-controls">
+    <label>偏置共享方式<select id="bb-mode"><option value="channel">每通道一个</option><option value="spatial">每个空间位置一个</option><option value="sample">每个样本一个</option></select></label>
+    <label>上游梯度<select id="bb-grad"><option value="signed">正负混合</option><option value="ones">全为 1</option></select></label>
+    <label>追踪偏置<select id="bb-pick"></select></label></div></header>
+    <p class="stack-note">x 的形状固定为 [2, 3, 2, 2]，只做 y = x + b。每张图把 2 × 2 展成四列；看同一个 b 如何用在多个输出位置，再看这些位置的梯度如何汇回原形状。</p>
+    <svg class="bb-map" viewBox="0 0 814 268" role="img" aria-labelledby="bb-vt bb-vd"><title id="bb-vt">偏置广播与上游梯度沿扩张轴求和</title><desc id="bb-vd"></desc><g id="bb-base"></g><g id="bb-move" aria-hidden="true"></g></svg>
+    <p id="bb-note" class="head-detail" aria-live="polite"></p>
+    <div class="stack-transport"><button id="bb-prev">上一步</button><button id="bb-play" class="primary">连续播放</button><button id="bb-next">下一步</button>${timelineMarkup("bb")}</div>
+    <details class="stack-code"><summary>PyTorch 对照：autograd 和 sum_to_size</summary><pre><code id="bb-code"></code></pre><p>这里是加法：对 x 的梯度就是上游梯度。若换成乘法，先按链式法则算每个位置对 b 的贡献，再沿广播轴求和。并没有把 b 分配成多份独立参数。<a href="https://docs.pytorch.org/docs/stable/generated/torch.Tensor.sum_to_size.html">PyTorch sum_to_size</a></p></details>
+    </section>`;
+  E("torch-cards").insertAdjacentElement("afterend",drawer);
+  const get=k=>E("bb-"+k),host=get("panel"),seekbar=get("seek"),play=get("play");
+  const xs=[275,540],Y=c=>114+c*29;
+  const map=p=>[xs[p.n]+p.s*40,Y(p.c)];
+  const P=(i,n)=>407+(i-(n-1)/2)*51,marks=[0,14,37,52,66,95,100];
+  const c01=v=>Math.min(1,Math.max(0,v)),ease=v=>{v=c01(v);return v*v*(3-2*v)};
+  const A=(x,y,v,cls="")=>`<text x="${x}" y="${y}" class="${cls}">${v}</text>`;
+  const chip=(x,y,w,v,cls="",more="")=>`<g transform="translate(${x} ${y})" class="${cls}" ${more}><rect x="${-w/2}" y="-11" width="${w}" height="22" rx="3"/>${A(0,4,v)}</g>`;
+  let q,i,hits,at=0,playing=false,raf,t0,last="";
+  function build(reset=false){
+    q=traceBroadcastBias(get("mode").value,get("grad").value);
+    if(reset){
+      const prev=get("pick").value===""?1:+get("pick").value;
+      get("pick").innerHTML=q.b.map((_,j)=>`<option value="${j}">第 ${j+1} 个</option>`).join("");
+      get("pick").value=String(Math.min(prev,q.b.length-1));
+    }
+    i=+get("pick").value;hits=q.cells.filter(x=>x.i===i);
+    get("title").textContent="一个偏置被用 "+hits.length+" 次，梯度为什么要相加？";
+    let svg=A(24,47,"01  偏置 b","bb-left bb-tag")+A(24,235,"03  偏置梯度","bb-left bb-tag");
+    svg+=A(788,46,"形状 ["+q.shape.join(", ")+"]","bb-right bb-meta")+A(788,234,"沿 "+q.axis+" 求和","bb-right bb-meta");
+    svg+=A(xs[0]+60,85,"02A  样本 1","bb-tag")+A(xs[1]+60,85,"02B  样本 2","bb-tag");
+    svg+='<path d="M24 67H790 M24 196H790" class="bb-rule"/>';
+    for(let j=0;j<q.b.length;j++){
+      svg+=chip(P(j,q.b.length),45,44,q.b[j],j===i?"bb-b bb-selected":"bb-b");
+      svg+=chip(P(j,q.b.length),234,44,j===i?"·":q.db[j],j===i?"bb-db bb-selected":"bb-db",`id="bb-out-${j}"`);
+    }
+    for(let n=0;n<2;n++)for(let c=0;c<3;c++)svg+=A(xs[n]-29,Y(c)+4,"C"+(c+1),"bb-meta");
+    for(const p of q.cells){
+      const [x,y]=map(p);
+      svg+=chip(x,y,38,p.x,p.i===i?"bb-cell bb-target":"bb-cell",`id="bb-cell-${p.id}"`);
+    }
+    get("base").innerHTML=svg;
+    get("move").innerHTML=hits.map(p=>chip(P(i,q.b.length),45,31,q.b[i],"bb-token",`data-bb-token="${p.id}"`)).join("");
+    const fmt=(a)=>JSON.stringify(a);
+    get("code").textContent="import torch\nx = torch.tensor("+fmt(q.cells.map(p=>p.x))+", dtype=torch.float64).reshape(2,3,2,2).requires_grad_()\nb = torch.tensor("+fmt(q.b)+", dtype=torch.float64).reshape("+q.shape.join(", ")+").requires_grad_()\ng = torch.tensor("+fmt(q.cells.map(p=>p.g))+", dtype=torch.float64).reshape_as(x)\ny = x + b\ny.backward(g)\nprint(b.grad, g.sum_to_size(*b.shape))\nassert torch.equal(b.grad, g.sum_to_size(*b.shape))";
+  }
+  function paint(){
+    const going=at>=12&&at<40,returning=at>=57&&at<92,bPos=P(i,q.b.length);
+    let count=0,partial=0;
+    for(const p of q.cells)get("cell-"+p.id).lastElementChild.textContent=at<40?p.x:at<53?p.y:p.g;
+    hits.forEach((p,j)=>{
+      const [x,y]=map(p),h=get("move").children[j],bias=(j%5)*2;
+      const phase=going?ease((at-12-bias)/20):ease((at-57-bias)/26);
+      const X=going?bPos+(x-bPos)*phase:x+(bPos-x)*phase,Y=going?45+(y-45)*phase:y+(234-y)*phase;
+      h.setAttribute("transform",`translate(${X} ${Y}) scale(${returning?1-.25*phase:1})`);
+      h.style.visibility=(going||returning)&&phase>0&&phase<1?"visible":"hidden";
+      h.classList.toggle("bb-return",returning);h.lastElementChild.textContent=going?q.b[i]:p.g;
+      if(at>=57&&phase>=1){partial+=p.g;count++}
+    });
+    get("out-"+i).lastElementChild.textContent=at>=57?partial:"·";
+    const msg=at<12?"选中的 b 有 "+hits.length+" 个使用位置。现在中间显示 x。":at<40?"同一个偏置值走向这 "+hits.length+" 个输出位置。其他偏置各自重复。":
+      at<53?"现在中间显示 y = x + b。广播的只是读取，不是独立参数。":
+      at<57?"把中间换为固定上游梯度 G = ∂L/∂y。接下来只追踪刚才使用这个 b 的位置。":
+      at<92?"回收梯度："+count+" / "+hits.length+" 项，当前和 "+partial+"。只加同一个 b 的贡献。":
+      "∂L/∂b = "+hits.map(p=>p.g<0?"("+p.g+")":p.g).join(" + ")+" = "+q.db[i]+"。沿 "+q.axis+" 相加，不取平均。";
+    if(msg!==last){get("note").textContent=msg;get("vd").textContent=msg;last=msg}
+    seekbar.max=100;seekbar.value=Math.round(at);seekbar.nextElementSibling.textContent=Math.round(at)+"%";
+    seekbar.setAttribute("aria-valuetext",seekbar.value+"%；"+msg);
+    get("prev").disabled=at===0;get("next").disabled=at===100;play.textContent=playing?"暂停":at===100?"重播":"连续播放";
+  }
+  function pause(){playing=false;cancelAnimationFrame(raf);if(activeTimeline===pause)activeTimeline=null;if(host.isConnected)paint()}
+  function seek(v){at=v;pause()}
+  function tick(now){at=Math.min(100,(now-t0)/65);paint();if(at<100&&drawer.open&&!host.closest("[hidden]")&&host.isConnected)raf=requestAnimationFrame(tick);else pause()}
+  play.onclick=()=>{if(playing){pause();return}activeTimeline?.();framePlayback(host);if(matchMedia("(prefers-reduced-motion: reduce)").matches){seek(100);return}
+    if(at===100)at=0;playing=true;activeTimeline=pause;t0=performance.now()-65*at;paint();raf=requestAnimationFrame(tick)};
+  get("prev").onclick=()=>seek([...marks].reverse().find(t=>t<at-.1)??0);
+  get("next").onclick=()=>seek(marks.find(t=>t>at+.1)??100);
+  for(const id of ["mode","grad","pick"])get(id).onchange=()=>{build(id==="mode");seek(0)};
+  seekbar.onpointerdown=pause;seekbar.oninput=()=>seek(+seekbar.value);
+  drawer.ontoggle=()=>{if(drawer.isConnected&&!drawer.open)pause()};
+  build(true);paint();
+}
+
 function setupTorchStart(){
   const board=E("torch-cards");
   if(board.children.length)return;
   setupTorchAccumulation();
+  setupBroadcastBias();
   torchCards.forEach((card,i)=>{
     const id="torch-card-"+i,article=document.createElement("article");
     article.className="torch-card";
