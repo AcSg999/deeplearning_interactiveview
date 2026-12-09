@@ -1538,6 +1538,16 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 
 #ceilp-player{scroll-margin-top:62px}
 #maxu-player{scroll-margin-top:62px}
+
+.aa-map{display:block;width:100%;max-height:300px;border:1px solid var(--line);border-radius:6px;background:var(--surface)}
+.aa-map text{text-anchor:middle;fill:var(--ink);font:12px var(--mono)}
+.aa-map .aa-tag{font:600 13px system-ui,sans-serif}.aa-map .aa-meta{font:11px system-ui,sans-serif;fill:var(--muted)}
+.aa-map .aa-left{text-anchor:start}.aa-map .aa-right{text-anchor:end}
+.aa-source rect,.aa-output rect{stroke:var(--line)}
+.aa-output text{font-size:10.5px}
+.aa-active rect,.aa-token rect{stroke:var(--aacolor);stroke-width:1.6}
+#aa-panel .head-detail{min-height:2.6em}
+
 </style>
 </head>
 <body>
@@ -4968,6 +4978,118 @@ function setupNearestMask(){
   build(true);paint();return {pause};
 }
 
+// The vertical dimension is unchanged. Half-pixel coordinates and a
+// normalized triangle reproduce PyTorch CPU bilinear downsampling here.
+function traceAntialiasStripe(out=4,pattern="stripe",phase=0){
+  const n=12;
+  if(![4,5,6].includes(out)||!["stripe","edge","flat"].includes(pattern)||![0,1].includes(phase))throw RangeError("Antialias fixture");
+  const input=Array.from({length:n},(_,i)=>pattern==="stripe"?(i+phase)%2:pattern==="edge"?Number(i>=6+phase):.5);
+  const scale=n/out;
+  const rows=Array.from({length:out},(_,o)=>{
+    const center=(o+.5)*scale-.5;
+    const terms=[1,scale].map(radius=>{
+      const w=input.map((_,i)=>Math.max(0,1-Math.abs(i-center)/radius)),sum=w.reduce((a,b)=>a+b,0);
+      return w.map((v,i)=>({i,w:v/sum,value:input[i],part:v/sum*input[i]})).filter(t=>t.w>1e-12);
+    });
+    return {center,terms,y:terms.map(items=>items.reduce((a,t)=>a+t.part,0))};
+  });
+  return {input,rows,out,scale};
+}
+globalThis.NNlabAntialiasStripe=traceAntialiasStripe;
+
+function setupAntialiasStripe(){
+  const host=E("aa-panel"),drawer=E("aa-detail");
+  host.innerHTML=`<header class="stack-head"><div><span class="micro">DOWNSAMPLING / ANTIALIAS</span><h2 id="aa-title">细条纹缩小后，为什么会变成粗条纹？</h2></div>
+  <div class="head-controls"><label>输入<select id="aa-pattern"><option value="stripe">交替条纹</option><option value="edge">单条边缘</option><option value="flat">常量灰</option></select></label>
+  <label>相位<select id="aa-phase"><option value="0">原位</option><option value="1">移一格</option></select></label>
+  <label>输出宽度<select id="aa-width"><option value="4">12 → 4</option><option value="5">12 → 5</option><option value="6">12 → 6</option></select></label>
+  <label>追踪格<select id="aa-pick"></select></label></div></header>
+  <p class="stack-note">两边读取同一张图、同一个目标中心。不同的是采样范围：开抗混叠时，缩得越多，横向三角权重覆盖越宽。</p>
+  <svg class="aa-map" viewBox="0 0 790 246" role="img" aria-labelledby="aa-vt aa-vd"><title id="aa-vt">来源像素按权重汇入缩小后的同一列</title><desc id="aa-vd"></desc><g id="aa-base"></g><g id="aa-move" aria-hidden="true"></g></svg>
+  <p id="aa-read" class="head-detail" aria-live="polite"></p>
+  <div class="stack-transport"><button id="aa-prev">上一步</button><button id="aa-play" class="primary">连续播放</button><button id="aa-next">下一步</button>${timelineMarkup("aa")}</div>
+  <details class="stack-code"><summary>PyTorch 对照：相同输出尺寸，不同采样范围</summary><pre><code id="aa-code"></code></pre><p>纵向尺寸不变，横向使用 bilinear、align_corners=False。边缘只对存在的像素权重归一化。抗混叠会压低高频，不保证抹去所有条纹，也不适用于类别 ID。<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.functional.interpolate.html">PyTorch interpolate 文档</a></p></details>`;
+  const get=k=>E("aa-"+k),bar=get("seek"),play=get("play"),pref=matchMedia("(prefers-reduced-motion: reduce)");
+  const marks=[0,18,43,83,100],f=v=>Number(v.toFixed(3)).toString();
+  const clamp=t=>Math.max(0,Math.min(1,t)),ease=t=>{t=clamp(t);return t*t*(3-2*t)};
+  const txt=(x,y,s,cls="")=>`<text x="${x}" y="${y}" class="${cls}">${s}</text>`;
+  const X=i=>139+i*45, mid=[205,585], palette=["var(--forward)","var(--green)"];
+  const outX=(k,i,n)=>mid[k]+(i-(n-1)/2)*38;
+  let data,active,pos=0,playing=false,raf=0,t0=0,paths=[],label="";
+  function chip(x,y,w,h,s,rgba,cls="",extra=""){
+    return `<g class="${cls}" transform="translate(${x} ${y})" ${extra}><rect x="${-w/2}" y="${-h/2}" width="${w}" height="${h}" rx="4" fill="${rgba}"/>${txt(0,4,s)}</g>`;
+  }
+  const gray=v=>v<=.5?"color-mix(in srgb, var(--surface) "+(26+148*v)+"%, var(--wash))":"color-mix(in srgb, var(--surface) "+(100-54*(v-.5))+"%, var(--blue))";
+  function build(widthChanged){
+    data=traceAntialiasStripe(+get("width").value,get("pattern").value,+get("phase").value);
+    if(widthChanged){
+      const i=get("pick").value===""?1:+get("pick").value;
+      get("pick").innerHTML=data.rows.map((_,j)=>`<option value="${j}">第 ${j+1} 列</option>`).join("");
+      get("pick").value=String(Math.min(i,data.out-1));
+    }
+    active=+get("pick").value;
+    const q=data.rows[active],center=X(q.center);
+    let s=txt(48,21,"01  原图的一行","aa-tag aa-left")+txt(742,21,"采样中心 "+f(q.center)+"（从 0 开始）","aa-meta aa-right");
+    for(const [i,v] of data.input.entries()){
+      s+=chip(X(i),52,42,28,f(v),gray(v),"aa-source",'data-aa-src="'+i+'"');
+    }
+    s+=`<path d="M${center} 34V72" stroke="var(--blue)" stroke-width="1.4" stroke-dasharray="3 2"/><path d="M394 84V232" stroke="var(--line)"/>`;
+    for(let k=0;k<2;k++){
+      s+=txt(mid[k],107,k?"02B  加宽三角权重":"02A  普通双线性","aa-tag");
+      s+=txt(mid[k],125,k?"半径 "+f(data.scale)+" px，边缘重新归一":"半径 1 px","aa-meta");
+      for(const [i,r] of data.rows.entries()){
+        const v=r.y[k];
+        s+=chip(outX(k,i,data.out),201,35,31,i===active?"·":f(v),i===active?"var(--surface)":gray(v),
+          i===active?"aa-output aa-active":"aa-output",`id="aa-out-${k}-${i}" data-aa-value="${v}" style="--aacolor:${palette[k]}"`);
+      }
+      s+=txt(mid[k],229,k?"03B  抗混叠开":"03A  抗混叠关","aa-meta");
+    }
+    get("base").innerHTML=s;
+    paths=q.terms.flatMap((items,k)=>items.map((t,j)=>({...t,k,j,sx:X(t.i),mx:mid[k]+(j-(items.length-1)/2)*49,ex:outX(k,active,data.out)})));
+    get("move").innerHTML=paths.map(t=>chip(t.sx,52,43,23,f(t.value),"var(--surface)","aa-token",
+      `data-aa-token="${t.k}:${t.i}" style="--aacolor:${palette[t.k]}"`)).join("");
+    get("code").textContent="import torch\nimport torch.nn.functional as F\nrow = "+JSON.stringify(data.input)+"\nx = torch.tensor([row, row], dtype=torch.float32)[None, None]\nfor aa in (False, True):\n    y = F.interpolate(x, size=(2, "+data.out+"), mode='bilinear',\n                      align_corners=False, antialias=aa)\n    print(aa, y[0, 0, 0].tolist())";
+  }
+  function paint(){
+    const lerp=(a,b,v)=>a+(b-a)*v;
+    const nodes=get("move").children;
+    paths.forEach((t,n)=>{
+      const q=pos<48?ease((pos-12)/29):ease((pos-48)/35);
+      const x=pos<48?lerp(t.sx,t.mx,q):lerp(t.mx,t.ex,q),y=pos<48?lerp(52,149,q):lerp(149,201,q);
+      const token=nodes[n];
+      token.style.visibility=pos>=12&&pos<83?"visible":"hidden";
+      token.setAttribute("transform",`translate(${x} ${y}) scale(${pos>=48?.98-.27*q:1})`);
+      token.lastElementChild.textContent=pos<41?f(t.value):pos<48?Math.round(100*t.w)+"%":f(t.part);
+      token.firstElementChild.setAttribute("width",pos>=41&&pos<48?21+27*t.w:43);
+      token.firstElementChild.setAttribute("x",pos>=41&&pos<48?-(21+27*t.w)/2:-21.5);
+    });
+    const q=data.rows[active];
+    for(let k=0;k<2;k++){
+      const dest=get("out-"+k+"-"+active);dest.lastElementChild.textContent=pos>=83?f(q.y[k]):"·";
+      dest.firstElementChild.setAttribute("fill",pos>=83?gray(q.y[k]):"var(--surface)");
+    }
+    const msg=pos<12?"同一个采样中心，先从原图找两路各自读取的像素。":pos<41?"像素值移到权重区：普通双线性只看中心附近；抗混叠多读周围。":
+      pos<48?"每路权重总和都是 1；方块显示各源格权重。":pos<83?"每个像素乘自己的权重，贡献汇到下一行的同一输出列。":
+      "第 "+(active+1)+" 列：关闭 "+f(q.y[0])+"，开启 "+f(q.y[1])+"。"+
+      (data.rows.every(r=>Math.abs(r.y[0]-r.y[1])<1e-9)?"当前整行结果相同，换条纹或缩放比例试试。":"可把条纹移一格，再看两张输出对采样相位的反应。");
+    if(msg!==label){get("read").textContent=msg;get("vd").textContent=msg;label=msg}
+    bar.max=100;bar.value=Math.round(pos);bar.nextElementSibling.textContent=Math.round(pos)+"%";
+    bar.setAttribute("aria-valuetext",Math.round(pos)+"%；"+msg);
+    get("prev").disabled=pos===0;get("next").disabled=pos===100;play.textContent=playing?"暂停":pos===100?"重播":"连续播放";
+  }
+  function pause(){playing=false;cancelAnimationFrame(raf);if(activeTimeline===pause)activeTimeline=null;if(host.isConnected)paint()}
+  function seek(n){pos=n;pause()}
+  function tick(now){pos=Math.min(100,(now-t0)/52);paint();if(pos<100&&host.isConnected&&drawer.open&&!host.closest("[hidden]"))raf=requestAnimationFrame(tick);else pause()}
+  play.onclick=()=>{if(playing){pause();return}activeTimeline?.();framePlayback(host);if(pref.matches){seek(100);return}
+    if(pos===100)pos=0;playing=true;activeTimeline=pause;t0=performance.now()-52*pos;paint();raf=requestAnimationFrame(tick)};
+  get("prev").onclick=()=>seek([...marks].reverse().find(t=>t<pos-.1)??0);
+  get("next").onclick=()=>seek(marks.find(t=>t>pos+.1)??100);
+  for(const id of ["width","pattern","phase","pick"])get(id).onchange=()=>{build(id==="width");seek(0)};
+  drawer.ontoggle=()=>{if(drawer.isConnected&&!drawer.open)pause()};
+  bar.onpointerdown=pause;bar.oninput=()=>seek(+bar.value);
+  build(true);paint();
+}
+
 function setupResizeConv(){
   const host=E("cnn-padding");
   host.innerHTML=samplingTabs("transpose")+transposeTopics("resize")+`
@@ -4998,6 +5120,7 @@ function setupResizeConv(){
   </section>
   <details class="stack-code" id="bi-detail"><summary>进阶 · 双线性插值的角点对齐</summary><section id="bi-panel" class="cnn-stack-sheet" aria-labelledby="bi-title"></section></details>
   <details class="stack-code" id="nm-detail"><summary>进阶 · 两种最近邻如何缩放类别掩码</summary><section id="nm-panel" class="cnn-stack-sheet" aria-labelledby="nm-title"></section></details>
+  <details class="stack-code" id="aa-detail"><summary>进阶 · 缩小时，抗混叠究竟多读了哪些像素？</summary><section id="aa-panel" class="cnn-stack-sheet" aria-labelledby="aa-title"></section></details>
   <details class="stack-code"><summary>PyTorch 对照：让两种输出都是 4 × 4</summary><pre><code id="rz-code"></code></pre>
     <p><a href="https://distill.pub/2016/deconv-checkerboard/">Odena 等：Deconvolution and Checkerboard Artifacts</a> · 复制边界保存常量输入；补零会改变边缘。这个例子说明重叠这一个机制，不保证学到的模型不会出现其他伪影。</p></details>`;
   const mode=E("rz-input-mode"),padSelect=E("rz-padding"),range=E("rz-seek"),play=E("rz-play");
@@ -5081,6 +5204,7 @@ function setupResizeConv(){
   E("rz-next").onclick=()=>seek(marks.find(v=>v>p+.1)??100);
   mode.onchange=padSelect.onchange=()=>{build();seek(0)};
   const bilinear=setupBilinearResize(),nearestMask=setupNearestMask();
+  setupAntialiasStripe();
   for(const [id,open] of [["ct-topic-path",setupTransposeConv],["ct-topic-checker",setupCheckerboard],
     ["lens-padding",setupPaddingLab],["lens-sampling",setupSamplingLab],["lens-fit",setupFirstFit],["lens-coverage",setupCoverageLab]])
     E(id).onclick=()=>{stop();bilinear.pause();nearestMask.pause();open();E(id).focus()};
