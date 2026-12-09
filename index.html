@@ -927,6 +927,13 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 #lr-player{padding-top:12px;scroll-margin-top:66px}
 #lr-player h2{font-size:1.19rem;margin:3px 0}
 #lr-player input{accent-color:var(--accent)}
+#lre-flow{max-height:108px}
+#lre-space svg{max-height:236px}
+#lre-flow text,#lre-space text,#lre-loss text{fill:var(--muted);font:12px var(--mono)}
+#lre-flow .lre-plate{fill:var(--surface);stroke:var(--line);stroke-width:1}
+#lre-flow .lre-number{fill:var(--ink);font:650 13px var(--mono)}
+#lre-gradient .lre-number{fill:var(--accent)}
+#lre-player .res-mode{gap:14px}
 .lenet-rbf-board{display:grid;grid-template-columns:minmax(220px,1fr) minmax(230px,1.35fr);gap:16px;align-items:center;border-block:1px solid var(--line);padding:8px 0}
 .lenet-rbf-board figure{margin:0;min-width:0}
 .lenet-rbf-board figcaption{font-size:.77rem;color:var(--muted);text-align:center}
@@ -5919,22 +5926,58 @@ function lenetProtoEpochTrace(){
 globalThis.NNlabLeNetProtoEpochs=Object.freeze({trace:lenetProtoEpochTrace,examples:()=>structuredClone(lenetProtoSamples),prototypes:()=>structuredClone(lenetPrototypes)});
 function setupLeNetProtoEpochs(){
   const detail=E("lre-detail"),el=E("lre-player"),trace=lenetProtoEpochTrace();
-  let at=0,id=1;
+  let at=0,id=1,axis=0,effects=[];
+  const reduced=matchMedia("(prefers-reduced-motion: reduce)");
+  const sx=[51,150,249],name="ABC";
+  const flow=`<svg id="lre-flow" viewBox="0 0 300 112" role="img">
+    ${sx.map((x,k)=>`<text x="${x}" y="15" text-anchor="middle">原型 ${name[k]}</text><path d="M${x} 36L150 72" opacity=".36"/>`).join("")}
+    ${sx.map((_,k)=>`<g data-rbf-term="${k}"><rect class="lre-plate" x="-38" y="-11" width="76" height="22" rx="4"/><text class="lre-number" text-anchor="middle" y="4"></text></g>`).join("")}
+    <g id="lre-gradient"><text class="lre-number" x="150" y="78" text-anchor="middle"></text><text x="150" y="102" text-anchor="middle">三类合计 · 单样本梯度</text></g>
+  </svg>`;
   el.innerHTML='<header class="epoch-title"><div><span class="micro">LENET-5 / FIXED PROTOTYPES</span><h3>原型不动，特征怎么学？</h3></div><span id="lre-badge" class="phase-tag"></span></header>'+
-    '<div class="controls res-mode"><label>追踪样本 <select id="lre-sample"><option value="0">A · 左下</option><option value="1" selected>B · 右下</option><option value="2">C · 左上</option></select></label></div>'+
-    '<div class="epoch-body"><figure><figcaption>特征 h 的轨迹 · 方框是固定原型</figcaption><div class="res-epoch-chart" id="lre-space"></div></figure>'+
-    '<div class="epoch-readout"><p class="micro">PARAMETERS / LOSS</p><strong id="lre-lead"></strong><div class="res-summary" id="lre-readout"></div><div class="res-epoch-chart" id="lre-loss"></div></div></div>'+
+    '<div class="controls res-mode"><label>追踪样本 <select id="lre-sample"><option value="0">A · 左下</option><option value="1" selected>B · 右下</option><option value="2">C · 左上</option></select></label><label>观察梯度 <select id="lre-axis"><option value="0">h₁ · 横轴</option><option value="1">h₂ · 纵轴</option></select></label></div>'+
+    '<div class="epoch-body"><figure><figcaption>共享参数更新后，特征点移动 · 方框是固定原型</figcaption><div class="res-epoch-chart" id="lre-space"></div></figure>'+
+    '<div class="epoch-readout"><strong id="lre-lead"></strong><div class="res-epoch-chart">'+flow+'</div><div class="res-summary" id="lre-readout"></div><div class="res-epoch-chart" id="lre-loss"></div></div></div>'+
     '<div class="epoch-control"><button id="lre-prev">上一步</button><button id="lre-play" class="primary">连续播放</button><button id="lre-next">下一步</button>'+timelineMarkup("lre")+'</div>'+
-    '<p class="epoch-note">仿论文固定类别原型，但这里只用 2 维仿射特征、负平方距离作 logits，再用交叉熵；不是原论文训练准则。每轮遍历 3 条样本后一次全批量 SGD（η = 0.24）。<a href="https://leon.bottou.org/papers/lecun-98h">原论文 §II-B →</a></p>';
+    '<p class="epoch-note">类 k 对 ∂ℓ/∂h 的贡献为 2·(pₖ − 1[y=k])·(原型ₖ − h)，其中 pₖ 是该类预测概率。三个样本再一起更新共享参数（全批量 SGD，η = 0.24），并重算 h；不是直接把单样本梯度加到点上。这里用 2 维特征与交叉熵，不复刻论文训练准则。<a href="https://leon.bottou.org/papers/lecun-98h">原论文 §II-B →</a></p>';
   const fmt=x=>x.toFixed(3),X=x=>130+66*x,Y=y=>91-58*y;
+  const signed=v=>(v>0?"+":"")+fmt(v);
+  const tr=(x,y)=>`translate(${x}px,${y}px)`;
+  const play=(node,keyframes,duration)=>effects.push(node.animate(keyframes,{duration}));
   function paint(i){
+    effects.forEach(a=>a.cancel());effects=[];
     at=i;const s=trace[i],q=s.samples[id],pr=i?trace[i-1]:null;
-    const pts=trace.slice(0,i+1).map(t=>t.samples[id].h);
+    const old=pr?.samples[id],animate=Boolean(old)&&!reduced.matches;
+    const terms=old?lenetPrototypes.map((p,k)=>2*(old.p[k]-Number(old.y===k))*(p[axis]-old.h[axis])):[0,0,0];
+    const sum=terms.reduce((a,b)=>a+b,0),board=E("lre-flow"),result=E("lre-gradient");
+    board.setAttribute("aria-label",old?"三类对 h"+(axis+1)+" 的有符号梯度贡献 "+terms.map(signed).join("，")+"；总和 "+signed(sum):"初值，还没有参数更新");
+    board.querySelectorAll("[data-rbf-term]").forEach((node,k)=>{
+      const start=tr(sx[k],36),destination=tr(150,73);
+      node.dataset.value=terms[k];node.style.transform=start;
+      node.querySelector("text").textContent=old?signed(terms[k]):"—";
+      if(animate)play(node,[{transform:start,opacity:1,offset:0},{transform:start,opacity:1,offset:.23},
+        {transform:destination,opacity:.35,offset:.58},{transform:destination,opacity:0,offset:.63},
+        {transform:start,opacity:0,offset:.78},{transform:start,opacity:1,offset:1}],1000);
+    });
+    result.dataset.value=sum;
+    result.querySelector("text").textContent=old?"∂ℓ/∂h"+(axis?"₂":"₁")+" = "+signed(sum):"第 1 轮开始后汇入";
+    if(animate)play(result,[{opacity:0,offset:0},{opacity:0,offset:.59},{opacity:1,offset:.72},{opacity:1,offset:1}],1000);
+    const pts=trace.slice(0,i).map(t=>t.samples[id].h),[hx,hy]=q.h;
     E("lre-space").innerHTML='<svg viewBox="0 0 260 177" role="img" aria-label="特征点与固定原型坐标">'+
       '<path d="M31 91H229M130 16V165"/><text x="231" y="95">h₁</text><text x="134" y="19">h₂</text>'+
       lenetPrototypes.map(([x,y],j)=>'<rect x="'+(X(x)-4)+'" y="'+(Y(y)-4)+'" width="8" height="8" style="fill:none;stroke:'+(id===j?'var(--accent)':'var(--ink)')+'"/><text x="'+(X(x)+9)+'" y="'+(Y(y)+4)+'">'+ "ABC"[j]+'</text>').join("")+
       '<polyline points="'+pts.map(([x,y])=>[X(x),Y(y)].join(",")).join(" ")+'" style="fill:none;stroke:var(--accent)"/>'+
-      pts.map(([x,y],j)=>'<circle cx="'+X(x)+'" cy="'+Y(y)+'" r="'+(j===i?4:2.6)+'" style="fill:var(--accent)"/>').join("")+'</svg>';
+      pts.map(([x,y])=>'<circle cx="'+X(x)+'" cy="'+Y(y)+'" r="2.6" style="fill:var(--accent)"/>').join("")+
+      (old?`<line id="lre-advance" x1="${X(old.h[0])}" y1="${Y(old.h[1])}" x2="${X(hx)}" y2="${Y(hy)}" style="stroke:var(--accent);stroke-dasharray:2 2"/>`:"")+
+      '<g id="lre-marker" style="transform:'+tr(X(hx),Y(hy))+'"><circle cx="0" cy="0" r="5" style="fill:var(--accent)"/><text x="8" y="-6">h</text></g></svg>';
+    const marker=E("lre-marker");
+    marker.dataset.h=JSON.stringify(q.h);
+    if(animate){
+      const before=tr(X(old.h[0]),Y(old.h[1])),after=tr(X(hx),Y(hy));
+      play(E("lre-advance"),[{opacity:0,offset:0},{opacity:0,offset:.68},{opacity:1,offset:1}],1000);
+      play(marker,[{transform:before,offset:0},{transform:before,offset:.65,easing:"cubic-bezier(.2,.65,.25,1)"},
+        {transform:after,offset:.97},{transform:after,offset:1}],1000);
+    }
     const pchart=trace.slice(0,i+1).map((t,k)=>[32+k*44,50-31*t.mean/trace[0].mean]);
     E("lre-loss").innerHTML='<svg viewBox="0 0 264 67" role="img" aria-label="每轮后的平均交叉熵曲线">'+
       '<line x1="32" y1="50" x2="252" y2="50"/><text x="1" y="24">'+fmt(trace[0].mean)+'</text><text x="19" y="54">0</text>'+
@@ -5944,13 +5987,14 @@ function setupLeNetProtoEpochs(){
     E("lre-badge").textContent=i?"EPOCH "+i+" / 5":"INITIAL";
     E("lre-lead").textContent="平均交叉熵："+fmt(s.mean);
     const rows=[["特征 h₁ / h₂",q.h.map(fmt).join(" / ")],["目标原型距离²",fmt(q.distances[q.y])],
-      ["样本反向 ∂L / ∂h",pr?pr.samples[id].dh.map(fmt).join(" / "):"—"],
-      ["共享参数 w₁",pr?fmt(pr.w[0])+" → "+fmt(s.w[0]):fmt(s.w[0])]];
+      ["单样本 ∂ℓ / ∂h",pr?pr.samples[id].dh.map(fmt).join(" / "):"—"],
+      ["共享参数 w"+(axis?"₂":"₁"),pr?fmt(pr.w[axis])+" → "+fmt(s.w[axis]):fmt(s.w[axis])]];
     E("lre-readout").innerHTML=rows.map(([label,v])=>'<div><b>'+label+'</b><code>'+v+'</code></div>').join("");
   }
   const tl=connectTimeline({prefix:"lre",playId:"lre-play",prevId:"lre-prev",nextId:"lre-next",
-    position:()=>at,end:()=>5,render:paint,interval:1050,label:i=>i?"第 "+i+" 轮":"开始前",onStart:()=>framePlayback(detail)});
+    position:()=>at,end:()=>5,render:paint,interval:1400,label:i=>i?"第 "+i+" 轮":"开始前",onStart:()=>framePlayback(detail)});
   E("lre-sample").onchange=e=>{id=+e.target.value;paint(at)};
+  E("lre-axis").onchange=e=>{axis=+e.target.value;paint(at)};
   detail.querySelector("summary").onclick=()=>{
     if(!detail.open){
       activeTimeline?.();
