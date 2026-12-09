@@ -1459,6 +1459,15 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .ceilp-map .skipped,.ceilp-map .skipped+text{opacity:.45}
 .ceilp-map .window{fill:none;stroke:var(--accent);stroke-width:2;pointer-events:none}
 .ceilp-map .picked,.ceilp-map .moving rect{fill:var(--mint);stroke:var(--accent);stroke-width:1.5}
+.pdc-map{display:block;width:100%;max-height:265px;background:var(--wash);border:1px solid var(--line);border-radius:5px;margin:9px 0}
+.pdc-map rect{fill:var(--surface);stroke:var(--line)}
+.pdc-map text{fill:var(--ink);font:600 14px var(--mono);text-anchor:middle}
+.pdc-map .labels text{font-size:13px;fill:var(--muted)}
+.pdc-map .route{fill:none;stroke:var(--accent);stroke-width:1;opacity:.38}
+.pdc-map .edge,.pdc-map .literal{stroke-dasharray:3 3}
+.pdc-map .focus,.pdc-map .moving rect{fill:var(--mint);stroke:var(--accent);stroke-width:1.5}
+.pdc-map .faint,.pdc-map .faint+text{opacity:.55}
+#pdc-player{scroll-margin-top:62px}
 #ceilp-player{scroll-margin-top:62px}
 #maxu-player{scroll-margin-top:62px}
 </style>
@@ -3896,6 +3905,91 @@ function tracePadding(size,padding){
   return {image:paddingImage,kernel,pads,grid,rows,cols,frames};
 }
 globalThis.NNlabPadding=Object.freeze({trace:tracePadding});
+// One row, two slots each side. A constant cell has no input index.
+function tracePaddingCopies(mode="reflect"){
+  if(!["reflect","replicate","constant"].includes(mode))throw RangeError("Padding example");
+  const x=[2,5,-3,4],pad=2,upstream=[1,2,3,4,5,6,7,8];
+  const source=upstream.map((_,j)=>{
+    const k=j-pad;if(k>=0&&k<x.length)return k;
+    if(mode==="constant")return -1;
+    if(mode==="replicate")return k<0?0:x.length-1;
+    return k<0?-k:2*(x.length-1)-k;
+  });
+  const y=source.map(i=>i<0?0:x[i]);
+  const dx=x.map((_,i)=>source.reduce((sum,k,j)=>sum+(k===i?upstream[j]:0),0));
+  return {x,y,source,upstream,dx};
+}
+function setupPaddingCopies(){
+  const stage=E("pdc-player"),detail=E("pdc-detail");
+  stage.innerHTML='<header class="stack-head"><div><span class="micro">PADDING / GRADIENT FLOW</span>'+
+    '<h2 id="pdc-title">复制出去的边缘，梯度回到哪里？</h2></div>'+
+    '<div class="head-controls"><label>填充类型 <select id="pdc-mode"><option value="reflect">reflect · 镜像，不重复端点</option>'+
+    '<option value="replicate">replicate · 复制端点</option><option value="constant">constant · 补常量 0</option></select></label></div></header>'+
+    '<p class="stack-note">同一行输入，左右各补两格。先看边缘值来自哪里，再用下方不同的上游梯度追踪哪些会加到同一个原位置。</p>'+
+    '<svg id="pdc-svg" class="pdc-map" viewBox="0 0 686 216" role="img" aria-label="上排原输入，中排补边输出，下排上游梯度。"></svg>'+
+    '<p id="pdc-note" class="head-detail"></p>'+
+    '<div class="stack-transport"><button id="pdc-prev">上一步</button><button id="pdc-play" class="primary">连续播放</button>'+
+    '<button id="pdc-next">下一步</button>'+timelineMarkup("pdc")+'</div>'+
+    '<details class="stack-code"><summary>PyTorch 对照：三种填充与原输入梯度</summary><pre><code id="pdc-code"></code></pre>'+
+    '<p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.functional.pad.html">F.pad 文档</a> · '+
+    '镜像要求填充量小于该轴长度，这里 2 &lt; 4；动画按格展示累加，不代表框架只能串行。</p></details>';
+  const svg=E("pdc-svg"),prefers=matchMedia("(prefers-reduced-motion: reduce)");
+  const a=[0,1,6,7],point=(lane,i)=>[171+(lane===0?i+2:i)*49,[52,130,184][lane]];
+  let frame=0,data=tracePaddingCopies(),ticket=0;
+  function cell([x,y],v,cls="",attr=""){
+    return '<g transform="translate('+x+' '+y+')" '+attr+'><rect x="-20" y="-15" width="40" height="30" rx="3" class="'+cls+'"/>'+
+      '<text y="1" dominant-baseline="central">'+v+'</text></g>';
+  }
+  function render(f,move=false){
+    cancelAnimationFrame(ticket);frame=f;
+    const reverse=f>4,j=reverse?f-5:f>0?a[f-1]:-1,i=data.source[j];
+    const animate=j>=0&&move&&!prefers.matches,activeDx=[0,0,0,0];
+    if(reverse)for(let k=0;k<=j-(animate?1:0);k++){
+      const src=data.source[k];if(src>=0)activeDx[src]+=data.upstream[k];
+    }
+    const yReady=k=>!a.includes(k)||f>=5||a.indexOf(k)<f;
+    const [sx,sy]=reverse?point(2,j):i>=0?point(0,i):[584,78],dest=reverse?(i>=0?point(0,i):[584,78]):point(1,j);
+    const [tx,ty]=dest;
+    svg.innerHTML='<g class="labels"><text x="80" y="56">'+(reverse?'∂L / ∂x':'输入 x')+'</text><text x="80" y="134">输出 y</text>'+
+      '<text x="80" y="189">∂L / ∂y</text><text x="584" y="46">'+(data.source.includes(-1)?'常量源':'')+'</text></g>'+
+      (data.source.includes(-1)?cell([584,78],reverse?'×':'0','literal'):'')+
+      (j>=0?'<path class="route" d="M '+sx+' '+(sy+(reverse?-17:18))+' Q '+sx+' 98 '+tx+' '+(ty+(reverse?17:-18))+'"/>':'')+
+      data.x.map((x,k)=>cell(point(0,k),reverse?activeDx[k]:x,k===i?"focus":"",'data-pdc-dx="'+k+'"')).join("")+
+      data.y.map((x,k)=>cell(point(1,k),yReady(k)&&!(animate&&!reverse&&k===j)?x:"·",k===j?"focus":a.includes(k)?"edge":"",'data-pdc-y="'+k+'"')).join("")+
+      data.upstream.map((x,k)=>cell(point(2,k),reverse?x:"·",reverse&&k===j?"focus":reverse&&k<j?"faint":"",'data-pdc-upstream="'+k+'"')).join("");
+    E("pdc-note").textContent=f===0?"第 0 格和第 1 格在原图左边。切换填充类型，看看这两格来自原图的哪个位置。":
+      !reverse?(i<0?"输出第 "+j+" 格来自常量 0，不依赖原输入。":"输出第 "+j+" 格复制输入第 "+i+" 格的 "+data.x[i]+"。"):
+      (i<0?"输出第 "+j+" 格的梯度 "+data.upstream[j]+" 来自常量旁路，不给原输入加值。":
+       "把输出第 "+j+" 格的梯度 "+data.upstream[j]+" 加回输入第 "+i+" 格。")+
+      (f===12&&!animate?" 最终 ∂L/∂x = ["+data.dx.join(", ")+"]；同一个输入被多次读取，回传时相加。":"");
+    if(!animate)return;
+    const g=document.createElementNS("http://www.w3.org/2000/svg","g");
+    g.id="pdc-moving";g.classList.add("moving");
+    g.innerHTML='<rect x="-17" y="-13" width="34" height="26" rx="4"/><text y="1" dominant-baseline="central">'+(reverse?data.upstream[j]:data.y[j])+'</text>';
+    g.setAttribute("transform","translate("+sx+" "+sy+")");svg.append(g);
+    let start;
+    function tick(now){
+      if(!g.isConnected)return;
+      start??=now;
+      const t=Math.min(1,(now-start)/435),u=t*t*(3-2*t);
+      g.setAttribute("transform","translate("+(sx+(tx-sx)*u+Math.sin(Math.PI*t)*16)+" "+(sy+(ty-sy)*u)+")");
+      if(reverse&&i<0)g.style.opacity=String(1-u*.83);
+      if(t<1)ticket=requestAnimationFrame(tick);else render(f);
+    }
+    ticket=requestAnimationFrame(tick);
+  }
+  const t=connectTimeline({prefix:"pdc",playId:"pdc-play",prevId:"pdc-prev",nextId:"pdc-next",position:()=>frame,end:()=>12,
+    label:f=>f===0?"输入":f<=4?"复制边缘":"梯度回传",render,advance:f=>render(f,true),interval:730,holdLast:true,
+    onPause:()=>render(frame),onStart:()=>framePlayback(stage)});
+  E("pdc-mode").onchange=()=>{data=tracePaddingCopies(E("pdc-mode").value);t.seek(0)};
+  detail.ontoggle=()=>{if(!detail.open){t.pause();render(frame)}};
+  E("pdc-code").textContent="import torch\nimport torch.nn.functional as F\n"+
+    "for mode in ('reflect', 'replicate', 'constant'):\n    x = torch.tensor([[[2., 5., -3., 4.]]], requires_grad=True)\n"+
+    "    y = F.pad(x, (2, 2), mode=mode)\n    weights = torch.arange(1, 9, dtype=y.dtype).reshape_as(y)\n"+
+    "    (y * weights).sum().backward()\n    print(mode, y.detach().flatten().tolist(), x.grad.flatten().tolist())";
+  render(0);return t;
+}
+
 function setupPaddingLab(){
   const host=E("cnn-padding");
   host.innerHTML=samplingTabs("padding")+'<section class="pad-sheet" id="pad-player" aria-labelledby="pad-title">'+
@@ -3911,6 +4005,7 @@ function setupPaddingLab(){
     '<div><span class="micro">尺寸核对 / H × W</span><strong id="pad-size-equation"></strong><small id="pad-sides"></small></div></div>'+
     '<div class="pad-transport" aria-label="滑窗播放"><button id="pad-prev">上一步</button><button class="primary" id="pad-play">连续播放</button><button id="pad-next">下一步</button><button id="pad-edge">看右下角</button>'+timelineMarkup("pad")+'</div>'+
     '<p class="pad-foot">输入一张图、一个通道；只演示<strong>左到右、上到下</strong>的窗口。真实框架可以并行计算这些位置。</p></section>'+
+    '<details class="stack-code" id="pdc-detail"><summary>进阶 · 镜像和复制填充怎样反传？</summary><section id="pdc-player" class="epoch-panel" aria-labelledby="pdc-title"></section></details>'+
     '<details class="stack-code"><summary>PyTorch 对照：复现图里的全部数值</summary><pre><code id="pad-code"></code></pre>'+
     '<p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.functional.conv2d.html">PyTorch Conv2d 文档</a> · <a href="#cnn/stack">接着看卷积与池化层叠 →</a></p></details>';
   let frame=0,size=2,mode="same",data=tracePadding(size,mode);
@@ -3968,11 +4063,12 @@ function setupPaddingLab(){
     data=tracePadding(size,mode);t.seek(0);writeSnippet();
   }
   E("pad-kernel").onchange=E("pad-mode").onchange=choose;
+  const copies=setupPaddingCopies();
   E("pad-edge").onclick=()=>t.seek(data.frames.length-1);
-  E("lens-sampling").onclick=()=>{t.pause();setupSamplingLab();E("lens-sampling").focus()};
-  E("lens-coverage").onclick=()=>{t.pause();setupCoverageLab();E("lens-coverage").focus()};
-  E("lens-transpose").onclick=()=>{t.pause();setupTransposeConv();E("lens-transpose").focus()};
-  E("lens-fit").onclick=()=>{t.pause();setupFirstFit();E("lens-fit").focus()};
+  E("lens-sampling").onclick=()=>{t.pause();copies.pause();setupSamplingLab();E("lens-sampling").focus()};
+  E("lens-coverage").onclick=()=>{t.pause();copies.pause();setupCoverageLab();E("lens-coverage").focus()};
+  E("lens-transpose").onclick=()=>{t.pause();copies.pause();setupTransposeConv();E("lens-transpose").focus()};
+  E("lens-fit").onclick=()=>{t.pause();copies.pause();setupFirstFit();E("lens-fit").focus()};
   render(0);writeSnippet();
 }
 // With no padding: stride advances the anchor; dilation spaces taps relative to it.
