@@ -4748,11 +4748,91 @@ function traceGroups(groups,inputChannel,delta){
   return {links,weight,input,baseInput:[...groupInput],baseline,output,change:output.map((v,i)=>v-baseline[i])};
 }
 globalThis.NNlabGroupedConv=Object.freeze({trace:traceGroups});
+// Two grouped 1 × 1 convolutions with an optional channel permutation.
+// Spatial coordinates remain attached to their entire feature map.
+function traceShuffle(on,delta=4){
+  const input=[[2+delta,1],[3,4],[8,2],[1,5]];
+  const W=[[1,2],[3,1],[2,-1],[1,1]];
+  const first=W.map((w,i)=>[0,1].map(j=>w[0]*input[i<2?0:2][j]+w[1]*input[i<2?1:3][j]));
+  const order=on?[0,2,1,3]:[0,1,2,3],route=order.map(i=>first[i]);
+  const output=[0,2].map(i=>route[i].map((v,j)=>v+route[i+1][j]));
+  return {input,W,first,order,route,output};
+}
+function setupShuffleLab(host){
+  host.innerHTML='<section id="cs-player" class="pad-sheet" aria-labelledby="cs-title">'+
+    '<header class="pad-head"><div><span class="micro">CNN / CHANNEL SHUFFLE</span><h2 id="cs-title">通道只换位置，下一层为什么能跨组？</h2></div>'+
+    '<div class="head-controls"><label>处理<select id="cs-mode"><option value="shuffle">通道重排</option><option value="identity">不重排</option></select></label>'+
+    '<label>第一组 X₁ 扰动<select id="cs-delta"><option value="4">+4（像素 0）</option><option value="0">0（对照）</option></select></label><button id="cs-back">返回分组卷积</button></div></header>'+
+    '<p class="pad-subtitle">同一输入、同一权重，两次 groups=2 的 1 × 1 卷积。通道里的两个像素一起移动；重排本身不计算新像素。</p>'+
+    '<svg id="cs-map" class="unpool-map" viewBox="0 0 730 237" role="img" aria-label="上一层的两组特征通道换位，再进入下一次分组卷积"></svg>'+
+    '<p id="cs-note" class="head-detail" aria-live="polite"></p>'+
+    '<div class="pad-transport"><button id="cs-prev">上一步</button><button class="primary" id="cs-play">连续播放</button><button id="cs-next">下一步</button>'+timelineMarkup('cs')+'</div></section>'+
+    '<details class="stack-code"><summary>PyTorch：reshape → transpose → reshape</summary><pre><code id="cs-code"></code></pre>'+
+    '<p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.ChannelShuffle.html">PyTorch ChannelShuffle</a> · <a href="https://arxiv.org/abs/1707.01083">ShuffleNet 原论文</a>。这里仅演示数据通路，不是完整 ShuffleNet 模块。</p></details>';
+  let at=0,on=true,delta=4,data=traceShuffle(true,4),ticket=0;
+  const S=E("cs-map"),rows=[70,112,165,207];
+  const key=i=>["A₁","A₂","B₁","B₂"][i];
+  const chartText=(x,y,t,style="font:700 12px var(--mono);fill:var(--ink)")=>'<text x="'+x+'" y="'+y+'" text-anchor="middle" style="'+style+'">'+t+'</text>';
+  const tile=(x,y,i,values,live=false)=>'<g transform="translate('+x+' '+y+')" '+(live?'data-cs-moving="'+i+'"':'')+'>'+
+    '<rect x="-45" y="-15" width="90" height="30" rx="3" style="fill:var(--surface);stroke:var(--'+(i<2?'accent':'violet')+');stroke-width:1.2"/>'+
+    chartText(-28,4,key(i))+chartText(11,4,values.join("  :  "))+'</g>';
+  function paint(i,animate=false){
+    cancelAnimationFrame(ticket);at=i;
+    const moving=animate&&i===1&&!matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const next=i>=2;
+    const base=traceShuffle(on,0);
+    let svg=chartText(130,29,"第一层输出")+chartText(356,29,"第二层读入")+chartText(607,29,"第二层输出 · 组内相加");
+    for(const y of [91,186]){
+      svg+='<rect x="64" y="'+(y-41)+'" width="131" height="82" rx="5" style="fill:none;stroke:var(--line)"/>'+
+        '<rect x="289" y="'+(y-41)+'" width="134" height="82" rx="5" style="fill:none;stroke:var(--line)"/>'+
+        '<path d="M423 '+(y-14)+'L500 '+y+'H557 M423 '+(y+14)+'L500 '+y+'" fill="none" stroke="var(--line)"/>';
+    }
+    svg+=data.first.map((a,k)=>tile(130,rows[k],k,a)).join("");
+    for(let k=0;k<4;k++){
+      const j=data.order[k],y=rows[k],a=data.first[j];
+      if(i)svg+='<path d="M177 '+rows[j]+'C226 '+rows[j]+' 259 '+y+' 310 '+y+'" fill="none" style="stroke:var(--'+(j<2?'accent':'violet')+');opacity:.35"/>'+
+        tile(moving?130:356,moving?rows[j]:y,j,a,true);
+      else svg+=chartText(356,y+5,"待重排","font:12px system-ui;fill:var(--muted)");
+    }
+    svg+=data.output.map((v,k)=>chartText(607,k===0?95:190,next?"["+v.join(", ")+"]":"等待输入")).join("");
+    S.innerHTML=svg;
+    const change=data.output.map((q,k)=>q[0]-base.output[k][0]);
+    E("cs-note").textContent=[
+      "第一层的 A₁、A₂ 来自 A 组；B₁、B₂ 来自 B 组。",
+      on?"把 [A₁,A₂ | B₁,B₂] 排成 [A₁,B₁ | A₂,B₂]。特征图内部两个数没变。":"不重排，保持 [A₁,A₂ | B₁,B₂]。",
+      "第二层仍只对组内求和。"+(on?"但每组现在都读到 A、B 各一个通道。":"第二组仍然只读 B。"),
+      "与未扰动对照，两个输出的像素 0 分别变化 "+change[0]+"、"+change[1]+"。形状始终保持；重排没有可训练权重。"
+    ][i];
+    if(!moving)return;
+    const nodes=[...S.querySelectorAll("[data-cs-moving]")];let start;
+    function tick(t){
+      if(!nodes[0]?.isConnected)return;
+      start??=t;let v=Math.min(1,(t-start)/660);v=v*v*(3-2*v);
+      nodes.forEach((n,k)=>{const y=rows[data.order[k]];n.setAttribute("transform","translate("+(130+226*v)+" "+(y+(rows[k]-y)*v)+")")});
+      if(t-start<660)ticket=requestAnimationFrame(tick);
+    }
+    ticket=requestAnimationFrame(tick);
+  }
+  const t=connectTimeline({prefix:"cs",playId:"cs-play",prevId:"cs-prev",nextId:"cs-next",position:()=>at,end:()=>3,
+    render:paint,advance:i=>paint(i,true),interval:1000,holdLast:true,label:i=>["第一次分组卷积","重排通道","组内求和","扰动回看"][i],
+    onStart:()=>framePlayback(E("cs-player")),onPause:()=>paint(at)});
+  function choose(){
+    on=E("cs-mode").value==="shuffle";delta=+E("cs-delta").value;data=traceShuffle(on,delta);t.seek(0);
+    E("cs-code").textContent="import torch\nimport torch.nn.functional as F\n\nx = torch.tensor("+JSON.stringify(data.input)+", dtype=torch.float64).reshape(1,4,1,2)\n"+
+      "w = x.new_tensor("+JSON.stringify(data.W)+").reshape(4,2,1,1)\na = F.conv2d(x,w,groups=2)\n"+
+      (on?"b = a.reshape(1,2,2,1,2).transpose(1,2).reshape_as(a)\n":"b = a\n")+
+      "y = F.conv2d(b,x.new_ones(2,2,1,1),groups=2)\nprint(a.flatten(), b.flatten(), y.flatten())";
+  }
+  E("cs-mode").onchange=E("cs-delta").onchange=choose;
+  E("cs-back").onclick=()=>{t.pause();setupGroupLab();E("group-shuffle").focus()};
+  choose();
+}
+
 function setupGroupLab(){
   const host=E("cnn-group");
   host.innerHTML='<section id="group-player" class="pad-sheet" aria-labelledby="group-title">'+
     '<header class="pad-head"><div><span class="micro">02 / CHANNEL MIXING</span><h2 id="group-title">只改一个输入，哪些输出会变？</h2></div>'+
-    '<div class="group-toggle" role="group" aria-label="卷积分组数"><button data-groups="1">1 · 普通</button><button data-groups="2">2 · 分组</button><button data-groups="4">4 · 逐通道</button><button id="group-depthwise">深度可分卷积 →</button></div></header>'+
+    '<div class="group-toggle" role="group" aria-label="卷积分组数"><button data-groups="1">1 · 普通</button><button data-groups="2">2 · 分组</button><button data-groups="4">4 · 逐通道</button><button id="group-depthwise">深度可分卷积 →</button><button id="group-shuffle">通道重排 →</button></div></header>'+
     '<p class="pad-subtitle">固定一个像素、4 个输入和 4 个输出，使用 1 × 1 核。只比较通道间的连接，不移动空间窗口。</p>'+
     '<div class="group-layout"><div class="group-map"><table aria-label="输入到输出的权重矩阵"><caption>输入 → 输出 <span>— 表示未连接，不是权重为零</span></caption>'+
     '<thead><tr><th scope="col">核权重</th><th scope="col">X₁</th><th scope="col">X₂</th><th scope="col">X₃</th><th scope="col">X₄</th></tr></thead>'+
@@ -4810,6 +4890,7 @@ function setupGroupLab(){
   E("group-input").onchange=E("group-delta").oninput=()=>recheck(at);
   host.querySelectorAll("[data-groups]").forEach(b=>b.onclick=()=>{groups=+b.dataset.groups;recheck(at)});
   out.querySelectorAll("button").forEach(b=>b.onclick=()=>timeline.seek(+b.dataset.groupOutput));
+  E("group-shuffle").onclick=()=>{timeline.pause();setupShuffleLab(host);E("cs-play").focus()};
   E("group-depthwise").onclick=()=>{timeline.pause();setupDepthwiseLab(host);E("dw-play").focus()};
   draw(at);writeSnippet();
 }
