@@ -5249,7 +5249,7 @@ function setupCeilPool(){
       windowFrame='<rect class="window" x="'+(x-18)+'" y="'+(y-18)+'" width="70" height="70" rx="5"/>';
     }
     svg.innerHTML='<g class="labels"><text x="187" y="29">输入 · 3 × 5</text><text x="491" y="29">输出 · '+data.oh+' × '+data.ow+'</text>'+
-      '<text x="193" y="199">'+(data.ow===3?'虚线格 × 不参与取最大值':'淡色边缘没有完整窗口')+'</text></g>'+
+      '<text x="491" y="199">'+(data.ow===3?'虚线格 × 不参与取最大值':'淡色边缘没有完整窗口')+'</text></g>'+
       '<path class="arrow" d="M324 109h67m-7-6 7 6-7 6"/>'+
       data.x.map((row,i)=>row.map((v,j)=>cell(inAt(i,j),v,
         win&&win.i===i&&win.j===j?"picked":data.ow===2&&(i>=2||j>=4)?"skipped":"")).join("")).join("")+extras+windowFrame+
