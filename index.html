@@ -1477,6 +1477,9 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .ls-map .q rect{stroke:var(--accent);stroke-dasharray:2 2}
 .ls-map .ls-plus{fill:var(--mint);stroke:var(--accent)}
 .ls-map .ls-minus{stroke:var(--accent);stroke-dasharray:3 2}
+.ia-map{max-height:280px}
+.ia-map .ia-closed{fill:var(--wash);stroke-dasharray:3 3}
+.ia-map .ia-loss{fill:var(--accent)}
 #ls-player{scroll-margin-top:62px}
 
 #ceilp-player{scroll-margin-top:62px}
@@ -5630,6 +5633,108 @@ function setupSmoothing(){
   choose();return t;
 }
 
+// Integer targets only: removing a sample and removing a class are different axes.
+function traceIgnoreAxis(mode, strong) {
+  if (!["full", "skip", "slice"].includes(mode)) throw new RangeError("ignore-axis mode");
+  const z=[[2,0,strong?2.5:-2],[0,2,strong?2.5:-2],[.25,-.5,1.5]];
+  const cols=mode==="slice"?2:3,rows=mode==="full"?3:2;
+  const samples=z.map((row,i)=>{
+    const used=i<rows, kept=row.slice(0,cols),top=Math.max(...kept);
+    const scale=kept.map(x=>Math.exp(x-top)),total=scale.reduce((a,b)=>a+b,0);
+    const probabilities=row.map((_,j)=>j<cols?scale[j]/total:null);
+    const loss=used?top-row[i]+Math.log(total):0;
+    const gradient=row.map((_,j)=>used&&j<cols?(probabilities[j]-Number(j===i))/rows:0);
+    return {used, probabilities, loss, gradient};
+  });
+  return {z,cols,rows,samples,mean:samples.reduce((a,b)=>a+b.loss,0)/rows};
+}
+function setupIgnoreAxis(){
+  const panel=E("ia-player"),detail=E("ia-detail");
+  panel.innerHTML='<header class="stack-head"><div><span class="micro">LOSS / TARGET ROW vs LOGIT COLUMN</span>'+
+    '<h2 id="ia-title">忽略标签 C，不等于删掉类别 C</h2></div>'+
+    '<div class="head-controls"><label>对照<select id="ia-mode"><option value="full">基线 · 三行三类</option>'+
+    '<option value="skip" selected>忽略目标为 C 的行</option><option value="slice">另把 C 从分类空间拿掉</option></select></label>'+
+    '<label>前两行的 C logit<select id="ia-score"><option value="1">偏高 · 2.5</option><option value="0">偏低 · −2</option></select></label></div></header>'+
+    '<p class="stack-note">三行的目标分别是 A、B、C。横着删一行会改哪些样本参加训练；竖着切一列会改每个有效样本的 softmax 分母。</p>'+
+    '<svg id="ia-map" class="ls-map ia-map" viewBox="0 0 720 264" role="img" aria-labelledby="ia-art-title ia-art-desc"></svg>'+
+    '<p id="ia-note" class="head-detail" aria-live="polite"></p>'+
+    '<div class="stack-transport"><button id="ia-prev">上一步</button><button id="ia-play" class="primary">连续播放</button>'+
+    '<button id="ia-next">下一步</button>'+timelineMarkup("ia")+'</div>'+
+    '<details class="stack-code"><summary>PyTorch 对照：实际 logits、损失和梯度</summary><pre><code id="ia-code"></code></pre>'+
+    '<p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.CrossEntropyLoss.html">CrossEntropyLoss 文档</a> · 类别索引、不加权；切列是单独的显式操作，不是 ignore_index 的参数效果。</p></details>';
+  const svg=E("ia-map"),reduce=matchMedia("(prefers-reduced-motion: reduce)");
+  let f=0,d=traceIgnoreAxis("skip",true),ticket=0;
+  const X=(r,c)=>184+r*196+c*54, fmt=v=>(Math.abs(v)<.0005?0:v).toFixed(3).replace("-", "−");
+  const labels=["三行 logits","算样本 A","算样本 B","检查样本 C","回传梯度"];
+  const atom=(x,y,v,c="",attr="")=>'<g '+attr+' transform="translate('+x+' '+y+')">'+
+    '<rect x="-24" y="-13" width="48" height="26" class="'+c+'" rx="3"/>'+
+    '<text y="1" dominant-baseline="central">'+v+'</text></g>';
+  function paint(frame,moving=false){
+    cancelAnimationFrame(ticket);f=frame;
+    const r=f-1, row=d.samples[r], animate=moving&&!reduce.matches&&r>=0&&r<3&&row.used;
+    const probabilities=(a,i)=>a.used?(i<f?fmt(a.probabilities[2]??0):"·"):"不计";
+    svg.innerHTML='<title id="ia-art-title">目标行开关和类别列是两个不同的维度</title>'+
+      '<desc id="ia-art-desc">上层列出各样本的三个 logits，下层显示有效样本的概率、损失和 logits 梯度。</desc>'+
+      '<g class="ls-labels"><text x="84" y="75">Logits</text><text x="84" y="151">概率 p</text>'+
+      '<text x="84" y="195">样本损失</text><text x="84" y="242">Logits 梯度</text>'+
+      d.samples.map((a,i)=>'<text x="'+X(i,1)+'" y="24">目标 '+ "ABC"[i]+(a.used?" · 有效":" · 忽略")+'</text>').join("")+
+      d.samples.flatMap((a,i)=>[0,1,2].map(j=>'<text x="'+X(i,j)+'" y="49">'+"ABC"[j]+'</text>')).join("")+'</g>'+
+      '<path d="M143 113H705M340 21V250M536 21V250" class="ls-guide"/>'+
+      d.samples.map((a,i)=>[0,1,2].map(j=>atom(X(i,j),71,d.z[i][j].toFixed(2),!a.used||j>=d.cols?"ia-closed":i===r?"ls-key":"",
+        'data-ia-input="'+i+','+j+'"')).join("")+[0,1,2].map(j=>{
+        const visible=i<f&&!(animate&&i===r),off=!a.used||j>=d.cols;
+        return atom(X(i,j),147,off?"×":visible?fmt(a.probabilities[j]):"·",off?"ia-closed":visible?"ls-key":"",
+           'data-ia-p="'+i+','+j+'"');
+      }).join("")+'<text class="ia-loss" data-ia-loss="'+i+'" x="'+X(i,1)+'" y="195">'+
+        (a.used?(i<f&&!(animate&&i===r)?fmt(a.loss):"·"):"不计入")+'</text>'+
+      a.gradient.map((g,j)=>atom(X(i,j),238,f===4?fmt(g):"·",!a.used||j>=d.cols?"ia-closed":"",
+        'data-ia-grad="'+i+','+j+'"')).join("")).join("");
+    const mode=E("ia-mode").value;
+    E("ia-note").textContent=f===0?"先比较上排：输入 logits 不变，A / B / C 的列位置也不变。× 表示该位置不参与，不是观察到概率为零。":
+      f===4?"平均损失 "+fmt(d.mean)+"。"+(mode==="skip"?"C 目标行的梯度全是 0，但 A、B 行的 C 列梯度仍为正：C 仍在它们的 softmax 分母里。":
+      mode==="slice"?"这次 C 列的梯度也为 0，因为有效行只在 A、B 两列上做 softmax。":"三行和三列均参与；每一行只对整行的真实目标计一笔损失。"):
+      !row.used?"目标为 C 的整行被忽略：没有损失贡献，也不增加均值分母。":
+      "目标 "+"ABC"[r]+"：当前在 "+d.cols+" 类上归一化；"+(row.probabilities[2]===null?"C 不在分母。":"C 仍在分母，p(C) = "+probabilities(row,r)+"。")+
+        (!animate?" 该行损失 −log p(目标) = "+fmt(row.loss)+"。":"");
+    if(!animate)return;
+    const movers=row.probabilities.flatMap((p,j)=>{
+      if(p===null)return [];
+      const g=document.createElementNS("http://www.w3.org/2000/svg","g");
+      g.classList.add("ls-chip","p","ia-moving");g.dataset.column=j;
+      g.innerHTML='<rect x="-24" y="-13" width="48" height="26" rx="3"/><text y="1" dominant-baseline="central"></text>';
+      svg.append(g);return [{g,p,j}];
+    });
+    let origin;
+    function move(now){
+      if(!movers[0]?.g.isConnected)return;
+      origin??=now;
+      const t=Math.min(1,(now-origin)/540),u=t*t*(3-2*t);
+      for(const {g,p,j} of movers){
+        g.setAttribute("transform","translate("+X(r,j)+" "+(71+76*u)+")");
+        g.querySelector("text").textContent=t<.47?d.z[r][j].toFixed(2):t<.68?"eˣ / Σ":fmt(p);
+      }
+      if(t<1)ticket=requestAnimationFrame(move);else paint(frame);
+    }
+    ticket=requestAnimationFrame(move);
+  }
+  const t=connectTimeline({prefix:"ia",playId:"ia-play",prevId:"ia-prev",nextId:"ia-next",position:()=>f,end:()=>4,
+    render:paint,advance:i=>paint(i,true),interval:850,holdLast:true,label:i=>labels[i],
+    onStart:()=>framePlayback(panel),onPause:()=>paint(f)});
+  function choose(){
+    const mode=E("ia-mode").value;
+    d=traceIgnoreAxis(mode,E("ia-score").value==="1");t.seek(0);
+    const input=mode==="slice"?"logits = z[:2, :2]\ntarget = y[:2]\nopts = {}":
+      "logits = z\ntarget = y\nopts = "+(mode==="skip"?"dict(ignore_index=2)":"{}");
+    E("ia-code").textContent="import torch\nfrom torch.nn import functional as F\nz = torch.tensor("+JSON.stringify(d.z)+
+      ", dtype=torch.float64, requires_grad=True)\ny = torch.tensor([0, 1, 2])\n"+input+
+      "\nprint('p:', logits.detach().softmax(dim=1))\nprint('rows:', F.cross_entropy(logits, target, reduction='none', **opts))\n"+
+      "loss = F.cross_entropy(logits, target, **opts)\nloss.backward()\nprint('mean:', loss.item(), 'grad:', z.grad)";
+  }
+  E("ia-mode").onchange=E("ia-score").onchange=choose;
+  detail.ontoggle=()=>{if(!detail.open){t.pause();paint(f)}};
+  choose();return t;
+}
+
 function setupLossMean(){
   E("cnn-stack").innerHTML=stackLenses("mean")+`
 <section class="cnn-stack-sheet" id="mean-player" aria-labelledby="mean-title">
@@ -5652,6 +5757,7 @@ function setupLossMean(){
 <p class="head-detail" id="mean-summary" aria-live="polite"></p>
 <div class="stack-transport"><button id="mean-prev">上一步</button><button class="primary" id="mean-play">连续播放</button><button id="mean-next">下一步</button>${timelineMarkup("mean")}</div></section>
 <details class="stack-code" id="ls-detail"><summary>进阶 · 标签平滑会改变哪个方向的梯度？</summary><section id="ls-player" class="epoch-panel" aria-labelledby="ls-title"></section></details>
+<details class="stack-code" id="ia-detail"><summary>进阶 · 忽略目标行，为什么还会更新 C 列？</summary><section id="ia-player" class="epoch-panel" aria-labelledby="ia-title"></section></details>
 <details class="stack-code mean-detail-table"><summary>查看逐行数值：logits、损失和梯度</summary><table class="stable-board mean-board" aria-label="交叉熵逐样本贡献"><thead><tr><th>样本 / logits</th><th>标签</th><th>权重</th><th>加权损失</th><th>平均损失回传到 logits</th></tr></thead><tbody id="mean-values"></tbody></table></details>
 <details class="stack-code"><summary>PyTorch 对照：逐样本、求和、平均和梯度</summary><pre><code id="mean-code"></code></pre><p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.CrossEntropyLoss.html">CrossEntropyLoss 官方文档</a></p></details>`;
   const steps=["读 logits 与标签","算各样本的贡献","分流到两个汇总槽","计算分母与均值","查看梯度"];
@@ -5705,11 +5811,11 @@ function setupLossMean(){
   }
   const t=connectTimeline({prefix:"mean",playId:"mean-play",prevId:"mean-prev",nextId:"mean-next",position:()=>step,end:()=>4,render:view,interval:920,label:i=>steps[i],
     onStart:()=>{if(E("mean-player").getBoundingClientRect().bottom>innerHeight)framePlayback(E("mean-player"))}});
-  const smoothing=setupSmoothing();
+  const smoothing=setupSmoothing(),ignoreAxis=setupIgnoreAxis();
   E("mean-stages").querySelectorAll("button").forEach((b,i)=>b.onclick=()=>t.seek(i));
   E("mean-mask").onchange=E("mean-path").onchange=E("mean-weight").onchange=()=>{t.pause();t.seek(step)};
   for(const [key,setup] of [["stack",setupCnnStack],["head",setupCnnHead],["pool",setupPoolGrad],["stable",setupCnnStable]])
-    E("lens-"+key).onclick=()=>{t.pause();setup();E("lens-"+key).focus()};
+    E("lens-"+key).onclick=()=>{t.pause();smoothing.pause();ignoreAxis.pause();setup();E("lens-"+key).focus()};
   view(0);
 }
 
