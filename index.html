@@ -1450,6 +1450,16 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .unpool-map .maxu-quiet{opacity:.76}
 .unpool-map .maxu-join{fill:none;stroke:var(--accent);stroke-width:1}
 .unpool-map .maxu-flying rect{fill:var(--mint);stroke:var(--accent);stroke-width:2}
+.ceilp-map{display:block;width:100%;max-height:266px;background:var(--wash);border:1px solid var(--line);border-radius:5px;margin:9px 0}
+.ceilp-map rect{fill:var(--surface);stroke:var(--line)}
+.ceilp-map text{fill:var(--ink);font:600 14px var(--mono);text-anchor:middle}
+.ceilp-map .labels text{font-size:13px;fill:var(--muted)}
+.ceilp-map .arrow{fill:none;stroke:var(--line);stroke-width:1.5}
+.ceilp-map .outside{fill:none;stroke:var(--muted);stroke-dasharray:3 3;opacity:.5}
+.ceilp-map .skipped,.ceilp-map .skipped+text{opacity:.45}
+.ceilp-map .window{fill:none;stroke:var(--accent);stroke-width:2;pointer-events:none}
+.ceilp-map .picked,.ceilp-map .moving rect{fill:var(--mint);stroke:var(--accent);stroke-width:1.5}
+#ceilp-player{scroll-margin-top:62px}
 #maxu-player{scroll-margin-top:62px}
 </style>
 </head>
@@ -5193,6 +5203,91 @@ function setupMaxUnpool(){
   render(0);return transport;
 }
 
+// This fixture isolates the last pooling window: padding=0, dilation=1,
+// kernel=stride=2. Nothing outside the original feature map can win.
+function traceCeilPool(ceil=false){
+  const x=[[-6,-2,-8,-5,-4],[-9,-7,-1,-8,-3],[-5,-6,-4,-9,-7]];
+  const H=x.length,W=x[0].length,oh=(ceil?Math.ceil:Math.floor)(H/2),ow=(ceil?Math.ceil:Math.floor)(W/2);
+  const windows=[];
+  for(let r=0;r<oh;r++)for(let c=0;c<ow;c++){
+    const cells=[];
+    for(let i=2*r;i<Math.min(2*r+2,H);i++)for(let j=2*c;j<Math.min(2*c+2,W);j++)cells.push({i,j,value:x[i][j]});
+    const winner=cells.reduce((a,b)=>b.value>a.value?b:a);
+    windows.push({r,c,n:cells.length,winner});
+  }
+  return {x,oh,ow,windows};
+}
+function setupCeilPool(){
+  const stage=E("ceilp-player"),detail=E("ceilp-detail");
+  stage.innerHTML='<header class="stack-head"><div><span class="micro">MAX POOL / BORDER WINDOWS</span>'+
+    '<h2 id="ceilp-title">最后一小格，池化时会被丢掉吗？</h2></div>'+
+    '<div class="head-controls"><label>边缘规则 <select id="ceilp-mode"><option value="floor">floor · 只取完整窗口</option>'+
+    '<option value="ceil" selected>ceil · 保留尾部窗口</option></select></label></div></header>'+
+    '<p class="stack-note">同一张 3 × 5 特征图，窗口和步幅都是 2；无显式 padding。所有输入都是负数，看看右下角会不会凭空出现 0。</p>'+
+    '<svg id="ceilp-svg" class="ceilp-map" viewBox="0 0 660 210" role="img" aria-label="池化窗口从输入格取最大值并送到输出格。"></svg>'+
+    '<p class="head-detail" id="ceilp-note"></p>'+
+    '<div class="stack-transport"><button id="ceilp-prev">上一步</button><button id="ceilp-play" class="primary">连续播放</button>'+
+    '<button id="ceilp-next">下一步</button>'+timelineMarkup("ceilp")+'</div>'+
+    '<details class="stack-code"><summary>PyTorch 对照：比较两种输出的形状、数值与索引</summary>'+
+    '<pre><code id="ceilp-code"></code></pre><p><a href="https://docs.pytorch.org/docs/2.6/generated/torch.nn.MaxPool2d.html">MaxPool2d 文档</a></p></details>';
+  const svg=E("ceilp-svg"),reduce=matchMedia("(prefers-reduced-motion: reduce)");
+  let frame=0,data=traceCeilPool(true),ticket=0;
+  const inAt=(i,j)=>[119+j*34,74+i*34],outAt=(r,c)=>[453+c*34,94+r*34];
+  const cell=(p,v,cls="",tag="")=>'<g transform="translate('+p.join(" ")+')" '+tag+'><rect class="'+cls+
+    '" x="-15" y="-15" width="30" height="30" rx="3"/><text y="1" dominant-baseline="central">'+v+'</text></g>';
+  function render(f,move=false){
+    cancelAnimationFrame(ticket);frame=f;
+    const w=data.windows[f-1],win=w?.winner,fly=Boolean(w&&move&&!reduce.matches);
+    const rows=data.x.length,cols=data.x[0].length;
+    const extras=Array.from({length:rows+1},(_,i)=>Array.from({length:cols+1},(_,j)=>{
+      if(i<rows&&j<cols)return "";
+      return data.ow===3?cell(inAt(i,j),"×","outside"):"";
+    }).join("")).join("");
+    let windowFrame="";
+    if(w){
+      const [x,y]=inAt(2*w.r,2*w.c);
+      windowFrame='<rect class="window" x="'+(x-18)+'" y="'+(y-18)+'" width="70" height="70" rx="5"/>';
+    }
+    svg.innerHTML='<g class="labels"><text x="187" y="29">输入 · 3 × 5</text><text x="491" y="29">输出 · '+data.oh+' × '+data.ow+'</text>'+
+      '<text x="193" y="199">'+(data.ow===3?'虚线格 × 不参与取最大值':'淡色边缘没有完整窗口')+'</text></g>'+
+      '<path class="arrow" d="M324 109h67m-7-6 7 6-7 6"/>'+
+      data.x.map((row,i)=>row.map((v,j)=>cell(inAt(i,j),v,
+        win&&win.i===i&&win.j===j?"picked":data.ow===2&&(i>=2||j>=4)?"skipped":"")).join("")).join("")+extras+windowFrame+
+      data.windows.map((q,k)=>cell(outAt(q.r,q.c),k<f&&!(fly&&k===f-1)?q.winner.value:"·",k===f-1?"picked":"",
+        'data-ceilp-output="'+k+'"')).join("");
+    E("ceilp-note").textContent=!w?(data.ow===3?
+      "ceil：起点仍在图内就保留窗口。右下角只有一个实格，最大值仍然为负数。":
+      "floor：只收完整的 2 × 2 窗口。最后一行和最后一列没有读到。"):
+      "输出 ("+w.r+", "+w.c+")：这格窗口读到 "+w.n+" 个实值 → 最大值 "+win.value+
+      "，来自输入 ("+win.i+", "+win.j+")。"+(w.n<4?"越界格被排除，不补 0。":"");
+    if(!fly)return;
+    const ns="http://www.w3.org/2000/svg",g=document.createElementNS(ns,"g");
+    g.id="ceilp-moving";g.classList.add("moving");
+    g.innerHTML='<rect x="-15" y="-15" width="30" height="30" rx="3"/><text y="1" dominant-baseline="central">'+win.value+'</text>';
+    const [x,y]=inAt(win.i,win.j),[a,b]=outAt(w.r,w.c);
+    g.setAttribute("transform","translate("+x+" "+y+")");
+    svg.append(g);
+    let first;
+    function tick(now){
+      if(!g.isConnected)return;
+      first??=now;
+      const t=Math.min(1,(now-first)/530),p=t*t*(3-2*t);
+      g.setAttribute("transform","translate("+(x+(a-x)*p)+" "+(y+(b-y)*p-17*Math.sin(Math.PI*t))+")");
+      if(t===1)render(f);else ticket=requestAnimationFrame(tick);
+    }
+    ticket=requestAnimationFrame(tick);
+  }
+  const transport=connectTimeline({prefix:"ceilp",playId:"ceilp-play",prevId:"ceilp-prev",nextId:"ceilp-next",
+    position:()=>frame,end:()=>data.windows.length,label:f=>f?"窗口 "+f:"输入与边缘",
+    render,advance:f=>render(f,true),interval:820,holdLast:true,onPause:()=>render(frame),onStart:()=>framePlayback(stage)});
+  E("ceilp-mode").onchange=()=>{data=traceCeilPool(E("ceilp-mode").value==="ceil");transport.seek(0)};
+  E("ceilp-code").textContent="import torch\nfrom torch import nn\nx = torch.tensor("+JSON.stringify(data.x)+", dtype=torch.float64)[None, None]\n"+
+    "for keep_tail in (False, True):\n    pool = nn.MaxPool2d(2, stride=2, ceil_mode=keep_tail, return_indices=True)\n"+
+    "    y, idx = pool(x)\n    print(keep_tail, y.shape, y[0, 0], idx[0, 0])\n    assert (y < 0).all()";
+  detail.ontoggle=()=>{if(!detail.open){transport.pause();render(frame)}};
+  render(0);return transport;
+}
+
 function setupPoolGrad(){
   E("cnn-stack").innerHTML=stackLenses("pool")+
     '<section class="cnn-stack-sheet" id="cnn-pool-player" aria-labelledby="pool-title">'+
@@ -5207,6 +5302,7 @@ function setupPoolGrad(){
     '<div class="head-detail" id="pool-window-copy"></div>'+
     '<div class="stack-transport"><button id="pool-prev">上一步</button><button class="primary" id="pool-play">连续播放</button><button id="pool-next">下一步</button>'+timelineMarkup("pool")+'</div>'+
     '<p class="stack-note"><span id="pool-kind-note"></span></p></section>'+
+    '<details class="stack-code" id="ceilp-detail"><summary>进阶 · 奇数边缘怎么池化？</summary><section id="ceilp-player" class="epoch-panel" aria-labelledby="ceilp-title"></section></details>'+
     '<details class="stack-code" id="maxu-detail"><summary>进阶 · 反池化能不能恢复原图？</summary><section id="maxu-player" class="epoch-panel"></section></details>'+
     '<details class="stack-code" id="ap-detail"><summary>进阶 · 自适应平均池化为什么会重叠？</summary><section id="ap-player" class="epoch-panel"></section></details>'+
     '<details class="stack-code"><summary>PyTorch 对照：复现当前算子和 backward</summary><pre><code id="pool-demo-code"></code></pre>'+
@@ -5320,8 +5416,8 @@ function setupPoolGrad(){
   E("pool-kind").onchange=()=>{
     kind=E("pool-kind").value; data=tracePoolGrad(stride,tie,kind);t.seek(frame);snippet();
   };
-  const adaptive=setupAdaptivePool(),unpool=setupMaxUnpool();
-  const pause=()=>{t.pause();adaptive.pause();unpool.pause()};
+  const adaptive=setupAdaptivePool(),unpool=setupMaxUnpool(),ceilPool=setupCeilPool();
+  const pause=()=>{t.pause();adaptive.pause();unpool.pause();ceilPool.pause()};
   E("lens-stack").onclick=()=>{pause();setupCnnStack();E("lens-stack").focus()};
   E("lens-head").onclick=()=>{pause();setupCnnHead();E("lens-head").focus()};
   E("lens-mean").onclick=()=>{pause();setupLossMean();E("lens-mean").focus()};
