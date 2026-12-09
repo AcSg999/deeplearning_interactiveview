@@ -1444,7 +1444,9 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 #px-map .px-small{fill:var(--muted);font-size:10px}
 #px-map .px-hot rect,#px-motion rect{fill:var(--mint);stroke:var(--accent)}
 #px-map .px-mark rect{stroke:var(--violet);stroke-width:2}
-#in-chart .in-focus rect,#in-chart .in-active rect{fill:var(--mint);stroke:var(--accent)}
+#rms-chart #rms-cells text{font-size:11px}
+#rms-chart [data-rms-numerator]{fill:var(--muted)}
+#rms-chart .in-active rect,#in-chart .in-focus rect,#in-chart .in-active rect{fill:var(--mint);stroke:var(--accent)}
 #in-chart .in-change rect{stroke:var(--violet);stroke-width:2}
 #in-result{fill:var(--accent);font-size:16px}
 .unpool-map rect{fill:var(--surface);stroke:var(--line)}
@@ -8702,17 +8704,97 @@ function setupInstanceLab(host){
   build();paint();
 }
 
+// Both methods normalize the same four features, with learned affine disabled.
+function rmsTrace(kind,shift){
+  const ref=[-2,0,1,5];
+  const x=ref.map(v=>shift==="add"?v+6:shift==="scale"?v*3:shift==="flat"?6:v);
+  const mean=x.reduce((a,b)=>a+b)/x.length;
+  const numer=x.map(v=>kind==="ln"?v-mean:v);
+  const energy=numer.map(v=>v*v);
+  const den=Math.sqrt(energy.reduce((a,b)=>a+b)/energy.length+1e-5);
+  return {x,mean,numer,energy,den,y:numer.map(v=>v/den)};
+}
+function setupRmsLab(host){
+  host.innerHTML='<section id="rms-panel" class="cnn-stack-sheet" aria-labelledby="rms-title"><header class="stack-head"><div><span class="micro">NORMALIZATION / RMS</span><h2 id="rms-title">归一化之前，要不要减均值？</h2></div><div class="head-controls"><label>输入实验<select id="rms-shift"><option value="add">每项 +6</option><option value="scale">每项 ×3</option><option value="flat">全为 6</option><option value="none">不变</option></select></label></div></header>'+
+    '<p class="stack-note">两个方法都处理同一个四维向量。沿同一列跟踪特征：上排是原数，中排准备分子，下排得到结果。</p>'+
+    '<svg id="rms-chart" class="unpool-map" viewBox="0 0 740 245" role="img" aria-labelledby="rms-visual rms-desc"><title id="rms-visual">LayerNorm 与 RMSNorm 对照</title><desc id="rms-desc"></desc><g id="rms-grid"></g><g id="rms-cells" aria-hidden="true"></g></svg>'+
+    '<p id="rms-note" class="head-detail" aria-live="polite"></p><div class="stack-transport"><button id="rms-prev">上一步</button><button id="rms-play" class="primary">连续播放</button><button id="rms-next">下一步</button>'+timelineMarkup("rms")+'</div></section>'+
+    '<details class="stack-code"><summary>PyTorch：复现两组结果</summary><pre><code id="rms-code"></code></pre><p>禁用可学习仿射，共用 ε=10⁻⁵。<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.LayerNorm.html">LayerNorm</a> 除以中心化后向量的 RMS；<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.RMSNorm.html">RMSNorm</a> 直接除以原向量的 RMS。两者都沿最后一维计算。</p></details>';
+  const range=E("rms-seek"),play=E("rms-play"),pref=matchMedia("(prefers-reduced-motion: reduce)");
+  const fmt=n=>String(Number(n.toFixed(3))),modes=["ln","rms"];
+  const px=(j,i)=>157+345*j+42*i;
+  const t=(x,y,v,attr="")=>'<text x="'+x+'" y="'+y+'" '+attr+'>'+v+'</text>';
+  const box=(x,y,id)=>'<g id="rms-cell-'+id+'" class="in-active" transform="translate('+x+' '+y+')"><rect width="39" height="24" x="-19.5" y="-13" rx="3"/><text y="4"></text></g>';
+  const ease=(p,a,b)=>{const v=Math.max(0,Math.min(1,(p-a)/(b-a)));return v*v*(3-2*v)};
+  let q,before,shift,p=0,start,raf,running=false,last="";
+  function build(){
+    shift=E("rms-shift").value;
+    q=modes.map(m=>rmsTrace(m,shift));before=modes.map(m=>rmsTrace(m,"none"));
+    let svg='<path d="M373 7V235" stroke="var(--line)"/>';
+    let movers="";
+    for(let j=0;j<2;j++){
+      const x=px(j,0)+63,caption=px(j,0)-47;
+      svg+=t(x,19,j?"RMSNorm · 不减均值":"LayerNorm · 减均值");
+      svg+=t(caption,50,"输入")+t(caption,111,"分子")+t(caption,204,"结果");
+      svg+=t(x,151,"",'id="rms-den-'+j+'"');
+      svg+=t(x,233,"",'id="rms-ref-'+j+'"');
+      for(let i=0;i<4;i++){
+        const X=px(j,i);
+        svg+='<path d="M'+X+' 62v128" stroke="var(--line)" stroke-dasharray="3 5"/>';
+        svg+=t(X,51,q[j].x[i]);
+        svg+=t(X,111,fmt(q[j].numer[i]),'data-rms-numerator id="rms-num-'+j+'-'+i+'"');
+        movers+=box(X,48,j+"-"+i);
+      }
+    }
+    E("rms-grid").innerHTML=svg;E("rms-cells").innerHTML=movers;
+    E("rms-code").textContent="import torch\nx = torch.tensor("+JSON.stringify(q[0].x)+", dtype=torch.float64)\nln = torch.nn.LayerNorm(4, eps=1e-5, elementwise_affine=False)\nrms = torch.nn.RMSNorm(4, eps=1e-5, elementwise_affine=False)\nprint(ln(x))\nprint(rms(x))";
+  }
+  function paint(){
+    const a=ease(p,12,37),b=ease(p,63,87);
+    for(let j=0;j<2;j++){
+      for(let i=0;i<4;i++){
+        E("rms-num-"+j+"-"+i).style.visibility=p>=68?"visible":"hidden";
+        const d=E("rms-cell-"+j+"-"+i);d.style.visibility=p<10?"hidden":"visible";
+        d.setAttribute("transform","translate("+px(j,i)+" "+(48+60*a+93*b)+")");
+        d.lastElementChild.textContent=fmt(p>=85?q[j].y[i]:p>=37?q[j].numer[i]:q[j].x[i]);
+      }
+      const d=q[j],energy=d.energy.reduce((a,b)=>a+b)/4;
+      E("rms-den-"+j).textContent=p<39?"":p<59?"平方均值 = "+fmt(energy):"除以 √("+fmt(energy)+" + ε) ≈ "+fmt(d.den);
+      E("rms-ref-"+j).textContent=p<87?"":"原向量输出：["+before[j].y.map(fmt).join(", ")+"]";
+    }
+    const conclusion={add:"整体 +6：LayerNorm 的输出不变；RMSNorm 未去掉这个整体偏移，输出改变。",scale:"整体乘正数：两种输出都近似不变。ε 也在分母里，所以并非严格相等。",flat:"全为同一个正数：中心化后全零，LayerNorm 输出零；RMSNorm 输出接近 1。",none:"未改输入：两者仍不同，因为原向量均值不为零。"}[shift];
+    const msg=p<12?"两路收到相同输入。":p<39?"左路每个特征减去 μ = "+fmt(q[0].mean)+"；右路保留原值。":p<63?"各路只用自己这一排的四个分子：平方、取均值，加 ε 后开根。":p<87?"每个分子用所在路的同一个分母缩放，沿原特征列传到输出。":conclusion;
+    if(last!==msg){E("rms-note").textContent=msg;E("rms-desc").textContent=msg;last=msg}
+    range.max=100;range.value=Math.round(p);range.nextElementSibling.textContent=Math.round(p)+"%";
+    range.setAttribute("aria-valuetext",Math.round(p)+"%；"+msg);
+    play.textContent=running?"暂停":p===100?"重播":"连续播放";
+    E("rms-prev").disabled=p===0;E("rms-next").disabled=p===100;
+  }
+  function stop(){running=false;cancelAnimationFrame(raf);if(activeTimeline===stop)activeTimeline=null;paint()}
+  function seek(v){p=v;stop()}
+  function tick(t){p=Math.min(100,(t-start)/47);paint();if(p<100&&E("rms-panel")?.isConnected&&!host.closest("[hidden]"))raf=requestAnimationFrame(tick);else stop()}
+  play.onclick=()=>{if(running){stop();return}activeTimeline?.();if(pref.matches){seek(100);return}
+    if(p===100)p=0;framePlayback(E("rms-panel"));running=true;activeTimeline=stop;start=performance.now()-47*p;paint();raf=requestAnimationFrame(tick)};
+  range.onpointerdown=stop;range.oninput=()=>seek(+range.value);
+  const marks=[0,12,39,63,87,100];
+  E("rms-prev").onclick=()=>seek([...marks].reverse().find(x=>x<p-.1)??0);
+  E("rms-next").onclick=()=>seek(marks.find(x=>x>p+.1)??100);
+  E("rms-shift").onchange=()=>{build();seek(0)};
+  build();paint();
+}
 function setupBatchNorm(mode="running"){
   const root=E("resnet-bn");
   activeTimeline?.();
-  root.innerHTML='<div class="mlp-lenses" role="group" aria-label="归一化实验"><button id="bn-lens-running" aria-pressed="'+(mode==="running")+'">运行统计</button><button id="bn-lens-axes" aria-pressed="'+(mode==="axes")+'">统计范围</button><button id="bn-lens-fold" aria-pressed="'+(mode==="fold")+'">推理折叠</button><button id="bn-lens-gradient" aria-pressed="'+(mode==="gradient")+'">单点反传</button><button id="bn-lens-instance" aria-pressed="'+(mode==="instance")+'">实例归一化</button></div><div id="bn-lesson"></div>';
+  root.innerHTML='<div class="mlp-lenses" role="group" aria-label="归一化实验"><button id="bn-lens-running" aria-pressed="'+(mode==="running")+'">运行统计</button><button id="bn-lens-axes" aria-pressed="'+(mode==="axes")+'">统计范围</button><button id="bn-lens-fold" aria-pressed="'+(mode==="fold")+'">推理折叠</button><button id="bn-lens-gradient" aria-pressed="'+(mode==="gradient")+'">单点反传</button><button id="bn-lens-instance" aria-pressed="'+(mode==="instance")+'">实例归一化</button><button id="bn-lens-rms" aria-pressed="'+(mode==="rms")+'">RMSNorm</button></div><div id="bn-lesson"></div>';
   E("bn-lens-running").onclick=()=>{if(mode!=="running"){setupBatchNorm("running");E("bn-lens-running").focus()}};
   E("bn-lens-axes").onclick=()=>{if(mode!=="axes"){setupBatchNorm("axes");E("bn-lens-axes").focus()}};
   E("bn-lens-fold").onclick=()=>{if(mode!=="fold"){setupBatchNorm("fold");E("bn-lens-fold").focus()}};
   E("bn-lens-gradient").onclick=()=>{if(mode!=="gradient"){setupBatchNorm("gradient");E("bn-lens-gradient").focus()}};
+  E("bn-lens-rms").onclick=()=>{if(mode!=="rms"){setupBatchNorm("rms");E("bn-lens-rms").focus()}};
   E("bn-lens-instance").onclick=()=>{if(mode!=="instance"){setupBatchNorm("instance");E("bn-lens-instance").focus()}};
   const el=E("bn-lesson");
   if(mode==="instance"){setupInstanceLab(el);return}
+  if(mode==="rms"){setupRmsLab(el);return}
   if(mode==="gradient"){setupBatchNormGradient(el);return}
   if(mode==="fold"){setupBatchNormFold(el);return}
   if(mode==="axes"){setupNormAxes(el);return}
