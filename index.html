@@ -1427,6 +1427,18 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .ta-token rect{fill:var(--accent)}.ta-token.minus rect{fill:var(--violet)}.ta-token.drop rect{fill:var(--amber)}
 .ta-token text{fill:var(--surface);font:700 11px var(--mono);text-anchor:middle}
 .ta-caption{min-height:30px;margin:8px 0 2px;font-size:.86rem;color:var(--ink)}
+
+.rgt-chart{display:grid;gap:7px;margin:8px 0}
+.rgt-lane{background:var(--surface);border:1px solid var(--line);padding:6px max(7px,1.2%) 2px}
+.rgt-cap{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;font-size:12px;color:var(--muted)}
+.rgt-cap b{font-size:14px;color:var(--ink)}
+.rgt-cap [data-rgt-b]{margin-inline-start:auto;font:700 12px var(--mono);color:var(--ink)}
+.rgt-lane svg{width:100%;height:clamp(100px,11vw,132px);display:block}
+.rgt-lane svg text{font:11px system-ui;fill:var(--ink)}
+.rgt-lane svg .rgt-num{font:10px var(--mono);fill:var(--muted)}
+.rgt-lane svg path{stroke:var(--line);stroke-width:1.4;fill:none}
+.rgt-lane svg .rgt-gate{stroke:var(--accent);stroke-width:2}
+.rgt-lane svg polyline{fill:none;stroke-width:1.7}
 </style>
 </head>
 <body>
@@ -8535,12 +8547,67 @@ function setupMlpAdam(host){
   E("adam-reset").onclick=()=>{field="c";E("adam-field").value="c";tl.seek(0)};
   paint(0);
 }
+function reluGateTrace(alpha){
+  const x=[-1,0,1],y=[.3,.5,.7],rate=.7,scale=.15;
+  let b=-.45;
+  const sample=(v,i)=>{const z=scale*x[i]+v,m=z>0?1:alpha,h=z>0?z:alpha*z;return {z,m,h,g:2*(h-y[i]),loss:(h-y[i])**2}};
+  const mean=xs=>xs.reduce((a,v)=>a+v,0)/xs.length,loss=v=>mean(x.map((_,i)=>sample(v,i).loss));
+  const out=[{b,loss:loss(b)}];
+  for(let epoch=1;epoch<=5;epoch++){
+    const prior=b,s=x.map((_,i)=>sample(b,i)),db=mean(s.map(v=>v.g*v.m));
+    b-=rate*db;
+    out.push({epoch,prior,b,db,s,loss:loss(b)});
+  }
+  return out;
+}
+globalThis.NNlabReluGateTrace=reluGateTrace;
+function setupReluGate(el){
+  el.innerHTML='<header class="epoch-title"><div><span class="micro">ACTIVATION / GRADIENT GATE</span><h3>同一个负偏置，为什么一个学不动？</h3></div><span id="rgt-badge" class="phase-tag"></span></header>'+
+    '<p class="epoch-intro">两边从同一个 b = −0.45 开始。每轮遍历 x = [−1, 0, 1]、目标 [0.3, 0.5, 0.7]，对三样本平均平方误差做一次 SGD（η = 0.7）。固定输入权重 0.15，只训练 b。</p>'+
+    '<div id="rgt-chart" class="rgt-chart"></div>'+
+    '<div class="epoch-control"><button id="rgt-prev">上一轮</button><button id="rgt-play" class="primary">连续播放</button><button id="rgt-next">下一轮</button>'+timelineMarkup("rgt")+'</div>'+
+    '<p class="epoch-note">图中移动的是中间样本 B 的梯度，右侧才是三条样本汇总后的 ∂L/∂b 和轮末损失。负区有斜率不等于一定学好。<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.LeakyReLU.html">PyTorch LeakyReLU</a></p>';
+  const traces=[reluGateTrace(0),reluGateTrace(.25)],fmt=x=>Math.abs(x)<.0005?"0.000":x.toFixed(3);
+  let at=0;
+  const lane=(t,all,k)=>{
+    const s=t.s?.[1],pass=s&&s.m!==0,end=pass?93:310,ink=k?"var(--accent)":"var(--muted)",coords=all.slice(0,at+1).map((v,i)=>[494+i*16,91-v.loss*147]);
+    const graph=coords.map(p=>p.join(",")).join(" "),last=coords.at(-1);
+    const chip=s?'<g data-gradient-chip="'+k+'" data-go="'+end+'" style="transform:translate('+end+'px,51px)"><circle r="'+(pass?6:4)+'" style="fill:'+ink+'"/><text x="0" y="-11" text-anchor="middle" class="rgt-num" data-incoming style="opacity:0">'+fmt(s.g)+'</text><text x="0" y="-11" text-anchor="middle" class="rgt-num" data-outgoing>'+fmt(s.g*s.m)+'</text></g>':'';
+    return '<section class="rgt-lane"><div class="rgt-cap"><b>'+(!k?"ReLU":"Leaky ReLU")+'</b><span>负半轴斜率 '+(k?"0.25":"0")+'</span><span data-rgt-b="'+t.b+'">b '+(at?fmt(t.prior)+' → ':"")+fmt(t.b)+'</span></div>'+
+      '<svg viewBox="0 0 620 103" role="img" aria-label="'+(!k?"ReLU":"Leaky ReLU")+'，'+(s?"B 的梯度从 "+fmt(s.g)+" 变为 "+fmt(s.g*s.m):"还未开始训练")+'">'+
+      '<path class="rgt-wires" d="M92 51H311M311 51H432M487 13V91H584"/>'+
+      '<path class="rgt-gate" d="M320 30 V72"/><text x="320" y="18" text-anchor="middle">激活门</text>'+
+      '<text x="90" y="18" text-anchor="middle">共享偏置 b</text><text x="423" y="18" text-anchor="middle">B 的上游梯度</text>'+
+      '<text x="90" y="86" text-anchor="middle" class="rgt-num">'+(at?'∂L/∂b = '+fmt(t.db):'等待第一轮')+'</text>'+
+      '<text x="320" y="86" text-anchor="middle" class="rgt-num">'+(s?'B: z = '+fmt(s.z)+' · ×'+s.m:'尚未计算 z')+'</text>'+
+      '<text x="423" y="86" text-anchor="middle" class="rgt-num">'+(s?fmt(s.g):'—')+'</text>'+
+      '<text x="532" y="16" text-anchor="middle">轮末损失</text><polyline points="'+graph+'" style="stroke:'+ink+'"/><circle cx="'+last[0]+'" cy="'+last[1]+'" r="3" style="fill:'+ink+'"/>'+
+      '<text x="537" y="101" text-anchor="middle" class="rgt-num">'+fmt(t.loss)+'</text>'+chip+'</svg></section>';
+  };
+  function draw(i){
+    const previous=at;
+    at=i;E("rgt-badge").textContent=i?"EPOCH "+i+" / 5":"训练前";
+    const chart=E("rgt-chart");
+    chart.innerHTML=traces.map((t,k)=>lane(t[i],t,k)).join("");
+    if(i!==previous+1||matchMedia("(prefers-reduced-motion: reduce)").matches||typeof Element.prototype.animate!=="function")return;
+    for(const [k,g] of Array.from(chart.querySelectorAll("[data-gradient-chip]")).entries()){
+      const x=+g.dataset.go,stop=310,A="translate(432px,51px)",B="translate("+stop+"px,51px)",C="translate("+x+"px,51px)";
+      g.animate([{transform:A,opacity:1},{offset:.44,transform:B,opacity:1},{offset:.57,transform:B,opacity:x===stop?.28:1},{transform:C,opacity:1}],{duration:810,easing:"cubic-bezier(.21,.60,.27,1)"});
+      g.querySelector("[data-incoming]").animate([{opacity:1,offset:0},{opacity:1,offset:.36},{opacity:0,offset:.51},{opacity:0,offset:1}],{duration:810});
+      g.querySelector("[data-outgoing]").animate([{opacity:0,offset:0},{opacity:0,offset:.44},{opacity:1,offset:.58},{opacity:1,offset:1}],{duration:810});
+      if(x!==stop)chart.querySelectorAll("[data-rgt-b]")[k].animate([{opacity:.27,offset:0},{opacity:.27,offset:.8},{opacity:1}],{duration:900});
+    }
+  }
+  connectTimeline({prefix:"rgt",playId:"rgt-play",prevId:"rgt-prev",nextId:"rgt-next",position:()=>at,end:()=>5,
+    render:draw,label:i=>i?"第 "+i+" 轮":"初始",interval:1420,onStart:()=>framePlayback(el)});
+  draw(0);
+}
 function setupMlpEpochs(){
   const lab=E("lab");
   const manual=lab.querySelector(".lab");
   const header=lab.querySelector(".lab-lead");
   header.insertAdjacentHTML("afterend",'<div class="mlp-lenses" role="group" aria-label="选择实验">'+
-    '<button id="show-epochs" aria-pressed="true">连续训练 · 5 个 epoch</button><button id="show-step" aria-pressed="false">拆解一步 · 前向与反向</button><button id="show-reduction" aria-pressed="false">合成一批 · mean / sum</button><button id="show-bias" aria-pressed="false">学习率 · 走多远</button><button id="show-momentum" aria-pressed="false">动量 · 跨轮缓冲</button><button id="show-adam" aria-pressed="false">Adam · 初值校正</button></div>'+
+    '<button id="show-epochs" aria-pressed="true">连续训练 · 5 个 epoch</button><button id="show-step" aria-pressed="false">拆解一步 · 前向与反向</button><button id="show-reduction" aria-pressed="false">合成一批 · mean / sum</button><button id="show-bias" aria-pressed="false">学习率 · 走多远</button><button id="show-momentum" aria-pressed="false">动量 · 跨轮缓冲</button><button id="show-adam" aria-pressed="false">Adam · 初值校正</button><button id="show-activation" aria-pressed="false">反传 · 激活门</button></div>'+
     '<section id="epoch-panel" class="sim-card epoch-panel" aria-label="MLP 五轮训练">'+
     '<div class="epoch-title"><div><span class="micro">训练实验 / MLP</span><h3>同一组参数，五次遍历</h3></div><span class="phase-tag" id="epoch-badge"></span></div>'+
     '<p class="epoch-intro">每轮按 A → B → C 遍历三条样本。每条样本更新一次；轮末用同一组参数对三条样本重新求平均损失，不更新。</p>'+
@@ -8552,7 +8619,7 @@ function setupMlpEpochs(){
     '<section id="red-player" class="sim-card epoch-panel" aria-label="小批量损失归约" hidden></section>'+
     '<section id="bias-player" class="sim-card epoch-panel" aria-label="一维偏置的学习率对照" hidden></section>'+
     '<section id="mom-player" class="sim-card epoch-panel" aria-label="MLP 动量比较" hidden></section>'+
-    '<section id="adam-player" class="sim-card epoch-panel" aria-label="Adam 初值校正比较" hidden></section>');
+    '<section id="adam-player" class="sim-card epoch-panel" aria-label="Adam 初值校正比较" hidden></section><section id="rgt-player" class="sim-card epoch-panel" aria-label="激活门训练对照" hidden></section>');
   header.textContent="先看参数怎样跨轮累积，再放慢，拆开一次更新。";
   const trace=mlpEpochTrace(), points=trace.filter(f=>f.mean!==undefined);
   const max=points[0].mean, fmt4=x=>x.toFixed(4);
@@ -8584,14 +8651,14 @@ function setupMlpEpochs(){
     }});
   const panel=E("epoch-panel");
   const reduction=E("red-player"),bias=E("bias-player");
-  setupMlpReduction();setupMlpBiasStudy();setupMlpMomentum(E("mom-player"));setupMlpAdam(E("adam-player"));
+  setupMlpReduction();setupMlpBiasStudy();setupMlpMomentum(E("mom-player"));setupMlpAdam(E("adam-player"));setupReluGate(E("rgt-player"));
   function select(view){
     activeTimeline?.();
-    panel.hidden=view!=="epochs";manual.hidden=view!=="step";reduction.hidden=view!=="reduction";bias.hidden=view!=="bias";E("mom-player").hidden=view!=="momentum";E("adam-player").hidden=view!=="adam";
-    for(const key of ["epochs","step","reduction","bias","momentum","adam"])E("show-"+key).setAttribute("aria-pressed",String(key===view));
+    panel.hidden=view!=="epochs";manual.hidden=view!=="step";reduction.hidden=view!=="reduction";bias.hidden=view!=="bias";E("mom-player").hidden=view!=="momentum";E("adam-player").hidden=view!=="adam";E("rgt-player").hidden=view!=="activation";
+    for(const key of ["epochs","step","reduction","bias","momentum","adam","activation"])E("show-"+key).setAttribute("aria-pressed",String(key===view));
   }
   E("epoch-reset").onclick=()=>epochTimeline.seek(0);
-  for(const key of ["epochs","step","reduction","bias","momentum","adam"])E("show-"+key).onclick=()=>select(key);
+  for(const key of ["epochs","step","reduction","bias","momentum","adam","activation"])E("show-"+key).onclick=()=>select(key);
   select("epochs");
   paintEpoch(0);
 }
