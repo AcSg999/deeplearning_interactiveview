@@ -1169,6 +1169,16 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .lstm-flow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin:7px 0 9px}
 .lstm-flow>.rs-tile{min-height:62px;padding:6px 8px}
 .lstm-flow>.rs-live{padding-top:5px}
+.lstm-flow[data-back]{display:block}
+#lstm-reverse-board{display:block;width:100%;height:auto;max-height:205px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+#lstm-reverse-board .lane{fill:none;stroke:var(--line);stroke-width:1.7}
+#lstm-reverse-board[data-ready=true] .lane{stroke:var(--backward)}
+#lstm-reverse-board .node rect{fill:var(--surface);stroke:var(--line)}
+#lstm-reverse-board .node[data-out] rect{fill:var(--wash);stroke:var(--backward)}
+#lstm-reverse-board text{fill:var(--ink);font:12px var(--mono);text-anchor:middle}
+#lstm-reverse-board .label,#lstm-reverse-board .node .name{fill:var(--muted);font-size:11px}
+#lstm-reverse-board .packet rect{fill:var(--surface);stroke:var(--backward)}
+#lstm-reverse-board .packet text{font-weight:700}
 #lstm-panel .future-row{grid-template-columns:minmax(114px,1.12fr) repeat(3,minmax(0,1fr))}
 #lstm-panel[data-lstm-back] .future-row{grid-template-columns:minmax(114px,1.12fr) repeat(4,minmax(0,1fr))}
 #lstm-panel .future-row b,#lstm-panel .future-row span{padding-top:5px;padding-bottom:5px}
@@ -2957,7 +2967,7 @@ function setupLstmMemory(host){
   let settleLstm=null;
   function endMotion(){
     settleLstm?.();settleLstm=null;
-    for(const packet of host.querySelectorAll("#lstm-board .packet")){
+    for(const packet of host.querySelectorAll("#lstm-board .packet, #lstm-reverse-board .packet")){
       packet.getAnimations().forEach(a=>a.cancel());packet.remove();
     }
   }
@@ -3013,7 +3023,7 @@ function setupLstmMemory(host){
   function paint(j,moving=false){
     endMotion();at=j;
     const flow=E("lstm-flow");flow.toggleAttribute("data-back",reverse);
-    if(reverse){paintBack(j);return}
+    if(reverse){paintBack(j,moving);return}
     const chosen=E("lstm-intervene").checked,base=lstmMemoryTrace(),data=lstmMemoryTrace(chosen),t=Math.floor(at/3),phase=at%3,m=data[t];
     E("lstm-beat").textContent="t = "+(t+1)+" / 3 · "+words[phase];
     const row=(title,key,step)=>'<div class="future-row"><b>'+title+'</b>'+data.map((q,k)=>{
@@ -3031,20 +3041,68 @@ function setupLstmMemory(host){
       t===2&&chosen?"t = 3 的门又按原参数算，但收到不同的 h₂，所以这一步的 c 也可能变化。":
       "h 是经过输出门的读出，c 才是递推的记忆；两者一起传给下一步。";
   }
-  function paintBack(j){
+  function drawBackward(r,show,moving){
+    const active=!!r&&moving&&!matchMedia("(prefers-reduced-motion: reduce)").matches&&typeof Element.prototype.animate==="function";
+    const node=(id,x,y,name,value,out=false)=>'<g class="node" data-node="'+id+'"'+(out?' data-out':'')+' transform="translate('+x+' '+y+')"><rect x="-50" y="-20" width="100" height="40" rx="4"/><text class="name" y="-4">'+name+'</text><text class="value" y="12">'+show(value)+'</text></g>';
+    const add=(x,y)=>'<circle cx="'+x+'" cy="'+y+'" r="12" style="fill:var(--surface);stroke:var(--line)"/><text x="'+x+'" y="'+(y+4)+'">+</text>';
+    const goes=(d)=>'<path marker-end="url(#lstm-back-tip)" class="lane" d="'+d+'"/>';
+    E("lstm-flow").innerHTML='<svg id="lstm-reverse-board" viewBox="0 0 740 215" role="img" aria-label="从右到左汇合梯度，分别回到旧记忆和旧隐藏态" data-ready="'+!!r+'">'+
+      '<defs><marker id="lstm-back-tip" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="var(--muted)"/></marker></defs>'+
+      '<text x="65" y="18" class="label">到上一步</text><text x="668" y="18" class="label">当前步收到</text>'+
+      goes("M618 51H434")+goes("M618 146H577V102Q577 78 553 78H459Q443 78 433 62L428 58")+goes("M406 51H358")+
+      goes("M258 51H122")+goes("M306 71V107")+goes("M618 146H537Q508 146 491 170T446 184H357")+
+      goes("M256 128H226Q208 128 191 143L176 152")+goes("M256 184H228Q202 184 176 163")+goes("M150 157H119")+
+      add(419,51)+add(164,157)+
+      node("inC",668,51,"后一步给 c",r?.inC??0)+node("inH",668,146,"到达 h",r?.inH??1)+
+      node("totalC",307,51,"合并后 ∂J/∂c",r&&!active?r.totalC:null)+
+      node("gateIH",306,128,"经 i、f、g",r?.viaGates??null)+node("outputGate",306,184,"经输出门 o",r?.viaOutput??null)+
+      node("prevC",68,51,"旧 c 的梯度",r&&!active?r.prevC:null,true)+node("prevH",68,157,"旧 h 的梯度",r&&!active?r.prevH:null,true)+
+      '<text class="label" x="193" y="43">× f'+(r?' = '+show(r.forget):'')+'</text><text class="label" x="505" y="101">h → c：'+show(r?.viaRead??null)+'</text>'+
+      '<g class="packets" aria-hidden="true"></g></svg>';
+    if(!active)return;
+    const board=E("lstm-reverse-board"),packets=board.querySelector(".packets");
+    function place(name,value){board.querySelector('[data-node="'+name+'"] .value').textContent=show(value)}
+    const rows=Object.fromEntries(["prevC","prevH"].map(k=>[k,host.querySelector('[data-lstm-back-state="'+k+':'+r.t+'"] code')]));
+    for(const e of Object.values(rows))e.textContent="·";
+    function write(name){
+      place(name,r[name]);if(rows[name])rows[name].textContent=show(r[name]);
+    }
+    settleLstm=()=>["totalC","prevC","prevH"].forEach(write);
+    const moves=[
+      ["future-c",r.inC,[[610,51],[524,51],[419,51]],0,242],
+      ["from-h",r.viaRead,[[552,78],[470,78],[419,51]],0,242],
+      ["total-c",r.totalC,[[419,51],[373,51],[307,51]],244,165,"totalC"],
+      ["gate-o",r.viaOutput,[[255,184],[207,180],[164,157]],303,222],
+      ["gates-ifg",r.viaGates,[[255,128],[208,136],[164,157]],420,186],
+      ["to-c",r.prevC,[[257,51],[191,51],[68,51]],421,301,"prevC"],
+      ["to-h",r.prevH,[[164,157],[121,157],[68,157]],609,162,"prevH"]
+    ];
+    for(const [kind,value,[[x,y],[mx,my],[ex,ey]],delay,duration,done] of moves){
+      const chip=document.createElementNS("http://www.w3.org/2000/svg","g");
+      chip.setAttribute("class","packet");chip.dataset.kind=kind;
+      chip.innerHTML='<rect x="-28" y="-12" width="56" height="24" rx="4"/><text y="4">'+show(value)+'</text>';
+      packets.append(chip);
+      const xy=(a,b)=>"translate("+a+"px,"+b+"px)";
+      chip.animate([{transform:xy(x,y),opacity:0},{transform:xy(x,y),opacity:1,offset:.10},
+        {transform:xy(mx,my),opacity:1,offset:.54},{transform:xy(ex,ey),opacity:1,offset:.9},
+        {transform:xy(ex,ey),opacity:0}],{duration,delay,fill:"both",easing:"ease-in-out"}).onfinish=()=>{
+        if(!chip.isConnected)return;
+        chip.remove();if(done)write(done);if(done==="prevH")settleLstm=null;
+      };
+    }
+  }
+  function paintBack(j,moving){
     const rows=lstmBackwardTrace(E("lstm-intervene").checked),r=j?rows[j-1]:null;
     const display=v=>v!==0&&Math.abs(v)<.001?v.toExponential(1).replaceAll("-","−"):fmt(v),show=v=>v===null?"·":display(v);
-    const tile=(title,op,value)=>'<section class="rs-tile'+(value!==null?' rs-live':'')+'"><b>'+title+'</b><small>'+op+'</small><code>'+show(value)+'</code></section>';
     E("lstm-beat").textContent=j?"t = "+(r.t+1)+" · 传给上一步":"起点 · J = h₃";
-    E("lstm-flow").innerHTML=tile("隐藏态带来的梯度","∂J/∂h",r?r.inH:1)+tile("记忆梯度合并","以后来的 c 路 + 当前读出 h 路",r?r.totalC:null)+
-      tile("传回旧记忆 c","总记忆梯度 × 遗忘门 f",r?r.prevC:null)+tile("传回旧隐藏态 h","经 i、f、g 与输出门的两项之和",r?r.prevH:null);
     const states=[0,1,2,3];
     const row=(label,k,start)=>'<div class="future-row"><b>'+label+'</b>'+states.map(i=>{
       const n=i===3?start:3-i<=j?rows[2-i][k]:null;
-      return '<span'+(r&&i===r.t?' class="lstm-active"':'')+'><code>'+show(n)+'</code></span>';
+      return '<span data-lstm-back-state="'+k+':'+i+'"'+(r&&i===r.t?' class="lstm-active"':'')+'><code>'+show(n)+'</code></span>';
     }).join("")+'</div>';
     E("lstm-grid").innerHTML='<div class="future-row future-axis"><b>状态位</b><span>t = 0</span><span>t = 1</span><span>t = 2</span><span>t = 3</span></div>'+
       row("∂J/∂c 传递量","prevC",0)+row("∂J/∂h 传递量","prevH",1);
+    drawBackward(r,show,moving);
     E("lstm-note").textContent=r?
       "从后一步收到 "+fmt(r.inC)+"，本步 h 的读出另给 "+fmt(r.viaRead)+"；合并后乘 f = "+fmt(r.forget)+" 回到旧 c。"+
       "旧 h 另收 "+display(r.viaGates)+" + ("+display(r.viaOutput)+")。跨时间只连乘 f 会漏掉这条路。":
