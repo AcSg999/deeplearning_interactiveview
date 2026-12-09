@@ -1485,6 +1485,9 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .gc-map .cam-pos{fill:var(--mint);stroke:var(--accent)}
 .gc-map .cam-neg{stroke:var(--backward);stroke-dasharray:3 2}
 .gc-chip rect{stroke-width:1.6}
+.wd-pair{display:grid;grid-template-columns:minmax(0,2.35fr) minmax(0,1fr);gap:14px;align-items:center}
+.wd-map{max-height:230px}
+@media(max-width:739px){.wd-pair{grid-template-columns:minmax(0,1fr)}}
 .ia-map{max-height:280px}
 .ia-map .ia-closed{fill:var(--wash);stroke-dasharray:3 3}
 .ia-map .ia-loss{fill:var(--accent)}
@@ -9283,12 +9286,119 @@ function setupReluGate(el){
     render:draw,label:i=>i?"第 "+i+" 轮":"初始",interval:1420,onStart:()=>framePlayback(el)});
   draw(0);
 }
+// Same MLP, same five passes, coupled L2 versus decoupled decay.
+// Only matrix/vector weights decay. Biases use an explicit zero-decay group.
+function mlpDecayTrace(decoupled,lambda){
+  if(![0,.15,.5].includes(lambda))throw RangeError("teaching weight decay");
+  const lr=.03,betas=[.9,.999],eps=1e-8;
+  const zip=(a,b,fn)=>({w:a.w.map((row,i)=>row.map((v,j)=>fn(v,b.w[i][j]))),
+    b:a.b.map((v,i)=>fn(v,b.b[i])),v:a.v.map((v,i)=>fn(v,b.v[i])),c:fn(a.c,b.c)});
+  const loss=p=>epochExamples.reduce((s,q)=>s+differentiate(p,q.x,q.y).loss,0)/epochExamples.length;
+  let p=copy(initial),m=zip(p,p,()=>0),v=zip(p,p,()=>0);
+  const out=[{p,m,v,mean:loss(p)}];
+  for(let t=1;t<=15;t++){
+    const q=epochExamples[(t-1)%3],prior=p,g=differentiate(prior,q.x,q.y).grad;
+    const penalty={w:prior.w.map(r=>r.map(a=>a*lambda)),v:prior.v.map(a=>a*lambda),b:prior.b.map(()=>0),c:0};
+    const into=decoupled?g:zip(g,penalty,(a,b)=>a+b);
+    m=zip(m,into,(a,b)=>betas[0]*a+(1-betas[0])*b);
+    v=zip(v,into,(a,b)=>betas[1]*a+(1-betas[1])*b*b);
+    const shrink=decoupled?update(prior,penalty,lr):prior;
+    const direction=zip(m,v,(a,b)=>(a/(1-betas[0]**t))/(Math.sqrt(b/(1-betas[1]**t))+eps));
+    p=update(shrink,direction,lr);
+    out.push({prior,p,m,v,mean:loss(p),g,penalty,into,shrink,direction,epoch:Math.ceil(t/3),sample:q.id});
+  }
+  return out;
+}
+function setupMlpDecay(host){
+  host.innerHTML='<header class="stack-head"><div><span class="micro">OPTIMIZER / ADAM vs ADAMW</span>'+
+    '<h2 id="wd-title">同样是 weight_decay，进不进动量缓冲？</h2></div><div class="head-controls">'+
+    '<label>权重衰减 λ<select id="wd-rate"><option value=".15">0.15</option><option value=".5">0.50</option><option value="0">0 · 重合对照</option></select></label>'+
+    '<label>追踪参数<select id="wd-field"><option value="w">第一层 W[0,0]</option><option value="c">不衰减的输出偏置 c</option></select></label></div></header>'+
+    '<p class="stack-note">同一组初值、同一数据次序。5 个 epoch，每轮 A → B → C 三步。矩阵与输出权重衰减，偏置不衰减。</p>'+
+    '<div class="wd-pair"><svg id="wd-map" class="ls-map wd-map" viewBox="0 0 602 208" role="img" aria-label="Adam 与 AdamW 的梯度与权重衰减路径"></svg>'+
+    '<div><span class="micro">五轮 · 平均数据损失</span><div id="wd-curve" class="res-epoch-chart"></div><p id="wd-read" class="head-detail"></p></div></div>'+
+    '<p id="wd-note" class="head-detail" aria-live="polite"></p>'+
+    '<div class="stack-transport"><button id="wd-prev">上一步</button><button id="wd-play" class="primary">连续播放</button>'+
+    '<button id="wd-next">下一步</button>'+timelineMarkup("wd")+'</div>'+
+    '<details class="stack-code"><summary>PyTorch 对照：两个优化器各跑 15 步</summary><pre><code id="wd-code"></code></pre>'+
+    '<p>损失图不含惩罚项，不能由这个小样本评价泛化。<a href="https://docs.pytorch.org/docs/stable/generated/torch.optim.AdamW.html">PyTorch AdamW</a>'+
+    ' · <a href="https://arxiv.org/abs/1711.05101">解耦权重衰减论文</a></p></details>';
+  let f=0,lambda=.15,field="w",data=[mlpDecayTrace(false,lambda),mlpDecayTrace(true,lambda)],ticket=0;
+  const svg=E("wd-map"),reduce=matchMedia("(prefers-reduced-motion: reduce)");
+  const val=p=>field==="c"?p.c:p.w[0][0],fmt=x=>(Math.abs(x)<.00005?0:x).toFixed(4).replace("-","−");
+  const chip=(x,y,v,cls="",attr="")=>'<g '+attr+' transform="translate('+x+' '+y+')"><rect x="-34" y="-13" width="68" height="26" rx="4" class="'+cls+
+    '"/><text y="1" dominant-baseline="central">'+v+'</text></g>';
+  function paint(frame,move=false){
+    cancelAnimationFrame(ticket);f=frame;
+    const moving=f>0&&move&&!reduce.matches,rows=data.map(a=>a[f]),isF=f>0;
+    svg.innerHTML='<g class="ls-labels">'+[[139,"数据梯度 g"],[234,"衰减 λθ"],[342,"进 Adam 缓冲"],[466,"衰减后 θ"],[555,"更新后 θ"]].map(([x,s])=>'<text x="'+x+'" y="29">'+s+'</text>').join("")+
+      '<text x="61" y="70">Adam</text><text x="61" y="143">AdamW</text></g><path d="M104 108H585" class="ls-guide"/>'+
+      rows.map((q,i)=>{
+        const y=67+74*i;
+        const dec=isF?val(q.penalty):0;
+        return chip(139,y,isF?fmt(val(q.g)):"·","", 'data-wd-g="'+i+'"')+
+          chip(234,y,isF?fmt(dec):"·",isF?"ls-key":"",'data-wd-d="'+i+'"')+
+          chip(342,y,isF&&!(moving&&i===0)?fmt(val(q.into)):"·","",'data-wd-into="'+i+'"')+
+          chip(466,y,i===1&&isF&&!moving?fmt(val(q.shrink)):"·","",'data-wd-shrink="'+i+'"')+
+          chip(555,y,fmt(val(isF&&moving?q.prior:q.p)),"ls-key",'data-wd-theta="'+i+'"');
+      }).join("")+
+      '<g class="ls-labels"><text x="342" y="189">Adam：衰减加进 g</text><text x="520" y="189">AdamW：单独乘 (1 − ηλ)</text></g>';
+    const max=Math.max(.01,...data.flatMap(d=>d.filter((_,i)=>i%3===0).map(q=>q.mean)));
+    const xx=i=>35+46*i,yy=z=>110-90*z/max;
+    E("wd-curve").innerHTML='<svg viewBox="0 0 286 132" role="img" aria-label="训练数据损失，每轮更新后重新评估"><path d="M35 12V110H267"/>'+
+      '<text x="8" y="18">'+max.toFixed(2)+'</text><text x="18" y="110">0</text>'+
+      Array.from({length:6},(_,i)=>'<text x="'+xx(i)+'" y="127" text-anchor="middle">'+i+'</text>').join("")+
+      data.map((d,c)=>'<polyline style="stroke:'+(c?'var(--accent)':'var(--ink)')+';stroke-dasharray:'+(c?'none':'4 2')+'" points="'+
+        d.filter((_,i)=>i%3===0&&i<=f).map((q,i)=>xx(i)+","+yy(q.mean)).join(" ")+'"/>').join("")+'</svg>';
+    E("wd-read").textContent=(isF?"第 "+rows[0].epoch+" 轮 / 5 · 样本 "+rows[0].sample:"训练前")+"｜Adam "+fmt(rows[0].mean)+" · AdamW "+fmt(rows[1].mean);
+    E("wd-note").textContent=!isF?"两组从同一份参数出发。看 λθ 这个数会流到哪一列。":
+      "Adam 将 g + λθ 写入一、二阶矩估计。AdamW 只记录 g，先独立缩放参数，再减去 Adam 更新量。"+
+      (field==="c"?" 此处偏置不衰减，但前面权重变了后，后续偏置梯度也可能不同。":
+        f===2&&lambda?" 样本 B 的本轮 W[0,0] 数据梯度为零，但 Adam 的缓冲仍会接到 λθ。":"");
+    if(!moving)return;
+    const tokens=rows.map((q,i)=>{
+      const g=document.createElementNS("http://www.w3.org/2000/svg","g"),y=67+i*74;
+      g.classList.add("wd-token");g.dataset.path=i;
+      g.innerHTML='<rect x="-32" y="-11" width="64" height="22" rx="4" class="ls-key"/>'+
+        '<text y="1" dominant-baseline="central">'+fmt(val(q.penalty))+'</text>';svg.append(g);
+      return {g,i,y,end:i?466:342};
+    });
+    let start;
+    function tick(now){
+      if(!tokens[0].g.isConnected)return;
+      start??=now;const t=Math.min(1,(now-start)/440),q=t*t*(3-2*t);
+      for(const {g,y,end,i} of tokens){
+        g.setAttribute("transform","translate("+(234+(end-234)*q)+" "+(y+(i?12:-12)*Math.sin(Math.PI*q))+")");
+        if(t>.78)g.style.opacity=String(1-(t-.78)*3);
+      }
+      if(t<1)ticket=requestAnimationFrame(tick);else paint(frame);
+    }
+    ticket=requestAnimationFrame(tick);
+  }
+  const tl=connectTimeline({prefix:"wd",playId:"wd-play",prevId:"wd-prev",nextId:"wd-next",position:()=>f,end:()=>15,
+    render:paint,advance:i=>paint(i,true),interval:620,holdLast:true,label:i=>i?"第 "+data[0][i].epoch+" 轮 · 样本 "+data[0][i].sample:"训练前",
+    onStart:()=>framePlayback(host),onPause:()=>paint(f)});
+  function choose(){
+    lambda=+E("wd-rate").value;field=E("wd-field").value;data=[mlpDecayTrace(false,lambda),mlpDecayTrace(true,lambda)];tl.seek(0);
+    E("wd-code").textContent="import torch\nfrom torch import nn\nrows = "+JSON.stringify(epochExamples.map(q=>[q.x,q.y]))+"\n"+
+      "for Op in (torch.optim.Adam, torch.optim.AdamW):\n    model = nn.Sequential(nn.Linear(2, 2), nn.ReLU(), nn.Linear(2, 1)).double()\n"+
+      "    with torch.no_grad():\n        model[0].weight.copy_(torch.tensor("+JSON.stringify(initial.w)+", dtype=torch.float64))\n"+
+      "        model[0].bias.copy_(torch.tensor("+JSON.stringify(initial.b)+", dtype=torch.float64))\n        model[2].weight.copy_(torch.tensor(["+JSON.stringify(initial.v)+"], dtype=torch.float64))\n"+
+      "        model[2].bias.fill_("+initial.c+")\n    opt = Op([{'params': [model[0].weight, model[2].weight], 'weight_decay': "+lambda+"},\n"+
+      "              {'params': [model[0].bias, model[2].bias], 'weight_decay': 0.}], lr=0.03)\n"+
+      "    for epoch in range(5):\n        for x, y in rows:\n            opt.zero_grad()\n            loss = 0.5 * (model(torch.tensor(x, dtype=torch.float64))[0] - y)**2\n"+
+      "            loss.backward()\n            opt.step()\n        with torch.no_grad():\n            mean = sum(0.5*(model(torch.tensor(x, dtype=torch.float64))[0]-y)**2 for x,y in rows) / len(rows)\n"+
+      "        print(Op.__name__, epoch+1, mean.item(), model[0].weight[0,0].item())";
+  }
+  E("wd-rate").onchange=E("wd-field").onchange=choose;choose();return tl;
+}
+
 function setupMlpEpochs(){
   const lab=E("lab");
   const manual=lab.querySelector(".lab");
   const header=lab.querySelector(".lab-lead");
   header.insertAdjacentHTML("afterend",'<div class="mlp-lenses" role="group" aria-label="选择实验">'+
-    '<button id="show-epochs" aria-pressed="true">连续训练 · 5 个 epoch</button><button id="show-step" aria-pressed="false">拆解一步 · 前向与反向</button><button id="show-reduction" aria-pressed="false">合成一批 · mean / sum</button><button id="show-bias" aria-pressed="false">学习率 · 走多远</button><button id="show-momentum" aria-pressed="false">动量 · 跨轮缓冲</button><button id="show-adam" aria-pressed="false">Adam · 初值校正</button><button id="show-activation" aria-pressed="false">反传 · 激活门</button></div>'+
+    '<button id="show-epochs" aria-pressed="true">连续训练 · 5 个 epoch</button><button id="show-step" aria-pressed="false">拆解一步 · 前向与反向</button><button id="show-reduction" aria-pressed="false">合成一批 · mean / sum</button><button id="show-bias" aria-pressed="false">学习率 · 走多远</button><button id="show-momentum" aria-pressed="false">动量 · 跨轮缓冲</button><button id="show-adam" aria-pressed="false">Adam · 初值校正</button><button id="show-decay" aria-pressed="false">AdamW · 解耦衰减</button><button id="show-activation" aria-pressed="false">反传 · 激活门</button></div>'+
     '<section id="epoch-panel" class="sim-card epoch-panel" aria-label="MLP 五轮训练">'+
     '<div class="epoch-title"><div><span class="micro">训练实验 / MLP</span><h3>同一组参数，五次遍历</h3></div><span class="phase-tag" id="epoch-badge"></span></div>'+
     '<p class="epoch-intro">每轮按 A → B → C 遍历三条样本。每条样本更新一次；轮末用同一组参数对三条样本重新求平均损失，不更新。</p>'+
@@ -9300,7 +9410,7 @@ function setupMlpEpochs(){
     '<section id="red-player" class="sim-card epoch-panel" aria-label="小批量损失归约" hidden></section>'+
     '<section id="bias-player" class="sim-card epoch-panel" aria-label="一维偏置的学习率对照" hidden></section>'+
     '<section id="mom-player" class="sim-card epoch-panel" aria-label="MLP 动量比较" hidden></section>'+
-    '<section id="adam-player" class="sim-card epoch-panel" aria-label="Adam 初值校正比较" hidden></section><section id="rgt-player" class="sim-card epoch-panel" aria-label="激活门训练对照" hidden></section>');
+    '<section id="adam-player" class="sim-card epoch-panel" aria-label="Adam 初值校正比较" hidden></section><section id="wd-player" class="sim-card epoch-panel" aria-label="Adam 与 AdamW 比较" hidden></section><section id="rgt-player" class="sim-card epoch-panel" aria-label="激活门训练对照" hidden></section>');
   header.textContent="先看参数怎样跨轮累积，再放慢，拆开一次更新。";
   const trace=mlpEpochTrace(), points=trace.filter(f=>f.mean!==undefined);
   const max=points[0].mean, fmt4=x=>x.toFixed(4);
@@ -9332,14 +9442,14 @@ function setupMlpEpochs(){
     }});
   const panel=E("epoch-panel");
   const reduction=E("red-player"),bias=E("bias-player");
-  setupMlpReduction();setupMlpBiasStudy();setupMlpMomentum(E("mom-player"));setupMlpAdam(E("adam-player"));setupReluGate(E("rgt-player"));
+  setupMlpReduction();setupMlpBiasStudy();setupMlpMomentum(E("mom-player"));setupMlpAdam(E("adam-player"));setupReluGate(E("rgt-player"));setupMlpDecay(E("wd-player"));
   function select(view){
     activeTimeline?.();
-    panel.hidden=view!=="epochs";manual.hidden=view!=="step";reduction.hidden=view!=="reduction";bias.hidden=view!=="bias";E("mom-player").hidden=view!=="momentum";E("adam-player").hidden=view!=="adam";E("rgt-player").hidden=view!=="activation";
-    for(const key of ["epochs","step","reduction","bias","momentum","adam","activation"])E("show-"+key).setAttribute("aria-pressed",String(key===view));
+    panel.hidden=view!=="epochs";manual.hidden=view!=="step";reduction.hidden=view!=="reduction";bias.hidden=view!=="bias";E("mom-player").hidden=view!=="momentum";E("adam-player").hidden=view!=="adam";E("rgt-player").hidden=view!=="activation";E("wd-player").hidden=view!=="decay";
+    for(const key of ["epochs","step","reduction","bias","momentum","adam","decay","activation"])E("show-"+key).setAttribute("aria-pressed",String(key===view));
   }
   E("epoch-reset").onclick=()=>epochTimeline.seek(0);
-  for(const key of ["epochs","step","reduction","bias","momentum","adam","activation"])E("show-"+key).onclick=()=>select(key);
+  for(const key of ["epochs","step","reduction","bias","momentum","adam","decay","activation"])E("show-"+key).onclick=()=>select(key);
   select("epochs");
   paintEpoch(0);
 }
