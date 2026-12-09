@@ -1646,6 +1646,26 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .rv-note{min-height:3em;margin:.45rem 0;font-size:.88rem}
 .rv-control label{flex:1;min-width:145px}
 .rv-control input{flex:1;min-width:0}
+.sy-board{padding:16px 20px;background:var(--surface)}
+.sy-board header{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.sy-board h3{margin:.2rem 0 .4rem}
+.sy-options,.sy-control{display:flex;flex-wrap:wrap;align-items:center;gap:7px 16px}
+.sy-options label,.sy-control label{display:inline-flex;align-items:center;gap:6px;font-size:.8rem}
+.sy-map{display:block;width:100%;height:auto;max-height:297px;margin:8px 0 0;border:1px solid var(--line);border-radius:12px}
+.sy-map text{fill:var(--ink);font:600 12px system-ui,sans-serif}
+.sy-map .sy-title{font-size:15px}
+.sy-map .sy-key{fill:var(--muted)}
+.sy-map line{stroke:var(--line);stroke-width:1}
+.sy-map .sy-dash{stroke-dasharray:4 4}
+.sy-map polyline{fill:none;stroke-width:2}
+.sy-a circle{fill:var(--surface);stroke:var(--forward);stroke-width:2.7}
+.sy-b circle{fill:var(--backward);stroke:var(--surface);stroke-width:1}
+.sy-stats{display:grid;grid-template-columns:1.55fr 1fr 1.55fr .65fr;gap:5px;padding:.35rem 0}
+.sy-stats div{border-left:2px solid var(--line);padding-left:.65rem;display:grid;align-content:start;gap:4px;font-size:.8rem}
+.sy-stats output{font:600 .76rem var(--mono);overflow-wrap:anywhere}
+.sy-note{font-size:.86rem;min-height:2.85em;margin:.25rem 0}
+.sy-control label{flex:1;min-width:145px}
+.sy-control input{flex:1;min-width:0}
 </style>
 </head>
 <body>
@@ -11472,12 +11492,117 @@ for shared in (True, False):
   build();paint();
 }
 
+const symmetryData=[[[1,0],.9],[[0,1],-.3],[[1,1],.5],[[-1,1],-.8]];
+function mlpSymmetryTrace(mode="same"){
+  const p={W:mode==="zero"?[[0,0],[0,0]]:mode==="split"?[[.34,-.38],[.06,-.12]]:[[.20,-.25],[.20,-.25]],
+    b:[0,0],v:mode==="zero"?[0,0]:[.5,.5],c:0},eta=.42;
+  const frames=[];
+  for(let epoch=0;epoch<=5;epoch++){
+    const rows=symmetryData.map(([x,y])=>{
+      const h=p.W.map(([a,b],j)=>Math.tanh(a*x[0]+b*x[1]+p.b[j]));
+      const pred=p.v[0]*h[0]+p.v[1]*h[1]+p.c;
+      return {x,y,h,pred,err:pred-y};
+    });
+    const mean=f=>rows.reduce((s,r)=>s+f(r),0)/rows.length;
+    const b=p.b.map((_,j)=>mean(r=>r.err*p.v[j]*(1-r.h[j]**2)));
+    const W=p.W.map((q,j)=>q.map((_,k)=>mean(r=>r.err*p.v[j]*(1-r.h[j]**2)*r.x[k])));
+    const v=p.v.map((_,j)=>mean(r=>r.err*r.h[j])),c=mean(r=>r.err);
+    const loss=mean(r=>r.err**2)/2;
+    frames.push({epoch,W:p.W,b:p.b,v:p.v,c:p.c,rows,grad:{W,b,v,c},loss});
+    if(epoch<5){
+      p.W=p.W.map((q,j)=>q.map((n,k)=>n-eta*W[j][k]));p.b=p.b.map((n,j)=>n-eta*b[j]);
+      p.v=p.v.map((n,j)=>n-eta*v[j]);p.c-=eta*c;
+    }
+  }
+  return {frames,eta};
+}
+globalThis.NNlabMlpSymmetry=mlpSymmetryTrace;
+function setupMlpSymmetry(host){
+  host.innerHTML=`<section id="sy-board" class="sim-card sy-board">
+    <header><div><span class="micro">MLP · INITIALIZATION</span><h3>两个隐藏单元，为什么会学成一样？</h3></div><span id="sy-stage" class="phase-tag"></span></header>
+    <div class="sy-options"><label>初值 <select id="sy-mode"><option value="same">两行相同，非零</option><option value="split">两行给不同初值</option><option value="zero">全零</option></select></label><label>读数看样本 <select id="sy-sample"><option value="0">A · [1, 0]</option><option value="1">B · [0, 1]</option><option value="2">C · [1, 1]</option><option value="3">D · [−1, 1]</option></select></label></div>
+    <svg class="sy-map" viewBox="0 0 780 236" role="img" aria-labelledby="sy-title sy-desc"><title id="sy-title">两个隐藏权重向量的位置与三组损失曲线</title><desc id="sy-desc"></desc>
+      <g id="sy-static"></g><g id="sy-lines"></g><g id="sy-dot-0" class="sy-a"><circle r="8"></circle><title>单元 1 的权重</title></g><g id="sy-dot-1" class="sy-b"><circle r="3.7"></circle><title>单元 2 的权重</title></g>
+    </svg>
+    <div class="sy-stats"><div><b>权重行 W₁ / W₂</b><output id="sy-w"></output></div><div><b>样本激活 h₁ / h₂</b><output id="sy-h"></output></div><div><b>全批梯度 ∇W₁ / ∇W₂</b><output id="sy-grad"></output></div><div><b>输出偏置 c</b><output id="sy-c"></output></div></div>
+    <p id="sy-note" class="sy-note"></p>
+    <div class="sy-control"><button id="sy-prev">上一轮</button><button id="sy-play" class="primary">播放 5 轮</button><button id="sy-next">下一轮</button><label>进度 <input id="sy-seek" type="range" min="0" max="100" value="0" aria-label="五轮训练进度"></label></div>
+  </section>
+  <details class="sim-card"><summary>这和参数共享有什么不同？ · PyTorch 对应写法</summary><p>这是两个独立的参数行，不是同一个张量槽位。如果两行、各自偏置和读出权重从同值出发，每轮收到同样的梯度，SGD 不会把它们分开。全零时，tanh(0)=0，而且读出权重为零，两组权重都收不到信号；输出偏置 c 仍可以变。</p>
+  <p>本例 x→Linear(2,2)→tanh→Linear(2,1)。4 条样本组成一个批次，每轮计算 ½·MSE 后更新 1 次；画的是训练损失而非验证结果。不同初值打破本例的对称性，不保证任意学习率或任意任务都更好。<a href="https://docs.pytorch.org/docs/stable/nn.init.html">PyTorch 初始化文档</a></p>
+  <pre><code>with torch.no_grad():
+    model[0].weight[1].copy_(model[0].weight[0])
+    model[0].bias.zero_()
+    model[2].weight.fill_(0.5)
+    model[2].bias.zero_()
+# 用完整一批输入做一步，再查看两行独立参数的梯度。
+loss = 0.5 * torch.nn.functional.mse_loss(model(x), y)
+loss.backward()
+print(model[0].weight.grad)</code></pre></details>`;
+  const e=k=>E("sy-"+k),modes=["same","split","zero"],colors=["var(--forward)","var(--green)","var(--backward)"],names=["同值非零","不同初值","全零"];
+  const pack=Object.fromEntries(modes.map(m=>[m,mlpSymmetryTrace(m)]));
+  const all=modes.flatMap(m=>pack[m].frames),vectors=all.flatMap(f=>f.W);
+  const range=(s)=>[Math.min(-.10,...s)-.06,Math.max(.10,...s)+.06];
+  const [xmin,xmax]=range(vectors.map(w=>w[0])),[ymin,ymax]=range(vectors.map(w=>w[1]));
+  const xp=x=>68+277*(x-xmin)/(xmax-xmin),yp=y=>188-138*(y-ymin)/(ymax-ymin);
+  const lx=i=>438+54*i, maxLoss=Math.max(...all.map(f=>f.loss))*1.06,ly=l=>188-138*l/maxLoss;
+  const n=x=>Math.abs(x)<.0005?"0.000":x.toFixed(3);
+  const t=(x,y,v,cls="")=>`<text x="${x}" y="${y}" class="${cls}" text-anchor="middle">${v}</text>`;
+  const l=(x,y,u,v,cls="")=>`<line x1="${x}" y1="${y}" x2="${u}" y2="${v}" class="${cls}"/>`;
+  e("static").innerHTML=t(195,25,"两个权重行在参数平面上的位置","sy-title")+t(566,25,"每轮结束后 · 全批平均训练损失","sy-title")+
+    l(68,188,345,188)+l(68,50,68,188)+l(xp(0),50,xp(0),188,"sy-dash")+l(68,yp(0),345,yp(0),"sy-dash")+
+    t(208,214,"wₓ₁（第 1 个输入的权重）")+t(97,44,"wₓ₂")+t(68,201,n(xmin))+t(345,201,n(xmax))+
+    t(49,53,n(ymax))+t(49,191,n(ymin))+l(438,188,708,188)+l(438,50,438,188)+
+    [0,.5,1].map(a=>l(438,ly(maxLoss*a),708,ly(maxLoss*a),"sy-dash")+t(412,ly(maxLoss*a)+4,n(maxLoss*a))).join("")+
+    Array.from({length:6},(_,i)=>t(lx(i),204,i===0?"初始":i)).join("")+
+    colors.map((c,i)=>`<text x="${466+i*107}" y="226" text-anchor="middle" style="fill:${c};font-weight:700">${names[i]}</text>`).join("")+
+    '<text x="213" y="44" text-anchor="middle" class="sy-key">○ 单元 1　● 单元 2</text>';
+  let p=0,raf=0,running=false,start=0;
+  function paint(){
+    const mode=e("mode").value,trace=pack[mode].frames,count=Math.min(5,Math.floor(p/20)),a=trace[count],b=trace[Math.min(5,count+1)];
+    const frac=count>=5?0:(p-count*20)/20,q=Math.max(0,Math.min(1,(frac-.38)/.62)),u=q*q*(3-2*q);
+    const lerpLocal=(x,y)=>x+(y-x)*u;
+    for(let j=0;j<2;j++)e("dot-"+j).setAttribute("transform",`translate(${xp(lerpLocal(a.W[j][0],b.W[j][0]))} ${yp(lerpLocal(a.W[j][1],b.W[j][1]))})`);
+    e("lines").innerHTML=modes.map((m,i)=>{
+      const fs=pack[m].frames;const path=fs.slice(0,count+1).map((v,k)=>lx(k)+","+ly(v.loss)).join(" ");
+      return `<polyline points="${path}" style="stroke:${colors[i]};opacity:${m===mode?1:.57}"></polyline><circle cx="${lx(count)}" cy="${ly(fs[count].loss)}" r="${m===mode?4:2.7}" style="fill:${colors[i]}"><title>${names[i]}：${n(fs[count].loss)}</title></circle>`;
+    }).join("");
+    const row=a.rows[+e("sample").value];
+    const w=a.W.map((w,j)=>"["+w.map((x,k)=>n(lerpLocal(x,b.W[j][k]))).join(", ")+"]").join(" / ");
+    e("w").textContent=w;
+    const gw=a.grad.W.map(v=>"["+v.map(n).join(", ")+"]").join(" / ");
+    e("h").textContent=row.h.map(n).join(" / ");
+    e("grad").textContent=gw;
+    e("c").textContent=n(lerpLocal(a.c,b.c));
+    e("stage").textContent=count===5?"5 / 5 · 末轮验算":`第 ${count+1} / 5 轮 · ${frac<.38?"前向与梯度":"应用 SGD"}`;
+    e("seek").value=Math.round(p);e("seek").setAttribute("aria-valuetext",`已完成 ${count} / 5 轮，${Math.round(p)}%`);
+    e("play").textContent=running?"暂停":p===100?"重播":p>0?"继续播放":"播放 5 轮";
+    const note=mode==="same"?"两行梯度相同，两个圆点重合移动，损失下降也不代表单元学出了区别。":
+      mode==="split"?"分开的两行收到不同梯度，能沿不同方向更新。":"两个点停在原点，但输出偏置仍会更新。";
+    e("note").textContent=`轮末损失 ${n(a.loss)} · ${note}`;
+    e("desc").textContent=`完成 ${count} 轮。权重 ${w}。梯度 ${gw}。${note}`;
+  }
+  const stop=()=>{cancelAnimationFrame(raf);running=false;if(activeTimeline===stop)activeTimeline=null};
+  const seek=v=>{stop();p=v;paint()};
+  const tick=t=>{p=Math.min(100,(t-start)/65);if(p===100)stop();paint();if(running)raf=requestAnimationFrame(tick)};
+  e("play").onclick=()=>{
+    if(running)return seek(p);
+    if(matchMedia("(prefers-reduced-motion: reduce)").matches)return seek(100);
+    if(p===100)p=0;
+    framePlayback(e("board"));start=performance.now()-p*65;running=true;activeTimeline=stop;paint();raf=requestAnimationFrame(tick);
+  };
+  e("prev").onclick=()=>seek(Math.max(0,Math.ceil(p/20-1e-5)*20-20));
+  e("next").onclick=()=>seek(Math.min(100,Math.floor(p/20+1e-5)*20+20));
+  e("seek").onpointerdown=stop;e("seek").oninput=()=>seek(+e("seek").value);
+  e("mode").onchange=()=>seek(0);e("sample").onchange=paint;paint();
+}
+
 function setupMlpEpochs(){
   const lab=E("lab");
   const manual=lab.querySelector(".lab");
   const header=lab.querySelector(".lab-lead");
   header.insertAdjacentHTML("afterend",'<div class="mlp-lenses" role="group" aria-label="选择实验">'+
-    '<button id="show-epochs" aria-pressed="true">连续训练 · 5 个 epoch</button><button id="show-step" aria-pressed="false">拆解一步 · 前向与反向</button><button id="show-reduction" aria-pressed="false">合成一批 · mean / sum</button><button id="show-bias" aria-pressed="false">学习率 · 走多远</button><button id="show-momentum" aria-pressed="false">动量 · 跨轮缓冲</button><button id="show-adam" aria-pressed="false">Adam · 初值校正</button><button id="show-decay" aria-pressed="false">AdamW · 解耦衰减</button><button id="show-schedule" aria-pressed="false">学习率曲线 · 预热 / 余弦</button><button id="show-activation" aria-pressed="false">反传 · 激活门</button><button id="show-he" aria-pressed="false">初始化 · 深层信号</button><button id="show-shared" aria-pressed="false">训练 · 共享参数</button></div>'+
+    '<button id="show-epochs" aria-pressed="true">连续训练 · 5 个 epoch</button><button id="show-step" aria-pressed="false">拆解一步 · 前向与反向</button><button id="show-reduction" aria-pressed="false">合成一批 · mean / sum</button><button id="show-bias" aria-pressed="false">学习率 · 走多远</button><button id="show-momentum" aria-pressed="false">动量 · 跨轮缓冲</button><button id="show-adam" aria-pressed="false">Adam · 初值校正</button><button id="show-decay" aria-pressed="false">AdamW · 解耦衰减</button><button id="show-schedule" aria-pressed="false">学习率曲线 · 预热 / 余弦</button><button id="show-activation" aria-pressed="false">反传 · 激活门</button><button id="show-he" aria-pressed="false">初始化 · 深层信号</button><button id="show-shared" aria-pressed="false">训练 · 共享参数</button><button id="show-symmetry" aria-pressed="false">初始化 · 打破对称</button></div>'+
     '<section id="epoch-panel" class="sim-card epoch-panel" aria-label="MLP 五轮训练">'+
     '<div class="epoch-title"><div><span class="micro">训练实验 / MLP</span><h3>同一组参数，五次遍历</h3></div><span class="phase-tag" id="epoch-badge"></span></div>'+
     '<p class="epoch-intro">每轮按 A → B → C 遍历三条样本。每条样本更新一次；轮末用同一组参数对三条样本重新求平均损失，不更新。</p>'+
@@ -11489,7 +11614,7 @@ function setupMlpEpochs(){
     '<section id="red-player" class="sim-card epoch-panel" aria-label="小批量损失归约" hidden></section>'+
     '<section id="bias-player" class="sim-card epoch-panel" aria-label="一维偏置的学习率对照" hidden></section>'+
     '<section id="mom-player" class="sim-card epoch-panel" aria-label="MLP 动量比较" hidden></section>'+
-    '<section id="adam-player" class="sim-card epoch-panel" aria-label="Adam 初值校正比较" hidden></section><section id="wd-player" class="sim-card epoch-panel" aria-label="Adam 与 AdamW 比较" hidden></section><section id="sc-player" class="sim-card epoch-panel" aria-label="学习率预热与余弦下降" hidden></section><section id="rgt-player" class="sim-card epoch-panel" aria-label="激活门训练对照" hidden></section><section id="he-player" class="cnn-stack-sheet" aria-label="初始化深层信号对照" hidden></section><section id="sw-player" class="cnn-stack-sheet" aria-label="两支路共享参数对照" hidden></section>');
+    '<section id="adam-player" class="sim-card epoch-panel" aria-label="Adam 初值校正比较" hidden></section><section id="wd-player" class="sim-card epoch-panel" aria-label="Adam 与 AdamW 比较" hidden></section><section id="sc-player" class="sim-card epoch-panel" aria-label="学习率预热与余弦下降" hidden></section><section id="rgt-player" class="sim-card epoch-panel" aria-label="激活门训练对照" hidden></section><section id="he-player" class="cnn-stack-sheet" aria-label="初始化深层信号对照" hidden></section><section id="sw-player" class="cnn-stack-sheet" aria-label="两支路共享参数对照" hidden></section><section id="sy-player" class="cnn-stack-sheet" aria-label="隐藏单元的初始化对称性对照" hidden></section>');
   header.textContent="先看参数怎样跨轮累积，再放慢，拆开一次更新。";
   const trace=mlpEpochTrace(), points=trace.filter(f=>f.mean!==undefined);
   const max=points[0].mean, fmt4=x=>x.toFixed(4);
@@ -11521,14 +11646,14 @@ function setupMlpEpochs(){
     }});
   const panel=E("epoch-panel");
   const reduction=E("red-player"),bias=E("bias-player");
-  setupMlpReduction();setupMlpBiasStudy();setupMlpMomentum(E("mom-player"));setupMlpAdam(E("adam-player"));setupReluGate(E("rgt-player"));setupMlpDecay(E("wd-player"));setupMlpSchedule(E("sc-player"));setupHeInit();setupSharedParameter(E("sw-player"));
+  setupMlpReduction();setupMlpBiasStudy();setupMlpMomentum(E("mom-player"));setupMlpAdam(E("adam-player"));setupReluGate(E("rgt-player"));setupMlpDecay(E("wd-player"));setupMlpSchedule(E("sc-player"));setupHeInit();setupSharedParameter(E("sw-player"));setupMlpSymmetry(E("sy-player"));
   function select(view){
     activeTimeline?.();
-    panel.hidden=view!=="epochs";manual.hidden=view!=="step";reduction.hidden=view!=="reduction";bias.hidden=view!=="bias";E("mom-player").hidden=view!=="momentum";E("adam-player").hidden=view!=="adam";E("rgt-player").hidden=view!=="activation";E("wd-player").hidden=view!=="decay";E("sc-player").hidden=view!=="schedule";E("he-player").hidden=view!=="he";E("sw-player").hidden=view!=="shared";
-    for(const key of ["epochs","step","reduction","bias","momentum","adam","decay","schedule","activation","he","shared"])E("show-"+key).setAttribute("aria-pressed",String(key===view));
+    panel.hidden=view!=="epochs";manual.hidden=view!=="step";reduction.hidden=view!=="reduction";bias.hidden=view!=="bias";E("mom-player").hidden=view!=="momentum";E("adam-player").hidden=view!=="adam";E("rgt-player").hidden=view!=="activation";E("wd-player").hidden=view!=="decay";E("sc-player").hidden=view!=="schedule";E("he-player").hidden=view!=="he";E("sw-player").hidden=view!=="shared";E("sy-player").hidden=view!=="symmetry";
+    for(const key of ["epochs","step","reduction","bias","momentum","adam","decay","schedule","activation","he","shared","symmetry"])E("show-"+key).setAttribute("aria-pressed",String(key===view));
   }
   E("epoch-reset").onclick=()=>epochTimeline.seek(0);
-  for(const key of ["epochs","step","reduction","bias","momentum","adam","decay","schedule","activation","he","shared"])E("show-"+key).onclick=()=>select(key);
+  for(const key of ["epochs","step","reduction","bias","momentum","adam","decay","schedule","activation","he","shared","symmetry"])E("show-"+key).onclick=()=>select(key);
   select("epochs");
   paintEpoch(0);
 }
