@@ -1481,6 +1481,10 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .cam-map .cam-pos{fill:var(--mint);stroke:var(--accent)}
 .cam-map .cam-neg{fill:var(--surface);stroke:var(--backward);stroke-dasharray:3 2}
 .cam-map .cam-chip rect{stroke-width:1.7}
+.gc-map{max-height:292px}
+.gc-map .cam-pos{fill:var(--mint);stroke:var(--accent)}
+.gc-map .cam-neg{stroke:var(--backward);stroke-dasharray:3 2}
+.gc-chip rect{stroke-width:1.6}
 .ia-map{max-height:280px}
 .ia-map .ia-closed{fill:var(--wash);stroke-dasharray:3 3}
 .ia-map .ia-loss{fill:var(--accent)}
@@ -5912,6 +5916,100 @@ function setupCamLab(){
   choose();return t;
 }
 
+// One pre-softmax class score. GAP + two ReLU gates plus a spatial contrast branch;
+// that contrast makes two derivatives visibly different even in one channel.
+function traceGradCam(closed){
+  const A=[[4,3,0,1,0,1],[0,1,4,0,3,1]],W=[[1,0],[-.8,1.3]],v=[1.6,-.8];
+  const mean=a=>a.reduce((s,x)=>s+x,0)/a.length,p=A.map(mean),bias=[closed?-2:-1,-.2];
+  const z=W.map((w,i)=>w[0]*p[0]+w[1]*p[1]+bias[i]),h=z.map(x=>Math.max(0,x)),n=A[0].length;
+  const out=v[0]*h[0]+v[1]*h[1]+.2*(A[0][0]-A[0][5]);
+  const grad=A.map((row,k)=>row.map((_,j)=>W.reduce((s,w,i)=>s+(z[i]>0?v[i]*w[k]/n:0),0)
+    +(k===0?(j===0?.2:j===5?-.2:0):0)));
+  const alpha=grad.map(mean),raw=A[0].map((a,i)=>a*alpha[0]+A[1][i]*alpha[1]),heat=raw.map(x=>Math.max(0,x));
+  return {A,W,v,bias,z,h,out,grad,alpha,raw,heat};
+}
+function setupGradCamLab(){
+  const panel=E("gc-player"),detail=E("gc-detail");
+  panel.innerHTML='<header class="stack-head"><div><span class="micro">GRAD-CAM / LOCAL GRADIENTS</span>'+
+    '<h2 id="gc-title">分类头有 ReLU，怎么决定该看哪张图？</h2></div>'+
+    '<div class="head-controls"><label>第一个门<select id="gc-gate"><option value="open">开启 · 偏置 −1</option>'+
+    '<option value="closed">关闭 · 偏置 −2</option></select></label></div></header>'+
+    '<p class="stack-note">固定两张特征图，只改分类头的一项偏置。对<strong>同一个类别的 logit</strong>求梯度，不对 softmax 概率或训练损失求梯度。</p>'+
+    '<svg id="gc-map" class="ls-map gc-map" viewBox="0 0 746 292" role="img" aria-labelledby="gc-art-title"></svg>'+
+    '<p id="gc-note" class="head-detail" aria-live="polite"></p>'+
+    '<div class="stack-transport"><button id="gc-prev">上一步</button><button id="gc-play" class="primary">连续播放</button>'+
+    '<button id="gc-next">下一步</button>'+timelineMarkup("gc")+'</div>'+
+    '<details class="stack-code"><summary>PyTorch 对照：autograd、平均梯度与热图</summary><pre><code id="gc-code"></code></pre>'+
+    '<p>原始 Grad-CAM 不保留负贡献。热图是所选层、当前样本的归因图，不等于分割结果或因果证据；分数也不必等于热图之和。<a href="https://openaccess.thecvf.com/content_ICCV_2017/html/Selvaraju_Grad-CAM_Visual_Explanations_ICCV_2017_paper.html">Selvaraju 等，ICCV 2017</a></p></details>';
+  const svg=E("gc-map"),reduce=matchMedia("(prefers-reduced-motion: reduce)");
+  let f=0,d=traceGradCam(false),ticket=0;
+  const fmt=x=>(Math.abs(x)<.0005?0:x).toFixed(3).replace("-","−");
+  const x=(k,j)=>140+k*323+(j%3)*65;
+  const target=k=>205+k*323;
+  const heatX=j=>260+(j%3)*67;
+  const signed=v=>v<0?"cam-neg":v>0?"cam-pos":"";
+  const cell=(x,y,txt,cls="",attr="")=>'<g '+attr+' transform="translate('+x+' '+y+')">'+
+    '<rect x="-26" y="-13" width="52" height="26" rx="4" class="'+cls+'"/><text y="1" dominant-baseline="central">'+txt+'</text></g>';
+  const labels=["前向与激活门","平均通道一梯度","平均通道二梯度","逐格加权求和","ReLU 去掉负值"];
+  function paint(frame,move=false){
+    cancelAnimationFrame(ticket);f=frame;
+    const pooling=move&&!reduce.matches&&(f===1||f===2);
+    const relu=move&&!reduce.matches&&f===4;
+    svg.innerHTML='<title id="gc-art-title">空间梯度平均到通道权重，然后施加在同一空间格</title>'+
+      '<g class="ls-labels"><text x="207" y="23">通道 1 '+(f?"梯度":"原激活")+'</text><text x="528" y="23">通道 2 '+(f?"梯度":"原激活")+'</text>'+
+      '<text x="56" y="61">'+(f?"正／负梯度":"输入特征")+'</text><text x="55" y="146">均值 α</text><text x="98" y="187">有符号和</text>'+
+      '<text x="101" y="251">ReLU 之后</text><text x="625" y="190">原类别 logit</text></g>'+
+      '<path d="M63 169H671" class="ls-guide"/>'+
+      d.grad.map((row,k)=>row.map((v,j)=>cell(x(k,j),56+Math.floor(j/3)*38,f?fmt(v):String(d.A[k][j]),f?signed(v):"",'data-gc-grad="'+k+','+j+'"')).join("")+
+        cell(target(k),142,(f>=k+1&&!(pooling&&f===k+1))?fmt(d.alpha[k]):"·",f>=k+1?signed(d.alpha[k]):"",'data-gc-alpha="'+k+'"')).join("")+
+      d.raw.map((v,j)=>cell(heatX(j),185+Math.floor(j/3)*26,f>=3?fmt(v):"·",f>=3?signed(v):"",'data-gc-raw="'+j+'"')).join("")+
+      d.heat.map((v,j)=>cell(heatX(j),247+Math.floor(j/3)*26,f===4&&!relu?fmt(v):"·",f===4&&!relu?signed(v):"",'data-gc-heat="'+j+'"')).join("")+
+      cell(625,213,fmt(d.out),"ls-key","data-gc-score");
+    E("gc-note").textContent=[(d.z[0]>0?"第一道 ReLU 门开着，梯度可以穿过。":"第一道 ReLU 门关了，这条支路的梯度为零；其余支路仍可贡献。")+" 两道门的输入分别是 "+fmt(d.z[0])+" 与 "+fmt(d.z[1])+"。",
+      "通道 1 的六格梯度一般不同；六格各带 ⅙ 权重，相加得到 α₁ = "+fmt(d.alpha[0])+"。",
+      "通道 2 也按空间平均，得到 α₂ = "+fmt(d.alpha[1])+"。这两个 α 随当前输入和分类头状态变化，不是固定的 Linear 权重。",
+      "同一空间格：取两个通道的原激活分别乘 α₁、α₂ 后相加。例如左上是 "+fmt(d.A[0][0]*d.alpha[0])+" + "+fmt(d.A[1][0]*d.alpha[1])+"。",
+      "最后做 ReLU，负值变为 0。这张图只显示对该类有正贡献的位置；原类别分数仍是 "+fmt(d.out)+"。"][f];
+    if(!pooling&&!relu)return;
+    const k=f-1;
+    const dots=Array.from({length:6},(_,j)=>{
+      const value=pooling?d.grad[k][j]/6:d.raw[j];
+      const g=document.createElementNS("http://www.w3.org/2000/svg","g");
+      g.classList.add("gc-chip");
+      g.dataset.cell=j;g.innerHTML='<rect x="-22" y="-11" width="44" height="22" rx="3" class="'+signed(value)+'"/>'+
+        '<text y="1" dominant-baseline="central">'+fmt(value)+'</text>';svg.append(g);
+      const row=Math.floor(j/3);
+      return {g,j,x0:pooling?x(k,j):heatX(j),y0:pooling?56+row*38:185+row*26,
+        x1:pooling?target(k):heatX(j),y1:pooling?142:247+row*26};
+    });
+    let start;
+    function flow(now){
+      if(!dots[0].g.isConnected)return;
+      start??=now;const t=Math.min(1,(now-start)/555),u=t*t*(3-2*t);
+      for(const {g,j,x0,y0,x1,y1} of dots){
+        g.setAttribute("transform","translate("+(x0+(x1-x0)*u)+" "+(y0+(y1-y0)*u)+")");
+        if(relu&&d.raw[j]<0&&t>.54)g.querySelector("text").textContent="0.000";
+        if(t>.81)g.style.opacity=String(1-(t-.81)*3);
+      }
+      if(t<1)ticket=requestAnimationFrame(flow);else paint(frame);
+    }
+    ticket=requestAnimationFrame(flow);
+  }
+  const t=connectTimeline({prefix:"gc",playId:"gc-play",prevId:"gc-prev",nextId:"gc-next",position:()=>f,end:()=>4,
+    render:paint,advance:i=>paint(i,true),interval:880,holdLast:true,label:i=>labels[i],
+    onStart:()=>framePlayback(panel),onPause:()=>paint(f)});
+  function choose(){
+    d=traceGradCam(E("gc-gate").value==="closed");t.seek(0);
+    E("gc-code").textContent="import torch\na = torch.tensor("+JSON.stringify(d.A)+", dtype=torch.float64).reshape(2, 2, 3).requires_grad_()\n"+
+      "w = a.new_tensor("+JSON.stringify(d.W)+")\nb = a.new_tensor("+JSON.stringify(d.bias)+")\nv = a.new_tensor("+JSON.stringify(d.v)+")\n"+
+      "z = w @ a.mean(dim=(1, 2)) + b\nlogit = v @ z.relu() + 0.2 * (a[0, 0, 0] - a[0, 1, 2])\n"+
+      "gradient, = torch.autograd.grad(logit, a)\nalpha = gradient.mean(dim=(1, 2))\nraw = (alpha[:, None, None] * a).sum(dim=0)\nheat = raw.relu()\nprint(logit.item(), gradient, alpha, raw, heat)";
+  }
+  E("gc-gate").onchange=choose;
+  detail.ontoggle=()=>{if(!detail.open){t.pause();paint(f)}};
+  choose();return t;
+}
+
 function setupCnnHead(){
   E("cnn-stack").innerHTML=stackLenses("head")+
     '<section class="cnn-stack-sheet" id="cnn-head-player" aria-labelledby="head-demo-title">'+
@@ -5928,6 +6026,7 @@ function setupCnnHead(){
     '<div class="stack-transport"><button id="head-prev">上一步</button><button class="primary" id="head-play">连续播放</button><button id="head-next">下一步</button>'+timelineMarkup("head")+'</div>'+
     '<p class="stack-note">平均池化不保留值的位置，也不保证整个网络接受任意尺寸。本例只算一个样本的损失，不更新权重。</p></section>'+
     '<details class="stack-code" id="cam-detail"><summary>进阶 · 把类别分数投回特征图：CAM</summary><section id="cam-player" class="epoch-panel" aria-labelledby="cam-title"></section></details>'+
+    '<details class="stack-code" id="gc-detail"><summary>进阶 · Grad-CAM：分类头有 ReLU 时怎么找通道权重？</summary><section id="gc-player" class="epoch-panel" aria-labelledby="gc-title"></section></details>'+
     '<details class="stack-code"><summary>PyTorch 对照：用同一批特征跑两条路</summary><pre><code id="head-demo-code"></code></pre>'+
     '<p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.AdaptiveAvgPool2d.html">AdaptiveAvgPool2d</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.CrossEntropyLoss.html">CrossEntropyLoss</a> · <a href="#cnn/coding">去手写 CNN →</a></p></details>';
   const steps=["读特征图","展平或平均","检查输入宽度","输出类别分数","概率与损失","回传分数梯度","回到特征图"];
@@ -6010,16 +6109,16 @@ function setupCnnHead(){
   const t=connectTimeline({prefix:"head",playId:"head-play",prevId:"head-prev",nextId:"head-next",
     position:()=>frame,end:()=>steps.length-1,render:paint,label:i=>steps[i],interval:1040,
     onStart:()=>{if(E("cnn-head-player").getBoundingClientRect().bottom>innerHeight)framePlayback(E("cnn-head-player"))}});
-  const cam=setupCamLab();
+  const cam=setupCamLab(),gradCam=setupGradCamLab();
   E("head-steps").onclick=e=>{const b=e.target.closest("[data-head-stage]");if(b)t.seek(+b.dataset.headStage)};
   for(const id of ["head-shape","head-batch","head-swap","head-target"])E(id).onchange=()=>{
     size=E("head-shape").value;sample=Number(E("head-batch").value);swap=E("head-swap").value==="1";target=+E("head-target").value;
     s=traceCnnHead(size,sample,swap);t.seek(frame);code();
   };
-  E("lens-stack").onclick=()=>{t.pause();cam.pause();setupCnnStack();E("lens-stack").focus()};
-  E("lens-pool").onclick=()=>{t.pause();cam.pause();setupPoolGrad();E("lens-pool").focus()};
-  E("lens-mean").onclick=()=>{t.pause();cam.pause();setupLossMean();E("lens-mean").focus()};
-  E("lens-stable").onclick=()=>{t.pause();cam.pause();setupCnnStable();E("lens-stable").focus()};
+  E("lens-stack").onclick=()=>{t.pause();cam.pause();gradCam.pause();setupCnnStack();E("lens-stack").focus()};
+  E("lens-pool").onclick=()=>{t.pause();cam.pause();gradCam.pause();setupPoolGrad();E("lens-pool").focus()};
+  E("lens-mean").onclick=()=>{t.pause();cam.pause();gradCam.pause();setupLossMean();E("lens-mean").focus()};
+  E("lens-stable").onclick=()=>{t.pause();cam.pause();gradCam.pause();setupCnnStable();E("lens-stable").focus()};
   paint(0);code();
 }
 
