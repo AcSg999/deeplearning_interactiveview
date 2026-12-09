@@ -1466,6 +1466,14 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .unpool-map text{fill:var(--ink);font:600 13px var(--mono);text-anchor:middle}
 .mb-map .mb-small{font-size:10px;fill:var(--muted)}
 .mb-map .mb-packet rect{fill:var(--mint);stroke:var(--accent);stroke-width:1.3px}
+.nm-map .nm-small{font-size:10.5px;fill:var(--muted)}
+.nm-map .nm-cell rect[data-label="1"]{fill:color-mix(in srgb,var(--accent) 13%,var(--surface))}
+.nm-map .nm-cell rect[data-label="2"]{fill:color-mix(in srgb,var(--blue) 18%,var(--surface))}
+.nm-map .nm-cell rect[data-label="3"]{fill:color-mix(in srgb,#ab733b 30%,var(--surface))}
+.nm-map .nm-diff rect{stroke:var(--amber);stroke-width:1.3}
+.nm-map .nm-pick-0 rect,.nm-map .nm-path-0 rect{stroke:var(--accent);stroke-width:2}
+.nm-map .nm-pick-1 rect,.nm-map .nm-path-1 rect{stroke:var(--blue);stroke-width:2;stroke-dasharray:4 1}
+.nm-map .nm-token rect{fill:var(--surface)}
 .unpool-map .maxu-label text{font-size:13px;fill:var(--muted)}
 .unpool-map .maxu-index{fill:var(--muted);font-size:7px}
 .unpool-map .maxu-key{fill:var(--mint);stroke:var(--accent);stroke-width:1.5}
@@ -4650,6 +4658,100 @@ function setupBilinearResize(){
   for(const key of ["size","align","shift","pick"])E("bi-"+key).onchange=()=>{build();seek(0)};
   build();paint();return {pause:stop};
 }
+// PyTorch explicit size=(OH,OW): sample a class ID, never average labels.
+function traceNearestMask(h,w){
+  const input=[[0,1,1,2],[0,1,3,2],[0,0,3,3]];
+  const draw=k=>Array.from({length:h*w},(_,i)=>{
+    const row=Math.floor(i/w),col=i%w;
+    const sample=(q,I,O)=>Math.min(I-1,Math.floor((q+k)*I/O));
+    const r=sample(row,3,h),c=sample(col,4,w);
+    return {r,c,label:input[r][c]};
+  });
+  const legacy=draw(0),exact=draw(.5);
+  return {h,w,input,legacy,exact,changed:legacy.filter((v,i)=>v.label!==exact[i].label).length};
+}
+
+function setupNearestMask(){
+  const host=E("nm-panel"),drawer=E("nm-detail");
+  host.innerHTML='<header class="stack-head"><div><span class="micro">UPSAMPLING / CLASS MASKS</span><h2 id="nm-title">都是最近邻，为什么类别边界会错一格？</h2></div><div class="head-controls">'+
+   '<label>输出尺寸<select id="nm-size"><option value="5,7">5 × 7 · 非整数放大</option><option value="6,8">6 × 8 · 恰好放大 2 倍</option><option value="2,3">2 × 3 · 缩小</option></select></label>'+
+   '<label>追踪输出格<select id="nm-pick"></select></label></div></header>'+
+   '<p class="stack-note">同一张类别掩码，两种最近邻都直接复制一个类别 ID。播放时先从同一个输出格回找源格，再把标签带回去。框线标出两种输出值不同的位置。</p>'+
+   '<svg class="unpool-map nm-map" id="nm-svg" viewBox="0 0 750 241" role="img" aria-labelledby="nm-vt nm-vd"><title id="nm-vt">旧规则与像素中心规则回找源格</title><desc id="nm-vd"></desc><g id="nm-tiles"></g><g id="nm-paths" aria-hidden="true"></g><g id="nm-tokens" aria-hidden="true"></g></svg>'+
+   '<p class="head-detail" id="nm-note" aria-live="polite"></p><div class="stack-transport"><button id="nm-prev">上一步</button><button class="primary" id="nm-play">连续播放</button><button id="nm-next">下一步</button>'+timelineMarkup("nm")+'</div>'+
+   '<details class="stack-code"><summary>PyTorch 对照：两种采样约定，所有标签仍是整数</summary><pre><code id="nm-code"></code></pre><p>显式给定输出尺寸时，逐轴用输入尺寸 I 和输出尺寸 O；以零为起点：旧规则 floor(i·I/O)，像素中心规则 floor((i+0.5)·I/O)。该示例未讨论直接传 scale_factor 时的取整。按训练数据的约定选模式；与 PIL 对齐可用 <code>nearest-exact</code>。<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.functional.interpolate.html">PyTorch interpolate</a></p></details>';
+  const read=k=>E("nm-"+k).value,bar=E("nm-seek"),play=E("nm-play"),pref=matchMedia("(prefers-reduced-motion: reduce)");
+  const txt=(x,y,v,a="")=>'<text x="'+x+'" y="'+y+'" '+a+'>'+v+'</text>';
+  const slot=(x,y,v,w,extra="",cls="")=>'<g transform="translate('+x+' '+y+')" '+extra+' class="'+cls+'"><rect x="'+(-w/2)+'" y="'+(-w/2)+'" width="'+w+'" height="'+w+'" rx="2.7" data-label="'+v+'"/><text y="4">'+v+'</text></g>';
+  const clamp=v=>Math.min(1,Math.max(0,v)),smooth=v=>{const t=clamp(v);return t*t*(3-2*t)};
+  const keys=["legacy","exact"],counts=[359,629],starts=[293,563],palette=["var(--accent)","var(--blue)"];
+  let pos=0,run=false,raf,start,state,i,marks=[0,11,43,56,89,100],paths=[],msgCache="";
+  const source=(r,c)=>[62+c*29,92+r*29],target=(k,r,c)=>[starts[k]+c*22,61+r*22];
+  const coords=flat=>"（"+(Math.floor(flat/state.w)+1)+", "+(flat%state.w+1)+"）";
+  function build(rebuild){
+    const [h,w]=read("size").split(",").map(Number);
+    state=traceNearestMask(h,w);
+    if(rebuild){
+      E("nm-pick").innerHTML=state.legacy.map((_,k)=>'<option value="'+k+'">第 '+(Math.floor(k/w)+1)+' 行 · 第 '+(k%w+1)+' 列</option>').join("");
+      const change=state.legacy.findIndex((v,j)=>v.label!==state.exact[j].label);
+      E("nm-pick").value=change>=0?change:Math.floor(h/2)*w+Math.floor(w/2);
+    }
+    i=+read("pick");
+    let layer=txt(104,23,"原图 · 3 × 4")+txt(359,23,"nearest · 旧规则")+txt(629,23,"nearest-exact · 像素中心");
+    layer+='<path d="M216 38v151 M488 38v151" fill="none" stroke="var(--line)"/>';
+    for(let r=0;r<3;r++)for(let c=0;c<4;c++)layer+=slot(...source(r,c),state.input[r][c],25,'id="nm-src-'+r+'-'+c+'"',"nm-cell");
+    for(let k=0;k<2;k++){
+      for(const [j,t] of state[keys[k]].entries()){
+        const different=t.label!==state[keys[1-k]][j].label;
+        layer+=slot(...target(k,Math.floor(j/w),j%w),t.label,20,'id="nm-output-'+k+'-'+j+'"',"nm-cell"+(different?" nm-diff":""));
+      }
+      layer+=txt(counts[k],216,"",'id="nm-caption-'+k+'" class="nm-small"');
+    }
+    layer+=txt(106,207,"0–3 都是类别 ID",'class="nm-small"')+txt(106,224,"不是颜色或强度的均值",'class="nm-small"');
+    E("nm-tiles").innerHTML=layer;
+    paths=keys.map((key,k)=>{
+      const at=target(k,Math.floor(i/w),i%w),v=state[key][i],src=source(v.r,v.c),swing=k?+39:-48;
+      return {at,src,v,curve:[(at[0]+src[0])/2,(at[1]+src[1])/2+swing]};
+    });
+    E("nm-paths").innerHTML=paths.map(({at,src,curve},k)=>'<path d="M'+at.join(" ")+' Q'+curve.join(" ")+' '+src.join(" ")+'" fill="none" opacity="0" stroke="'+palette[k]+'" stroke-width="1.7" stroke-dasharray="4 4"/>').join("");
+    E("nm-tokens").innerHTML=paths.map((_,k)=>slot(0,0,"·",22,'id="nm-token-'+k+'" style="visibility:hidden"',"nm-token nm-path-"+k)).join("");
+    E("nm-code").textContent="import torch\nfrom torch.nn import functional as F\nx = torch.tensor("+JSON.stringify(state.input)+", dtype=torch.float32)[None, None]\nfor mode in ('nearest', 'nearest-exact'):\n    y = F.interpolate(x, size=("+h+", "+w+"), mode=mode)\n    r, c = "+Math.floor(i/w)+", "+i%w+"\n    print(mode, y[0, 0, r, c].item(), y[0, 0].to(torch.int64))";
+  }
+  function paint(){
+    for(let k=0;k<2;k++){
+      const {at,src,curve,v}=paths[k],token=E("nm-token-"+k);
+      const t=pos<56?smooth((pos-11)/32):1-smooth((pos-56)/33),g=1-t;
+      const x=g*g*at[0]+2*t*g*curve[0]+t*t*src[0],y=g*g*at[1]+2*t*g*curve[1]+t*t*src[1];
+      token.setAttribute("transform","translate("+x+" "+y+")");
+      token.style.visibility=pos>=11&&pos<89?"visible":"hidden";
+      token.lastElementChild.textContent=pos<43?"?":v.label;
+      E("nm-paths").children[k].setAttribute("opacity",pos>=11?.54:0);
+      E("nm-output-"+k+"-"+i).classList.add(k?"nm-pick-1":"nm-pick-0");
+      E("nm-src-"+v.r+"-"+v.c).classList.toggle(k?"nm-pick-1":"nm-pick-0",pos>=43);
+      E("nm-caption-"+k).textContent=pos<43?"输出格 "+coords(i):"取原图（"+(v.r+1)+", "+(v.c+1)+"）→ 类 "+v.label;
+    }
+    const [a,b]=paths.map(t=>t.v);
+    const msg=pos<11?"两边追踪同一输出格 "+coords(i)+"；这是同一张源图。":pos<43?"两种规则的取样坐标分别往回找。两边都只取一个源格。":
+      pos<89?(a.r===b.r&&a.c===b.c?"这次两种规则命中同一个源格。":"位置约定不同，两边命中了不同的源格。")+"把选中的类别 ID 原样复制回输出。":
+      "选中格："+a.label+" 对 "+b.label+"。全图 "+state.changed+" / "+state.h*state.w+" 格标签不同。"+
+      (state.changed?"同一类可能占不同的面积。":"本尺寸的两张类别图相同；换非整数比例再看。");
+    if(msg!==msgCache){E("nm-note").textContent=msg;E("nm-vd").textContent=msg;msgCache=msg}
+    bar.max=100;bar.value=Math.round(pos);bar.nextElementSibling.textContent=Math.round(pos)+"%";bar.setAttribute("aria-valuetext",Math.round(pos)+"%；"+msg);
+    E("nm-prev").disabled=pos===0;E("nm-next").disabled=pos===100;play.textContent=run?"暂停":pos===100?"重播":"连续播放";
+  }
+  function pause(){run=false;cancelAnimationFrame(raf);if(activeTimeline===pause)activeTimeline=null;if(host.isConnected)paint()}
+  function seek(v){pos=v;pause()}
+  function tick(now){pos=Math.min(100,(now-start)/43);paint();if(pos<100&&host.isConnected&&drawer.open&&!host.closest("[hidden]"))raf=requestAnimationFrame(tick);else pause()}
+  play.onclick=()=>{if(run){pause();return}activeTimeline?.();framePlayback(host);if(pref.matches){seek(100);return}
+   if(pos===100)pos=0;run=true;activeTimeline=pause;start=performance.now()-43*pos;paint();raf=requestAnimationFrame(tick)};
+  E("nm-prev").onclick=()=>seek([...marks].reverse().find(v=>v<pos-.1)??0);
+  E("nm-next").onclick=()=>seek(marks.find(v=>v>pos+.1)??100);
+  E("nm-size").onchange=()=>{build(true);seek(0)};E("nm-pick").onchange=()=>{build(false);seek(0)};
+  drawer.ontoggle=()=>{if(drawer.isConnected&&!drawer.open)pause()};
+  bar.onpointerdown=pause;bar.oninput=()=>seek(+bar.value);
+  build(true);paint();return {pause};
+}
+
 function setupResizeConv(){
   const host=E("cnn-padding");
   host.innerHTML=samplingTabs("transpose")+transposeTopics("resize")+`
@@ -4679,6 +4781,7 @@ function setupResizeConv(){
     <div class="stack-transport"><button id="rz-prev">上一步</button><button class="primary" id="rz-play">连续播放</button><button id="rz-next">下一步</button>${timelineMarkup("rz")}</div>
   </section>
   <details class="stack-code" id="bi-detail"><summary>进阶 · 双线性插值的角点对齐</summary><section id="bi-panel" class="cnn-stack-sheet" aria-labelledby="bi-title"></section></details>
+  <details class="stack-code" id="nm-detail"><summary>进阶 · 两种最近邻如何缩放类别掩码</summary><section id="nm-panel" class="cnn-stack-sheet" aria-labelledby="nm-title"></section></details>
   <details class="stack-code"><summary>PyTorch 对照：让两种输出都是 4 × 4</summary><pre><code id="rz-code"></code></pre>
     <p><a href="https://distill.pub/2016/deconv-checkerboard/">Odena 等：Deconvolution and Checkerboard Artifacts</a> · 复制边界保存常量输入；补零会改变边缘。这个例子说明重叠这一个机制，不保证学到的模型不会出现其他伪影。</p></details>`;
   const mode=E("rz-input-mode"),padSelect=E("rz-padding"),range=E("rz-seek"),play=E("rz-play");
@@ -4761,11 +4864,11 @@ function setupResizeConv(){
   E("rz-prev").onclick=()=>seek([...marks].reverse().find(v=>v<p-.1)??0);
   E("rz-next").onclick=()=>seek(marks.find(v=>v>p+.1)??100);
   mode.onchange=padSelect.onchange=()=>{build();seek(0)};
-  const bilinear=setupBilinearResize();
+  const bilinear=setupBilinearResize(),nearestMask=setupNearestMask();
   for(const [id,open] of [["ct-topic-path",setupTransposeConv],["ct-topic-checker",setupCheckerboard],
     ["lens-padding",setupPaddingLab],["lens-sampling",setupSamplingLab],["lens-fit",setupFirstFit],["lens-coverage",setupCoverageLab]])
-    E(id).onclick=()=>{stop();bilinear.pause();open();E(id).focus()};
-  E("ct-topic-pixel").onclick=()=>{stop();bilinear.pause();setupPixelLab();E("ct-topic-pixel").focus()};
+    E(id).onclick=()=>{stop();bilinear.pause();nearestMask.pause();open();E(id).focus()};
+  E("ct-topic-pixel").onclick=()=>{stop();bilinear.pause();nearestMask.pause();setupPixelLab();E("ct-topic-pixel").focus()};
   build();render();
 }
 
