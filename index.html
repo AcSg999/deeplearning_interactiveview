@@ -1548,6 +1548,18 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .aa-active rect,.aa-token rect{stroke:var(--aacolor);stroke-width:1.6}
 #aa-panel .head-detail{min-height:2.6em}
 
+
+.tb-map{display:block;width:100%;max-height:310px;background:var(--surface);border:1px solid var(--line);border-radius:6px}
+.tb-map text{text-anchor:middle;font:12px var(--mono);fill:var(--ink)}
+.tb-map .tb-tag{text-anchor:start;font:600 13px system-ui,sans-serif}
+.tb-map .tb-meta,.tb-map .tb-part{font-size:10.5px;fill:var(--muted)}
+.tb-map .tb-rule,.tb-map .tb-edge,.tb-map .tb-barrier{fill:none;stroke:var(--line);stroke-width:1.5}
+.tb-map .tb-stop,.tb-map .tb-barrier{stroke:var(--backward)}.tb-map .tb-gate{fill:var(--backward);font-size:10px}
+.tb-state rect,.tb-grad rect,.tb-total rect{fill:var(--wash);stroke:var(--line)}
+.tb-map .tb-live rect,.tb-map .tb-total rect{fill:var(--surface);stroke:var(--forward);stroke-width:1.7}
+.tb-map .tb-live.k1 rect,.tb-map .tb-total.k1 rect{stroke:var(--backward)}
+#tb-note{min-height:2.7em}
+
 </style>
 </head>
 <body>
@@ -3766,10 +3778,113 @@ function setupGruGates(host){
   build();render();
 }
 
+// A scalar recurrence isolates the temporal edge cut from activations or clipping.
+function traceRnnTruncate(w=.5,boundary=2){
+  if(![.5,1,1.5].includes(w)||![1,2,3].includes(boundary))throw RangeError("RNN truncation fixture");
+  const x=[1,2,1,-1],h=[1];
+  for(const v of x)h.push(w*h.at(-1)+v);
+  const lanes=[0,boundary].map(cut=>{
+    const dh=Array(5).fill(null),dw=Array(5).fill(0);
+    dh[4]=1;
+    for(let t=4;t>=1;t--){
+      if(dh[t]===null)continue;
+      dw[t]=dh[t]*h[t-1];
+      if(cut===0||t-1!==cut)dh[t-1]=dh[t]*w;
+    }
+    return {cut,dh,dw,total:dw.reduce((a,b)=>a+b,0)};
+  });
+  return {x,h,w,loss:h[4],lanes};
+}
+globalThis.NNlabRnnTruncate=traceRnnTruncate;
+function setupRnnTruncate(host){
+  host.innerHTML=`<header class="stack-head"><div><span class="micro">RNN / TRUNCATED BACKPROPAGATION</span><h2>切断反传，前向状态还会传过去吗？</h2></div><div class="head-controls">
+    <label>共享权重 w<select id="tb-w"><option value="0.5">0.5</option><option value="1">1</option><option value="1.5">1.5</option></select></label>
+    <label>片段边界<select id="tb-cut"><option value="1">h₁ → h₂</option><option value="2" selected>h₂ → h₃</option><option value="3">h₃ → h₄</option></select></label></div></header>
+    <p class="stack-note">同一个线性 RNN：hₜ = w · hₜ₋₁ + xₜ。本例只给末尾损失 L = h₄。上方的状态正常前传；下方比较完整反传和在片段边界调用 <code>detach()</code>。</p>
+    <svg class="tb-map" viewBox="0 0 804 260" role="img" aria-labelledby="tb-title tb-desc"><title id="tb-title">相同的前向轨迹，遇到截断时不同的梯度轨迹</title><desc id="tb-desc"></desc><g id="tb-base"></g><g id="tb-dynamic" aria-hidden="true"></g></svg>
+    <p id="tb-note" class="head-detail" aria-live="polite"></p>
+    <div class="stack-transport"><button id="tb-prev">上一步</button><button class="primary" id="tb-play">连续播放</button><button id="tb-next">下一步</button>${timelineMarkup("tb")}</div>
+    <details class="stack-code"><summary>PyTorch 对照：同一个前向值，不同的 ∂L/∂w</summary><pre><code id="tb-code"></code></pre><p>“—”是本次末端损失没有回传到该状态，不等于参数或前向状态被清零。分段训练通常对每段自身定义损失；本例隔离最后一段的贡献，不是训练 epoch。<a href="https://docs.pytorch.org/docs/stable/generated/torch.Tensor.detach.html">PyTorch detach</a></p></details>`;
+  const get=id=>E("tb-"+id),range=get("seek"),play=get("play"),xs=[141,270,399,528,657],ys=[70,142,209];
+  const sub="₀₁₂₃₄",marks=[0,9,17,25,33,44,56,68,80,95,100];
+  const fmt=v=>v===null?"—":String(Number(v.toFixed(4)));
+  const text=(x,y,v,cls="")=>`<text x="${x}" y="${y}" class="${cls}">${v}</text>`;
+  const slot=(x,y,v,cls,extra="")=>`<g class="${cls}" transform="translate(${x} ${y})" ${extra}><rect x="-29" y="-12" width="58" height="24" rx="4"/><text y="4">${v}</text></g>`;
+  const arrow=(a,b,y,c="")=>`<path class="tb-edge ${c}" d="M${a} ${y}H${b}m${b>a?-5:5} -4L${b} ${y}l${b>a?-5:5} 4"/>`;
+  const c01=t=>Math.min(1,Math.max(0,t)),ease=t=>{t=c01(t);return t*t*(3-2*t)};
+  let data,at=0,active=false,raf,start,last="";
+  function build(){
+    const cut=+get("cut").value; data=traceRnnTruncate(+get("w").value,cut);
+    let s=text(18,35,"前向","tb-tag")+text(18,141,"完整反传","tb-tag")+text(18,208,"截断反传","tb-tag")+text(752,111,"∂L/∂w","tb-tag");
+    s+='<path d="M16 105H783 M16 174H783" class="tb-rule"/>';
+    for(let t=0;t<5;t++){
+      const x=xs[t];
+      s+=text(x,37,"h"+sub[t]+(t?" · x="+data.x[t-1]:""),"tb-meta");
+      s+=slot(x,ys[0],t?"·":fmt(data.h[t]),"tb-state",'id="tb-h-'+t+'"');
+      for(let k=0;k<2;k++){
+        const y=ys[k+1];
+        s+=slot(x,y,t===4?"1":"·","tb-grad k"+k,`id="tb-grad-${k}-${t}"`);
+        if(t>0){
+          s+=`<text x="${x}" y="${y+28}" class="tb-part" id="tb-part-${k}-${t}"></text>`;
+          if(k===1&&t-1===cut){
+            const m=(x+xs[t-1])/2; s+=arrow(x-33,m+9,y,"tb-stop")+text(m,y-15,"detach","tb-gate");
+            s+=`<path class="tb-barrier" d="M${m} ${y-9}v18"/>`;
+          }else if(k===0||t-1>cut)s+=arrow(x-33,xs[t-1]+33,y);
+        }
+      }
+      if(t)s+=arrow(xs[t-1]+33,x-33,ys[0]);
+    }
+    for(const [k,y] of ys.slice(1).entries())s+=slot(752,y,"·","tb-total k"+k,`id="tb-total-${k}"`);
+    get("base").innerHTML=s;
+    get("dynamic").innerHTML=slot(0,0,"","tb-live tb-state",'id="tb-token-f"')+
+      slot(0,0,"","tb-live tb-grad k0",'id="tb-token-0"')+slot(0,0,"","tb-live tb-grad k1",'id="tb-token-1"');
+    get("code").textContent="import torch\nxs = [1., 2., 1., -1.]\nfor cut in (None, "+cut+"):\n    w = torch.tensor("+data.w.toFixed(1)+", requires_grad=True)\n    h = torch.tensor(1.)\n    for t, x in enumerate(xs, 1):\n        if t - 1 == cut:\n            h = h.detach()\n        h = w * h + x\n    h.backward()\n    print('cut:', cut, 'L:', h.item(), 'grad:', w.grad.item())";
+  }
+  function paint(){
+    const far=at<33,fw=far?Math.floor(at/8.25)+1:5,elapsed=(at-35)/12,step=Math.max(0,Math.floor(elapsed)),back=4-step;
+    const motion=(id,show,x,y,value)=>{
+      const n=get(id);n.style.visibility=show?"visible":"hidden";
+      n.setAttribute("transform",`translate(${x} ${y})`);n.lastElementChild.textContent=value;
+    };
+    for(let t=0;t<5;t++){
+      get("h-"+t).lastElementChild.textContent=t===0||t<fw?fmt(data.h[t]):"·";
+      for(const [k,l] of data.lanes.entries()){
+        get("grad-"+k+"-"+t).lastElementChild.textContent=t===4||(!far&&at>=35&&t>back-1)?fmt(l.dh[t]):"·";
+        if(t)get("part-"+k+"-"+t).textContent=!far&&at>=35&&t>back?l.dh[t]===null?"不回传":"+ "+fmt(l.dw[t]):"";
+      }
+    }
+    const fs=Math.min(4,fw),f=ease((at%8.25)/8.25);
+    motion("token-f",far&&at>0,xs[fs-1]+(xs[fs]-xs[fs-1])*f,ys[0],fmt(data.h[fs-1]));
+    for(const [k,l] of data.lanes.entries()){
+      const show=at>=35&&at<83&&back>=1&&l.dh[back]!==null,g=ease(elapsed-step);
+      const bx=xs[Math.max(0,back)],ex=l.cut&&l.cut===back-1?(bx+xs[back-1])/2+8:xs[Math.max(0,back-1)];
+      motion("token-"+k,show,bx+(ex-bx)*g,ys[k+1],fmt((l.dh[back]??0)*data.w));
+      get("total-"+k).lastElementChild.textContent=at>=85?fmt(l.total):"·";
+    }
+    const cut=data.lanes[1].cut,msg=far?"同一份状态值继续往右走。h"+sub[cut]+" 即使被 detach，也照样参与下一步前向。":
+      at<35?"两种做法都有 L = h₄ = "+fmt(data.loss)+"；准备从末端把单位梯度往回送。":
+      at<83?(back-1===cut?"下方梯度撞到边界。右边这一步仍贡献共享 w 的梯度，只有回到旧状态的边被切断。":back<=cut?"下方早期状态收不到这项损失的梯度；上方继续回传。":"把状态梯度向左传，同时在当前位置累加一份 ∂L/∂w。"):
+      "L 相同；完整 ∂L/∂w = "+fmt(data.lanes[0].total)+"，截断后 = "+fmt(data.lanes[1].total)+"。差值来自边界左边的计算历史。";
+    if(msg!==last){get("note").textContent=msg;get("desc").textContent=msg;last=msg}
+    range.max=100;range.value=Math.round(at);range.nextElementSibling.textContent=Math.round(at)+"%";range.setAttribute("aria-valuetext",range.value+"%；"+msg);
+    get("prev").disabled=at===0;get("next").disabled=at===100;play.textContent=active?"暂停":at===100?"重播":"连续播放";
+  }
+  function pause(){active=false;cancelAnimationFrame(raf);if(activeTimeline===pause)activeTimeline=null;if(host.isConnected)paint()}
+  function seek(t){at=t;pause()}
+  function tick(time){at=Math.min(100,(time-start)/69);paint();if(at<100&&!host.closest("[hidden]")&&host.isConnected)raf=requestAnimationFrame(tick);else pause()}
+  play.onclick=()=>{if(active){pause();return}activeTimeline?.();framePlayback(host);if(matchMedia("(prefers-reduced-motion: reduce)").matches){seek(100);return}
+    if(at===100)at=0;active=true;activeTimeline=pause;start=performance.now()-69*at;paint();raf=requestAnimationFrame(tick)};
+  get("prev").onclick=()=>seek([...marks].reverse().find(t=>t<at-.1)??0);
+  get("next").onclick=()=>seek(marks.find(t=>t>at+.1)??100);
+  get("w").onchange=get("cut").onchange=()=>{build();seek(0)};
+  range.onpointerdown=pause;range.oninput=()=>seek(+range.value);
+  build();paint();
+}
+
 function setupRecurrentEpochs(el){
   const manual=E("rnn-player");
   manual.insertAdjacentHTML("beforebegin",'<div class="mlp-lenses" role="group" aria-label="循环实验模式">'+
-    '<button id="rnn-lens-step" aria-pressed="true">拆解一步 · 双向时间图</button><button id="rnn-lens-epochs" aria-pressed="false">连续训练 · 5 个 epoch</button><button id="rnn-lens-future" aria-pressed="false">对照 · 未来输入</button><button id="rnn-lens-lstm" aria-pressed="false">LSTM · 记忆与读出</button><button id="rnn-lens-clip" aria-pressed="false">梯度放大与裁剪</button><button id="rnn-lens-endpoints" aria-pressed="false">读出 · 双向终态</button><button id="rnn-lens-gru" aria-pressed="false">GRU · 两路记忆</button></div>'+
+    '<button id="rnn-lens-step" aria-pressed="true">拆解一步 · 双向时间图</button><button id="rnn-lens-epochs" aria-pressed="false">连续训练 · 5 个 epoch</button><button id="rnn-lens-future" aria-pressed="false">对照 · 未来输入</button><button id="rnn-lens-lstm" aria-pressed="false">LSTM · 记忆与读出</button><button id="rnn-lens-clip" aria-pressed="false">梯度放大与裁剪</button><button id="rnn-lens-truncate" aria-pressed="false">分段反传 · detach</button><button id="rnn-lens-endpoints" aria-pressed="false">读出 · 双向终态</button><button id="rnn-lens-gru" aria-pressed="false">GRU · 两路记忆</button></div>'+
     '<section id="rnn-epoch-panel" class="sim-card epoch-panel" hidden aria-label="双向 RNN 五轮训练">'+
     '<div class="epoch-title"><div><span class="micro">训练实验 / BiRNN</span><h3>同一个 w，汇总三个时间位的梯度</h3></div><span class="phase-tag" id="rnn-epoch-badge"></span></div>'+
     '<div class="controls res-mode" role="group" aria-label="循环网络层数"><button id="rnn-epoch-one" aria-pressed="true">单层双向</button><button id="rnn-epoch-two" aria-pressed="false">双层双向</button></div>'+
@@ -3787,6 +3902,8 @@ function setupRecurrentEpochs(el){
   setupLstmMemory(E("lstm-panel"));
   E("lstm-panel").insertAdjacentHTML("afterend",'<section id="rnn-clip-panel" class="sim-card epoch-panel" hidden aria-label="梯度放大与裁剪"></section>');
   setupRnnClip(E("rnn-clip-panel"));
+  E("rnn-clip-panel").insertAdjacentHTML("afterend",'<section id="rnn-tb-panel" class="cnn-stack-sheet" hidden aria-label="分段反向传播"></section>');
+  setupRnnTruncate(E("rnn-tb-panel"));
   E("rnn-clip-panel").insertAdjacentHTML("afterend",'<section id="rnn-endpoints-panel" class="sim-card epoch-panel" hidden aria-label="双向终态与时间位对照"></section>');
   setupRnnEndpoints(E("rnn-endpoints-panel"));
   E("rnn-endpoints-panel").insertAdjacentHTML("afterend",'<section id="gru-panel" class="cnn-stack-sheet" hidden aria-label="GRU 更新和重置门"></section>');
@@ -3832,9 +3949,9 @@ function setupRecurrentEpochs(el){
     activeTimeline?.();manual.hidden=mode!=="step";
     E("rnn-epoch-panel").hidden=mode!=="epochs";E("rnn-future-panel").hidden=mode!=="future";
     E("rnn-film").hidden=manual.hidden;el.querySelector(".rnn-details").hidden=manual.hidden;
-    E("lstm-panel").hidden=mode!=="lstm";E("rnn-clip-panel").hidden=mode!=="clip";
+    E("lstm-panel").hidden=mode!=="lstm";E("rnn-clip-panel").hidden=mode!=="clip";E("rnn-tb-panel").hidden=mode!=="truncate";
     E("rnn-endpoints-panel").hidden=mode!=="endpoints";E("gru-panel").hidden=mode!=="gru";
-    for(const key of ["step","epochs","future","lstm","clip","endpoints","gru"])E("rnn-lens-"+key).setAttribute("aria-pressed",String(key===mode));
+    for(const key of ["step","epochs","future","lstm","clip","truncate","endpoints","gru"])E("rnn-lens-"+key).setAttribute("aria-pressed",String(key===mode));
   }
   function changeDepth(value){
     depth=value;trace=rnnEpochTrace(depth);
@@ -3842,7 +3959,7 @@ function setupRecurrentEpochs(el){
     timeline.seek(0);
   }
   E("rnn-lens-step").onclick=()=>view("step");E("rnn-lens-epochs").onclick=()=>view("epochs");
-  E("rnn-lens-future").onclick=()=>view("future");E("rnn-lens-lstm").onclick=()=>view("lstm");E("rnn-lens-clip").onclick=()=>view("clip");
+  E("rnn-lens-future").onclick=()=>view("future");E("rnn-lens-lstm").onclick=()=>view("lstm");E("rnn-lens-clip").onclick=()=>view("clip");E("rnn-lens-truncate").onclick=()=>view("truncate");
   E("rnn-lens-endpoints").onclick=()=>view("endpoints");E("rnn-lens-gru").onclick=()=>view("gru");
   E("rnn-epoch-one").onclick=()=>changeDepth(1);E("rnn-epoch-two").onclick=()=>changeDepth(2);
   for(const [i,key] of ["rnn-epoch-arrow-forward","rnn-epoch-arrow-back"].entries())E(key).onclick=()=>{timeline.pause();dir=i;paint(at)};
