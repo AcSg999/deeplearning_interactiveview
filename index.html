@@ -1630,6 +1630,22 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .he-map .he-chip{fill:var(--wash);stroke:var(--line)}
 #he-note{min-height:2.8em}
 
+.rv-board {border:1px solid var(--line);padding:16px 20px;background:var(--surface)}
+.rv-board .ad-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.rv-board h3{margin:.18rem 0 .35rem}
+.rv-options,.rv-control{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px}
+.rv-options label,.rv-control label{display:inline-flex;align-items:center;gap:6px;font-size:.8rem}
+.rv-map{display:block;width:100%;height:auto;max-height:345px;margin:6px 0;border:1px solid var(--line);border-radius:11px}
+.rv-map text{fill:var(--ink);dominant-baseline:auto}
+.rv-map .rv-num{font:600 9.6px ui-monospace,monospace}
+.rv-map .rv-label{font:600 13px system-ui,sans-serif}
+.rv-map rect{fill:var(--wash);stroke:var(--line)}
+.rv-map g[style] rect{fill:color-mix(in srgb,var(--rv-local,var(--focus)) 12%,var(--surface));stroke:color-mix(in srgb,var(--rv-local,var(--focus)) 38%,var(--line))}
+.rv-map .rv-center rect,.rv-map .rv-selected rect{stroke:var(--focus);stroke-width:2}
+#rv-flow rect{fill:var(--surface);stroke:var(--rv-local,var(--focus));stroke-width:1.7}
+.rv-note{min-height:3em;margin:.45rem 0;font-size:.88rem}
+.rv-control label{flex:1;min-width:145px}
+.rv-control input{flex:1;min-width:0}
 </style>
 </head>
 <body>
@@ -10080,10 +10096,146 @@ function setupRmsLab(host){
   E("rms-shift").onchange=()=>{build();seek(0)};
   build();paint();
 }
+function repVggTrace(identity=true,variant=0){
+  // One-channel, stride-1 example. Frozen BN uses real eval semantics.
+  const x=variant?[[-2,1,3],[0,-1,2],[3,1,-2]]:[[1,3,-2],[0,2,1],[-1,4,2]];
+  const kernels=[[[0,-.5,0],[.25,1,-.25],[0,.5,0]],[[.75]],[[1]]];
+  const specs=[[.75,.5,.25,1.1],[1.25,-.5,.5,.85],[-.5,.75,0,.6]],eps=1e-5;
+  const branches=kernels.slice(0,identity?3:2).map((kernel,i)=>{
+    const [gamma,beta,mean,variance]=specs[i],scale=gamma/Math.sqrt(variance+eps);
+    return {kernel,gamma,beta,mean,variance,scale,bias:beta-scale*mean,
+      weights:i===0?kernel.flat().map(v=>v*scale):Array.from({length:9},(_,j)=>j===4?kernel[0][0]*scale:0)};
+  });
+  const weights=Array.from({length:9},(_,j)=>branches.reduce((sum,b)=>sum+b.weights[j],0));
+  const bias=branches.reduce((sum,b)=>sum+b.bias,0);
+  const conv=(k,b=0)=>Array.from({length:9},(_,i)=>{
+    const r=Math.floor(i/3),c=i%3,rad=(k.length-1)/2;
+    return k.reduce((v,row,j)=>v+row.reduce((w,u,l)=>w+u*(x[r+j-rad]?.[c+l-rad]??0),0),b);
+  });
+  const branchValues=branches.map(b=>conv(b.kernel).map(v=>b.scale*(v-b.mean)+b.beta));
+  const separate=Array.from({length:9},(_,j)=>branchValues.reduce((s,row)=>s+row[j],0));
+  const fused=conv([weights.slice(0,3),weights.slice(3,6),weights.slice(6,9)],bias);
+  return {x,branches,weights,bias,branchValues,separate,fused,eps,
+    y:separate.map(x=>Math.max(0,x)),yFused:fused.map(x=>Math.max(0,x))};
+}
+globalThis.NNlabRepVGG=repVggTrace;
+function setupRepVgg(el){
+  el.innerHTML=`<section id="rv-board" class="sim-card rv-board">
+    <header class="ad-head"><div><span class="micro">CNN · STRUCTURAL RE-PARAMETERIZATION</span><h3>三条卷积分支，合成一个核</h3></div><span id="rv-stage" class="phase-tag"></span></header>
+    <div class="rv-options" role="group" aria-label="RepVGG 算例"><label>捷径 <select id="rv-id"><option value="1">保留 identity</option><option value="0">移除 identity</option></select></label><label>输入 <select id="rv-input"><option value="0">样本 A</option><option value="1">样本 B</option></select></label><label>验算 <select id="rv-cell"><option value="0">左上角（零填充）</option><option value="4">中心</option><option value="8">右下角（零填充）</option></select></label></div>
+    <svg class="tb-map rv-map" viewBox="0 0 800 306" role="img" aria-labelledby="rv-title rv-desc"><title id="rv-title">三分支的权重移到单个卷积核的同一坐标</title><desc id="rv-desc"></desc><g id="rv-g"></g><g id="rv-flow" aria-hidden="true"></g></svg>
+    <p id="rv-note" class="rv-note"></p>
+    <div class="rv-control"><button id="rv-prev">上一步</button><button id="rv-play" class="primary">连续播放</button><button id="rv-next">下一步</button><label>进度 <input id="rv-seek" type="range" min="0" max="100" value="0" aria-label="结构融合进度"></label></div>
+  </section><details class="sim-card"><summary>何时能合并？ · RepVGG 原文和 PyTorch 核心操作</summary>
+  <p>同一输入、stride 1、同样输出网格；训练后才把冻结的 BN 折进各分支。所有分支先相加，再做 ReLU。分支内若有 ReLU，不能用这个线性等式合并。这里是单通道教学算例，不是论文训练权重。</p>
+  <p>一般化到多通道时，1×1 的每个输入／输出通道对都填在 3×3 的中心；identity 只在同编号通道的中心为 1。<a href="https://openaccess.thecvf.com/content/CVPR2021/html/Ding_RepVGG_Making_VGG-Style_ConvNets_Great_Again_CVPR_2021_paper.html">RepVGG 原文（图 4）</a></p>
+  <pre><code>from torch.nn.functional import pad, conv2d
+# W3, W1, WI 与 b3, b1, bI 已按各分支的 eval BN 折叠。
+# WI 是同通道恒等映射的 1×1 核。
+W = W3 + pad(W1, (1, 1, 1, 1)) + pad(WI, (1, 1, 1, 1))
+y = conv2d(x, W, b3 + b1 + bI, padding=1).relu()</code></pre></details>`;
+  const e=n=>E("rv-"+n),colors=["var(--accent)","#ad7541","#568472"],names=["3×3 卷积分支","1×1 卷积分支","Identity 捷径"];
+  let percent=0,raf=0,start=0,running=false,q,board,flow;
+  const bounds=[0,22,44,70,100],steps=["原始卷积核","各分支折叠 BN","把小核中心对齐","同坐标逐项相加","同一输入 · 输出一致"];
+  const num=v=>String(Number(v.toFixed(3)));
+  const clamp01=v=>Math.max(0,Math.min(1,v));
+  const settle=t=>t*t*(3-2*t);
+  const text=(x,y,content,cls="rv-label")=>`<text x="${x}" y="${y}" class="${cls}" text-anchor="middle">${content}</text>`;
+  const xy=(x,y,j)=>[x+(j%3)*36,y+Math.floor(j/3)*29];
+  function tile(x,y,value,id,color,center=false){
+    return `<g id="${id}"${color?` style="--rv-local:${color}"`:""}${center?' class="rv-center"':""} transform="translate(${x} ${y})"><rect x="-17" y="-12" width="34" height="24" rx="5"></rect>${text(0,4,value,"rv-num")}</g>`;
+  }
+  function rebuild(){
+    q=repVggTrace(e("id").value==="1",+e("input").value);
+    const top=[153,364,575];
+    board=text(92,28,"分支权重")+text(92,174,"合并结果")+
+      text(188,176,"单一 3×3 核")+text(396,176,"输入图 X")+text(539,176,"分支相加")+text(680,176,"单卷积");
+    flow="";
+    for(let j=0;j<3;j++){
+      const cx=top[j],b=q.branches[j];
+      board+=text(cx+36,28,b?names[j]:"Identity 已关闭");
+      if(!b)continue;
+      for(let k=0;k<9;k++){
+        const a=xy(cx,54,k);
+        board+=tile(...a,"",`rv-t-${j}-${k}`,colors[j],k===4);
+        if(j===0||k===4)flow+=tile(0,0,num(b.weights[k]),`rv-f-${j}-${k}`,colors[j],k===4);
+      }
+      board+=text(cx+36,144,"", "rv-bias rv-label").replace('class="rv-bias','id="rv-topbias-'+j+'" class="rv-bias');
+      flow+=tile(0,0,num(b.bias),`rv-fb-${j}`,colors[j]);
+    }
+    for(let k=0;k<9;k++){
+      board+=tile(...xy(152,204,k),"",`rv-k-${k}`,colors[0],k===4);
+      board+=tile(...xy(360,204,k),num(q.x.flat()[k]),`rv-x-${k}`,null);
+      board+=tile(...xy(503,204,k),"",`rv-y-${k}`,colors[2]);
+      board+=tile(...xy(644,204,k),"",`rv-z-${k}`,colors[2]);
+    }
+    board+=text(187,293,"", "rv-label").replace('class="rv-label','id="rv-bf" class="rv-label')+
+      text(610,293,"两侧都在求和后做 ReLU");
+    e("g").innerHTML=board;e("flow").innerHTML=flow;
+  }
+  const put=(id,value)=>e(id).querySelector("text").textContent=value;
+  function travel(el,a,b,t,show){
+    const u=settle(clamp01(t));
+    el.style.display=show?"":"none";
+    el.style.opacity=String(show?(.76+.24*Math.sin(u*Math.PI)):0);
+    const far=Math.abs(b[0]-a[0])>100;
+    const cross=far?settle(clamp01((t-.20)/.52)):u;
+    // Move distant branches along the blank inter-row gutter, not across X.
+    const y=far?(t<.25?a[1]+(154-a[1])*settle(clamp01(t/.25)):
+      154+(b[1]-154)*settle(clamp01((t-.70)/.30))):a[1]+(b[1]-a[1])*u;
+    el.setAttribute("transform",`translate(${a[0]+(b[0]-a[0])*cross} ${y})`);
+  }
+  function paint(){
+    const p=percent,stage=bounds.findLastIndex(n=>p>=n),cell=+e("cell").value;
+    e("stage").textContent=(stage+1)+" / 5 · "+steps[stage];
+    e("seek").value=Math.round(p);e("seek").setAttribute("aria-valuetext",steps[stage]+" · "+Math.round(p)+"%");
+    const sel=(g,v)=>g.classList.toggle("rv-selected",v);
+    for(let k=0;k<9;k++){
+      for(let j=0;j<q.branches.length;j++){
+        const b=q.branches[j],v=p>=22?b.weights[k]:j===0?b.kernel.flat()[k]:k===4?b.kernel[0][0]:0;
+        put(`t-${j}-${k}`,j>0&&k!==4&&p<44?"·":num(v));
+        const token=e(`f-${j}-${k}`),a=xy([153,364,575][j],54,k);
+        if(token)travel(token,a,xy(152,204,k),(p-48-j*3)/20,p>48+j*3&&p<73);
+        e("topbias-"+j).textContent=p<22?"独立 BN":"b′ = "+num(b.bias);
+        if(k===4)travel(e("fb-"+j),[a[0],139],[187,288],(p-48-j*3)/20,p>48+j*3&&p<73);
+      }
+      put("k-"+k,p<70?"·":num(q.weights[k]));
+      put("y-"+k,p<85?"·":num(q.y[k]));
+      put("z-"+k,p<92?"·":num(q.yFused[k]));
+      for(const id of ["x","y","z"])sel(e(id+"-"+k),k===cell);
+    }
+    e("bf").textContent=p<70?"偏置待相加":"b = "+num(q.bias);
+    const parts=q.branchValues.map(b=>b[cell]<0?"("+num(b[cell])+")":num(b[cell])).join(" + ");
+    const discrepancy=Math.max(...q.separate.map((v,k)=>Math.abs(v-q.fused[k])));
+    const notes=[
+      (q.branches.length===3?"三":"两")+"条路径共享同一张输入图，各有自己的 BN。小核当前只有中心格。",
+      "用 eval 的均值和方差算 s = γ / √(σ² + ε)；每条路径得到 W′ = sW，b′ = β − sμ（本例卷积无 bias）。",
+      "1×1 和 identity 外围补零。看中心格：小核和捷径的系数只移到大核的中心格。",
+      "同一坐标只加权重，偏置单独相加。得到一个 3×3 核，仍在原输入上卷积。",
+      "所选输出格：分支 "+parts+" ≈ "+num(q.separate[cell])+"；单卷积 "+num(q.fused[cell])+"。ReLU 后共同为 "+num(q.y[cell])+"；整图最大误差 "+(discrepancy<1e-12?"< 10⁻¹²":discrepancy.toExponential(2))+"。"
+    ];
+    e("note").textContent=notes[stage];e("desc").textContent=steps[stage]+"。"+notes[stage];
+    e("play").textContent=running?"暂停":p>=100?"重播":p>0?"继续播放":"连续播放";
+  }
+  const stop=()=>{cancelAnimationFrame(raf);running=false;if(activeTimeline===stop)activeTimeline=null};
+  const seek=p=>{stop();percent=p;paint()};
+  const tick=t=>{percent=Math.min(100,(t-start)/48);if(percent===100)stop();paint();if(running)raf=requestAnimationFrame(tick)};
+  e("play").onclick=()=>{
+    if(running)return seek(percent);
+    if(matchMedia("(prefers-reduced-motion: reduce)").matches)return seek(100);
+    if(percent===100)percent=0;
+    framePlayback(e("board"));start=performance.now()-48*percent;running=true;activeTimeline=stop;paint();raf=requestAnimationFrame(tick);
+  };
+  e("prev").onclick=()=>seek([...bounds].reverse().find(b=>b<percent-.05)??0);
+  e("next").onclick=()=>seek(bounds.find(b=>b>percent+.05)??100);
+  e("seek").onpointerdown=stop;e("seek").oninput=()=>seek(+e("seek").value);
+  for(const control of ["id","input"])e(control).onchange=()=>{rebuild();seek(0)};
+  e("cell").onchange=paint;rebuild();paint();
+}
 function setupBatchNorm(mode="running"){
   const root=E("resnet-bn");
   activeTimeline?.();
-  root.innerHTML='<div class="mlp-lenses" role="group" aria-label="归一化实验"><button id="bn-lens-running" aria-pressed="'+(mode==="running")+'">运行统计</button><button id="bn-lens-axes" aria-pressed="'+(mode==="axes")+'">统计范围</button><button id="bn-lens-fold" aria-pressed="'+(mode==="fold")+'">推理折叠</button><button id="bn-lens-gradient" aria-pressed="'+(mode==="gradient")+'">单点反传</button><button id="bn-lens-instance" aria-pressed="'+(mode==="instance")+'">实例归一化</button><button id="bn-lens-rms" aria-pressed="'+(mode==="rms")+'">RMSNorm</button></div><div id="bn-lesson"></div>';
+  root.innerHTML='<div class="mlp-lenses" role="group" aria-label="归一化实验"><button id="bn-lens-running" aria-pressed="'+(mode==="running")+'">运行统计</button><button id="bn-lens-axes" aria-pressed="'+(mode==="axes")+'">统计范围</button><button id="bn-lens-fold" aria-pressed="'+(mode==="fold")+'">推理折叠</button><button id="bn-lens-gradient" aria-pressed="'+(mode==="gradient")+'">单点反传</button><button id="bn-lens-instance" aria-pressed="'+(mode==="instance")+'">实例归一化</button><button id="bn-lens-repvgg" aria-pressed="'+(mode==="repvgg")+'">RepVGG · 分支融合</button><button id="bn-lens-rms" aria-pressed="'+(mode==="rms")+'">RMSNorm</button></div><div id="bn-lesson"></div>';
   E("bn-lens-running").onclick=()=>{if(mode!=="running"){setupBatchNorm("running");E("bn-lens-running").focus()}};
   E("bn-lens-axes").onclick=()=>{if(mode!=="axes"){setupBatchNorm("axes");E("bn-lens-axes").focus()}};
   E("bn-lens-fold").onclick=()=>{if(mode!=="fold"){setupBatchNorm("fold");E("bn-lens-fold").focus()}};
@@ -10091,6 +10243,8 @@ function setupBatchNorm(mode="running"){
   E("bn-lens-rms").onclick=()=>{if(mode!=="rms"){setupBatchNorm("rms");E("bn-lens-rms").focus()}};
   E("bn-lens-instance").onclick=()=>{if(mode!=="instance"){setupBatchNorm("instance");E("bn-lens-instance").focus()}};
   const el=E("bn-lesson");
+  E("bn-lens-repvgg").onclick=()=>{if(mode!=="repvgg"){setupBatchNorm("repvgg");E("bn-lens-repvgg").focus()}};
+  if(mode==="repvgg"){setupRepVgg(el);return}
   if(mode==="instance"){setupInstanceLab(el);return}
   if(mode==="rms"){setupRmsLab(el);return}
   if(mode==="gradient"){setupBatchNormGradient(el);return}
