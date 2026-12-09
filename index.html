@@ -7736,13 +7736,13 @@ function setupResidualMerge(){
   const el=E("resnet-merge");
   el.innerHTML=`<section class="merge-sheet" aria-labelledby="rm-title">
     <header class="merge-head"><div><span class="micro">RESNET / HOW BRANCHES MERGE</span><h2 id="rm-title">同一位置，相加还是并排？</h2></div>
-      <div class="controls" role="group" aria-label="汇合方式"><button type="button" data-rm-mode="add">逐元素相加</button><button type="button" data-rm-mode="cat">沿通道拼接</button></div></header>
+      <div class="controls" role="group" aria-label="汇合方式"><button type="button" data-rm-mode="add">逐元素相加</button><button type="button" data-rm-mode="cat">沿通道拼接</button><button type="button" id="rm-back" aria-pressed="false">反向看梯度</button></div></header>
     <svg id="rm-map" viewBox="0 0 840 254" role="img" aria-label="上层捷径和残差各一张图。下层等待同坐标相加或保留为两张图。">
       <path class="merge-divider" d="M24 127H816"/>
-      <text x="25" y="36" class="merge-marker">01 / 两路输出</text><text x="25" y="148" class="merge-marker">02 / 汇合结果</text>
-      <text x="224" y="26" class="merge-label">捷径 x</text><text x="521" y="26" class="merge-label">残差 F(x)</text>
+      <text id="rm-top" x="25" y="36" class="merge-marker">01 / 两路输出</text><text id="rm-bottom" x="25" y="148" class="merge-marker">02 / 汇合结果</text>
+      <text id="rm-skip-label" x="224" y="26" class="merge-label">捷径 x</text><text id="rm-main-label" x="521" y="26" class="merge-label">残差 F(x)</text>
       <text id="rm-shape" x="25" y="175" class="merge-shape"></text><text id="rm-op" x="25" y="199" class="merge-marker"></text>
-      <text x="704" y="40" class="merge-marker">单路形状</text><text x="704" y="64" class="merge-shape">1 × 3 × 3</text>
+      <text id="rm-lane-label" x="704" y="40" class="merge-marker">单路形状</text><text x="704" y="64" class="merge-shape">1 × 3 × 3</text>
       <text x="704" y="164" class="merge-marker">追踪的格</text><text id="rm-coord" x="704" y="187" class="merge-shape"></text>
       <g id="rm-routes" aria-hidden="true"><path></path><path></path></g>
       <g id="rm-inputs"></g><g id="rm-ghosts"></g><g id="rm-flight"></g><g id="rm-outputs"></g>
@@ -7766,7 +7766,7 @@ function setupResidualMerge(){
   const size=25,src=[[224,35],[521,35]],dest={add:[[373,153],[373,153]],cat:[[298,153],[448,153]]};
   const stops=[0,27,66,100],names=["两路就绪","开始对齐","落到输出位置","结果"];
   const range=E("rm-seek"),play=E("rm-play"),probe=E("rm-probe"),tune=E("rm-perturb");
-  let mode="add",step=0,phase=-1,data=residualMergeTrace(),raf=0,playing=false,t0=0;
+  let mode="add",back=false,step=0,phase=-1,data=residualMergeTrace(),raf=0,playing=false,t0=0;
   const bounded=x=>Math.max(0,Math.min(1,x)),smooth=x=>x*x*(3-2*x);
   const move=(a,b,t)=>a+(b-a)*t;
   const fmt=v=>String(v).replace("-","−");
@@ -7798,9 +7798,47 @@ function setupResidualMerge(){
       if(!showNumbers&&t.textContent)t.textContent="";
     });
   }
+  // Nonuniform upstream gradients make it possible to see slicing, rather
+  // than merely count boxes. Differentiate the merge only, before F itself.
+  const gradA=[2,-1,3,0,-3,4,1,2,-2],gradB=[-2,4,0,3,5,-2,1,-4,3];
+  function drawReverse(p,q,seal,cat){
+    const frames=cat?[gradA,gradB]:[gradA,gradA];
+    for(let i=0;i<2;i++){
+      const [sx,sy]=dest[mode][i],[ex,ey]=src[i];
+      const bend=cat?0:(i===0?-25:25)*Math.sin(Math.PI*q);
+      map(inputs[i],frames[i],src[i],seal);
+      map(ghosts[i],null,src[i],.56,false);
+      map(flights[i],frames[i],[move(sx,ex,q)+bend,move(sy,ey,q)],p<=.10?0:1-seal);
+      paths[i].setAttribute("d",`M${sx+37} ${sy} C${sx+37} 126,${ex+37} 126,${ex+37} ${ey+75}`);
+      paths[i].setAttribute("class",kinds[i]);
+    }
+    map(outputs[0],gradA,dest.add[0],cat?0:1);
+    map(outputs[1],gradA,dest.cat[0],cat?1:0);
+    map(outputs[2],gradB,dest.cat[1],cat?1:0);
+    E("rm-plus").setAttribute("opacity",0);
+    E("rm-output-labels").setAttribute("opacity",cat?1:0);
+    const k=+probe.value,co="("+(1+(k/3|0))+","+(1+k%3)+")";
+    E("rm-shape").textContent=(cat?"2":"1")+" × 3 × 3";
+    E("rm-op").textContent=cat?"沿通道切开":"完整复制，不平分";
+    E("rm-coord").textContent=co;
+    const text="位置 "+co+"："+(cat?"通道梯度 "+fmt(gradA[k])+" / "+fmt(gradB[k]):"上游梯度 "+fmt(gradA[k]))+
+      (seal<1?" → 两条支路等待":" → 捷径 "+fmt(gradA[k])+"，残差 "+fmt(frames[1][k]));
+    if(E("rm-equation").textContent!==text)E("rm-equation").textContent=text;
+    cv.setAttribute("aria-label",text);
+    const next=p<=.1?0:p<.43?1:p<.91?2:3;
+    if(next!==phase){
+      phase=next;
+      const notes=cat?["先看下方：上游梯度有两个通道。","沿通道切开；每个数字留在原来的行列。","两个不同的通道各自返回来源。","这里只反传到汇合口，还没穿过 F。"]:
+        ["先看下方：同一格只有一个上游梯度。","从同一格复制两份完整梯度，而不是一人一半。","两份梯度回到各自支路的同一行列。","这是汇合口的局部梯度；还没穿过 F，也还没在原始输入相加。"];
+      E("rm-note").textContent=notes[phase];
+      range.setAttribute("aria-valuetext",notes[phase]);
+    }
+    range.value=Math.round(step);E("rm-time").textContent=Math.round(step)+"%";
+  }
   function draw(){
     const p=bounded(step/100),q=smooth(bounded((p-.10)/.57)),seal=smooth(bounded((p-.67)/.23));
     const cat=mode==="cat",inputsNow=[data.x,data.f];
+    if(back){drawReverse(p,q,seal,cat);return;}
     for(let i=0;i<2;i++){
       const start=src[i],end=dest[mode][i],gap=cat?0:(i===0?-48:48)*(1-seal)*q;
       map(inputs[i],inputsNow[i],start,1);
@@ -7845,8 +7883,16 @@ function setupResidualMerge(){
   activeTimeline=stop;
   const sync=()=>{
     el.querySelectorAll("[data-rm-mode]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.rmMode===mode)));
+    E("rm-back").setAttribute("aria-pressed",String(back));
+    E("rm-top").textContent=back?"02 / 返回两路":"01 / 两路输出";
+    E("rm-bottom").textContent=back?"01 / 上游梯度":"02 / 汇合结果";
+    E("rm-skip-label").textContent=back?"∂L/∂捷径输出":"捷径 x";
+    E("rm-main-label").textContent=back?"∂L/∂残差输出":"残差 F(x)";
+    E("rm-lane-label").textContent=back?"每路梯度形状":"单路形状";
+    tune.disabled=back;tune.closest("label").hidden=back;
     phase=-1;draw();
   };
+  E("rm-back").onclick=()=>{back=!back;seek(0);sync()};
   el.querySelectorAll("[data-rm-mode]").forEach(b=>b.onclick=()=>{mode=b.dataset.rmMode;seek(0);sync()});
   play.onclick=()=>{
     if(playing){stop();return;}
