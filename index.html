@@ -1570,6 +1570,20 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .se-slot rect{stroke:var(--se-hue)}
 .se-moving rect{stroke-width:2;fill:var(--wash)}
 #se-note{min-height:3em}
+.sw-map{max-height:278px}
+.sw-map .sw-title{font:600 13px system-ui,sans-serif}
+.sw-map .sw-left{text-anchor:start}
+.sw-edge,.sw-rule{fill:none;stroke:var(--line);stroke-width:1.25}
+.sw-slot rect{fill:var(--surface);stroke:var(--line)}
+.sw-slot.route0 rect{stroke:var(--forward)}
+.sw-slot.route1 rect{stroke:var(--green)}
+.sw-slot.total rect{stroke:var(--violet)}
+.sw-slot.token rect{fill:var(--wash);stroke-width:2}
+.sw-loss{display:grid;grid-template-columns:1.5fr repeat(6,1fr);gap:2px;text-align:center;font:12px var(--mono);color:var(--muted);padding:6px 0}
+.sw-loss b,.sw-loss strong{color:var(--ink)}
+.sw-current{font-weight:750;color:var(--forward)}
+#sw-note{min-height:2.5em}
+
 
 .er-slot rect{fill:var(--surface);stroke:var(--line)}
 .er-map .er-flow{fill:none;stroke:var(--line);stroke-width:1.4;stroke-dasharray:2 4}
@@ -11086,12 +11100,116 @@ function setupHeInit(){
   build();paint();
 }
 
+function traceSharedParameter(fixture=0,lr=.08){
+  const set=[
+    [{x:[1,-1],y:1},{x:[1,2],y:2}],
+    [{x:[1,2],y:2},{x:[-1,1.5],y:-.75}]
+  ][fixture];
+  if(!set||![.04,.08,.12].includes(lr))throw RangeError("Shared parameter trace");
+  const dot=(x,w)=>x[0]*w[0]+x[1]*w[1],loss=(w,p)=>.5*(dot(p.x,w)-p.y)**2;
+  const evalLoss=w=>set.reduce((s,p)=>s+loss(w,p),0)/set.length;
+  const trace=[true,false].map(shared=>{
+    let w=[.3,.3];const updates=[],epochs=[evalLoss(w)];
+    for(let i=0;i<10;i++){
+      const p=set[i%2],pred=dot(p.x,w),partial=p.x.map(x=>(pred-p.y)*x),total=partial[0]+partial[1];
+      const prior=w;w=shared?[w[0]-lr*total,w[0]-lr*total]:w.map((v,j)=>v-lr*partial[j]);
+      updates.push({prior,w,pred,loss:loss(prior,p),partial,total,mean:evalLoss(w)});
+      if(i%2===1)epochs.push(evalLoss(w));
+    }
+    return {shared,updates,epochs};
+  });
+  return {set,trace,lr};
+}
+globalThis.NNlabSharedParameter=traceSharedParameter;
+function setupSharedParameter(host){
+  host.innerHTML=`<header class="stack-head"><div><span class="micro">PYTORCH / SHARED PARAMETER</span><h2>初值相同，不代表是同一个参数</h2></div><div class="head-controls">
+    <label>样本组<select id="sw-fixture"><option value="0">首样本梯度相消</option><option value="1">首样本梯度同向</option></select></label>
+    <label>学习率<select id="sw-lr"><option value=".04">0.04</option><option value=".08" selected>0.08</option><option value=".12">0.12</option></select></label></div></header>
+    <p class="stack-note">两条线性支路，ŷ = wₐx₁ + wᵦx₂。上方两支引用同一个参数对象，下方是两个不同对象，都从 0.3 开始。每轮 A、B 各更新一次，共 5 个 epoch。</p>
+    <svg class="tb-map sw-map" viewBox="0 0 828 251" role="img" aria-labelledby="sw-title sw-desc"><title id="sw-title">共享和独立参数在两条支路中的梯度流</title><desc id="sw-desc"></desc><g id="sw-fix"></g><g id="sw-fly" aria-hidden="true"></g></svg>
+    <p id="sw-note" aria-live="polite" class="head-detail"></p><div id="sw-loss" class="stack-note sw-loss" aria-label="每轮训练损失"></div>
+    <div class="stack-transport"><button id="sw-prev">上一步</button><button id="sw-play" class="primary">连续播放</button><button id="sw-next">下一步</button>${timelineMarkup("sw")}</div>
+    <details class="stack-code"><summary>PyTorch 对照：复用一个 Parameter 或创建两个</summary><pre><code id="sw-code"></code></pre><p>每个样本更新前清空梯度。共享参数只交给优化器一次；下面的两个分项只是用于解释计算图，不需要手动给 PyTorch 相加。<a href="https://docs.pytorch.org/docs/stable/notes/autograd.html">PyTorch Autograd mechanics</a></p></details>`;
+  const e=k=>E("sw-"+k),fmt=x=>String(+x.toFixed(4)),Y=[72,180],marks=[0,4,8,10,14,18,20,24,28,30,34,38,40,44,48,50,54,58,60,64,68,70,74,78,80,84,88,90,94,98,100];
+  const u=t=>Math.min(1,Math.max(0,t)),easing=t=>{t=u(t);return t*t*(3-2*t)};
+  const t=(x,y,v,cls="")=>`<text x="${x}" y="${y}" class="${cls}">${v}</text>`;
+  const path=(x,y,X,Y)=>`<path d="M${x} ${y}C${(x+X)/2} ${y} ${(x+X)/2} ${Y} ${X} ${Y}" class="sw-edge"/>`;
+  const slot=(x,y,k,v,cl="",w=70)=>`<g id="sw-${k}" class="sw-slot ${cl}" transform="translate(${x} ${y})"><rect x="${-w/2}" y="-11" rx="5" width="${w}" height="22"/><text y="4">${v}</text></g>`;
+  let data,at=0,go=false,rid,start,last;
+  function build(){
+    data=traceSharedParameter(+e("fixture").value,+e("lr").value);
+    e("fix").innerHTML=t(229,22,"按支路算出 ∂L","sw-title")+t(470,22,"落到 Parameter 对象","sw-title")+t(711,22,"SGD 写回后","sw-title")+
+      '<path d="M21 125H808" class="sw-rule"/>'+
+      Y.map((y,k)=>t(24,y-7,k?"两个对象":"同一个对象","tb-tag")+t(24,y+14,k?"各更一次":"只更一次","tb-meta sw-left")+
+        [0,1].map(i=>{
+          const d=i?20:-20,delta=k?d:0;
+          return path(274,y+d,423,y+delta)+path(514,y+delta,668,y+delta)+
+            slot(229,y+d,"part-"+k+"-"+i,"—","route"+i,84)+
+            ((k||!i)?slot(470,y+delta,"sum-"+k+"-"+i,"—","total",88)+slot(711,y+delta,"p-"+k+"-"+i,"—","weight",83):"");
+        }).join("")+
+        t(710,y+47,k?"wₐ、wᵦ 可以不同":"两支下次读取同一个新 w","tb-meta")).join("");
+    e("fly").innerHTML=Y.map((_,k)=>[0,1].map(i=>slot(0,0,"token-"+k+"-"+i,"","token route"+i,54)).join("")).join("");
+    e("code").textContent=`import torch
+from torch import nn
+data = ${JSON.stringify(data.set.map(p=>[p.x,p.y]))}
+for shared in (True, False):
+    a = nn.Parameter(torch.tensor(0.3, dtype=torch.float64))
+    b = a if shared else nn.Parameter(a.detach().clone())
+    opt = torch.optim.SGD([a] if shared else [a, b], lr=${data.lr})
+    for epoch in range(5):
+        for (x1, x2), y in data:
+            opt.zero_grad(set_to_none=True)
+            loss = 0.5 * (a * x1 + b * x2 - y).square()
+            loss.backward()
+            opt.step()
+        with torch.no_grad():
+            print(epoch + 1, a.item(), b.item(), sum(
+                (a * x1 + b * x2 - y).square().item() / 2
+                for (x1, x2), y in data) / len(data))`;
+  }
+  const put=(k,text)=>{e(k).lastElementChild.textContent=text};
+  function paint(){
+    const step=Math.min(9,Math.floor(at/10)),b=at-step*10,done=at===100||b>=8,g=easing((b-1)/5);
+    const completed=Math.min(5,Math.floor((step+(done?1:0))/2)),smp=data.set[step%2];
+    data.trace.forEach((d,k)=>{
+      const q=d.updates[step],y=Y[k];
+      for(let i=0;i<2;i++){
+        const d0=i?20:-20,dy=k?d0:0,v=e("token-"+k+"-"+i);
+        v.style.display=b>=1&&b<6?"":"none";put("token-"+k+"-"+i,fmt(q.partial[i]));
+        const gx=easing((b-1-i*.70)/5),gy=gx;
+        v.setAttribute("transform",`translate(${229+241*gx} ${y+d0+(dy-d0)*gy})`);
+        put("part-"+k+"-"+i,fmt(q.partial[i]));
+        if(k||!i){put("sum-"+k+"-"+i,b>=6?fmt(k?q.partial[i]:q.total):"—");put("p-"+k+"-"+i,fmt((done?q.w:q.prior)[i]));}
+      }
+    });
+    const q=data.trace[0].updates[step],where="第 "+(1+Math.floor(step/2))+" / 5 轮 · "+(step%2?"B":"A")+" ["+smp.x.join(", ")+"] → "+smp.y+"。";
+    const msg=where+(at===100?"完整训练已结束，两种做法的轮末损失看下方。":b<6?"上支路 "+fmt(q.partial[0])+" 与下支路 "+fmt(q.partial[1])+" 回到各自的参数对象。":
+      "共享梯度 = "+fmt(q.total)+"。"+(Math.abs(q.total)<1e-10?"两个贡献相消，共享参数这一步不动；独立参数分别更新。":"共享参数写回一次；两条支路下次读取同一个新值。"));
+    if(msg!==last){e("note").textContent=msg;e("desc").textContent=msg;last=msg}
+    const cells=k=>data.trace[k].epochs.map((l,j)=>`<span class="${j===completed?"sw-current":""}">${j<=completed?fmt(l):"—"}</span>`).join("");
+    e("loss").innerHTML='<b>轮末 ½ MSE</b>'+["初始",1,2,3,4,5].map(i=>"<b>"+i+"</b>").join("")+
+      '<strong>共享</strong>'+cells(0)+'<strong>独立</strong>'+cells(1);
+    const range=e("seek");range.max=100;range.value=Math.round(at);range.nextElementSibling.textContent=range.value+"%";
+    range.setAttribute("aria-valuetext",range.value+"%；"+msg);e("prev").disabled=at===0;e("next").disabled=at===100;
+    e("play").textContent=go?"暂停":at===100?"重播":"连续播放";
+  }
+  function pause(){go=false;cancelAnimationFrame(rid);if(activeTimeline===pause)activeTimeline=null;if(host.isConnected)paint()}
+  function seek(v){at=v;pause()}
+  function tick(now){at=Math.min(100,(now-start)/105);paint();if(at<100&&host.isConnected&&!host.hidden)rid=requestAnimationFrame(tick);else pause()}
+  e("play").onclick=()=>{if(go){pause();return}activeTimeline?.();framePlayback(host);if(reducedMotion.matches){seek(100);return}
+    if(at===100)at=0;go=true;activeTimeline=pause;start=performance.now()-at*105;paint();rid=requestAnimationFrame(tick)};
+  e("next").onclick=()=>seek(marks.find(t=>t>at+.1)??100);e("prev").onclick=()=>seek([...marks].reverse().find(t=>t<at-.1)??0);
+  e("seek").onpointerdown=pause;e("seek").oninput=()=>seek(+e("seek").value);
+  e("fixture").onchange=e("lr").onchange=()=>{build();seek(0)};
+  build();paint();
+}
+
 function setupMlpEpochs(){
   const lab=E("lab");
   const manual=lab.querySelector(".lab");
   const header=lab.querySelector(".lab-lead");
   header.insertAdjacentHTML("afterend",'<div class="mlp-lenses" role="group" aria-label="选择实验">'+
-    '<button id="show-epochs" aria-pressed="true">连续训练 · 5 个 epoch</button><button id="show-step" aria-pressed="false">拆解一步 · 前向与反向</button><button id="show-reduction" aria-pressed="false">合成一批 · mean / sum</button><button id="show-bias" aria-pressed="false">学习率 · 走多远</button><button id="show-momentum" aria-pressed="false">动量 · 跨轮缓冲</button><button id="show-adam" aria-pressed="false">Adam · 初值校正</button><button id="show-decay" aria-pressed="false">AdamW · 解耦衰减</button><button id="show-schedule" aria-pressed="false">学习率曲线 · 预热 / 余弦</button><button id="show-activation" aria-pressed="false">反传 · 激活门</button><button id="show-he" aria-pressed="false">初始化 · 深层信号</button></div>'+
+    '<button id="show-epochs" aria-pressed="true">连续训练 · 5 个 epoch</button><button id="show-step" aria-pressed="false">拆解一步 · 前向与反向</button><button id="show-reduction" aria-pressed="false">合成一批 · mean / sum</button><button id="show-bias" aria-pressed="false">学习率 · 走多远</button><button id="show-momentum" aria-pressed="false">动量 · 跨轮缓冲</button><button id="show-adam" aria-pressed="false">Adam · 初值校正</button><button id="show-decay" aria-pressed="false">AdamW · 解耦衰减</button><button id="show-schedule" aria-pressed="false">学习率曲线 · 预热 / 余弦</button><button id="show-activation" aria-pressed="false">反传 · 激活门</button><button id="show-he" aria-pressed="false">初始化 · 深层信号</button><button id="show-shared" aria-pressed="false">训练 · 共享参数</button></div>'+
     '<section id="epoch-panel" class="sim-card epoch-panel" aria-label="MLP 五轮训练">'+
     '<div class="epoch-title"><div><span class="micro">训练实验 / MLP</span><h3>同一组参数，五次遍历</h3></div><span class="phase-tag" id="epoch-badge"></span></div>'+
     '<p class="epoch-intro">每轮按 A → B → C 遍历三条样本。每条样本更新一次；轮末用同一组参数对三条样本重新求平均损失，不更新。</p>'+
@@ -11103,7 +11221,7 @@ function setupMlpEpochs(){
     '<section id="red-player" class="sim-card epoch-panel" aria-label="小批量损失归约" hidden></section>'+
     '<section id="bias-player" class="sim-card epoch-panel" aria-label="一维偏置的学习率对照" hidden></section>'+
     '<section id="mom-player" class="sim-card epoch-panel" aria-label="MLP 动量比较" hidden></section>'+
-    '<section id="adam-player" class="sim-card epoch-panel" aria-label="Adam 初值校正比较" hidden></section><section id="wd-player" class="sim-card epoch-panel" aria-label="Adam 与 AdamW 比较" hidden></section><section id="sc-player" class="sim-card epoch-panel" aria-label="学习率预热与余弦下降" hidden></section><section id="rgt-player" class="sim-card epoch-panel" aria-label="激活门训练对照" hidden></section><section id="he-player" class="cnn-stack-sheet" aria-label="初始化深层信号对照" hidden></section>');
+    '<section id="adam-player" class="sim-card epoch-panel" aria-label="Adam 初值校正比较" hidden></section><section id="wd-player" class="sim-card epoch-panel" aria-label="Adam 与 AdamW 比较" hidden></section><section id="sc-player" class="sim-card epoch-panel" aria-label="学习率预热与余弦下降" hidden></section><section id="rgt-player" class="sim-card epoch-panel" aria-label="激活门训练对照" hidden></section><section id="he-player" class="cnn-stack-sheet" aria-label="初始化深层信号对照" hidden></section><section id="sw-player" class="cnn-stack-sheet" aria-label="两支路共享参数对照" hidden></section>');
   header.textContent="先看参数怎样跨轮累积，再放慢，拆开一次更新。";
   const trace=mlpEpochTrace(), points=trace.filter(f=>f.mean!==undefined);
   const max=points[0].mean, fmt4=x=>x.toFixed(4);
@@ -11135,14 +11253,14 @@ function setupMlpEpochs(){
     }});
   const panel=E("epoch-panel");
   const reduction=E("red-player"),bias=E("bias-player");
-  setupMlpReduction();setupMlpBiasStudy();setupMlpMomentum(E("mom-player"));setupMlpAdam(E("adam-player"));setupReluGate(E("rgt-player"));setupMlpDecay(E("wd-player"));setupMlpSchedule(E("sc-player"));setupHeInit();
+  setupMlpReduction();setupMlpBiasStudy();setupMlpMomentum(E("mom-player"));setupMlpAdam(E("adam-player"));setupReluGate(E("rgt-player"));setupMlpDecay(E("wd-player"));setupMlpSchedule(E("sc-player"));setupHeInit();setupSharedParameter(E("sw-player"));
   function select(view){
     activeTimeline?.();
-    panel.hidden=view!=="epochs";manual.hidden=view!=="step";reduction.hidden=view!=="reduction";bias.hidden=view!=="bias";E("mom-player").hidden=view!=="momentum";E("adam-player").hidden=view!=="adam";E("rgt-player").hidden=view!=="activation";E("wd-player").hidden=view!=="decay";E("sc-player").hidden=view!=="schedule";E("he-player").hidden=view!=="he";
-    for(const key of ["epochs","step","reduction","bias","momentum","adam","decay","schedule","activation","he"])E("show-"+key).setAttribute("aria-pressed",String(key===view));
+    panel.hidden=view!=="epochs";manual.hidden=view!=="step";reduction.hidden=view!=="reduction";bias.hidden=view!=="bias";E("mom-player").hidden=view!=="momentum";E("adam-player").hidden=view!=="adam";E("rgt-player").hidden=view!=="activation";E("wd-player").hidden=view!=="decay";E("sc-player").hidden=view!=="schedule";E("he-player").hidden=view!=="he";E("sw-player").hidden=view!=="shared";
+    for(const key of ["epochs","step","reduction","bias","momentum","adam","decay","schedule","activation","he","shared"])E("show-"+key).setAttribute("aria-pressed",String(key===view));
   }
   E("epoch-reset").onclick=()=>epochTimeline.seek(0);
-  for(const key of ["epochs","step","reduction","bias","momentum","adam","decay","schedule","activation","he"])E("show-"+key).onclick=()=>select(key);
+  for(const key of ["epochs","step","reduction","bias","momentum","adam","decay","schedule","activation","he","shared"])E("show-"+key).onclick=()=>select(key);
   select("epochs");
   paintEpoch(0);
 }
