@@ -4991,6 +4991,88 @@ function setupConvInputGrad(){
   setup();paint();return {pause};
 }
 
+// A one-dimensional slice isolates residual alignment from channel arithmetic.
+// Both kernels are one-hot, so the exact source feature stays identifiable.
+function traceSameResidual(mode,impulse){
+  const settings={same:[0,1,[0,1]],reverse:[1,0,[0,1]],odd:[1,1,[0,1,0]]};
+  const [l,r,k]=settings[mode],x=Array.from({length:7},(_,i)=>i===impulse?4:0),tap=k.indexOf(1);
+  const rows=x.map((skip,j)=>{
+    const from=j-l+tap,branch=x[from]??0;
+    return {j,from,skip,branch,sum:skip+branch,window:k.map((_,i)=>j-l+i)};
+  });
+  return {x,l,r,k,rows};
+}
+globalThis.NNlabSameResidual=traceSameResidual;
+function setupSameResidual(){
+  const host=E("sa-panel"),detail=E("sa-detail");
+  host.innerHTML=`<section id="sa-board" class="sim-card tc-board" aria-labelledby="sa-title">
+    <header><div><span class="micro">RESIDUAL ALIGNMENT / ONE-DIMENSIONAL SLICE</span><h3 id="sa-title">张量能相加，不代表特征对齐</h3></div><span id="sa-phase" class="phase-tag"></span></header>
+    <div class="tc-options"><label>卷积分支 <select id="sa-mode"><option value="same">偶数核 · PyTorch SAME</option><option value="reverse">偶数核 · 把零补到左边</option><option value="odd">奇数核 · 对称补零</option></select></label>
+    <label>亮点位置 <select id="sa-impulse">${[0,1,2,3,4,5,6].map(i=>'<option value="'+i+'"'+(i===3?' selected':'')+'>'+i+'</option>').join('')}</select></label></div>
+    <svg class="tc-map avp-map" viewBox="0 0 840 246" role="img" aria-labelledby="sa-title sa-desc">
+      <desc id="sa-desc"></desc><g id="sa-base"></g><g id="sa-tokens" aria-hidden="true"></g>
+    </svg>
+    <p class="tc-calc" id="sa-note"></p>
+    <div class="tc-controls"><button id="sa-prev">上一步</button><button id="sa-play" class="primary">连续播放</button><button id="sa-next">下一步</button><label>进度 <input id="sa-seek" type="range" min="0" max="7" step=".01" value="0" aria-label="残差对齐进度"></label></div>
+  </section><details class="sim-card"><summary>PyTorch 对照 · stride = 1</summary><pre><code id="sa-code"></code></pre><p>示例特地把单个核权重设为 1、其余设为 0，方便追踪同一个输入值。这不是所有偶数核都会产生固定平移的结论；确定的是偶数核在这里需要不对称补零，感受野的对齐方式变了。<a href="https://docs.pytorch.org/docs/2.15/generated/torch.nn.functional.conv1d.html">PyTorch Conv1d</a></p></details>`;
+  const e=k=>E("sa-"+k), at=j=>282+j*57, lane=[46,100,157,214], clamp=x=>Math.min(1,Math.max(0,x));
+  const ease=x=>{const a=clamp(x);return a*a*(3-2*a)};
+  const tx=(x,y,v,rest="")=>`<text x="${x}" y="${y}" text-anchor="middle" ${rest}>${v}</text>`;
+  const cell=(x,y,v,k="",name="")=>`<g data-sa="${name}" class="${k}" transform="translate(${x} ${y})"><rect x="-19" y="-16" width="38" height="31" rx="4"/>${tx(0,4,v)}</g>`;
+  let q,p=0,on=false,raf=0,start=0;
+  function rebuild(){
+    const mode=e("mode").value;
+    q=traceSameResidual(mode,+e("impulse").value);
+    const call=mode==="reverse"?"F.conv1d(F.pad(x, (1, 0)), w)":"F.conv1d(x, w, padding='same')";
+    e("code").textContent=`import torch
+from torch.nn import functional as F
+x = torch.tensor(${JSON.stringify(q.x)}, dtype=torch.float32)[None, None]
+w = x.new_tensor(${JSON.stringify(q.k)})[None, None]
+branch = ${call}
+assert branch.shape == x.shape
+print(branch.flatten(), (x + branch).flatten())`;
+  }
+  function draw(){
+    const j=Math.min(6,Math.floor(p)),f=p-j,finish=p===7,o=q.rows[j];
+    const into=ease((f-.06)/.38),merge=ease((f-.57)/.33);
+    const label=["01 输入 x","02 恒等分支","03 卷积分支","04 逐格相加"];
+    let staticSvg=label.map((s,i)=>tx(97,lane[i]+5,s)).join("");
+    staticSvg+=q.x.map((v,i)=>tx(at(i),18,i)+cell(at(i),lane[0],v,
+      !finish&&i===o.from?"avp-token":!finish&&o.window.includes(i)?"avp-sel":"","x-"+i)).join("");
+    if(q.l)staticSvg+=cell(at(-1),lane[0],"0","avp-pad");
+    if(q.r)staticSvg+=cell(at(7),lane[0],"0","avp-pad");
+    q.rows.forEach(({skip,branch,sum},i)=>{
+      const earlier=i<j||finish,here=i===j;
+      staticSvg+=cell(at(i),lane[1],earlier||here&&into>=1?skip:"·",here&&!finish?"avp-sel":"","skip-"+i)
+        +cell(at(i),lane[2],earlier||here&&into>=1?branch:"·",here&&!finish?"avp-sel":"","branch-"+i)
+        +cell(at(i),lane[3],earlier||here&&merge>=1?sum:"·",sum&&(earlier||here&&merge>=1)?"avp-grad":"","sum-"+i);
+    });
+    e("base").innerHTML=staticSvg;
+    const fly=(ax,ay,bx,by,v,t,name,alt)=>t<=0||t>=1?"":cell(ax+(bx-ax)*t,ay+(by-ay)*t,v,"avp-token"+(alt?" avp-back":""),name);
+    e("tokens").innerHTML=finish?"":fly(at(j),lane[0],at(j),lane[1],o.skip,into,"identity-"+j,false)+
+      fly(at(o.from),lane[0],at(j),lane[2],o.branch,into,"conv-"+j,true)+
+      fly(at(j)-11,lane[1],at(j),lane[3],o.skip,merge,"merge-id-"+j,false)+
+      fly(at(j)+11,lane[2],at(j),lane[3],o.branch,merge,"merge-conv-"+j,true);
+    const dest=q.rows.find(w=>w.branch!==0)?.j,i=+e("impulse").value;
+    const report=dest===undefined?"卷积分支的亮点越过边界，不在这 7 格里。":dest===i?"两条支路把 4 加到同一格，得到 8。":"两条支路在不同格亮起：恒等 "+i+"，卷积 "+dest+"。";
+    const note=finish?report:"左补 "+q.l+"，右补 "+q.r+"；第 "+j+" 格：x["+j+"] + "+(o.from<0||o.from>6?"填充值 0":"x["+o.from+"]")+"，两路分别送来 "+o.skip+" 和 "+o.branch+"。";
+    e("note").textContent=note;e("desc").textContent=note;
+    e("phase").textContent=finish?"结束 · 长度同为 7":j+1+" / 7 · "+(merge>0?"逐格相加":"两路取值");
+    e("seek").value=p;e("seek").setAttribute("aria-valuetext",e("phase").textContent);
+    e("play").textContent=on?"暂停":finish?"重播":p?"继续播放":"连续播放";
+  }
+  function pause(){on=false;cancelAnimationFrame(raf);if(activeTimeline===pause)activeTimeline=null;if(host.isConnected)draw()}
+  function seek(v){p=v;pause()}
+  function tick(now){p=Math.min(7,(now-start)/735);if(p===7||!host.isConnected||!detail.open||host.closest("[hidden]")){pause();return}draw();raf=requestAnimationFrame(tick)}
+  e("play").onclick=()=>{if(on){pause();return}activeTimeline?.();framePlayback(e("board"));
+    if(reducedMotion.matches){seek(7);return}if(p===7)p=0;on=true;activeTimeline=pause;start=performance.now()-735*p;draw();raf=requestAnimationFrame(tick)};
+  e("seek").oninput=ev=>seek(+ev.target.value);
+  e("prev").onclick=()=>seek(Math.max(0,Math.ceil(p)-1));
+  e("next").onclick=()=>seek(Math.min(7,Math.floor(p)+1));
+  e("mode").onchange=e("impulse").onchange=()=>{rebuild();seek(0)};
+  detail.ontoggle=()=>{if(!detail.open&&on)pause()};
+  rebuild();draw();return {pause};
+}
 function setupPaddingLab(){
   const host=E("cnn-padding");
   host.innerHTML=samplingTabs("padding")+'<section class="pad-sheet" id="pad-player" aria-labelledby="pad-title">'+
@@ -5009,6 +5091,7 @@ function setupPaddingLab(){
     '<details class="stack-code" id="wf-detail"><summary>进阶 · Unfold 窗口列和 Fold 重叠相加</summary><section id="wf-player" class="cnn-stack-sheet" aria-labelledby="wf-title"></section></details>'+
     '<details class="stack-code" id="cm-detail"><summary>进阶 · Unfold 为什么能把卷积变成矩阵乘法？</summary><section id="cm-panel" class="cnn-stack-sheet" aria-labelledby="cm-title"></section></details>'+
     '<details class="stack-code" id="cg-detail"><summary>进阶 · 卷积反传：不同窗口怎样把梯度叠回同一格？</summary><section id="cg-panel" class="cnn-stack-sheet" aria-labelledby="cg-title"></section></details>'+
+    '<details class="stack-code" id="sa-detail"><summary>进阶 · SAME 残差：尺寸相同，位置还对吗？</summary><section id="sa-panel" class="epoch-panel"></section></details>'+
     '<details class="stack-code" id="pdc-detail"><summary>进阶 · 镜像和复制填充怎样反传？</summary><section id="pdc-player" class="epoch-panel" aria-labelledby="pdc-title"></section></details>'+
     '<details class="stack-code"><summary>PyTorch 对照：复现图里的全部数值</summary><pre><code id="pad-code"></code></pre>'+
     '<p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.functional.conv2d.html">PyTorch Conv2d 文档</a> · <a href="#cnn/stack">接着看卷积与池化层叠 →</a></p></details>';
@@ -5067,12 +5150,12 @@ function setupPaddingLab(){
     data=tracePadding(size,mode);t.seek(0);writeSnippet();
   }
   E("pad-kernel").onchange=E("pad-mode").onchange=choose;
-  const copies=setupPaddingCopies(),windowFold=setupWindowFold(),convMatmul=setupConvMatmul(),convInputGrad=setupConvInputGrad();
+  const copies=setupPaddingCopies(),windowFold=setupWindowFold(),convMatmul=setupConvMatmul(),convInputGrad=setupConvInputGrad(),sameResidual=setupSameResidual();
   E("pad-edge").onclick=()=>t.seek(data.frames.length-1);
-  E("lens-sampling").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();setupSamplingLab();E("lens-sampling").focus()};
-  E("lens-coverage").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();setupCoverageLab();E("lens-coverage").focus()};
-  E("lens-transpose").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();setupTransposeConv();E("lens-transpose").focus()};
-  E("lens-fit").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();setupFirstFit();E("lens-fit").focus()};
+  E("lens-sampling").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();sameResidual.pause();setupSamplingLab();E("lens-sampling").focus()};
+  E("lens-coverage").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();sameResidual.pause();setupCoverageLab();E("lens-coverage").focus()};
+  E("lens-transpose").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();sameResidual.pause();setupTransposeConv();E("lens-transpose").focus()};
+  E("lens-fit").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();sameResidual.pause();setupFirstFit();E("lens-fit").focus()};
   render(0);writeSnippet();
 }
 // With no padding: stride advances the anchor; dilation spaces taps relative to it.
