@@ -5349,6 +5349,95 @@ function setupFirstFit(){
   view(0);
 }
 
+// Periodic 1-D slices isolate sample alignment from a cropped image boundary.
+function traceShiftLattice(s=2,d=1){
+ const x=[0,0,0,1,4,2,0,0,1,0,0,0],k=[1,-2,1],n=x.length;
+ const roll=(a,d)=>a.map((_,j)=>a[(j-d%a.length+a.length)%a.length]);
+ const dense=a=>a.map((_,i)=>k.reduce((sum,w,j)=>sum+w*a[(i+j-1+n)%n],0));
+ const select=a=>a.filter((_,j)=>j%s===0);
+ const x1=roll(x,d),f=dense(x),f1=dense(x1),y=select(f),y1=select(f1);
+ const error=y.map((_,i)=>roll(y,i).reduce((a,v,j)=>a+Math.abs(v-y1[j]),0));
+ return {x,x1,k,f,f1,y,y1,error,aligned:d%s===0,s,d};
+}
+globalThis.NNlabShiftLattice=traceShiftLattice;
+function setupShiftLattice(){
+ const detail=E("slg-detail");
+ E("slg-host").innerHTML=`<section class="sim-card tc-board" id="slg-board">
+ <header><div><span class="micro">SAMPLING / SHIFT EQUIVARIANCE</span><h3>图案平移 1 格，为什么输出不只是挪一格？</h3></div><span id="slg-stage" class="phase-tag"></span></header>
+ <div class="tc-options"><label>步幅<select id="slg-stride"><option>1</option><option selected>2</option><option>3</option></select></label><label>输入右移<select id="slg-shift"><option>1</option><option>2</option><option>3</option><option>4</option><option>6</option></select></label></div>
+ <svg viewBox="0 0 856 264" class="tc-map avp-map" role="img" aria-label="完整卷积响应一起平移，但采样网格固定不动"><g id="slg-cells"></g><g id="slg-move" aria-hidden="true"></g></svg><p class="tc-calc" id="slg-note"></p>
+ <div class="tc-controls"><button id="slg-prev">上一步</button><button id="slg-play" class="primary">连续播放</button><button id="slg-next">下一步</button><label>进度 <input id="slg-seek" type="range" min="0" max="100" value="0" aria-label="卷积平移实验进度"></label></div></section>
+ <details class="sim-card"><summary>PyTorch 对照：循环边界、侧移与降采样</summary>
+ <pre><code>import torch
+from torch.nn import functional as F
+x = torch.tensor([0,0,0,1,4,2,0,0,1,0,0,0.]).reshape(1, 1, 12)
+k = torch.tensor([1., -2., 1.]).reshape(1, 1, 3)
+def dense(a):
+    return F.conv1d(F.pad(a, (1, 1), mode="circular"), k)
+base, shifted = dense(x), dense(x.roll(1, -1))
+torch.testing.assert_close(shifted, base.roll(1, -1))
+y, z = base[..., ::2], shifted[..., ::2]
+assert all(not torch.equal(y.roll(i, -1), z) for i in range(6))</code></pre>
+ <p>用循环边界隔离裁边效应。图中先算密集卷积，再取每 s 格；这等价于这里直接用步幅 s。不是说所有输入移 1 格都会变，也不是说真实网络在边缘必然等变。<a href="https://proceedings.mlr.press/v97/zhang19a.html">Zhang (ICML 2019)：下采样与平移</a></p></details>`;
+ const el=k=>E("slg-"+k),marks=[0,29,58,100],names=["原位","密集响应右移","网格采样","核对粗网格位移"];
+ const txt=(x,y,v,cls="")=>`<text x="${x}" y="${y}" class="${cls}" text-anchor="middle">${v}</text>`;
+ const cell=(x,y,v,cls="",id="")=>`<g transform="translate(${x} ${y})" class="${cls}" ${id}><rect x="-16" y="-12" width="32" height="24" rx="3"/>${txt(0,4,v)}</g>`;
+ const xAt=i=>162+i*52;
+ const ease=t=>{t=Math.max(0,Math.min(1,t));return t*t*(3-2*t)};
+ let p=0,run=false,start=0,raf=0;
+ function paint(){
+  const d=traceShiftLattice(+el("stride").value,+el("shift").value);
+  const i=marks.findLastIndex(a=>p>=a),rollBeg=5,rollEnd=29;
+  const guide=d.f.map((_,j)=>j%d.s===0?`<path d="M ${xAt(j)} 144 V 240" stroke="var(--line)" stroke-dasharray="3 4"/>`:"").join("");
+  const row=(arr,y,dst)=>arr.map((v,j)=>cell(xAt(j),y,v,dst&&j%d.s===0?"avp-sel":"")).join("");
+  el("cells").innerHTML=txt(460,16,"固定采样网格 · 每 "+d.s+" 格取一项")+
+    txt(72,45,"原输入")+" "+row(d.x,41,false)+txt(72,75,"平移后输入")+row(i===0?d.x:d.x1,71,false)+
+    txt(72,115,"密集卷积")+row(d.f,111,true)+txt(72,145,"平移后密集卷积")+row(i===0?d.f:d.f1,141,true)+guide+
+    txt(72,193,"原输出")+d.y.map((v,j)=>cell(xAt(j*d.s),189,i>=2?v:"·",i>=2?"avp-sel":"")).join("")+
+    txt(72,230,"平移后输出")+d.y1.map((v,j)=>cell(xAt(j*d.s),226,i>=2?v:"·",i>=2?"avp-accent":"")).join("")+
+    txt(460,254,"彩边位置固定；格内数值来自卷积核 [1, −2, 1]");
+  let flight="";
+  if(p>rollBeg&&p<rollEnd){
+   const t=ease((p-rollBeg)/(rollEnd-rollBeg));
+   for(let j=0;j<12;j++){
+    const to=(j+d.d)%12,wrap=j+d.d>=12;
+    if(wrap&&t>.21&&t<.79)continue;
+    const pos=wrap?(t<.5?xAt(j)+52*t:xAt(to)-52*(1-t)):xAt(j)+(xAt(to)-xAt(j))*t;
+    if(d.x[j]!==0)flight+=cell(pos,71-13*Math.sin(Math.PI*t),d.x[j],"avp-token",`data-slg-token="x${j}"`);
+    if(d.f[j]!==0)flight+=cell(pos,141-15*Math.sin(Math.PI*t),d.f[j],"avp-token",`data-slg-token="y${j}"`);
+   }
+  }
+  if(p>32&&p<58){
+   const t=ease((p-32)/26);
+   d.y1.forEach((v,j)=>{flight+=cell(xAt(j*d.s),141+85*t,v,"avp-token",`data-slg-token="z${j}"`);});
+   d.y.forEach((v,j)=>{flight+=cell(xAt(j*d.s),111+78*t,v,"avp-token");});
+  }
+  // Hide the resting copies while the corresponding values are in flight.
+  if(p>rollBeg&&p<rollEnd)el("cells").innerHTML=el("cells").innerHTML.replace(row(d.x,71,false),row(d.x.map(()=> "·"),71,false)).replace(row(d.f,141,true),row(d.f.map(()=> "·"),141,true));
+  el("move").innerHTML=flight;
+  const best=Math.min(...d.error), shift=d.d/d.s;
+  el("note").textContent=[
+   "先看原输入。两路用相同的核，唯一改动是把输入整体向右挪 "+d.d+" 格。",
+   "密集响应逐格跟着右移 "+d.d+" 格，数值没变。固定取样点没有跟着移。",
+   "各路只留下索引 "+d.y.map((_,i)=>i*d.s).join("、")+" 的响应，其他位置不进入下层。",
+   d.aligned?"右移 "+d.d+" 格正好是 "+shift+" 个输出步长，两行能精确对齐。":
+    "输入位移不是步幅的整数倍。对这组值，试遍所有输出整数位移，最小绝对误差之和仍是 "+best+"，所以不能只挪输出格。"
+  ][i];
+  el("stage").textContent=(i+1)+"/4 · "+names[i];el("seek").value=Math.round(p);el("seek").setAttribute("aria-valuetext",names[i]+" · "+Math.round(p)+"%");
+  el("play").textContent=run?"暂停":p===100?"重播":p?"继续播放":"连续播放";
+ }
+ function stop(){run=false;cancelAnimationFrame(raf);if(activeTimeline===stop)activeTimeline=null;paint()}
+ function seek(v){p=v;stop()}
+ function tick(ms){p=Math.min(100,(ms-start)/48);if(p===100)stop();else{paint();raf=requestAnimationFrame(tick)}}
+ el("play").onclick=()=>{if(run){stop();return}activeTimeline?.();framePlayback(el("board"));if(reducedMotion.matches){seek(100);return}if(p===100)p=0;run=true;activeTimeline=stop;start=performance.now()-48*p;paint();raf=requestAnimationFrame(tick)};
+ el("seek").oninput=()=>seek(+el("seek").value);
+ el("prev").onclick=()=>seek([...marks].reverse().find(a=>a<p-.1)??0);
+ el("next").onclick=()=>seek(marks.find(a=>a>p+.1)??100);
+ el("stride").onchange=el("shift").onchange=()=>seek(0);
+ detail.ontoggle=()=>{if(!detail.open&&run)stop()};
+ paint();return stop;
+}
+
 function setupSamplingLab(){
   const host=E("cnn-padding");
   host.innerHTML=samplingTabs("sampling")+
@@ -5365,7 +5454,8 @@ function setupSamplingLab(){
     '<div class="pad-transport"><button id="smp-prev">上一步</button><button class="primary" id="smp-play">连续播放</button><button id="smp-next">下一步</button>'+timelineMarkup("smp")+'</div>'+
     '<p class="pad-foot">数字从实色格出发，在核上乘权重，再在目标格相加。虚框内的空心格未取样，不是填零。坐标从 0 开始。</p></section>'+
     '<details class="stack-code"><summary>PyTorch 对照：切换 stride 与 dilation</summary><pre><code id="smp-code"></code></pre>'+
-    '<p><a href="https://docs.pytorch.org/docs/2.15/generated/torch.nn.Conv2d.html">PyTorch Conv2d：采样间隔和输出尺寸</a></p></details>';
+    '<p><a href="https://docs.pytorch.org/docs/2.15/generated/torch.nn.Conv2d.html">PyTorch Conv2d：采样间隔和输出尺寸</a></p></details>'+
+    '<details class="stack-code" id="slg-detail"><summary>进阶 · 步幅和位移：采样网格跟不跟着走？</summary><section class="epoch-panel" id="slg-host"></section></details>';
   let step=0,stride=1,dilation=2,s=traceSampling(stride,dilation);
   const fmt=n=>String(n).replace("-","−"),coord=(a,b)=>"("+a+", "+b+")";
   function grid(H,W,label,classOf,valOf,overlay=()=> ""){
@@ -5455,7 +5545,7 @@ function setupSamplingLab(){
   E("lens-coverage").onclick=()=>{t.pause();setupCoverageLab();E("lens-coverage").focus()};
   E("lens-transpose").onclick=()=>{t.pause();setupTransposeConv();E("lens-transpose").focus()};
   E("lens-fit").onclick=()=>{t.pause();setupFirstFit();E("lens-fit").focus()};
-  render(0);snippet();
+  render(0);snippet();setupShiftLattice();
 }
 // Two 1×3 cross-correlations, no padding, no activation, stride 1.
 function traceCoverage(plan=0,pixel=2,delta=0){
