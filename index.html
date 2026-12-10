@@ -5648,6 +5648,102 @@ print(dense[0,0,${row},${col}], factorized[0,0,${row},${col}])`;
     E(id).onclick=()=>{stop();fn();E(id==="sp-back"?"rf-separable":id)?.focus()};
   build();draw();
 }
+function traceDilationGrid(mixed=false,diagonal=false){
+ const H=14,W=14, A=[6,6],B=[6+Number(diagonal),7],rates=mixed?[1,2,3]:[2,2,2];
+ const empty=()=>Array(H*W).fill(0);
+ const seed=([r,c])=>{const a=empty();a[r*W+c]=1;return a};
+ const traverse=(x,d)=>{
+  const y=empty();
+  x.forEach((v,i)=>{
+   if(!v)return;
+   const r=i/W|0,c=i%W;
+   for(let u=-1;u<=1;u++)for(let t=-1;t<=1;t++){
+    const R=r+u*d,C=c+t*d;if(R>=0&&R<H&&C>=0&&C<W)y[R*W+C]+=v;
+   }
+  });return y
+ };
+ const a=[seed(A)],b=[seed(B)];
+ // Backward pass traverses later layers before earlier layers.
+ for(const rate of rates.slice().reverse()){a.push(traverse(a.at(-1),rate));b.push(traverse(b.at(-1),rate));}
+ const tally=a.map((g,k)=>g.reduce((n,v,i)=>n+(v>0&&b[k][i]>0),0));
+ return {H,W,A,B,rates,a,b,tally};
+}
+globalThis.NNlabDilationGrid=traceDilationGrid;
+function setupDilationGrid(){
+ const host=E("rd-grid"),detail=host.parentElement;
+ host.innerHTML=`<section id="rd-board" class="tc-board" aria-labelledby="rd-title">
+ <header><div><span class="micro">CNN / DILATION GRIDDING</span><h3 id="rd-title">相邻输出，真的在看同一片输入吗？</h3></div><span id="rd-beat" class="phase-tag"></span></header>
+ <div class="tc-options"><label>按前向顺序排列 <select id="rd-rate"><option value="repeat">d = 2 → 2 → 2</option><option value="mixed">d = 1 → 2 → 3</option></select></label><label>B 相对 A <select id="rd-neighbor"><option value="right">右边一格</option><option value="diagonal">右下一格</option></select></label></div>
+ <svg viewBox="0 0 880 302" id="rd-diagram" class="tc-map avp-map" role="img" aria-label="两个相邻输出的梯度，从当前层沿实际的卷积采样位置逐层传回图像"><g id="rd-data"></g></svg>
+ <p class="tc-calc" id="rd-note"></p>
+ <div class="tc-controls"><button type="button" id="rd-prev">上一步</button><button type="button" id="rd-play" class="primary">连续播放</button><button type="button" id="rd-next">下一步</button><label>进度 <input type="range" aria-label="逐层反传进度" id="rd-seek" min="0" max="3" step=".01" value="0"></label></div></section>
+ <details class="sim-card"><summary>用 PyTorch 求两张输入梯度图</summary><pre><code>import torch
+import torch.nn.functional as F
+x = torch.zeros(1, 1, 14, 14, requires_grad=True)
+w = torch.ones(1, 1, 3, 3)
+for ds in [(2, 2, 2), (1, 2, 3)]:
+    y = x
+    for d in ds:
+        y = F.conv2d(y, w, padding=d, dilation=d)
+    (ga,) = torch.autograd.grad(y[0, 0, 6, 6], x, retain_graph=True)
+    (gb,) = torch.autograd.grad(y[0, 0, 6, 7], x)
+    print((ga != 0).sum().item(), (gb != 0).sum().item(),
+          ((ga != 0) &amp; (gb != 0)).sum().item())</code></pre>
+ <p>全 1 核，不加激活；非零梯度就是有路径，数值是路径条数。只比较图中这对位置，不把它当作准确率结论。<a href="https://arxiv.org/abs/1702.08502">HDC 原论文</a></p></details>`;
+ const e=k=>E("rd-"+k),cap=x=>Math.max(0,Math.min(1,x)),ease=x=>x*x*(3-2*x);
+ const label=["第 3 层输出","第 2 层输出","第 1 层输出","原始输入"];
+ const color=["var(--blue)","var(--green)","var(--violet)"];
+ const T=(x,y,t,style="")=>`<text x="${x}" y="${y}" text-anchor="middle" style="${style}">${t}</text>`;
+ const W=14,xy=(j,left)=>[left+17*(j%W),44+17*(j/W|0)];
+ function shape(x,y,r,c){
+   return `<path d="M${x-r} ${y-r}h${2*r}v${2*r}h${-2*r}z" style="fill:${c};stroke:none"/>`;
+ }
+ let p=0,active=false,t0=0,raf=0;
+ function paint(){
+  const d=traceDilationGrid(e("rate").value==="mixed",e("neighbor").value==="diagonal"),k=Math.min(2,Math.floor(p));
+  const z=p===3?1:p-k,t=ease(cap((z-.08)/.64)),lap=cap((z-.45)/.37);
+  const left=170,right=505,cur=p===3?3:k, nxt=k+1, count=(g)=>g.filter(Boolean).length;
+  let svg=T(280,16,"当前： "+label[k],'font-weight:700')+T(615,16,"传回： "+label[nxt],'font-weight:700');
+  function cells(col,j,opacity){
+   const A=d.a[j],B=d.b[j];
+   for(let n=0;n<A.length;n++){
+    const [x,y]=xy(n,col),present=A[n]||B[n],fill=present?color[A[n]&&B[n]?2:A[n]?0:1]:"var(--line)";
+    svg+=`<g opacity="${present?opacity*(.64+.36*Math.min(1,(A[n]+B[n])/6)):.28}">${shape(x,y,present?6.1:1.26,fill)}</g>`;
+   }
+  }
+  cells(left,k,1);cells(right,nxt,lap);
+  const delta=d.rates[2-k];
+  if(t>0&&t<1){
+   [d.A,d.B].forEach(([r,c],side)=>{
+    const idx=r*W+c,[x,y]=xy(idx,left);
+    const gradient=(side?d.b:d.a)[k][idx];
+    for(let u=-1;u<=1;u++)for(let v=-1;v<=1;v++){
+     const dest=(r+u*delta)*W+c+v*delta,[X,Y]=xy(dest,right);
+     const q=ease(cap(t+(u+v)*.044)),Q=1-q,xc=x*Q+X*q,yc=y*Q+Y*q-34*Math.sin(Math.PI*q);
+     svg+=`<path d="M${x} ${y} Q${(X+x)/2} ${(y+Y)/2-39} ${X} ${Y}" style="stroke:${color[side]};fill:none;opacity:.22"/><circle data-rd-token="${side}-${u}-${v}" cx="${xc}" cy="${yc}" r="${4.4+Math.min(1.8,.5*gradient)}" style="fill:${color[side]}"/>`;
+    }
+   });
+  }
+  const stat=lap===1?nxt:cur;
+  svg+=T(280,290,"蓝 A · 绿 B · 紫色表示共同依赖")+
+    T(616,290,lap===1?`A：${count(d.a[stat])} 格　B：${count(d.b[stat])} 格　重合：${d.tally[stat]} 格`:"两团圆点各追踪一个格子的 9 个卷积采样位置");
+  e("data").innerHTML=svg;
+  const status=p===3?"原始输入 · 覆盖对照":`反传 ${k+1} / 3 · d = ${delta}`;
+  e("beat").textContent=status;e("seek").value=p;e("seek").setAttribute("aria-valuetext",status);
+  e("note").textContent=p===3?d.tally[3]?`两边各覆盖 169 格，共享 ${d.tally[3]} 格。加入 d = 1 把隔开的采样路径接起来了；两者的理论跨度仍然是 13 × 13。`:
+    "两个输出仅差一格，却各看不同的奇偶网格：各 49 格，零重合。决定可见范围的不只是跨度 13 × 13。":
+    `只动画显示两个中心格的代表路径；右图由本层所有非零位置按间距 ${delta} 逐格反传叠加得到。`;
+  e("play").textContent=active?"暂停":p===3?"重播":p?"继续播放":"连续播放";
+ }
+ function stop(){active=false;cancelAnimationFrame(raf);if(activeTimeline===stop)activeTimeline=null;if(host.isConnected)paint()}
+ function seek(v){stop();p=Math.max(0,Math.min(3,v));paint()}
+ function frame(ms){if(!host.isConnected)return stop();if(!t0)t0=ms-p*1490;p=Math.min(3,(ms-t0)/1490);if(p===3)stop();else{paint();raf=requestAnimationFrame(frame)}}
+ e("play").onclick=()=>{if(active)return stop();if(matchMedia("(prefers-reduced-motion: reduce)").matches)return seek(3);activeTimeline?.();if(p===3)p=0;active=true;t0=0;activeTimeline=stop;raf=requestAnimationFrame(frame);paint()};
+ e("prev").onclick=()=>seek(Math.ceil(p)-1);e("next").onclick=()=>seek(Math.floor(p)+1);e("seek").oninput=()=>seek(+e("seek").value);
+ e("rate").onchange=e("neighbor").onchange=()=>seek(0);detail.addEventListener("toggle",()=>{if(!detail.open&&active)stop()});
+ paint();
+}
+
 function setupCoverageLab(){
   const host=E("cnn-padding");
   host.innerHTML=samplingTabs("coverage")+`<section id="rf-panel" class="pad-sheet" aria-labelledby="rf-title">
@@ -5660,6 +5756,8 @@ function setupCoverageLab(){
   <div class="merge-controls in-transport"><button id="rf-play" class="primary" type="button">播放</button><button id="rf-next" type="button">下一拍</button><label class="timeline"><span>播放进度</span><input id="rf-seek" type="range" min="0" max="100" value="0"><span id="rf-time"></span></label></div>
   <p class="pad-foot" id="rf-note"></p><p class="pad-foot">核权重 [1, 2, 1] 与 [2, 1, 1]。圆点携带的数已乘对应权重；仅展示这个输出格的路径。<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Conv2d.html">PyTorch Conv2d 尺寸与 dilation</a></p>
   </section>`;
+  host.insertAdjacentHTML("beforeend",'<details class="stack-code" id="rd-detail"><summary>进阶 · 二维卷积中的栅格盲点</summary><section id="rd-grid"></section></details>');
+  setupDilationGrid();
   const range=E("rf-seek"),play=E("rf-play"),plan=E("rf-plan"),pick=E("rf-pixel");
   E("rf-separable").onclick=()=>{stop();setupSeparableSobel();E("sp-back").focus()};
   const xat=i=>208+i*56;
@@ -10106,7 +10204,7 @@ function setupInceptionPoolOrder(){
     const C=[190+57*c,191];
     if(q>0&&q<1)svg+=move(B,C,q,a.maxima[c]*a.w[c],wire,"left-"+c);
     if(back>0&&back<1)svg+=move(B,[A[0],A[1]-15],back,"∂"+a.w[c],"violet","grad-a-"+c);
-    if(back===1)svg+=T(A[0],A[1]-17,"∂"+a.w[c],'style="fill:var(--violet);font-size:10px"');
+    if(back===1)svg+=T(A[0]+11,A[1]-8,"∂"+a.w[c],'style="fill:var(--violet);font-size:10px"');
     svg+=T(left[c]+20,167,"× "+a.w[c]);
   }
   for(let j=0;j<4;j++){
@@ -10117,7 +10215,7 @@ function setupInceptionPoolOrder(){
     if(back>0&&j===a.site)for(let c=0;c<2;c++){
       const [X,Z]=pos(right[c],Y,j);
       if(back<1)svg+=move(C,[X,Z-15],back,"∂"+a.w[c],"violet","grad-b-"+c);
-      else svg+=T(X,Z-17,"∂"+a.w[c],'style="fill:var(--violet);font-size:10px"');
+      else svg+=T(X+11,Z-8,"∂"+a.w[c],'style="fill:var(--violet);font-size:10px"');
     }
   }
   svg+=S(218,227,q===1?a.pooled:"·","blue")+S(594,227,q===1?a.projected:"·","blue")
