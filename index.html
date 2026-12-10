@@ -12386,6 +12386,111 @@ model.eval()  # 现在 gate(z) = z；不是乘 2，也不是关闭模型</code><
  host.addEventListener("toggle",()=>{if(!host.open&&running)stop()});paint();
 }
 
+function traceZeroGamma(init=0){
+ const X=[[1,0],[-1,0],[0,1],[0,-1]],mean=a=>a.reduce((t,v)=>t+v,0)/a.length;
+ const target=X.map(([a,b])=>.45*a+.8*b),rate=.35,rows=[];
+ function forward(w,g){
+  const z=X.map(([a,b])=>a*w[0]+b*w[1]),mu=mean(z),std=Math.sqrt(mean(z.map(v=>(v-mu)**2))+1e-5);
+  const norm=z.map(v=>(v-mu)/std),f=norm.map(v=>g*v),y=f.map((v,i)=>X[i][0]+v),e=y.map((v,i)=>v-target[i]);
+  return {z,std,norm,f,y,e,loss:.5*mean(e.map(v=>v*v))}
+ }
+ let w=[.65,.8],g=init;
+ for(let i=0;i<5;i++){
+  const o=forward(w,g);
+  const gg=mean(o.e.map((v,j)=>v*o.norm[j])),ge=mean(o.e), gz=o.e.map((v,j)=>g*(v-ge-gg*o.norm[j])/(o.std*X.length));
+  const gw=w.map((_,k)=>gz.reduce((t,v,j)=>t+v*X[j][k],0)), afterW=w.map((v,j)=>v-rate*gw[j]),afterG=g-rate*gg;
+  rows.push({...o,w,g,gg,gz,gw,afterW,afterG,afterLoss:forward(afterW,afterG).loss});
+  w=afterW;g=afterG;
+ }
+ return {X,target,rate,rows};
+}
+globalThis.NNlabZeroGamma=traceZeroGamma;
+function setupZeroGamma(){
+ const details=document.createElement('details');details.id='zg-detail';details.className='stack-code';
+ details.innerHTML=`<summary>五轮对照 · γ 从零开始，残差支路会一直没梯度吗？</summary>
+ <section id="zg-board" class="tc-board" aria-labelledby="zg-title">
+ <header><div><span class="micro">RESNET / ZERO GAMMA</span><h3 id="zg-title">先学会开门，门后的权重才开始更新</h3></div><span id="zg-badge" class="phase-tag"></span></header>
+ <div class="tc-options"><label>只改初始 BN 缩放 γ <select id="zg-init"><option value="0">γ = 0</option><option value="1">γ = 1</option></select></label></div>
+ <svg class="tc-map avp-map" viewBox="0 0 855 248" role="img" aria-label="上方恒等捷径和下方带 BN 缩放的残差支路；圆点按真实路径移动"><g id="zg-diagram"></g></svg>
+ <p class="tc-calc" id="zg-note"></p>
+ <div class="tc-controls"><button type="button" id="zg-prev">上一拍</button><button type="button" id="zg-play" class="primary">连续播放</button><button type="button" id="zg-next">下一拍</button><label>进度 <input id="zg-seek" type="range" min="0" max="5" step=".01" value="0" aria-label="五轮训练进度"></label></div>
+ </section><details class="sim-card"><summary>PyTorch 对照 · 每 epoch 训练四条样本</summary><pre><code>import torch
+from torch import nn
+X = torch.tensor([[1.,0.],[-1.,0.],[0.,1.],[0.,-1.]], dtype=torch.float64)
+T = .45 * X[:, 0] + .8 * X[:, 1]
+for gamma in (0., 1.):
+    w = nn.Linear(2, 1, bias=False, dtype=X.dtype)
+    bn = nn.BatchNorm1d(1, track_running_stats=False, dtype=X.dtype)
+    with torch.no_grad():
+        w.weight.copy_(X.new_tensor([[.65, .8]]))
+        bn.weight.fill_(gamma)
+        bn.bias.zero_()
+    bn.bias.requires_grad_(False)
+    opt = torch.optim.SGD([w.weight, bn.weight], lr=.35)
+    for epoch in range(5):
+        opt.zero_grad()
+        y = X[:,0] + bn(w(X)).flatten()
+        loss = .5 * (y-T).square().mean()
+        loss.backward()
+        print(epoch+1, w.weight.grad.tolist(), bn.weight.grad.item())
+        opt.step()</code></pre>
+ <p>这里固定 β=0，并省略加法后的激活；示例是二维输入，只改第一维，第二维原样传递。真实模型若相加后再做 ReLU，并不等于对所有输入做完整恒等映射。<a href="https://arxiv.org/abs/1812.01187">Zero γ 参考</a> · <a href="https://github.com/pytorch/vision/blob/main/torchvision/models/resnet.py">Torchvision 实现</a></p></details>`;
+ E('res-norm-panel').insertAdjacentElement('beforeend',details);
+ const e=k=>E('zg-'+k), cap=x=>Math.max(0,Math.min(1,x)), ease=x=>x*x*(3-2*x);
+ const fmt=v=> (Math.abs(v)<.00005?0:v).toFixed(4), V=a=>'['+a.map(fmt).join(', ')+']';
+ const T=(x,y,t,more='')=>`<text x="${x}" y="${y}" text-anchor="middle" ${more}>${t}</text>`;
+ const P=(x,y,X,Y,color='line')=>`<path d="M${x} ${y}L${X} ${Y}" style="fill:none;stroke:var(--${color});stroke-width:1.4"/>`;
+ const B=(x,y,w,n,v,col='line')=>`<rect x="${x-w/2}" y="${y-17}" width="${w}" height="35" rx="4" style="fill:var(--surface);stroke:var(--${col})"/>${T(x,y-23,n)}${T(x,y+5,v)}`;
+ let p=0,active=false,t0=0,raf=0,d=traceZeroGamma();
+ function paint(){
+  const i=Math.min(4,Math.floor(p)),q=p===5?1:p-i,o=d.rows[i],step=q<.37?0:q<.71?1:2;
+  const w=step===2?o.afterW:o.w,g=step===2?o.afterG:o.g;
+  const before=step!==2;
+  let s=P(117,66,585,66)+P(585,66,585,101)+P(117,167,705,167)+P(585,148,585,118)+P(603,111,706,111);
+  s+=B(75,66,86,'样本 A 第一维','x₁ = 1')+B(75,167,86,'同一输入','[1, 0]')+
+     B(215,167,139,'支路早期权重 W',V(w),'blue')+B(358,167,102,'标准化',fmt(o.norm[0]))+
+     B(490,167,123,'乘 γ',fmt(g),'green')+B(585,111,40,'合流','+')+
+     B(756,111,155,'本轮 A 前向输出',fmt(o.y[0]))+
+     T(340,52,'恒等捷径，不经过 γ')+T(756,169,'两个初值使用同一批样本','style="fill:var(--muted);font-size:12px"');
+  const trajectory=(a,b,t,col,value,tag)=>{
+   const h=ease(cap(t));if(h<=0||h>=1)return '';
+
+   const x=a[0]+(b[0]-a[0])*h,y=a[1]+(b[1]-a[1])*h;
+   return `<g data-zg-token="${tag}" transform="translate(${x} ${y})"><rect x="-26" y="-10" width="52" height="20" rx="4" style="fill:var(--surface);stroke:var(--${col})"/>${T(0,4,value,'font-size="10"')}</g>`;
+  };
+  if(step===0){
+   s+=trajectory([120,66],[570,66],q/.37,'blue','1','skip')+
+      trajectory([500,167],[581,167],(q-.12)/.24,'green',fmt(o.f[0]),'forward');
+  }else if(step===1){
+   const t=(q-.37)/.34;
+   s+=trajectory([575,66],[122,66],t,'violet',fmt(o.e[0]/4),'skipback')+
+      trajectory([579,191],[492,191],t*1.43,'violet',fmt(o.gg),'gamma')+
+      (o.g===0?T(380,125,'γ = 0：早期 W 梯度为 0','style="fill:var(--violet)"'):
+       trajectory([487,191],[260,191],(t-.30)/.68,'violet',fmt(o.gw[0]),'weight'));
+  }
+  const init=d.rows[0].loss,losses=[init,...d.rows.map(a=>a.afterLoss)];
+  s+=T(125,229,'损失（四条样本）','font-weight="700"');
+  losses.forEach((v,j)=>{const x=244+105*j,k=j===0||j<=i+(!before?1:0);s+=T(x,208,j===0?'初始':('第 '+j+' 轮'))+
+      T(x,229,k?fmt(v):'·',k?'style="fill:var(--green)"':'style="fill:var(--muted)"')});
+  e('diagram').innerHTML=s;
+  const note=step===0?(o.g===0?'初始 γ = 0，支路输出为零，捷径照常把 x₁ 传过去。':'当前 γ 非零，支路变化量与捷径相加。'):step===1?
+    `本轮 ∂L/∂γ = ${fmt(o.gg)}；∂L/∂W = ${V(o.gw)}。${o.g===0?'先有 γ 的梯度，W 不动。':'γ 已让误差信号回到早期权重。'}`:
+    `本轮 SGD：γ ${fmt(o.g)} → ${fmt(g)}，W ${V(o.w)} → ${V(w)}。下一轮从更新值继续。`;
+  const label='第 '+(i+1)+' / 5 轮 · '+['前向','反向','更新'][step];
+  e('note').textContent=note;e('badge').textContent=label;e('seek').setAttribute('aria-valuetext',label);e('seek').value=p;
+  e('play').textContent=active?'暂停':p===5?'重播':p?'继续播放':'连续播放';
+ }
+ function stop(){active=false;cancelAnimationFrame(raf);if(activeTimeline===stop)activeTimeline=null;if(details.isConnected)paint()}
+ function seek(v){stop();p=Math.max(0,Math.min(5,v));paint()}
+ function tick(t){if(!details.isConnected)return stop();if(!t0)t0=t-p*1430;p=Math.min(5,(t-t0)/1430);if(p===5)stop();else{paint();raf=requestAnimationFrame(tick)}}
+ const cuts=[0,.37,.71,1,1.37,1.71,2,2.37,2.71,3,3.37,3.71,4,4.37,4.71,5];
+ e('prev').onclick=()=>seek(cuts.findLast(v=>v<p-.005)??0);e('next').onclick=()=>seek(cuts.find(v=>v>p+.005)??5);
+ e('seek').oninput=()=>seek(+e('seek').value);e('init').onchange=()=>{d=traceZeroGamma(+e('init').value);seek(0)};
+ e('play').onclick=()=>{if(active)return stop();if(matchMedia('(prefers-reduced-motion: reduce)').matches)return seek(5);activeTimeline?.();if(p===5)p=0;active=true;activeTimeline=stop;t0=0;raf=requestAnimationFrame(tick);paint()};
+ details.addEventListener('toggle',()=>{if(!details.open&&active)stop()});
+ paint();
+}
+
 function setupResidualLab(){
   const el=E("resnet-lab");
   const stages=["输入","两条支路","相加","激活与损失","拆开梯度","梯度汇总","参数更新"];
@@ -12444,6 +12549,7 @@ function setupResidualLab(){
   setupResSpatial(el);
   setupResOrder(el);
   setupResidualNorm(el);
+  setupZeroGamma();
   setupResBottleneck(el);
   setupResStack(el);
   setupResSE(el);
