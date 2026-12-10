@@ -16669,6 +16669,102 @@ for scale0 in (1., 4096., 2.**44):
  e("seek").oninput=()=>seek(+e("seek").value);e("mode").onchange=()=>seek(0);d.ontoggle=()=>{if(!d.open&&running)stop()};paint();
 }
 
+// A conditional scalar regression, one complete one-example batch per epoch.
+// Both optimizers see a gradient in epoch 1, so the zero tensor already exists.
+function traceGradSlot(m=.8,decay=.1){
+ const lr=.13,mask=[true,false,false,true,false],probe=w=>.5*(w-2)**2;
+ return Object.fromEntries(["none","zero"].map(rule=>{
+  let w=.7,buf=null;const rows=mask.map((active,i)=>{
+   const loss=active?probe(w):1.125,g=active?w-2:rule==="none"?null:0;
+   const d=g===null?null:g+decay*w;
+   const nextBuf=d===null?buf:m?(buf===null?d:m*buf+d):null;
+   const delta=d===null?0:lr*(m?nextBuf:d),after=w-delta;
+   const row={i:i+1,active,loss,w,g,d,buf,nextBuf,delta,after,probe:probe(after),probeBefore:probe(w)};
+   w=after;buf=nextBuf;return row;
+  });
+  return [rule,rows];
+ }));
+}
+globalThis.NNlabGradSlot=traceGradSlot;
+function setupGradSlot(){
+ const host=document.createElement("details");host.id="gsl-detail";host.className="stack-code";
+ host.innerHTML=`<summary>训练实验 · 没梯度，和梯度是 0，为什么不能互换？</summary>
+ <section class="sim-card tc-board" id="gsl-board">
+ <header><div><span class="micro">PYTORCH / GRADIENT SLOT</span><h3>None 会跳过参数；0 仍会走优化器</h3></div><span id="gsl-phase" class="phase-tag"></span></header>
+ <div class="tc-options"><label>SGD 动量与衰减 <select id="gsl-mode"><option value="both">动量 0.8 · L2 0.1</option><option value="momentum">仅动量 0.8</option><option value="decay">仅 L2 0.1</option><option value="plain">两者都关</option></select></label><span>分支开关顺序 · 开 / 关 / 关 / 开 / 关</span></div>
+ <svg viewBox="0 0 840 258" class="tc-map avp-map" role="img" aria-label="对比 None 与 0 如何进入 SGD、动量、参数更新和探针损失曲线"><g id="gsl-base"></g><g id="gsl-moving" aria-hidden="true"></g></svg>
+ <p class="tc-calc" id="gsl-note"></p><div class="tc-controls"><button id="gsl-prev">上一步</button><button class="primary" id="gsl-play">连续播放</button><button id="gsl-next">下一步</button><label>进度 <input type="range" id="gsl-seek" min="0" max="20" step=".01" value="0" aria-label="五轮梯度槽进度"></label></div>
+ </section>
+ <details class="sim-card"><summary>PyTorch 示例 · 跳过分支仍然执行 step()</summary>
+ <pre><code>import torch
+
+for to_none in (True, False):
+    w = torch.tensor(0.7, dtype=torch.float64, requires_grad=True)
+    fallback = torch.tensor(0.5, dtype=w.dtype, requires_grad=True)
+    opt = torch.optim.SGD([w], lr=.13, momentum=.8, weight_decay=.1)
+    for use_branch in (True, False, False, True, False):
+        opt.zero_grad(set_to_none=to_none)
+        fallback.grad = None
+        score = w if use_branch else fallback  # fallback 不在 opt 中
+        (.5 * (score - 2).square()).backward()
+        print('before:', w.item(), 'gradient:', w.grad)
+        opt.step()
+        print('after:', w.item())</code></pre>
+ <p>第一轮两组都用到 w。否则 <code>set_to_none=False</code> 也不会给一个本来没有梯度的参数新建零张量。右边统一用支路打开的 <code>½(w−2)²</code> 测量每轮更新后效果，不是关闭分支时的实际损失。<a href="https://docs.pytorch.org/docs/stable/generated/torch.optim.Optimizer.zero_grad.html">清梯度的两种行为</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.optim.SGD.html">SGD 更新公式</a>。</p>
+ </details>`;
+ E("torch-cards").insertAdjacentElement("afterend",host);
+ const e=k=>E("gsl-"+k),keys=["none","zero"],opts={both:[.8,.1],momentum:[.8,0],decay:[0,.1],plain:[0,0]};
+ const fmt=v=>v===null?"None":v==="·"?v:String(+v.toFixed(3));
+ const txt=(x,y,v,a="")=>`<text x="${x}" y="${y}" text-anchor="middle" ${a}>${v}</text>`;
+ const tile=(x,y,v,cls="",attr="")=>`<g class="${cls}" ${attr} transform="translate(${x} ${y})"><rect x="-37" y="-12" width="74" height="24" rx="4"/>${txt(0,4,v)}</g>`;
+ const stages=["反传写梯度","加 L2 衰减","更新动量","尝试更新参数"],xs=[199,307,416,532],ys=[70,141];
+ let p=0,playing=false,raf=0,start=0,all=traceGradSlot();
+ function paint(){
+  const ep=Math.min(4,Math.floor(p/4)),s=p===20?3:Math.floor(p%4),t=p===20?1:p%1,u=t*t*(3-2*t),[m,l]=opts[e("mode").value],live=all.none[ep].active;
+  const seen=ep+(s===3&&t>.83?1:0),done=p===20;
+  e("base").innerHTML=xs.map((x,i)=>txt(x,24,["参数梯度 g","g + λw","动量 v","参数 w"][i])).join("")+txt(710,24,"固定探针损失")+
+    keys.map((k,j)=>{
+     const a=all[k][ep],y=ys[j],skip=a.g===null,vals=[a.g,s>=1?(skip?"跳过":fmt(a.d)):"·",s>=2?(m?(skip?"保留":fmt(a.nextBuf)):"未启用"):"·",s===3&&t>.83?a.after:a.w];
+     return txt(78,y-2,j?"清成 0":"清成 None")+txt(78,y+16,"set_to_none="+(j?"False":"True"),'font-size="10"')+
+       `<path d="M197 ${y}H533" stroke="var(--line)" fill="none"/>`+
+       vals.map((v,i)=>tile(xs[i],y,typeof v==="string"?v:fmt(v),i===0&&skip?"avp-back":i===s?"avp-sel":"")).join("")+
+       txt(416,y+31,m?(a.buf===null?"还没建立动量":`原动量 ${fmt(a.buf)}`):"没有动量缓存")+
+       txt(531,y+31,s===3?`Δw = ${fmt(-a.delta)}`:"本轮样本 L = "+fmt(a.loss))+
+       (()=>{
+        const c=j?"var(--backward)":"var(--forward)",pd=[all[k][0].probeBefore,...all[k].map(q=>q.probe)].slice(0,seen+1);
+        const pts=pd.map((v,i)=>[622+i*35,169-134*capProbe(v)]);
+        return `<polyline fill="none" stroke="${c}" stroke-width="2" points="${pts.map(p=>p.join(",")).join(" ")}" ${j?'stroke-dasharray="3 2"':""}/>`+
+          pts.map(([x,y],i)=>`<circle cx="${x}" cy="${y}" r="${j?2.6:4}" fill="${c}"/>`).join("");
+       })();
+    }).join("")+Array.from({length:6},(_,i)=>txt(622+i*35,187,i)).join("")+
+    txt(710,207,"0 = 初值；以后每轮更新后重算")+txt(421,236,"第 "+(ep+1)+" 轮 · w 所在分支"+(live?"开启":"关闭")+" · 学习率 0.13");
+  e("moving").innerHTML=t>0&&t<.83&&s>0&&!done?keys.map((k,j)=>{
+   const a=all[k][ep];if(a.g===null||s===2&&!m)return "";
+   const from=s===3&&!m?1:s-1, x=xs[from]+(xs[s]-xs[from])*u,y=ys[j]-22*Math.sin(Math.PI*u);
+   const n=s===1?a.g:s===2?a.d:m?a.nextBuf:a.d;
+   return tile(x,y,fmt(n),"avp-token",`data-gsl-chip="${k}"`);
+  }).join(""):"";
+  e("phase").textContent=`EPOCH ${ep+1} / 5 · ${stages[s]}`;
+  e("note").textContent=[
+   live?"用到了 w：两组都会写入实际梯度。上轮权重不同，梯度也可能不同。":"没用到 w：None 没有梯度张量，另一组保留了第一轮已建立、现在清成 0 的槽。",
+   l?"先把 λw 加进 SGD 当前梯度。只有 active 或已有数值梯度的参数会走这一步。":"此处衰减关闭；当前数值梯度原样传递。",
+   m?"None 不改动量缓存。0 不等于重置动量，旧缓存仍参与本轮。":"动量关闭；没有缓存，直接使用 g + λw。",
+   "None 这轮不更新 w。0 仍执行公式；只有动量、衰减也不施力时，w 才保持不动。"
+  ][s];
+  e("seek").value=p;e("seek").setAttribute("aria-valuetext",e("phase").textContent);
+  e("play").textContent=playing?"暂停":done?"重播":p?"继续播放":"连续播放";
+ }
+ const capProbe=v=>Math.min(1,v/.9);
+ function stop(){playing=false;cancelAnimationFrame(raf);if(activeTimeline===stop)activeTimeline=null;if(host.isConnected)paint()}
+ function seek(v){stop();p=Math.min(20,Math.max(0,v));paint()}
+ function frame(ms){if(!host.isConnected)return stop();if(!start)start=ms-p*522;p=Math.min((ms-start)/522,20);paint();if(p===20)stop();else raf=requestAnimationFrame(frame)}
+ e("play").onclick=()=>{if(playing)return stop();if(matchMedia("(prefers-reduced-motion: reduce)").matches)return seek(20);activeTimeline?.();if(p===20)p=0;start=0;playing=true;activeTimeline=stop;paint();raf=requestAnimationFrame(frame)};
+ e("prev").onclick=()=>seek(Math.ceil(p)-1);e("next").onclick=()=>seek(Math.floor(p)+1);
+ e("seek").oninput=()=>seek(+e("seek").value);
+ e("mode").onchange=()=>{all=traceGradSlot(...opts[e("mode").value]);seek(0)};
+ host.addEventListener("toggle",()=>{if(!host.open&&playing)stop()});paint();
+}
+
 function setupTorchStart(){
   const board=E("torch-cards");
   if(board.children.length)return;
@@ -16676,6 +16772,7 @@ function setupTorchStart(){
   setupBroadcastBias();
   setupChannelsLast();
   setupHalfScale();
+  setupGradSlot();
   torchCards.forEach((card,i)=>{
     const id="torch-card-"+i,article=document.createElement("article");
     article.className="torch-card";
