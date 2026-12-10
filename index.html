@@ -12386,9 +12386,10 @@ model.eval()  # 现在 gate(z) = z；不是乘 2，也不是关闭模型</code><
  host.addEventListener("toggle",()=>{if(!host.open&&running)stop()});paint();
 }
 
-function traceZeroGamma(init=0){
+function traceZeroGamma(init=0, scenario="signal"){
  const X=[[1,0],[-1,0],[0,1],[0,-1]],mean=a=>a.reduce((t,v)=>t+v,0)/a.length;
- const target=X.map(([a,b])=>.45*a+.8*b),rate=.35,rows=[];
+ const [aT,bT]=scenario==="cancel"?[.20,.65]:[.45,.8];
+ const target=X.map(([a,b])=>aT*a+bT*b),rate=.35,rows=[];
  function forward(w,g){
   const z=X.map(([a,b])=>a*w[0]+b*w[1]),mu=mean(z),std=Math.sqrt(mean(z.map(v=>(v-mu)**2))+1e-5);
   const norm=z.map(v=>(v-mu)/std),f=norm.map(v=>g*v),y=f.map((v,i)=>X[i][0]+v),e=y.map((v,i)=>v-target[i]);
@@ -12397,9 +12398,9 @@ function traceZeroGamma(init=0){
  let w=[.65,.8],g=init;
  for(let i=0;i<5;i++){
   const o=forward(w,g);
-  const gg=mean(o.e.map((v,j)=>v*o.norm[j])),ge=mean(o.e), gz=o.e.map((v,j)=>g*(v-ge-gg*o.norm[j])/(o.std*X.length));
+  const terms=o.e.map((v,j)=>v*o.norm[j]/X.length), gg=terms.reduce((a,b)=>a+b,0),ge=mean(o.e), gz=o.e.map((v,j)=>g*(v-ge-gg*o.norm[j])/(o.std*X.length));
   const gw=w.map((_,k)=>gz.reduce((t,v,j)=>t+v*X[j][k],0)), afterW=w.map((v,j)=>v-rate*gw[j]),afterG=g-rate*gg;
-  rows.push({...o,w,g,gg,gz,gw,afterW,afterG,afterLoss:forward(afterW,afterG).loss});
+  rows.push({...o,w,g,terms,gg,gz,gw,afterW,afterG,afterLoss:forward(afterW,afterG).loss});
   w=afterW;g=afterG;
  }
  return {X,target,rate,rows};
@@ -12409,15 +12410,16 @@ function setupZeroGamma(){
  const details=document.createElement('details');details.id='zg-detail';details.className='stack-code';
  details.innerHTML=`<summary>五轮对照 · γ 从零开始，残差支路会一直没梯度吗？</summary>
  <section id="zg-board" class="tc-board" aria-labelledby="zg-title">
- <header><div><span class="micro">RESNET / ZERO GAMMA</span><h3 id="zg-title">先学会开门，门后的权重才开始更新</h3></div><span id="zg-badge" class="phase-tag"></span></header>
- <div class="tc-options"><label>只改初始 BN 缩放 γ <select id="zg-init"><option value="0">γ = 0</option><option value="1">γ = 1</option></select></label></div>
- <svg class="tc-map avp-map" viewBox="0 0 855 248" role="img" aria-label="上方恒等捷径和下方带 BN 缩放的残差支路；圆点按真实路径移动"><g id="zg-diagram"></g></svg>
+ <header><div><span class="micro">RESNET / ZERO GAMMA</span><h3 id="zg-title">残差支路从零开始，什么时候能学起来？</h3></div><span id="zg-badge" class="phase-tag"></span></header>
+ <div class="tc-options"><label>初始 BN 缩放 γ <select id="zg-init"><option value="0">γ = 0</option><option value="1">γ = 1</option></select></label><label>目标值 <select id="zg-target"><option value="signal">同一批样本 · 有净梯度</option><option value="cancel">同一批样本 · 零点抵消</option></select></label></div>
+ <svg class="tc-map avp-map" viewBox="0 0 855 350" role="img" aria-label="上方恒等捷径和下方带 BN 缩放的残差支路；四条缩放梯度贡献沿箭头汇入总和"><g id="zg-diagram"></g></svg>
  <p class="tc-calc" id="zg-note"></p>
  <div class="tc-controls"><button type="button" id="zg-prev">上一拍</button><button type="button" id="zg-play" class="primary">连续播放</button><button type="button" id="zg-next">下一拍</button><label>进度 <input id="zg-seek" type="range" min="0" max="5" step=".01" value="0" aria-label="五轮训练进度"></label></div>
  </section><details class="sim-card"><summary>PyTorch 对照 · 每 epoch 训练四条样本</summary><pre><code>import torch
 from torch import nn
 X = torch.tensor([[1.,0.],[-1.,0.],[0.,1.],[0.,-1.]], dtype=torch.float64)
-T = .45 * X[:, 0] + .8 * X[:, 1]
+a, b = .45, .8  # 换成 .20, .65 观察 γ=0 时的抵消
+T = a * X[:, 0] + b * X[:, 1]
 for gamma in (0., 1.):
     w = nn.Linear(2, 1, bias=False, dtype=X.dtype)
     bn = nn.BatchNorm1d(1, track_running_stats=False, dtype=X.dtype)
@@ -12464,17 +12466,27 @@ for gamma in (0., 1.):
   }else if(step===1){
    const t=(q-.37)/.34;
    s+=trajectory([575,66],[122,66],t,'violet',fmt(o.e[0]/4),'skipback')+
-      trajectory([579,191],[492,191],t*1.43,'violet',fmt(o.gg),'gamma')+
-      (o.g===0?T(380,125,'γ = 0：早期 W 梯度为 0','style="fill:var(--violet)"'):
+      (Math.abs(o.g)<1e-12?T(380,125,'γ = 0：早期 W 梯度为 0','style="fill:var(--violet)"'):
        trajectory([487,191],[260,191],(t-.30)/.68,'violet',fmt(o.gw[0]),'weight'));
   }
+  const t=(q-.37)/.34, ready=q>=.61, signed=v=>(v>0&&Math.abs(v)>=.00005?'+':'')+fmt(v);
+  s+=T(114,214,'缩放梯度的四条贡献','font-weight="700"')+
+     T(435,214,'每样本：(预测 − 目标) × 标准化值 ÷ 4','style="fill:var(--muted)"')+
+     T(740,214,'合计 ∂L/∂γ','font-weight="700"');
+  o.terms.forEach((v,j)=>{
+   const x=86+142*j,col=v<0?'violet':'blue',goal=740+(j-1.5)*10;
+   s+=P(x,266,goal,285)+B(x,249,96,['A · +x₁','B · −x₁','C · +x₂','D · −x₂'][j],step===0?'·':signed(v),col);
+   if(step===1)s+=trajectory([x,266],[goal,285],(t-.065*j)/.49,col,signed(v),'sum-'+j);
+  });
+  s+=B(740,286,158,'',ready?signed(o.gg):'等待四条贡献',ready?'green':'line');
   const init=d.rows[0].loss,losses=[init,...d.rows.map(a=>a.afterLoss)];
-  s+=T(125,229,'损失（四条样本）','font-weight="700"');
-  losses.forEach((v,j)=>{const x=244+105*j,k=j===0||j<=i+(!before?1:0);s+=T(x,208,j===0?'初始':('第 '+j+' 轮'))+
-      T(x,229,k?fmt(v):'·',k?'style="fill:var(--green)"':'style="fill:var(--muted)"')});
+  s+=T(125,338,'损失（四条样本）','font-weight="700"');
+  losses.forEach((v,j)=>{const x=244+105*j,k=j===0||j<=i+(!before?1:0);s+=T(x,320,j===0?'初始':('第 '+j+' 轮'))+
+      T(x,338,k?fmt(v):'·',k?'style="fill:var(--green)"':'style="fill:var(--muted)"')});
   e('diagram').innerHTML=s;
-  const note=step===0?(o.g===0?'初始 γ = 0，支路输出为零，捷径照常把 x₁ 传过去。':'当前 γ 非零，支路变化量与捷径相加。'):step===1?
-    `本轮 ∂L/∂γ = ${fmt(o.gg)}；∂L/∂W = ${V(o.gw)}。${o.g===0?'先有 γ 的梯度，W 不动。':'γ 已让误差信号回到早期权重。'}`:
+  const note=step===0?(Math.abs(o.g)<1e-12?'γ = 0，支路输出为零，捷径照常把 x₁ 传过去。':'当前 γ 非零，支路变化量与捷径相加。'):step===1?
+    !ready?'四条样本的贡献正在汇合。正负项都要算，不能只看一个样本。':
+    `∂L/∂γ = ${fmt(o.gg)}；∂L/∂W = ${V(o.gw)}。${Math.abs(o.g)<1e-12?(Math.abs(o.gg)<1e-12?'贡献抵消，γ 和 W 都不动。':'γ 先更新，W 要等下一轮。'):'γ 非零，误差信号也能回到 W。'}`:
     `本轮 SGD：γ ${fmt(o.g)} → ${fmt(g)}，W ${V(o.w)} → ${V(w)}。下一轮从更新值继续。`;
   const label='第 '+(i+1)+' / 5 轮 · '+['前向','反向','更新'][step];
   e('note').textContent=note;e('badge').textContent=label;e('seek').setAttribute('aria-valuetext',label);e('seek').value=p;
@@ -12482,10 +12494,10 @@ for gamma in (0., 1.):
  }
  function stop(){active=false;cancelAnimationFrame(raf);if(activeTimeline===stop)activeTimeline=null;if(details.isConnected)paint()}
  function seek(v){stop();p=Math.max(0,Math.min(5,v));paint()}
- function tick(t){if(!details.isConnected)return stop();if(!t0)t0=t-p*1430;p=Math.min(5,(t-t0)/1430);if(p===5)stop();else{paint();raf=requestAnimationFrame(tick)}}
- const cuts=[0,.37,.71,1,1.37,1.71,2,2.37,2.71,3,3.37,3.71,4,4.37,4.71,5];
+ function tick(t){if(!details.isConnected)return stop();if(!t0)t0=t-p*1800;p=Math.min(5,(t-t0)/1800);if(p===5)stop();else{paint();raf=requestAnimationFrame(tick)}}
+ const cuts=d.rows.flatMap((_,i)=>[i,i+.37,i+.63,i+.71]).concat(5);
  e('prev').onclick=()=>seek(cuts.findLast(v=>v<p-.005)??0);e('next').onclick=()=>seek(cuts.find(v=>v>p+.005)??5);
- e('seek').oninput=()=>seek(+e('seek').value);e('init').onchange=()=>{d=traceZeroGamma(+e('init').value);seek(0)};
+ e('seek').oninput=()=>seek(+e('seek').value);e('init').onchange=e('target').onchange=()=>{d=traceZeroGamma(+e('init').value,e('target').value);seek(0)};
  e('play').onclick=()=>{if(active)return stop();if(matchMedia('(prefers-reduced-motion: reduce)').matches)return seek(5);activeTimeline?.();if(p===5)p=0;active=true;activeTimeline=stop;t0=0;raf=requestAnimationFrame(tick);paint()};
  details.addEventListener('toggle',()=>{if(!details.open&&active)stop()});
  paint();
