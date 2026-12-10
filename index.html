@@ -8599,6 +8599,96 @@ function setupDropoutGate(){
   for(const k of ["mode","train","p","seed"])E("do-"+k).onchange=()=>{build();seek(0)};
   build();paint();return {pause:stop};
 }
+// Three valid linear convolutions, with one ReLU after the first convolution.
+function traceReceptiveWeights(notch=false){
+ const arr=(n,fn)=>Array.from({length:n*n},(_,i)=>fn(Math.floor(i/n),i%n));
+ const x=arr(7,(r,c)=>r===3&&c===3&&notch?-12:1);
+ const conv=(v,n)=>arr(n-2,(r,c)=>{
+  let sum=0;for(let i=0;i<3;i++)for(let j=0;j<3;j++)sum+=v[(r+i)*n+c+j];return sum;
+ });
+ const z1=conv(x,7),mask=z1.map(v=>+(v>0)),h1=z1.map(v=>Math.max(0,v)),h2=conv(h1,5),y=conv(h2,3)[0];
+ const sizes=[1,3,5,7], values=[[1]],pre=[],links=[];
+ for(let j=0;j<3;j++){
+  const n=sizes[j],N=n+2,out=Array(N*N).fill(0),src=values[j],arcs=Array.from({length:N*N},()=>[]);
+  src.forEach((a,index)=>{
+   const r=Math.floor(index/n),c=index%n;
+   for(let v=0;v<3;v++)for(let u=0;u<3;u++){
+    const id=(r+v)*N+c+u;out[id]+=a;arcs[id].push({from:index,val:a});
+   }
+  });
+  pre.push(out);values.push(j===1?out.map((v,i)=>v*mask[i]):out);links.push(arcs);
+ }
+ return {x,z1,mask,h1,h2,y,sizes,values,pre,links};
+}
+globalThis.NNlabReceptiveWeights=traceReceptiveWeights;
+function setupReceptiveWeights(host){
+ const d=document.createElement("details");d.id="erw-detail";d.className="stack-code";
+ d.innerHTML=`<summary>实验 · 都在感受野里，为什么中间的像素影响更大？</summary>
+ <section class="sim-card tc-board" id="erw-board">
+ <header><div><span class="micro">CNN / EFFECTIVE RECEPTIVE FIELD</span><h3>同一个输出，不同像素的梯度并不一样</h3></div><span class="phase-tag" id="erw-phase"></span></header>
+ <div class="tc-options"><label>输入样本<select id="erw-mode"><option value="on">全是 1 · ReLU 全通</option><option value="notch">中心变 −12 · 部分 ReLU 关</option></select></label><label>追踪位置<select id="erw-target"><option value="center">中心</option><option value="corner">左上角</option><option value="near">中心左侧</option></select></label></div>
+ <svg id="erw-map" viewBox="0 0 840 285" class="tc-map avp-map" role="img" aria-label="从上方输出梯度到下方输入梯度的累加路径"><g id="erw-base"></g><g id="erw-flow" aria-hidden="true"></g></svg>
+ <p class="tc-calc" id="erw-note"></p>
+ <div class="tc-controls"><button id="erw-prev">上一步</button><button class="primary" id="erw-play">连续播放</button><button id="erw-next">下一步</button><label>进度 <input type="range" min="0" max="3" step=".01" value="0" id="erw-seek" aria-label="感受野三层反传进度"></label></div>
+ </section>
+ <details class="sim-card"><summary>结构示例 · 用 autograd 量出这张梯度图</summary>
+ <pre><code>import torch
+from torch.nn.functional import conv2d
+
+def receptive_map(notch=False):
+    x = torch.ones(1, 1, 7, 7, dtype=torch.float64)
+    if notch:
+        x[..., 3, 3] = -12
+    x.requires_grad_()
+    kernel = x.new_ones(1, 1, 3, 3)
+    h = conv2d(x, kernel).relu()
+    y = conv2d(conv2d(h, kernel), kernel)
+    (g,) = torch.autograd.grad(y.squeeze(), x)
+    return g[0, 0]  # ∂y / ∂x，绝对大小才是此处的局部敏感度</code></pre>
+ <p>三个核都固定为全 1。第一层之后才有 ReLU；不补边，没有训练。真实网络会出现权重符号抵消、特征通道与输入变化，本例只隔离路径数量与激活门。<a href="https://arxiv.org/abs/1701.04128">Luo 等：有效感受野</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Conv2d.html">PyTorch Conv2d</a></p>
+ </details>`;
+ host.append(d);
+ const e=id=>E("erw-"+id),all=[traceReceptiveWeights(),traceReceptiveWeights(true)],cap=x=>Math.max(0,Math.min(1,x));
+ const txt=(x,y,v,attr="")=>`<text x="${x}" y="${y}" text-anchor="middle" ${attr}>${v}</text>`;
+ const tile=(x,y,s,v,cls="",heat=0)=>`<g class="${cls}"><rect x="${x-s/2}" y="${y-s/2}" width="${s}" height="${s}" rx="3" ${heat?`style="fill:color-mix(in srgb,var(--backward) ${Math.round(8+31*Math.sqrt(heat))}%,var(--surface))"`:""}/>${txt(x,y+4,v)}</g>`;
+ const labels=["∂y/∂y","∂y/∂h₂","∂y/∂z₁","∂y/∂x"];
+ const center=n=>Math.floor(n/2)*(n+1), coord=(id,n,x,y,s)=>[x+(id%n-(n-1)/2)*s,y+(Math.floor(id/n)-(n-1)/2)*s];
+ let p=0,playing=false,raf=0,from=0;
+ function paint(){
+  const stage=Math.min(2,Math.floor(p)),raw=p===3?1:p%1,u=cap((raw-.08)/.78),t=u*u*(3-2*u),settled=raw>=.89,mode=e("mode").value==="notch";
+  const q=all[+mode],n=q.sizes[stage],N=n+2,A=q.values[stage],B=q.values[stage+1],k=e("target").value,id=k==="corner"?0:center(N)-(k==="near"?1:0);
+  const output=coord(id,N,590,160,29),paths=q.links[stage][id],ink="var(--backward)";
+  const src=j=>coord(j,n,246,111,27),dst=j=>coord(j,N,590,160,29);
+  e("base").innerHTML=txt(246,19,"起点 · "+labels[stage]+(stage===2?"（已过 ReLU 门）":""))+
+    txt(590,19,"累加到 "+labels[stage+1]+(stage===1?"（乘 ReLU 门）":""))+
+    `<path d="M107 39H751" stroke="var(--line)"/>`+
+    paths.map(a=>{const [x,y]=src(a.from),[X,Y]=output;return `<path d="M${x} ${y} C${x+135} ${y},${X-95} ${Y},${X} ${Y}" fill="none" stroke="${a.val?ink:"var(--line)"}" opacity=".37" ${a.val?"":'stroke-dasharray="3 4"'}/>`}).join("")+
+    A.map((v,j)=>tile(...src(j),28,v,paths.some(a=>a.from===j)&&v?"avp-sel":"")).join("")+
+    B.map((v,j)=>tile(...dst(j),26,settled?v:"·",j===id?"avp-back":settled&&v?"avp-sel":"",settled?v/(Math.max(...B)||1):0)).join("")+
+    txt(250,240,"输出 y = "+q.y+" · 输入边长 7", 'font-weight="700"')+
+    txt(250,258,"最终可影响输出："+q.values[3].filter(Boolean).length+" / 49 格")+
+    txt(250,276,"中心梯度 "+q.values[3][24]+" · 角落 "+q.values[3][0]);
+  e("flow").innerHTML=u>0&&u<1?paths.map((a,i)=>{
+   if(!a.val)return "";const [x,y]=src(a.from),[X,Y]=output;
+   const m=1-t,px=m*m*m*x+3*m*m*t*(x+135)+3*m*t*t*(X-95)+t*t*t*X,py=m*m*m*y+3*m*m*t*y+3*m*t*t*Y+t*t*t*Y;
+   return '<g data-erw-packet="'+i+'" transform="translate('+px+' '+py+')"><circle r="9" fill="var(--surface)" stroke="'+ink+'"/>'+txt(0,3,a.val,'font-size="10"')+'</g>';
+  }).join(""):"";
+  const sum=paths.map(a=>a.val).join(" + "),gate=stage===1?q.mask[id]:1;
+  e("note").textContent=settled?`${sum} = ${q.pre[stage][id]}${stage===1?`；ReLU 门 ${gate} → ${B[id]}`:""}。`+(stage===2?"这里的数就是所选输出对输入像素的局部梯度。":"下一拍继续把梯度分给前一层。"):
+    "追踪选中格。每个数字沿一条有效路径移动；重合的路径在目标格相加。";
+  const label=p===3?"完成 · 7 × 7 梯度图":`第 ${stage+1} / 3 层反传 · ${n}×${n} → ${N}×${N}`;
+  e("phase").textContent=label;e("seek").value=p;e("seek").setAttribute("aria-valuetext",label);
+  e("play").textContent=playing?"暂停":p===3?"重播":p?"继续播放":"连续播放";
+ }
+ function stop(){playing=false;cancelAnimationFrame(raf);if(activeTimeline===stop)activeTimeline=null;if(d.isConnected)paint()}
+ function seek(v){stop();p=3*cap(v/3);paint()}
+ function frame(ms){if(!d.isConnected)return stop();if(!from)from=ms-p*1500;p=Math.min((ms-from)/1500,3);paint();if(p===3)stop();else raf=requestAnimationFrame(frame)}
+ e("play").onclick=()=>{if(playing)return stop();if(matchMedia("(prefers-reduced-motion: reduce)").matches)return seek(3);activeTimeline?.();if(p===3)p=0;from=0;playing=true;activeTimeline=stop;paint();raf=requestAnimationFrame(frame)};
+ e("prev").onclick=()=>seek(Math.ceil(p)-1);e("next").onclick=()=>seek(Math.floor(p)+1);
+ e("seek").oninput=()=>seek(+e("seek").value);e("mode").onchange=()=>seek(0);e("target").onchange=()=>seek(p);
+ d.addEventListener("toggle",()=>{if(!d.open&&playing)stop()});paint();return {pause:stop};
+}
+
 function setupCnnStack(){
   const host=E("cnn-stack");
   host.innerHTML=stackLenses("stack")+'<section class="cnn-stack-sheet" aria-labelledby="stack-title"><header class="stack-head">'+
@@ -8685,6 +8775,7 @@ function setupCnnStack(){
   timeline=connectTimeline({prefix:"stack",playId:"stack-play",prevId:"stack-prev",nextId:"stack-next",position:()=>at,end:()=>trace.length-1,
     render:paint,label:i=>stackLayers[reverse?3-i:i].name,interval:1350,onStart:()=>framePlayback(host.querySelector(".cnn-stack-sheet")),onPause:()=>E("stack-packets").replaceChildren()});
   const dropout=setupDropoutGate();
+  setupReceptiveWeights(host);
   E("lens-head").onclick=()=>{timeline.pause();dropout.pause();setupCnnHead();E("lens-head").focus()};
   E("lens-pool").onclick=()=>{timeline.pause();dropout.pause();setupPoolGrad();E("lens-pool").focus()};
   E("lens-mean").onclick=()=>{timeline.pause();dropout.pause();setupLossMean();E("lens-mean").focus()};
