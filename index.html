@@ -10823,10 +10823,114 @@ y = conv2d(x, W, b3 + b1 + bI, padding=1).relu()</code></pre></details>`;
   for(const control of ["id","input"])e(control).onchange=()=>{rebuild();seek(0)};
   e("cell").onchange=paint;rebuild();paint();
 }
+function traceFrozenBN(lr,shift=0){
+  const x=[2,4,6,8].map(v=>v+shift),y=[-1,-.3,.5,1.3],momentum=.2,eps=1e-5;
+  const mean=x.reduce((a,b)=>a+b,0)/x.length,variance=x.reduce((a,b)=>a+(b-mean)**2,0)/x.length;
+  const path=train=>{
+    let runMean=0,runVar=1,w=.30;
+    return Array.from({length:5},()=>{
+      const prevMu=runMean,prevVar=runVar,a=w;
+      const z=x.map(v=>(v-(train?mean:runMean))/Math.sqrt((train?variance:runVar)+eps));
+      const pred=z.map(v=>v*a);
+      const loss=pred.reduce((s,v,i)=>s+(v-y[i])**2,0)/x.length;
+      const grad=2*pred.reduce((s,v,i)=>s+(v-y[i])*z[i],0)/x.length;
+      if(train){runMean=(1-momentum)*runMean+momentum*mean;runVar=(1-momentum)*runVar+momentum*variance*x.length/(x.length-1)}
+      w-=lr*grad;
+      return {a,w,z,pred,loss,grad,prevMu,prevVar,runMean,runVar};
+    });
+  };
+  return {x,y,mean,variance,paths:[path(true),path(false)]};
+}
+globalThis.NNlabFrozenBN=traceFrozenBN;
+function setupFrozenBN(host){
+  host.innerHTML=`<section class="sim-card tc-board" id="fb-board">
+    <header><div><span class="micro">TRANSFER LEARNING / FROZEN BATCHNORM</span><h3>冻结了参数，为什么统计量还会变？</h3></div><span id="fb-phase" class="phase-tag"></span></header>
+    <div class="tc-options"><label>学习率<select id="fb-lr"><option>.01</option><option selected>.02</option><option>.03</option></select></label><label>输入整体偏移<select id="fb-shift"><option>0</option><option>1</option><option>2</option></select></label></div>
+    <svg class="tc-map avp-map" viewBox="0 0 840 258" role="img" aria-labelledby="fb-title fb-desc">
+      <title id="fb-title">冻结 BatchNorm 时两条支路的前向、梯度与统计量</title><desc id="fb-desc"></desc><g id="fb-base"></g><g id="fb-flow" aria-hidden="true"></g></svg>
+    <p class="tc-calc" id="fb-note"></p>
+    <div class="tc-controls"><button id="fb-prev">上一步</button><button id="fb-play" class="primary">连续播放</button><button id="fb-next">下一步</button><label>进度 <input id="fb-seek" type="range" min="0" max="5" step=".01" value="0" aria-label="五轮完整训练进度"></label></div>
+  </section><details class="sim-card"><summary>PyTorch 对照 · 两路完整 SGD</summary><p>每轮遍历全部四个样本并更新一次。两路只冻结 BN 的 γ、β，线性头都训练。train 使用本批有偏方差归一化，但用无偏方差更新缓冲区；eval 使用已有均值和方差，并不关闭梯度。<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.BatchNorm1d.html">BatchNorm1d</a> · <a href="https://docs.pytorch.org/docs/stable/notes/autograd.html">Autograd 的三类开关</a></p><pre><code id="fb-code"></code></pre></details>`;
+  const e=k=>E("fb-"+k),f=v=>v.toFixed(3),clamp=v=>Math.max(0,Math.min(1,v));
+  const tx=(x,y,t,size=14)=>`<text x="${x}" y="${y}" text-anchor="middle" style="font-size:${size}px">${t}</text>`;
+  const box=(x,y,w,v,st="",key="")=>`<g data-fb="${key}" class="${st}" transform="translate(${x} ${y})"><rect x="${-w/2}" y="-13" width="${w}" height="27" rx="4"/>${tx(0,4,v)}</g>`;
+  let data,p=0,run=false,raf=0,start;
+  function build(){
+    const lr=+e("lr").value;
+    data=traceFrozenBN(lr,+e("shift").value);
+    e("code").textContent=`import torch
+from torch import nn
+x = torch.tensor(${JSON.stringify(data.x)}, dtype=torch.float64)[:,None]
+y = x.new_tensor(${JSON.stringify(data.y)})[:,None]
+for training in (True, False):
+    bn = nn.BatchNorm1d(1, momentum=.2, dtype=x.dtype)
+    bn.requires_grad_(False)
+    bn.train(training)
+    head = nn.Linear(1,1,bias=False,dtype=x.dtype)
+    with torch.no_grad():
+        head.weight.fill_(.3)
+    opt = torch.optim.SGD(head.parameters(), lr=${lr})
+    for epoch in range(1,6):
+        opt.zero_grad()
+        loss = (head(bn(x))-y).square().mean()
+        loss.backward()
+        opt.step()
+        print(training, epoch, bn.running_mean.item(), bn.running_var.item(), head.weight.item(), loss.item())`;
+  }
+  function draw(){
+    const ep=Math.min(4,Math.floor(p)),t=p-ep,done=p===5;
+    const title=done?"5 / 5 · 完成":`第 ${ep+1} / 5 轮 · ${t<.32?"前向":t<.61?"更新运行统计":t<.8?"反传":"SGD 更新"}`;
+    const scale=Math.max(...data.paths.flatMap(path=>path.map(q=>q.loss)));
+    let board=tx(107,22,"模式（γ、β 冻结）")+tx(302,22,"前向 · 第一个样本")+tx(533,22,"运行均值 μ / 头部权重 w")+tx(735,22,"每轮更新前的 loss");
+    for(let i=0;i<2;i++){
+      const q=data.paths[i][ep],y=65+i*106,hot=i?"avp-grad":"avp-sel",show=t>=.28||done,updated=t>=.61||done,stepped=t>=.94||done;
+      board+=tx(107,y,i?"eval()":"train()")+tx(107,y+39,i?"读已有统计量":"读本批统计量",12)+
+        box(229,y-5,68,"x "+data.x[0])+box(311,y-5,78,show?"z "+f(q.z[0]):"z ·",hot)+box(395,y-5,78,show?"ŷ "+f(q.pred[0]):"ŷ ·",hot)+
+        box(533,y-5,138,"μ "+f(updated?q.runMean:q.prevMu),updated&&!i?hot:"","mean-"+i)+
+        box(533,y+37,138,"w "+f(stepped?q.w:q.a),stepped?hot:"","w-"+i);
+      const dots=data.paths[i].slice(0,ep+((show||done)?1:0)).map((x,j)=>[665+j*34,y+53-57*x.loss/scale]);
+      board+=`<path d="M656 ${y+54}H815" stroke="var(--line)"/><polyline points="${dots.map(q=>q.join(",")).join(" ")}" fill="none" stroke="var(--${i?"backward":"forward"})" stroke-width="2"/>`+
+        dots.map(([x,z])=>`<circle cx="${x}" cy="${z}" r="3" fill="var(--${i?"backward":"forward"})"/>`).join("")+tx(735,y+73,show?"MSE "+f(q.loss):"等待前向",12);
+    }
+    e("base").innerHTML=board;
+    let moving="";
+    const fly=(ax,ay,bx,by,value,from,to,cls,key)=>{
+      const u=clamp((t-from)/(to-from)),z=u*u*(3-2*u);
+      if(u>0&&u<1)moving+=box(ax+(bx-ax)*z,ay+(by-ay)*z,84,value,cls,key);
+    };
+    if(!done){
+      for(let i=0;i<2;i++){
+        const y=60+i*106,q=data.paths[i][ep];
+        fly(229,y,311,y,"x "+data.x[0],.02,.14,"avp-token","x-"+i);
+        fly(311,y,395,y,"z "+f(q.z[0]),.15,.28,"avp-token","z-"+i);
+        fly(395,y,533,y+37,"∇w "+f(q.grad),.62,.89,"avp-token avp-back","dw-"+i);
+      }
+      fly(311,89,533,60,"批均值 "+data.mean,.33,.59,"avp-token","batch-mean");
+    }
+    e("flow").innerHTML=moving;
+    const note=done?"五轮后：train 的运行均值 "+f(data.paths[0][4].runMean)+"，eval 仍是 0；两个线性头的权重都更新了。":
+       t<.32?"两路用同一批输入：train 用本批均值和方差，eval 用已有缓冲区；γ、β 都不动。":
+       t<.61?"只有 train 把本批均值 "+data.mean+" 混入运行均值。这个写入发生在前向，不经过 optimizer。":
+       "loss 的梯度只更新线性头 w。eval() 不等于 no_grad()，这一路的头也照常 backward。";
+    e("phase").textContent=title;e("note").textContent=note;e("desc").textContent=note;
+    e("seek").value=p;e("seek").setAttribute("aria-valuetext",title);
+    e("play").textContent=run?"暂停":done?"重播":p?"继续播放":"连续播放";
+  }
+  function stop(){run=false;cancelAnimationFrame(raf);if(activeTimeline===stop)activeTimeline=null;if(host.isConnected)draw()}
+  function seek(v){p=v;stop()}
+  function tick(now){p=Math.min(5,(now-start)/1140);if(p===5||!host.isConnected||host.closest("[hidden]")){stop();return}draw();raf=requestAnimationFrame(tick)}
+  e("play").onclick=()=>{if(run){stop();return}activeTimeline?.();framePlayback(e("board"));if(reducedMotion.matches){seek(5);return}
+    if(p===5)p=0;run=true;activeTimeline=stop;start=performance.now()-p*1140;draw();raf=requestAnimationFrame(tick)};
+  e("seek").oninput=ev=>seek(+ev.target.value);
+  e("prev").onclick=()=>seek(Math.max(0,Math.ceil(p)-1));
+  e("next").onclick=()=>seek(Math.min(5,Math.floor(p)+1));
+  e("lr").onchange=e("shift").onchange=()=>{build();seek(0)};
+  build();draw();
+}
 function setupBatchNorm(mode="running"){
   const root=E("resnet-bn");
   activeTimeline?.();
-  root.innerHTML='<div class="mlp-lenses" role="group" aria-label="归一化实验"><button id="bn-lens-running" aria-pressed="'+(mode==="running")+'">运行统计</button><button id="bn-lens-axes" aria-pressed="'+(mode==="axes")+'">统计范围</button><button id="bn-lens-fold" aria-pressed="'+(mode==="fold")+'">推理折叠</button><button id="bn-lens-gradient" aria-pressed="'+(mode==="gradient")+'">单点反传</button><button id="bn-lens-instance" aria-pressed="'+(mode==="instance")+'">实例归一化</button><button id="bn-lens-repvgg" aria-pressed="'+(mode==="repvgg")+'">RepVGG · 分支融合</button><button id="bn-lens-rms" aria-pressed="'+(mode==="rms")+'">RMSNorm</button><button id="bn-lens-affine" aria-pressed="'+(mode==="affine")+'">仿射参数</button></div><div id="bn-lesson"></div>';
+  root.innerHTML='<div class="mlp-lenses" role="group" aria-label="归一化实验"><button id="bn-lens-running" aria-pressed="'+(mode==="running")+'">运行统计</button><button id="bn-lens-axes" aria-pressed="'+(mode==="axes")+'">统计范围</button><button id="bn-lens-fold" aria-pressed="'+(mode==="fold")+'">推理折叠</button><button id="bn-lens-gradient" aria-pressed="'+(mode==="gradient")+'">单点反传</button><button id="bn-lens-instance" aria-pressed="'+(mode==="instance")+'">实例归一化</button><button id="bn-lens-repvgg" aria-pressed="'+(mode==="repvgg")+'">RepVGG · 分支融合</button><button id="bn-lens-rms" aria-pressed="'+(mode==="rms")+'">RMSNorm</button><button id="bn-lens-affine" aria-pressed="'+(mode==="affine")+'">仿射参数</button><button id="bn-lens-frozen" aria-pressed="'+(mode==="frozen")+'">冻结与微调</button></div><div id="bn-lesson"></div>';
   E("bn-lens-running").onclick=()=>{if(mode!=="running"){setupBatchNorm("running");E("bn-lens-running").focus()}};
   E("bn-lens-axes").onclick=()=>{if(mode!=="axes"){setupBatchNorm("axes");E("bn-lens-axes").focus()}};
   E("bn-lens-fold").onclick=()=>{if(mode!=="fold"){setupBatchNorm("fold");E("bn-lens-fold").focus()}};
@@ -10841,6 +10945,8 @@ function setupBatchNorm(mode="running"){
   if(mode==="gradient"){setupBatchNormGradient(el);return}
   if(mode==="fold"){setupBatchNormFold(el);return}
   E("bn-lens-affine").onclick=()=>{if(mode!=="affine"){setupBatchNorm("affine");E("bn-lens-affine").focus()}};
+  E("bn-lens-frozen").onclick=()=>{if(mode!=="frozen"){setupBatchNorm("frozen");E("bn-lens-frozen").focus()}};
+  if(mode==="frozen"){setupFrozenBN(el);return}
   if(mode==="affine"){setupAffineSharing(el);return}
   if(mode==="axes"){setupNormAxes(el);return}
   const labels=["初始状态","第 1 批","第 2 批","第 3 批","第 4 批","第 5 批","换同伴再评估"];
