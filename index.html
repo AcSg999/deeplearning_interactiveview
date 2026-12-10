@@ -4285,10 +4285,119 @@ def causal_conv(x, w, dilation=1):
   build();paint();
 }
 
+function traceRnnMask(hold=false,gap=1,filler=0,scale=1){
+  if(![1,2].includes(gap)||![0,.9,-.7].includes(filler)||![.4,1,1.45].includes(scale))throw RangeError("Invalid RNN mask example");
+  const x=[.8,-.25,.37,-.42];x[gap]=filler;
+  const a=.85,w=.92*scale,h0=.15,y=[],pre=[];
+  let prev=h0;
+  for(const [i,value] of x.entries()){
+    const cand=Math.tanh(a*value+w*prev);
+    pre.push(cand);y.push(hold&&i===gap?prev:cand);prev=y[i];
+  }
+  const loss=Math.log1p(Math.exp(-2*y[3])),local=[0,0,0,-2/(1+Math.exp(2*y[3]))];
+  const dh=x.map(()=>0),dx=x.map(()=>0),edge=x.map(()=>0);
+  let upstream=0,dw=0;
+  for(let i=3;i>=0;i--){
+    dh[i]=local[i]+upstream;
+    const frozen=hold&&i===gap,delta=frozen?0:dh[i]*(1-pre[i]**2);
+    dx[i]=a*delta;dw+=delta*(i===0?h0:y[i-1]);edge[i]=frozen?dh[i]:w*delta;upstream=edge[i];
+  }
+  return {x,a,w,h0,pre,y,loss,local,dh,dx,edge,dw,gap,hold};
+}
+globalThis.NNlabRnnMask=traceRnnMask;
+
+function setupSequenceMask(host){
+  host.innerHTML=`<section id="rmsk-board" class="sim-card tc-board" aria-labelledby="rmsk-title">
+   <style>#rmsk-map text{font-size:11px}#rmsk-map .rmsk-lane-title{font-size:15px}#rmsk-map .rmsk-label{font-size:11px}#rmsk-map .rmsk-edge{stroke:var(--fine);stroke-width:1.25;opacity:.42;stroke-dasharray:3 2;fill:none}</style>
+   <header><div><span class="micro">RECURRENT / TWO MASKS</span><h3 id="rmsk-title">没有标签，状态就不会更新吗？</h3></div><span id="rmsk-stage" class="phase-tag"></span></header>
+   <div class="tc-options"><label>追踪没标签的位置<select id="rmsk-gap"><option value="1">t = 2</option><option value="2">t = 3</option></select></label>
+   <label>该位置输入<select id="rmsk-fill"><option value="0">0 · 补零</option><option value=".9">+0.9</option><option value="-.7">−0.7</option></select></label>
+   <label>循环权重<select id="rmsk-scale"><option value="1">w = 0.92</option><option value=".4">w = 0.368</option><option value="1.45">w = 1.334</option></select></label></div>
+   <svg id="rmsk-map" class="tc-map avp-map" viewBox="0 0 864 251" role="img" aria-labelledby="rmsk-viz rmsk-desc"><title id="rmsk-viz">对比只忽略损失和同时跳过递推</title><desc id="rmsk-desc"></desc><g id="rmsk-rows"></g><g id="rmsk-tokens" aria-hidden="true"></g></svg>
+   <p id="rmsk-note" class="tc-calc"></p>
+   <div class="tc-controls"><button id="rmsk-prev">上一步</button><button id="rmsk-play" class="primary">连续播放</button><button id="rmsk-next">下一步</button><label>进度 <input id="rmsk-seek" type="range" min="0" max="100" value="0" aria-label="状态掩码进度"></label></div>
+   <details class="stack-code"><summary>PyTorch 对照 · 同一标签掩码，两套递推</summary><pre><code id="rmsk-code"></code></pre>
+   <p>最后一步有分类标签，前三步都没有直接损失。右侧只跳过所选的无效输入；其他没标签但有效的输入不跳过。h₀ = 0.15，候选值为 tanh(0.85xₜ + whₜ₋₁)，logits 为 [hₜ, −hₜ]。<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.CrossEntropyLoss.html">CrossEntropyLoss</a>。</p></details></section>`;
+  const e=k=>E("rmsk-"+k), marks=[0,11,22,33,44,55,66,77,88,100];
+  const phase=["同一组输入","前向 t = 1","前向 t = 2","前向 t = 3","前向 t = 4","反传 t = 4","反传 t = 3","反传 t = 2","反传 t = 1","对照两种梯度"];
+  const tx=(j,i)=>j*432+114+i*81,Y=[66,106,153,191,224],x0=j=>j*432+38;
+  const fmt=x=>Number(x.toFixed(3)).toString().replace("-","−");
+  const text=(x,y,v,c="")=>`<text x="${x}" y="${y}" text-anchor="middle" class="${c}">${v}</text>`;
+  const tile=(x,y,v,style="",id="")=>`<g class="${style}" ${id?'data-mask-token="'+id+'"':""} transform="translate(${x} ${y})"><rect x="-25" y="-12" width="50" height="24" rx="4"/>${text(0,4,v)}</g>`;
+  let p=0,running=false,raf=0,start=0,trace;
+  function build(){
+    const gap=+e("gap").value,f=+e("fill").value,k=+e("scale").value;
+    trace=[traceRnnMask(false,gap,f,k),traceRnnMask(true,gap,f,k)];
+    const d=trace[0];
+    e("code").textContent=`import torch
+from torch.nn import functional as F
+for hold in (False, True):
+    x = torch.tensor(${JSON.stringify(d.x)}, dtype=torch.float64, requires_grad=True)
+    w = torch.tensor(${d.w}, dtype=x.dtype, requires_grad=True)
+    h = torch.tensor(0.15, dtype=x.dtype)
+    states = []
+    for t, value in enumerate(x):
+        candidate = torch.tanh(0.85 * value + w * h)
+        h = h.clone() if hold and t == ${gap} else candidate
+        states.append(h)
+    h = torch.stack(states)
+    logits = torch.stack((h, -h), dim=1)
+    loss = F.cross_entropy(logits, torch.tensor([-100,-100,-100,0]))
+    loss.backward()
+    print(hold, h.detach(), x.grad, w.grad)`;
+  }
+  function draw(){
+    const s=marks.findLastIndex(k=>p>=k),next=Math.min(s+1,9),back=p>=44,hShown=Math.min(s,4),gShown=Math.max(0,s-4);
+    const t=s<4?s:s<8?7-s:-1,k=trace[0].gap;
+    e("stage").textContent=(s+1)+" / 10 · "+phase[next];e("seek").value=Math.floor(p);e("seek").setAttribute("aria-valuetext",phase[next]);
+    e("rows").innerHTML=trace.map((q,j)=>{
+      const B=j*432, label=j?"也跳过无效输入 · 保留旧状态":"只忽略损失 · 状态照常更新";
+      const labels=["xₜ","hₜ","直接梯度","总 ∂L/∂hₜ","∂L/∂xₜ"];
+      const rule=i=>j===1&&i===k?"直传 h":"tanh";
+      return `<rect x="${B+8}" y="2" width="416" height="245" rx="9" fill="none" stroke="var(--line)"/>`+
+        text(B+219,23,label,"avp-accent rmsk-lane-title")+labels.map((l,i)=>text(x0(j),Y[i]+4,l,"rmsk-label")).join("")+
+        q.x.map((_,i)=>{
+          const x=tx(j,i),style=i===k?"avp-sel":"",ix=i===0?x-29:tx(j,i-1)+27;
+          const line=`<path class="rmsk-edge" d="M${ix} ${Y[1]} H${x-26}"/>`;
+          return text(x,46,"t = "+(i+1))+line+tile(x,Y[0],j===1&&i===k?"跳过":fmt(q.x[i]),style)+
+            tile(x,Y[1],i<hShown?fmt(q.y[i]):"·",style)+text(x,128,i===3?"计入损失":i===k?"无标签 · "+rule(i):"无标签")+
+            tile(x,Y[2],gShown&&i>=4-gShown?fmt(q.local[i]):"·",i===3&&gShown?"avp-grad":"")+
+            tile(x,Y[3],gShown&&i>=4-gShown?fmt(q.dh[i]):"·",i===k&&gShown?"avp-grad":"")+
+            tile(x,Y[4],gShown&&i>=4-gShown?fmt(q.dx[i]):"·",i===k&&gShown?"avp-grad":"");
+        }).join("");
+    }).join("");
+    if(t>=0){
+      const u=(p-marks[s])/(marks[s+1]-marks[s]),r=u*u*(3-2*u);
+      e("tokens").innerHTML=trace.map((q,j)=>{
+        const x=tx(j,t),xprev=t?tx(j,t-1):42+j*432,h=t?q.y[t-1]:q.h0,skip=j===1&&t===k;
+        const move=(a,b,c,d,value,id)=>tile(a+(c-a)*r,b+(d-b)*r,fmt(value),back?"avp-grad":"avp-sel",j+"-"+id);
+        if(!back)return move(xprev,Y[1],x,Y[1],h,"carry")+(skip?"":move(x,Y[0],x+9,Y[1]-16,q.x[t],"input"));
+        return (t===3?move(x,Y[2],x,Y[3],q.local[t],"seed"):move(tx(j,t+1),Y[3],x,Y[3],q.edge[t+1],"carry"))+
+          (u>.46&&!skip?move(x,Y[3],x,Y[4],q.dx[t],"input"):"");
+      }).join("");
+    }else e("tokens").innerHTML="";
+    const one=trace[0],two=trace[1];
+    const msg=s===9?`t = ${k+1} 的直接梯度两边都是 0，但输入梯度是 ${fmt(one.dx[k])} / ${fmt(two.dx[k])}；后者仍会把隐藏态梯度传回旧状态。`:
+      !back?(t===k?`同一个时间格，左边算出 h = ${fmt(one.y[k])}，右边跳过输入，直接复制旧状态 ${fmt(two.y[k])}。`:"前向：上方输入和上一拍状态送到当前格。最后一格才有分类标签。"):
+      (t===k?"直接损失为 0，不代表总梯度为 0。右边从旧状态反传，却不向被跳过的输入写梯度。":"反向：最后一格的损失沿隐藏状态向前面的时间格传递。");
+    e("note").textContent=msg;e("desc").textContent=msg;
+    e("play").textContent=running?"暂停":p>=100?"从头播放":"连续播放";e("play").setAttribute("aria-pressed",String(running));
+  }
+  const stop=()=>{running=false;cancelAnimationFrame(raf);draw()};
+  const seek=k=>{p=k;stop()};
+  function tick(now){if(!running)return;p=Math.min(100,(now-start)/64);if(p===100)running=false;draw();if(running)raf=requestAnimationFrame(tick)}
+  e("play").onclick=()=>{if(running)return stop();if(matchMedia("(prefers-reduced-motion: reduce)").matches)return seek(p===100?0:100);
+    if(p===100)p=0;start=performance.now()-p*64;running=true;activeTimeline=stop;draw();raf=requestAnimationFrame(tick)};
+  e("seek").onpointerdown=stop;e("seek").oninput=()=>seek(+e("seek").value);
+  e("prev").onclick=()=>seek([...marks].reverse().find(k=>k<p-.05)??0);e("next").onclick=()=>seek(marks.find(k=>k>p+.05)??100);
+  for(const k of ["gap","fill","scale"])e(k).onchange=()=>{const n=p;build();seek(n)};
+  build();draw();
+}
+
 function setupRecurrentEpochs(el){
   const manual=E("rnn-player");
   manual.insertAdjacentHTML("beforebegin",'<div class="mlp-lenses" role="group" aria-label="循环实验模式">'+
-    '<button id="rnn-lens-step" aria-pressed="true">拆解一步 · 双向时间图</button><button id="rnn-lens-epochs" aria-pressed="false">连续训练 · 5 个 epoch</button><button id="rnn-lens-future" aria-pressed="false">对照 · 未来输入</button><button id="rnn-lens-lstm" aria-pressed="false">LSTM · 记忆与读出</button><button id="rnn-lens-clip" aria-pressed="false">梯度放大与裁剪</button><button id="rnn-lens-truncate" aria-pressed="false">分段反传 · detach</button><button id="rnn-lens-endpoints" aria-pressed="false">读出 · 双向终态</button><button id="rnn-lens-gru" aria-pressed="false">GRU · 两路记忆</button><button id="rnn-lens-embedding" aria-pressed="false">Embedding · 重复编号</button><button id="rnn-lens-gorder" aria-pressed="false">GRU · 门放在哪</button><button id="rnn-lens-causal" aria-pressed="false">因果卷积 · 未来泄漏</button></div>'+
+    '<button id="rnn-lens-step" aria-pressed="true">拆解一步 · 双向时间图</button><button id="rnn-lens-epochs" aria-pressed="false">连续训练 · 5 个 epoch</button><button id="rnn-lens-future" aria-pressed="false">对照 · 未来输入</button><button id="rnn-lens-lstm" aria-pressed="false">LSTM · 记忆与读出</button><button id="rnn-lens-clip" aria-pressed="false">梯度放大与裁剪</button><button id="rnn-lens-truncate" aria-pressed="false">分段反传 · detach</button><button id="rnn-lens-endpoints" aria-pressed="false">读出 · 双向终态</button><button id="rnn-lens-gru" aria-pressed="false">GRU · 两路记忆</button><button id="rnn-lens-embedding" aria-pressed="false">Embedding · 重复编号</button><button id="rnn-lens-gorder" aria-pressed="false">GRU · 门放在哪</button><button id="rnn-lens-causal" aria-pressed="false">因果卷积 · 未来泄漏</button><button id="rnn-lens-mask" aria-pressed="false">掩码 · 损失 vs 状态</button></div>'+
     '<section id="rnn-epoch-panel" class="sim-card epoch-panel" hidden aria-label="双向 RNN 五轮训练">'+
     '<div class="epoch-title"><div><span class="micro">训练实验 / BiRNN</span><h3>同一个 w，汇总三个时间位的梯度</h3></div><span class="phase-tag" id="rnn-epoch-badge"></span></div>'+
     '<div class="controls res-mode" role="group" aria-label="循环网络层数"><button id="rnn-epoch-one" aria-pressed="true">单层双向</button><button id="rnn-epoch-two" aria-pressed="false">双层双向</button></div>'+
@@ -4312,6 +4421,8 @@ function setupRecurrentEpochs(el){
   setupEmbeddingRows(E("rnn-embedding-panel"));
   E("rnn-embedding-panel").insertAdjacentHTML("afterend",'<section id="rnn-causal-panel" class="cnn-stack-sheet" hidden aria-label="因果和对称时间卷积"></section>');
   setupCausalConv(E("rnn-causal-panel"));
+  E("rnn-causal-panel").insertAdjacentHTML("afterend",'<section id="rnn-mask-panel" hidden aria-label="损失与状态的两个掩码"></section>');
+  setupSequenceMask(E("rnn-mask-panel"));
   E("rnn-clip-panel").insertAdjacentHTML("afterend",'<section id="rnn-endpoints-panel" class="sim-card epoch-panel" hidden aria-label="双向终态与时间位对照"></section>');
   setupRnnEndpoints(E("rnn-endpoints-panel"));
   E("rnn-endpoints-panel").insertAdjacentHTML("afterend",'<section id="gru-panel" class="cnn-stack-sheet" hidden aria-label="GRU 更新和重置门"></section>');
@@ -4360,8 +4471,8 @@ function setupRecurrentEpochs(el){
     E("rnn-epoch-panel").hidden=mode!=="epochs";E("rnn-future-panel").hidden=mode!=="future";
     E("rnn-film").hidden=manual.hidden;el.querySelector(".rnn-details").hidden=manual.hidden;
     E("lstm-panel").hidden=mode!=="lstm";E("rnn-clip-panel").hidden=mode!=="clip";E("rnn-tb-panel").hidden=mode!=="truncate";
-    E("rnn-endpoints-panel").hidden=mode!=="endpoints";E("gru-panel").hidden=mode!=="gru";E("gru-order-panel").hidden=mode!=="gorder";E("rnn-embedding-panel").hidden=mode!=="embedding";E("rnn-causal-panel").hidden=mode!=="causal";
-    for(const key of ["step","epochs","future","lstm","clip","truncate","endpoints","gru","embedding","causal","gorder"])E("rnn-lens-"+key).setAttribute("aria-pressed",String(key===mode));
+    E("rnn-endpoints-panel").hidden=mode!=="endpoints";E("gru-panel").hidden=mode!=="gru";E("gru-order-panel").hidden=mode!=="gorder";E("rnn-embedding-panel").hidden=mode!=="embedding";E("rnn-causal-panel").hidden=mode!=="causal";E("rnn-mask-panel").hidden=mode!=="mask";
+    for(const key of ["step","epochs","future","lstm","clip","truncate","endpoints","gru","embedding","causal","gorder","mask"])E("rnn-lens-"+key).setAttribute("aria-pressed",String(key===mode));
   }
   function changeDepth(value){
     depth=value;trace=rnnEpochTrace(depth);
@@ -4370,7 +4481,7 @@ function setupRecurrentEpochs(el){
   }
   E("rnn-lens-step").onclick=()=>view("step");E("rnn-lens-epochs").onclick=()=>view("epochs");
   E("rnn-lens-future").onclick=()=>view("future");E("rnn-lens-lstm").onclick=()=>view("lstm");E("rnn-lens-clip").onclick=()=>view("clip");E("rnn-lens-truncate").onclick=()=>view("truncate");
-  E("rnn-lens-endpoints").onclick=()=>view("endpoints");E("rnn-lens-gru").onclick=()=>view("gru");E("rnn-lens-gorder").onclick=()=>view("gorder");E("rnn-lens-embedding").onclick=()=>view("embedding");E("rnn-lens-causal").onclick=()=>view("causal");
+  E("rnn-lens-endpoints").onclick=()=>view("endpoints");E("rnn-lens-gru").onclick=()=>view("gru");E("rnn-lens-gorder").onclick=()=>view("gorder");E("rnn-lens-embedding").onclick=()=>view("embedding");E("rnn-lens-causal").onclick=()=>view("causal");E("rnn-lens-mask").onclick=()=>view("mask");
   E("rnn-epoch-one").onclick=()=>changeDepth(1);E("rnn-epoch-two").onclick=()=>changeDepth(2);
   for(const [i,key] of ["rnn-epoch-arrow-forward","rnn-epoch-arrow-back"].entries())E(key).onclick=()=>{timeline.pause();dir=i;paint(at)};
   E("rnn-epoch-reset").onclick=()=>timeline.seek(0);
