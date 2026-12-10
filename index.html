@@ -1700,6 +1700,21 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .avp-map .avp-grad rect,.avp-map .avp-back rect{stroke:var(--backward)}
 .avp-map .avp-accent{fill:var(--forward);font-size:16px}
 #avp-detail{scroll-margin-top:68px}
+.lab-index{margin:13px 0 0;border:1px solid var(--line);border-radius:6px;background:var(--surface)}
+.lab-index>summary{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:8px 13px;list-style:none;cursor:pointer;font-size:.84rem;font-weight:650}
+.lab-index>summary::-webkit-details-marker{display:none}
+.lab-index>summary small{margin-left:auto;font-size:.74rem;font-weight:500;color:var(--ink-2)}
+.lab-index>summary::after{content:"+";color:var(--ink-2);font:600 1rem system-ui}
+.lab-index[open]>summary::after{content:"−"}
+.lab-index-list{list-style:none;padding:0 12px 10px;margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:6px}
+.lab-index-list a{display:flex;align-items:baseline;justify-content:space-between;gap:9px;padding:6px 8px;border:1px solid transparent;border-radius:5px;text-decoration:none;color:var(--ink);font-size:.82rem}
+.lab-index-list a:hover,.lab-index-list a[aria-current]{border-color:var(--line);background:var(--wash)}
+.lab-index-list small,.lab-frame-tools small{color:var(--ink-2);font-size:.72rem}
+.lab-frame-tools{justify-content:space-between;align-items:center;display:flex;flex-wrap:wrap;gap:6px;padding:6px 10px;border-top:1px solid var(--line)}
+.lab-frame-tools button{min-height:28px;font-size:.76rem;padding:3px 8px;margin-left:auto}
+.lab-frame-tools label{width:100%;display:flex;align-items:center;gap:8px;font-size:.76rem;color:var(--ink-2)}
+.lab-frame-tools label input{flex:1;min-width:0;font:inherit}
+.lab-frame-target>summary{scroll-margin-top:66px}
 </style>
 </head>
 <body>
@@ -1718,7 +1733,7 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 <footer class="torch-next"><p>卡片和代码可离线阅读；运行示例请使用你自己安装了 PyTorch 的 Python 环境。<br>章节顺序参考 <a href="https://docs.pytorch.org/tutorials/beginner/basics/intro.html">PyTorch Learn the Basics</a>。</p><a class="button primary" href="#mlp/start">下一站：MLP →</a></footer>
 </section>
 <section class="lesson" id="symbols" hidden><header class="lesson-head"><div class="micro">阅读说明</div><h1>地图与图解</h1><p>在线路图中选择一个站点，随时回到当前模型的其他章节。</p></header><div class="page"><div class="micro">颜色与记号</div><p>PyTorch 是路线起点；蓝、绿、紫、琥珀、青五条模型线路依次是 MLP、CNN、ResNet、DenseNet 和 RNN。圆点填色表示已访问；虚线圆点尚未开放。</p><p>实验中蓝色连线是前向信号，橙色是非零权重梯度。θ 表示可学习参数，∂L/∂θ 是参数的梯度，η 是学习率。</p><a class="button" href="#map">回到地图</a></div></section>
-<section class="lesson" id="lesson" aria-labelledby="lesson-title" hidden><header class="lesson-head"><div id="lesson-num" class="micro"></div><h1 id="lesson-title"></h1><p id="lesson-intro"></p><nav class="tabs" id="tabs" aria-label="章节"></nav></header>
+<section class="lesson" id="lesson" aria-labelledby="lesson-title" hidden><header class="lesson-head"><div id="lesson-num" class="micro"></div><h1 id="lesson-title"></h1><p id="lesson-intro"></p><nav class="tabs" id="tabs" aria-label="章节"></nav><details class="lab-index" id="nnlab-lab-index" hidden></details></header>
 <div class="page" id="overview"></div>
 <div class="page" id="lab" hidden></div>
 <div class="page" id="cnn-lab" hidden></div>
@@ -18324,13 +18339,133 @@ function chapterMarker(){
   return marker;
 }
 addEventListener("resize",()=>{uiMotion.get("chapter-indicator")?.cancel();chapterMarker()});
+// Stable IDs are independent of duplicate legacy DOM IDs and display text.
+// Each lab declares only parameters that can be restored without executing code.
+const nnExperiments=[
+ {key:"lenet-five",route:"cnn/lenet",root:"cnn-lenet",id:"le2-detail",seek:"le2-seek",opts:{lane:"le2-lane",sample:"le2-sample",layer:"le2-layer"},kind:"五轮训练",title:"LeNet 全网五轮与冻结 C1",tags:"端到端 全网 leNet 冻结 c1 梯度 误差反传"},
+ {key:"lenet-s2",route:"cnn/lenet",root:"cnn-lenet",id:"lse-detail",seek:"lse-seek",opts:{coef:"lse-coeff",sample:"lse-sample"},kind:"五轮训练",title:"S2 可训练池化",tags:"s2 池化 传统 可训练 系数 偏置"},
+ {key:"lenet-c3",route:"cnn/lenet",root:"cnn-lenet",id:"lc3-detail",seek:"lc3-seek",opts:{out:"lc3-out",src:"lc3-src"},kind:"结构实验",title:"C3 部分接线与反传",tags:"c3 稀疏 连接 部分连接 卷积反传"},
+ {key:"lenet-c5",route:"cnn/lenet",root:"cnn-lenet",id:"lc5-detail",seek:"lc5-seek",opts:{size:"lc5-size",channel:"lc5-channel"},kind:"结构实验",title:"C5 单窗口线性层与滑窗",tags:"c5 全连接 滑窗 参数共享"},
+ {key:"lenet-prototypes",route:"cnn/lenet",root:"cnn-lenet",id:"lre-detail",seek:"lre-seek",kind:"五轮训练",title:"固定原型怎样学出特征",tags:"rbf 原型距离 固定 分类 特征"},
+ {key:"stride-phase",route:"cnn/stack",root:"cnn-stack",id:"sp-detail",seek:"sp-seek",open:"lens-pool",opts:{pattern:"sp-pattern",shift:"sp-shift"},kind:"采样实验",title:"步幅取样与平移混叠",tags:"抗混叠 步幅 stride blurpool 条纹 平移 取样"},
+ {key:"padding-position",route:"cnn/padding",root:"cnn-padding",id:"pz-detail",seek:"pz-seek",opts:{kernel:"pz-k",pixel:"pz-pick"},kind:"采样实验",title:"边界补零怎样传到第五层",tags:"位置 泄露 padding 边界 补零 卷积 层叠 循环"},
+ {key:"inception-direction",route:"cnn/inception",root:"cnn-inception",id:"ipd-detail",seek:"ipd-seek",opts:{direction:"ipd-direction",pixel:"ipd-site"},kind:"结构实验",title:"1×1 投影保留了哪种变化",tags:"inception googlenet 方向 瓶颈 通道 投影 降维"},
+ {key:"inception-aux",route:"cnn/inception",root:"cnn-inception",id:"in-aux-epochs-detail",seek:"aep-seek",kind:"五轮训练",title:"辅助头怎样改变主头的学习",tags:"googlenet inception 辅助头 辅助损失 4a 4d"},
+ {key:"resnet-zero-gamma",route:"resnet/lab",root:"resnet-lab",id:"zg-detail",seek:"zg-seek",open:"res-lens-norm",opts:{init:"zg-init",target:"zg-target"},kind:"五轮训练",title:"零 γ 残差支路怎样启动",tags:"resnet zero gamma 缩放 零初始化 残差 恒等"},
+ {key:"adam-resume",route:"mlp/lab",root:"lab",id:"ar-detail",seek:"ar-seek",open:"show-adam",opts:{cut:"ar-cut",field:"ar-field"},kind:"五轮训练",title:"Adam 续训：权重和优化器状态",tags:"续训 adam checkpoint 检查点 断点 动量 状态 保存点"},
+];
+let nnExperimentLocation=null;
+const nnLabPath=(entry)=>"#"+entry.route+"/"+entry.key;
+const nnLabEntry=(hash=location.hash)=>{
+  const [path,query=""]=hash.slice(1).split("?",2),[m,p,k,...extra]=path.split("/");
+  const entry=extra.length?null:nnExperiments.find(q=>q.route===m+"/"+p&&q.key===k);
+  return entry?{entry,params:new URLSearchParams(query)}:null;
+};
+function nnLabNodes(q){
+  const root=E(q.root);if(!root||root.hidden)return {};
+  const card=root.querySelector("#"+q.id);
+  return {root,card,seek:card?.querySelector("#"+q.seek)};
+}
+function nnLabBookmark(q,card,seek){
+  const params=new URLSearchParams();
+  params.set("at",seek.value);
+  for(const [key,id] of Object.entries(q.opts??{})){
+    const input=card.querySelector("#"+id);
+    if(input)params.set(key,input.value);
+  }
+  return nnLabPath(q)+"?"+params.toString();
+}
+function markNNLabIndex(){
+  for(const link of E("nnlab-lab-index").querySelectorAll("a")){
+    if(link.hash===nnLabPath(nnExperimentLocation?.entry??{}))link.setAttribute("aria-current","location");
+    else link.removeAttribute("aria-current");
+  }
+}
+function bindNNLabTools(items){
+  for(const q of items){
+    const {card,seek}=nnLabNodes(q);
+    if(!card||!seek||card.querySelector(".lab-frame-tools"))continue;
+    card.classList.add("lab-frame-target");
+    const row=document.createElement("div");row.className="lab-frame-tools";
+    const desc=document.createElement("small");desc.textContent="保存进度和本实验选项";
+    const button=document.createElement("button");button.type="button";button.textContent="复制当前帧链接";
+    const status=document.createElement("small");status.setAttribute("role","status");
+    row.append(desc,status,button);card.querySelector("summary").after(row);
+    const fallback=document.createElement("label");fallback.textContent="手动复制";
+    const field=document.createElement("input");field.readOnly=true;field.setAttribute("aria-label","当前实验帧的链接");fallback.append(field);fallback.hidden=true;row.append(fallback);
+    button.onclick=async()=>{
+      activeTimeline?.();
+      const hash=nnLabBookmark(q,card,seek);
+      const url=new URL(hash,location.href).href;
+      try{history.replaceState(history.state,"",hash);}catch{}
+      nnExperimentLocation=nnLabEntry(hash);markNNLabIndex();
+      try{
+        if(!navigator.clipboard?.writeText)throw Error();
+        await navigator.clipboard.writeText(url);
+        fallback.hidden=true;status.textContent="已复制";
+      }catch{
+        field.value=url;fallback.hidden=false;status.textContent="可以手动复制";
+        field.focus({preventScroll:true});field.select();
+      }
+    };
+  }
+}
+function mountNNLabIndex(routeKey){
+  const box=E("nnlab-lab-index"),items=nnExperiments.filter(q=>q.route===routeKey);
+  box.hidden=items.length===0;box.open=false;box.replaceChildren();
+  if(!items.length)return;
+  const summary=document.createElement("summary"),label=document.createElement("small"),list=document.createElement("ul");
+  summary.textContent="本章实验";label.textContent=items.length+" 项 · 可定位到具体画面";summary.append(label);
+  list.className="lab-index-list";
+  for(const q of items){
+    const li=document.createElement("li"),link=document.createElement("a"),kind=document.createElement("small");
+    link.href=nnLabPath(q);link.textContent=q.title;kind.textContent=q.kind;link.append(kind);li.append(link);list.append(li);
+    link.onclick=ev=>{if(location.hash===link.hash&&!ev.metaKey&&!ev.ctrlKey&&!ev.shiftKey&&!ev.altKey){ev.preventDefault();openNNLab(nnLabEntry());}};
+  }
+  box.append(summary,list);markNNLabIndex();bindNNLabTools(items);
+  // A few older lenses rebuild only their own chapter content, not the route.
+  // Handle that known entry click, rather than watching all SVG changes while playing.
+}
+function openNNLab(address){
+  if(!address)return;
+  const {entry:q,params}=address;
+  let nodes=nnLabNodes(q),button=nodes.root?.querySelector("#"+q.open);
+  if(button&&button.getAttribute("aria-pressed")!=="true"){button.click();nodes=nnLabNodes(q);}
+  const {card,seek,root}=nodes;
+  if(!card||!seek)return;
+  for(const [key,id] of Object.entries(q.opts??{})){
+    const el=card.querySelector("#"+id),value=params.get(key);
+    if(el?.tagName==="SELECT"&&Array.from(el.options).some(o=>o.value===value)){
+      el.value=value;el.dispatchEvent(new Event("change",{bubbles:true}));
+    }
+  }
+  const n=params.get("at");
+  if(n!==null&&/^\d{1,7}(\.\d{1,4})?$/.test(n)&&Number.isFinite(+n)){
+    seek.value=Math.max(+seek.min,Math.min(+seek.max,+n));
+    seek.dispatchEvent(new Event("input",{bubbles:true}));
+  }
+  card.open=true;bindNNLabTools([q]);
+  const summary=card.querySelector("summary");
+  requestAnimationFrame(()=>{
+    if(!summary?.isConnected||root.hidden||nnLabEntry()?.entry!==q)return;
+    summary.focus({preventScroll:true});summary.scrollIntoView({block:"start",behavior:"instant"});
+  });
+}
+function watchNNLabLenses(){
+  E("lesson").addEventListener("click",ev=>{
+    const id=ev.target.closest("button")?.id;
+    if(!id||!nnExperiments.some(q=>q.open===id))return;
+    queueMicrotask(()=>bindNNLabTools(nnExperiments.filter(q=>q.route===lastRoute)));
+  });
+}
 function route(){
   activeTimeline?.();
   const priorTab=tabs.querySelector(".chapter-indicator")?.getBoundingClientRect();
   const restoreTabFocus=tabs.contains(document.activeElement);
   const wasModel=routeModel;
   const previous=lastRoute;
-  uiMotion.get("lesson-content")?.cancel();const [requested,requestedPage]=location.hash.slice(1).split("/");
+  uiMotion.get("lesson-content")?.cancel();const [requested,requestedPage]=location.hash.slice(1).split("?")[0].split("/");
+  nnExperimentLocation=nnLabEntry();
   routeModel=Object.hasOwn(model,requested)?requested:"";
   const active=Boolean(routeModel),isSymbols=requested==="symbols",isTorch=requested==="pytorch";
   E("map").hidden=active||isSymbols||isTorch; E("lesson").hidden=!active; E("symbols").hidden=!isSymbols;E("torch-start").hidden=!isTorch;
@@ -18462,6 +18597,8 @@ function route(){
   E("densenet-bottleneck").hidden=routePage!=="bottleneck"||routeModel!=="densenet";
   if(!E("densenet-bottleneck").hidden)setupDenseBottleneck();
   lastRoute=routeModel+"/"+routePage;
+  mountNNLabIndex(lastRoute);
+  if(nnExperimentLocation?.entry.route===lastRoute)openNNLab(nnExperimentLocation);
   if(previous&&previous!==lastRoute){
     const lessonMotionPanel=["overview","lab","cnn-lab","cnn-padding","cnn-stack","cnn-group","cnn-lenet","cnn-inception","resnet-lab","resnet-merge","resnet-bn","densenet-lab","densenet-growth","densenet-transition","densenet-bottleneck","coding"].map(E).find(panel=>!panel.hidden);
     appearUi("lesson-content",lessonMotionPanel);
@@ -18474,6 +18611,7 @@ function installChapterSearch(){
     const key=model+"/"+slug;
     return {path:"#"+key,name:names[model],title,terms:(title+" "+names[model]+" "+info+" "+(extra[key]??"")).toLowerCase()};
   }));
+  index.push(...nnExperiments.map(q=>({path:nnLabPath(q),name:`实验 · ${names[q.route.split("/")[0]]}`,title:q.title,terms:(q.title+" "+q.tags).toLowerCase()})));
   index.unshift({path:"#pytorch/start",name:"PyTorch",title:"入门 · PyTorch 基础卡片",terms:"pytorch 入门 基础 张量 tensor dataset autograd 优化器 sgd dataloader 保存 训练 视图 transpose detach clone 存储"});
   let picked=0,results=[],returnFocus=null,navigating=false;
   function mark(){
@@ -18484,7 +18622,7 @@ function installChapterSearch(){
   function choose(i){
     const dest=results[i]?.path;
     if(!dest)return;
-    navigating=true;sheet.close();location.hash=dest;
+    navigating=true;sheet.close();if(location.hash===dest&&nnLabEntry())openNNLab(nnLabEntry());else location.hash=dest;
   }
   function paint(){
     const words=input.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -18512,6 +18650,7 @@ function installChapterSearch(){
     }else if(e.key==="Enter"){e.preventDefault();choose(picked)}
   });
   sheet.addEventListener("close",()=>{
+    if(navigating&&nnLabEntry())return;
     if(navigating){const target=location.hash.startsWith("#pytorch")?E("torch-title"):E("lesson-title");target.tabIndex=-1;requestAnimationFrame(()=>target.focus({preventScroll:true}))}
     else returnFocus?.focus({preventScroll:true});
   });
@@ -18521,7 +18660,7 @@ function installChapterSearch(){
     }
   });
 }
-setupLab();installChapterSearch();
+setupLab();installChapterSearch();watchNNLabLenses();
 addEventListener("hashchange",()=>{route();scrollTo(0,0)});
 route();
 </script>
