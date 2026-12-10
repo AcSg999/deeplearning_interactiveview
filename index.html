@@ -7042,6 +7042,92 @@ y[0, 0, 0, 0].mul(9).backward()</code></pre>
  detail.ontoggle=()=>{if(!detail.open&&running)pause()};
  build();paint();return {pause};
 }
+// Fixed output; changing one input value can reroute four independent switches.
+function traceAdaptiveMax(spike){
+  const x=Array.from({length:5},(_,r)=>Array.from({length:7},(_,c)=>r*7+c+1));
+  x[2][2]=spike;
+  const dx=x.map(row=>row.map(()=>0)), windows=[];
+  for(let i=0;i<2;i++)for(let j=0;j<3;j++){
+    const a=Math.floor(i*5/2),b=Math.ceil((i+1)*5/2),c=Math.floor(j*7/3),d=Math.ceil((j+1)*7/3);
+    let r=a,s=c;
+    for(let y=a;y<b;y++)for(let z=c;z<d;z++)if(x[y][z]>x[r][s]){r=y;s=z}
+    const g=windows.length+1;
+    windows.push({i,j,a,b,c,d,r,s,g,index:r*7+s,value:x[r][s]});
+    dx[r][s]+=g;
+  }
+  return {x,windows,dx};
+}
+globalThis.NNlabAdaptiveMax=traceAdaptiveMax;
+function setupAdaptiveMax(){
+  const host=E("am-panel"),detail=E("am-detail");
+  host.innerHTML=`<section class="sim-card tc-board" id="am-board">
+  <header><div><span class="micro">POOLING / ARGMAX SWITCHES</span><h3>一个像素，能接住四个窗口的梯度吗？</h3></div><span id="am-stage" class="phase-tag"></span></header>
+  <div class="tc-options"><label>重叠格 x[2,2]<select id="am-spike"><option value="50">50 · 盖过邻格</option><option value="23">23 · 中间强度</option><option value="0">0 · 不胜出</option></select></label></div>
+  <svg class="tc-map avp-map" id="am-map" viewBox="0 0 840 218" role="img" aria-labelledby="am-name am-desc">
+    <title id="am-name">自适应最大池化与反向散加</title><desc id="am-desc"></desc><g id="am-cells"></g><g id="am-flow" aria-hidden="true"></g>
+  </svg>
+  <p class="tc-calc" id="am-note"></p>
+  <div class="tc-controls"><button id="am-prev">上一步</button><button id="am-play" class="primary">连续播放</button><button id="am-next">下一步</button><label>进度 <input id="am-seek" type="range" min="0" max="12" step=".01" value="0" aria-label="自适应最大池化进度"></label></div>
+  </section><details class="sim-card"><summary>PyTorch 对照：同一窗口边界，不同梯度规则</summary><p>第 i 个窗口沿一轴使用半开区间 [floor(i·输入长度/输出长度), ceil((i+1)·输入长度/输出长度))。它和自适应平均池化的边界相同，但不平均分梯度。这里没有并列最大值；idx 是从 0 开始的输入平面扁平索引。</p><pre><code id="am-code"></code></pre><p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.AdaptiveMaxPool2d.html">PyTorch AdaptiveMaxPool2d</a></p></details>`;
+  const e=k=>E("am-"+k),clamp=v=>Math.min(1,Math.max(v,0));
+  const txt=(x,y,v,extra="")=>`<text x="${x}" y="${y}" text-anchor="middle" class="${extra}">${v}</text>`;
+  const cell=(x,y,v,cls="",key="")=>`<g class="${cls}" transform="translate(${x} ${y})" data-am="${key}"><rect x="-15" y="-13" width="30" height="26" rx="4"/>${txt(0,4,v)}</g>`;
+  const pin=(r,c)=>[47+34*c,55+32*r],pout=(r,c)=>[376+45*c,77+65*r],pgrad=(r,c)=>[591+34*c,55+32*r];
+  let data,p=0,running=false,raf=0,start;
+  function build(){
+    data=traceAdaptiveMax(+e("spike").value);
+    e("code").textContent=`import torch
+from torch import nn
+x = torch.tensor(${JSON.stringify(data.x)}, dtype=torch.float32, requires_grad=True)
+y, idx = nn.AdaptiveMaxPool2d((2, 3), return_indices=True)(x[None, None])
+g = x.new_tensor([[[[1, 2, 3], [4, 5, 6]]]])
+y.backward(g)
+print(y[0, 0], idx[0, 0], x.grad)`;
+  }
+  function paint(){
+    const {x,windows,dx}=data, backward=p>=6&&p<12, done=p===12;
+    const tick=Math.min(11,Math.floor(p)), current=windows[tick%6], f=p-tick, u=clamp((f-.13)/.68), t=u*u*(3-2*u);
+    const inWin=(r,c)=>!backward&&!done&&r>=current.a&&r<current.b&&c>=current.c&&c<current.d;
+    const writeBack=windows.slice(0,done?6:backward?tick-6+(u===1?1:0):0);
+    const settled=(r,c)=>writeBack.reduce((v,w)=>v+(w.r===r&&w.s===c?w.g:0),0);
+    const probe=writeBack.filter(w=>w.r===2&&w.s===2).map(w=>w.g);
+    e("cells").innerHTML=txt(149,24,"上层 · 输入 5 × 7")+txt(421,24,"下层 · 输出 2 × 3")+txt(693,24,"返回 · 输入梯度 5 × 7")+
+      x.flatMap((row,r)=>row.map((v,c)=>cell(...pin(r,c),v,inWin(r,c)?(current.r===r&&current.s===c?"avp-token":"avp-sel"):"","in-"+r+"-"+c))).join("")+
+      windows.map((w,i)=>{
+        const [a,b]=pout(w.i,w.j), arrived=p>=6||i<tick||i===tick&&u===1;
+        return cell(a,b,arrived?w.value:"·",i===tick%6&&!done?(backward?"avp-grad":"avp-sel"):"","out-"+i)+
+          txt(a,b+28,arrived?(p>=6?"g="+w.g:"idx "+w.index):"","avp-accent");
+      }).join("")+
+      dx.flatMap((row,r)=>row.map((_,c)=>{const v=settled(r,c);return cell(...pgrad(r,c),v||"·",v?"avp-grad":"","grad-"+r+"-"+c)})).join("");
+    if(u>0&&u<1&&!done){
+      const a=backward?pout(current.i,current.j):pin(current.r,current.s),b=backward?pgrad(current.r,current.s):pout(current.i,current.j);
+      const height=backward?17:-20, cy=(a[1]+b[1])/2+height;
+      e("flow").innerHTML=`<path d="M${a} Q${(a[0]+b[0])/2},${cy} ${b}" fill="none" stroke="var(--${backward?"backward":"forward"})" stroke-dasharray="3 5" opacity=".6"/>`+
+        cell(a[0]+(b[0]-a[0])*t,(1-t)**2*a[1]+2*(1-t)*t*cy+t*t*b[1],backward?"+"+current.g:current.value,
+          backward?"avp-token avp-back":"avp-token","token-"+tick);
+    }else e("flow").replaceChildren();
+    const sum=settled(2,2), into=probe.length?probe.join(" + ")+" = "+sum:"0（尚无梯度到达这格）";
+    const note=done?(probe.length?"重叠格 x[2,2] 的梯度："+into+"。每个胜出的窗口只送一次。":"重叠格 x[2,2] 落在四个窗口内，却没有胜出；梯度为 0。"):
+      backward?`输出 (${current.i},${current.j}) 的 +${current.g} 只回到 idx ${current.index}，即 x[${current.r},${current.s}]；重叠格已收到：${into}。`:
+      `输出 (${current.i},${current.j}) 看行 [${current.a},${current.b})、列 [${current.c},${current.d})；最大值 ${current.value} 来自 x[${current.r},${current.s}]。`;
+    const label=done?"完成 · 散加":backward?`反向 ${tick-5}/6`:`前向 ${tick+1}/6`;
+    e("note").textContent=note;e("desc").textContent=note;e("stage").textContent=label;
+    e("seek").value=p;e("seek").setAttribute("aria-valuetext",label);
+    e("play").textContent=running?"暂停":done?"重播":p?"继续播放":"连续播放";
+  }
+  function pause(){running=false;cancelAnimationFrame(raf);if(activeTimeline===pause)activeTimeline=null;if(host.isConnected)paint()}
+  function seek(v){pause();p=v;paint()}
+  function animate(now){p=Math.min(12,(now-start)/560);if(p===12){pause();return}paint();raf=requestAnimationFrame(animate)}
+  e("play").onclick=()=>{if(running){pause();return}activeTimeline?.();framePlayback(e("board"));
+    if(reducedMotion.matches){seek(12);return}
+    if(p===12)p=0;running=true;activeTimeline=pause;start=performance.now()-560*p;paint();raf=requestAnimationFrame(animate)};
+  e("seek").oninput=event=>seek(+event.target.value);
+  e("prev").onclick=()=>seek(Math.max(0,Math.ceil(p)-1));
+  e("next").onclick=()=>seek(Math.min(12,Math.floor(p)+1));
+  e("spike").onchange=()=>{build();seek(0)};
+  detail.ontoggle=()=>{if(!detail.open&&running)pause()};
+  build();paint();return {pause};
+}
 function setupPoolGrad(){
   E("cnn-stack").innerHTML=stackLenses("pool")+
     '<section class="cnn-stack-sheet" id="cnn-pool-player" aria-labelledby="pool-title">'+
@@ -7059,6 +7145,7 @@ function setupPoolGrad(){
     '<details class="stack-code" id="ceilp-detail"><summary>进阶 · 奇数边缘怎么池化？</summary><section id="ceilp-player" class="epoch-panel" aria-labelledby="ceilp-title"></section></details>'+
     '<details class="stack-code" id="maxu-detail"><summary>进阶 · 反池化能不能恢复原图？</summary><section id="maxu-player" class="epoch-panel"></section></details>'+
     '<details class="stack-code" id="avp-detail"><summary>进阶 · 补零算不算平均池化的分母？</summary><section id="avp-panel" class="epoch-panel"></section></details>'+
+    '<details class="stack-code" id="am-detail"><summary>进阶 · 自适应最大池化：一个像素收几路梯度？</summary><section id="am-panel" class="epoch-panel"></section></details>'+
     '<details class="stack-code" id="ap-detail"><summary>进阶 · 自适应平均池化为什么会重叠？</summary><section id="ap-player" class="epoch-panel"></section></details>'+
     '<details class="stack-code"><summary>PyTorch 对照：复现当前算子和 backward</summary><pre><code id="pool-demo-code"></code></pre>'+
     '<p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.MaxPool2d.html">MaxPool2d</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.AvgPool2d.html">AvgPool2d</a> · <a href="#cnn/coding">去手写 CNN →</a></p></details>';
@@ -7171,8 +7258,8 @@ function setupPoolGrad(){
   E("pool-kind").onchange=()=>{
     kind=E("pool-kind").value; data=tracePoolGrad(stride,tie,kind);t.seek(frame);snippet();
   };
-  const adaptive=setupAdaptivePool(),unpool=setupMaxUnpool(),ceilPool=setupCeilPool(),avgPad=setupAvgPad();
-  const pause=()=>{t.pause();adaptive.pause();unpool.pause();ceilPool.pause();avgPad.pause()};
+  const adaptive=setupAdaptivePool(),unpool=setupMaxUnpool(),ceilPool=setupCeilPool(),avgPad=setupAvgPad(),adaptMax=setupAdaptiveMax();
+  const pause=()=>{t.pause();adaptive.pause();unpool.pause();ceilPool.pause();avgPad.pause();adaptMax.pause()};
   E("lens-stack").onclick=()=>{pause();setupCnnStack();E("lens-stack").focus()};
   E("lens-head").onclick=()=>{pause();setupCnnHead();E("lens-head").focus()};
   E("lens-mean").onclick=()=>{pause();setupLossMean();E("lens-mean").focus()};
