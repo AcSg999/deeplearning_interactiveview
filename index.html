@@ -10204,38 +10204,79 @@ function resOrderTrace(pre=true,caseIndex=0,axis=0){
     trans(w1,pass(trans(w2,pass(skip,a2,null)),a1,t1));
   return {x,h,f,u,y,skip,main,dx:skip.map((v,i)=>v+main[i])};
 }
+globalThis.NNlabResOrderTrace=resOrderTrace;
 function setupResOrder(el){
   E("res-lens-spatial").insertAdjacentHTML("afterend",'<button id="res-lens-order" aria-pressed="false">预激活 · 改顺序</button>');
-  el.insertAdjacentHTML("beforeend",'<section id="res-order-panel" class="sim-card epoch-panel" hidden aria-label="预激活顺序对照">'+
-    '<div class="epoch-title"><div><span class="micro">RESNET / ACTIVATION ORDER</span><h3>把激活移到权重之前</h3></div><span class="phase-tag" id="ra-stage"></span></div>'+
-    '<div class="controls res-mode"><label for="ra-input">同一输入 <select id="ra-input"><option value="0">[−1, 0.8]</option><option value="1">[0.9, −0.75]</option><option value="2">[0, 1]</option></select></label>'+
-    '<label for="ra-axis">反传从哪个输出开始 <select id="ra-axis"><option value="0">y₁</option><option value="1">y₂</option></select></label></div>'+
-    '<div id="ra-lanes"></div><div class="ra-gradient" id="ra-gradient"></div><p class="rs-flow" id="ra-explain" aria-live="polite"></p>'+
-    '<div class="epoch-control"><button id="ra-prev">上一步</button><button id="ra-play" class="primary">播放</button><button id="ra-next">下一步</button>'+timelineMarkup("ra")+'</div>'+
-    '<p class="epoch-note">按 <a href="https://arxiv.org/pdf/1603.05027#page=8">He 等，图 4(a)/(e)</a> 排列。两路用同一组 W；BN 固定推理统计量，简化为逐通道仿射。只看等宽恒等捷径，不比较训练表现。</p></section>');
-  const stages=["同一输入","主路第一段","主路第二段","相加与输出","梯度走哪条路"];
-  let at=0;
-  function paint(i){
-    at=i;
-    const c=+E("ra-input").value,axis=+E("ra-axis").value,
-      labels=[["W₁ → BN → ReLU","W₂ → BN"],["BN → ReLU → W₁","BN → ReLU → W₂"]];
-    const modes=[resOrderTrace(false,c,axis),resOrderTrace(true,c,axis)];
-    const fmt=a=>"["+a.map(v=>Number(v.toFixed(3)).toString().replace("-","−")).join(", ")+"]";
-    const tile=(s,o,value,step)=>'<div class="rs-tile'+(at===step||at===4&&step===3?' rs-live':'')+'"><b>'+s+'</b><small>'+o+'</small><code>'+(at>=step?value:"·")+'</code></div>';
-    E("ra-stage").textContent=(at+1)+" / "+stages.length+" · "+stages[at];
-    E("ra-lanes").innerHTML=modes.map((m,j)=>'<section class="ra-lane"><h4>'+["01 / 原始残差块","02 / 完整预激活块"][j]+'</h4><div class="ra-flow">'+
-      tile("捷径保留 x","恒等传递",fmt(m.x),0)+tile("主路第一段",labels[j][0],fmt(m.h),1)+
-      tile("主路第二段",labels[j][1],fmt(m.f),2)+tile("加法与输出",j?"y = x + F(x)":"y = ReLU(x + F(x))",fmt(m.u)+(j?"":" → "+fmt(m.y)),3)+'</div></section>').join("");
-    E("ra-gradient").innerHTML=at<4?"":modes.map((m,j)=>'<div><b>'+["01 / 原始","02 / 预激活"][j]+' · ∂y'+["₁","₂"][axis]+'/∂x</b><code>'+fmt(m.skip)+' 捷径 + '+fmt(m.main)+' 主路 = '+fmt(m.dx)+'</code></div>').join("");
-    E("ra-explain").textContent=["x 同时流进主路和捷径，捷径不接 BN。","同样的操作换了顺序：原始块先乘 W₁，完整预激活先做 BN 与 ReLU。","预激活第二次 BN 与 ReLU 只在主路，不会裁掉捷径的 x。","原始块让整个和过 ReLU；预激活加完直出。两行主路的数值也不同，不只是删末端 ReLU。",
-      modes[0].skip[axis]?"这个原始输出的和为正，两种块的捷径都通过；主路仍可能不同。换一个输出或输入试试。":"这个原始输出在加号之后被截断，两路都收不到该输出的梯度。完整预激活的恒等捷径仍回传 1。"][at];
+  el.insertAdjacentHTML("beforeend",`<section id="res-order-panel" class="merge-sheet" hidden aria-labelledby="ra-title">
+  <header class="merge-head"><div><span class="micro">RESNET / ACTIVATION ORDER</span><h2 id="ra-title">ReLU 移到主路后，捷径的梯度变了什么？</h2></div><span class="phase-tag" id="ra-stage"></span></header>
+  <div class="merge-readout"><label>同一输入 <select id="ra-input"><option value="0">[−1, 0.8]</option><option value="1">[0.9, −0.75]</option><option value="2">[0, 1]</option></select></label>
+  <label>反传的输出 <select id="ra-axis"><option value="0">y₁</option><option value="1">y₂</option></select></label></div>
+  <svg id="ra-plot" viewBox="0 0 900 253" role="img" aria-labelledby="ra-desc" style="display:block;width:100%;max-height:40vh;color:var(--ink)">
+  <desc id="ra-desc"></desc><g id="ra-base"></g><g id="ra-moving" aria-hidden="true"></g></svg>
+  <p id="ra-explain" class="stack-note"></p>
+  <div class="merge-controls in-transport"><button id="ra-prev">上一步</button><button class="primary" id="ra-play">连续播放</button><button id="ra-next">下一步</button><label>进度 <input id="ra-seek" type="range" min="0" max="5" step=".001" value="0"></label></div>
+  <p class="stack-note">按 <a href="https://arxiv.org/abs/1603.05027">He 等，图 4(a)/(e)</a> 排列。两路用同一组 W，BN 固定推理统计量；这里只看等宽恒等捷径。使用示例权重，不是训练结果。</p></section>`);
+  const e=id=>E("ra-"+id), clamp=v=>Math.max(0,Math.min(1,v)), lerp=(a,b,t)=>a+(b-a)*t;
+  const fmt=v=>Number(v.toFixed(3)).toString().replace("-","−");
+  const vec=a=>"["+a.map(fmt).join(", ")+"]";
+  function tx(x,y,s,n=13){return `<text x="${x}" y="${y}" text-anchor="middle" fill="currentColor" font-size="${n}">${s}</text>`}
+  const path=(d,dashed=false)=>`<path d="${d}" fill="none" stroke="currentColor" opacity=".38" ${dashed?'stroke-dasharray="4 4"':''}/>`;
+  const tag=(x,y,t,id)=>`<g data-token="${id}" transform="translate(${x.toFixed(1)} ${y.toFixed(1)})" style="color:var(--accent,#a64232)"><rect x="-47" y="-12" width="94" height="24" rx="3" fill="var(--paper,#fff9ef)" stroke="currentColor"/>${tx(0,5,t)}</g>`;
+  const titles=["分流","主路的第 1 段","主路的第 2 段","相加和输出","从输出反传"];
+  let at=0,raf=0,last=null,running=false;
+  const reduced=matchMedia("(prefers-reduced-motion: reduce)");
+  function render(){
+    const axis=+e("axis").value, input=+e("input").value;
+    const modes=[resOrderTrace(false,input,axis),resOrderTrace(true,input,axis)];
+    const anchors=[158,326,490,644,820];
+    let base="",moving="";
+    modes.forEach((m,j)=>{
+      const dy=j*125,y=dy+67,g=dy+36;
+      const labels=j?["BN · ReLU · W₁","BN · ReLU · W₂","x + F(x)","直接输出"]:["W₁ · BN · ReLU","W₂ · BN","x + F(x)","ReLU"];
+      base+=tx(64,y-5,j?"完整预激活":"原始残差块")+tx(64,y+16,j?"02":"01",11)
+      +tx(158,y+29,"输入 x",11)+anchors.slice(1).map((x,i)=>tx(x,y+29,labels[i],11)).join("")
+      +path(`M158,${y}H820`)+path(`M158,${y}V${g}H644V${y}`,true)+tx(406,g-7,"恒等捷径",11);
+      if(at<=4){
+        const q=at<=3?at:3+clamp((at-3)/.68), k=Math.min(3,Math.floor(q)), t=clamp(q-k);
+        const vals=[m.x,m.h,m.f,m.u,m.y];moving+=tag(lerp(anchors[k],anchors[k+1],t),y,vec(vals[t>.9?k+1:k]),"main"+j);
+        if(at<3){
+          const f=at/3, yy=f<.13?lerp(y,g,f/.13):f>.87?lerp(g,y,(f-.87)/.13):g;
+          moving+=tag(lerp(158,644,clamp((f-.13)/.74)),yy,vec(m.x),"skip"+j);
+        }
+      } else {
+        const b=clamp(at-4);
+        const has=m.skip[axis]!==0;
+        if (b<.42 || !has) moving+=tag(lerp(820,has?644:733,clamp(b/.42)),y,"∂y"+["₁","₂"][axis]+" → "+(has?"1":b<.29?"1":"0"),"grad"+j);
+        if(has&&b>=.42){
+          const q=clamp((b-.42)/.58);
+          moving+=tag(lerp(644,158,q),lerp(y,g,clamp(q*5)),vec(m.skip),"skipgrad"+j);
+          moving+=tag(lerp(644,158,q),y,vec(q>.92?m.main:m.skip),"maingrad"+j);
+        }
+        if(b>.87)base+=tx(351,y+48,"捷径 "+vec(m.skip)+"  +  主路 "+vec(m.main)+"  =  "+vec(m.dx),11);
+      }
+    });
+    e("base").innerHTML=base;e("moving").innerHTML=moving;e("seek").value=at;
+    const n=Math.min(4,Math.floor(at+.000001));
+    e("stage").textContent=(n+1)+" / 5 · "+titles[n];
+    e("explain").textContent=["同一张量复制到两条路；虚线上的 x 不经过任何权重或归一化。","原始块先乘 W₁。预激活先把 BN 和 ReLU 做完才乘 W₁。","第二次归一化仍只在主路；虚线上的 x 没有变。","两个块都有加法；原始块还要过末端 ReLU。","从选定输出反传。"+(modes[0].skip[axis]?"这次原始块的和为正，两条捷径都能传梯度。":"这次原始块被末端 ReLU 截断；预激活依然沿捷径回传。")][at>4?4:Math.min(3,n)];
+    e("desc").textContent=e("explain").textContent;
   }
-  const t=connectTimeline({prefix:"ra",playId:"ra-play",prevId:"ra-prev",nextId:"ra-next",position:()=>at,
-    end:()=>4,render:paint,interval:1000,label:i=>stages[i]});
-  E("ra-input").onchange=E("ra-axis").onchange=()=>t.seek(at);
+  function stop(){running=false;cancelAnimationFrame(raf);e("play").textContent="连续播放";}
+  function seek(v){stop();at=Math.max(0,Math.min(5,v));render();}
+  function tick(time){
+    if(!running|| E("res-order-panel").closest("[hidden]")){stop();return;}
+    if(last===null)last=time;
+    at=Math.min(5,at+(time-last)/1200);last=time;render();
+    if(at===5){stop();return;}
+    raf=requestAnimationFrame(tick);
+  }
+  e("play").onclick=()=>{if(running){stop();return;} if(reduced.matches){seek(5);return;}if(at>=5)at=0;running=true;last=null;e("play").textContent="暂停";raf=requestAnimationFrame(tick);};
+  e("prev").onclick=()=>seek(Math.ceil(at)-1);e("next").onclick=()=>seek(Math.floor(at)+1);
+  e("seek").oninput=()=>seek(+e("seek").value);e("input").onchange=e("axis").onchange=render;
   E("res-lens-order").onclick=()=>el.residualView("order");
-  paint(0);
+  render();
 }
+
 
 function resStackTrace(depth=4,variant="base",residual=true){
   if(![2,4].includes(depth)||!["base","closed","cancel"].includes(variant))
