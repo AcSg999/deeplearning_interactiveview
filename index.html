@@ -12491,12 +12491,108 @@ print(model[0].weight.grad)</code></pre></details>`;
   e("mode").onchange=()=>seek(0);e("sample").onchange=paint;paint();
 }
 
+function traceActivationCheckpoint(x,a,b,c){
+  const h1=Math.tanh(a*x),h2=Math.tanh(b*h1),y=c*h2;
+  const loss=.5*(y-.4)**2,dy=y-.4,dh2=c*dy,dh1=b*(1-h2*h2)*dh2,dx=a*(1-h1*h1)*dh1;
+  return {h1,h2,y,loss,dy,dh1,dh2,dx,da:x*(1-h1*h1)*dh1,db:h1*(1-h2*h2)*dh2,dc:h2*dy};
+}
+globalThis.NNlabActivationCheckpoint=traceActivationCheckpoint;
+function setupActivationCheckpoint(host){
+  host.innerHTML=`<section class="sim-card tc-board" id="ck-board">
+  <header><div><span class="micro">MLP / ACTIVATION CHECKPOINTING</span><h3>不保存中间激活，反传时去哪里找？</h3></div><span class="phase-tag" id="ck-phase"></span></header>
+  <div class="tc-options"><label>输入 x<select id="ck-x"><option value="-.6">−0.6</option><option value=".4" selected>0.4</option><option value=".9">0.9</option></select></label></div>
+  <svg class="tc-map avp-map" viewBox="0 0 840 232" role="img" aria-labelledby="ck-title ck-desc"><title id="ck-title">保存激活与反传时重算的对照</title><desc id="ck-desc"></desc><g id="ck-base"></g><g id="ck-flow" aria-hidden="true"></g></svg>
+  <p class="tc-calc" id="ck-note"></p>
+  <div class="tc-controls"><button id="ck-prev">上一步</button><button class="primary" id="ck-play">连续播放</button><button id="ck-next">下一步</button><label>进度 <input type="range" id="ck-seek" min="0" max="4" step=".01" value="0" aria-label="前向和反传重算进度"></label></div>
+  </section><details class="sim-card"><summary>PyTorch 对照 · checkpoint(block, x)</summary><p>这里刻意关闭提前停止，让重算的两层都能看到。默认的非重入实现可以在取齐所需中间量后提前停止。图中的“保存”只数块内 h₁、h₂，不含边界张量、权重或其他算子的缓存，不是峰值显存。两次 block 必须等价。</p><p><a href="https://docs.pytorch.org/docs/stable/checkpoint.html">PyTorch checkpoint 官方文档</a></p><pre><code id="ck-code"></code></pre></details>`;
+  const el=k=>E("ck-"+k),clamp=(v,max=1)=>Math.max(0,Math.min(max,v)),num=v=>v.toFixed(4);
+  const text=(x,y,s,size=14)=>`<text x="${x}" y="${y}" text-anchor="middle" style="font-size:${size}px">${s}</text>`;
+  const token=(x,y,label,css="",key="")=>`<g class="${css}" transform="translate(${x} ${y})" data-ck="${key}"><rect x="-54" y="-14" width="108" height="28" rx="4"/>${text(0,5,label)}</g>`;
+  const phases=["前向 · 计算并输出","前向结束 · 保留或释放","反传开始 · 读取或重算","两路反传","同一组梯度"];
+  const notes=["h₁ = tanh(0.8x)，h₂ = tanh(−1.2h₁)，ŷ = 0.7h₂。两路前向计算完全一样。",
+    "普通前向留着块内两项激活。检查点不留这两项，但保留边界输入；块输出仍供下游使用。",
+    "同一个 dy 到达时，普通反传读取保存的 h₁、h₂；检查点从原来的 x 和权重重新算出它们。",
+    "两路拿到同样的激活，乘同样的局部导数。此处没有更新参数。",
+    "两路 loss 和 ∂L/∂x 一样，参数梯度也一致。省下的是块内激活的留存，代价是反传时多跑一次块。"];
+  let p=0,raf=0,play=false,start=0,data;
+  function build(){
+    const x=+el("x").value;
+    data=traceActivationCheckpoint(x,.8,-1.2,.7);
+    el("code").textContent=`import torch
+from torch.utils.checkpoint import checkpoint, set_checkpoint_early_stop
+for use_checkpoint in (False, True):
+    x, a, b, c = [torch.tensor(v, dtype=torch.float64, requires_grad=True)
+                  for v in (${x}, .8, -1.2, .7)]
+    def block(x):
+        return (b * (a * x).tanh()).tanh()
+    with set_checkpoint_early_stop(False):
+        h2 = checkpoint(block, x, use_reentrant=False) if use_checkpoint else block(x)
+    loss = .5 * (c*h2 - .4).square()
+    loss.backward()
+    print(use_checkpoint, loss.item(), [q.grad.item() for q in (x, a, b, c)])`;
+  }
+  function draw(){
+    const s=Math.floor(p),d=data,show1=p>=.33,show2=p>=.68,keep=p<1||p>=2.72;
+    let svg=text(245,24,"输入 x")+text(381,24,"块内 h₁")+text(519,24,"块内 h₂")+text(668,24,"输出 / 反传");
+    for(let i=0;i<2;i++){
+      const y=66+i*92;
+      svg+=text(78,y+4,i?"激活检查点":"普通反传",16)+`<path d="M191 ${y}H724" stroke="var(--line)"/>`+
+        token(245,y,p>=3.96?"∂x "+num(d.dx):"x "+el("x").value)+
+        token(381,y,show1&&(!i||p<1||p>=2.37)?num(d.h1):i&&p>=1?"不留存":"—","avp-sel")+
+        token(519,y,show2&&(!i||keep)?num(d.h2):i&&p>=1?"不留存":"—","avp-sel")+
+        token(668,y,p>=2?"∂ŷ "+num(d.dy):p>=.94?"ŷ "+num(d.y):"—","avp-grad");
+      svg+=text(455,y+38,i?(p>=2.72?"块内激活由重算得回":p>=1?"前向结束：块内留存 0 项":"计算两项激活，随后释放"):
+       (p>=1?"前向结束：块内留存 2 项":"计算并留存块内激活"),12);
+    }
+    svg+=text(435,221,p>=4?"∂a "+num(d.da)+"　∂b "+num(d.db)+"　∂c "+num(d.dc)+"　loss "+num(d.loss):"相同输入、权重和目标；只改变中间量如何得到",13);
+    el("base").innerHTML=svg;
+    let flow="";
+    const move=(key,a,b,y,label,from,to,back=false)=>{
+      const u=clamp((p-from)/(to-from)),q=u*u*(3-2*u);
+      if(u>0&&u<1)flow+=token(a+q*(b-a),y,label,back?"avp-token avp-back":"avp-token",key);
+    };
+    for(const y of [66,158]){
+      move("h1-"+y,245,381,y,"h₁ "+num(d.h1),0,.33);
+      move("h2-"+y,381,519,y,"h₂ "+num(d.h2),.34,.68);
+      move("out-"+y,519,668,y,"ŷ "+num(d.y),.69,.94);
+      move("grad-"+y,668,519,y,"∂h₂ "+num(d.dh2),2.81,3.17,true);
+      move("local-"+y,519,381,y,"∂h₁ "+num(d.dh1),3.18,3.57,true);
+      move("finish-"+y,381,245,y,"∂x "+num(d.dx),3.58,3.96,true);
+    }
+    move("recompute-h1",245,381,158,"h₁ "+num(d.h1),2,2.37);
+    move("recompute-h2",381,519,158,"h₂ "+num(d.h2),2.38,2.72);
+    el("flow").innerHTML=flow;
+    el("phase").textContent=phases[s];el("note").textContent=notes[s];el("desc").textContent=notes[s];
+    el("seek").value=p;el("seek").setAttribute("aria-valuetext",phases[s]);
+    el("play").textContent=play?"暂停":p===4?"重播":p?"继续播放":"连续播放";
+  }
+  function stop(){play=false;cancelAnimationFrame(raf);if(activeTimeline===stop)activeTimeline=null;if(host.isConnected)draw()}
+  function seek(v){p=clamp(v,4);stop()}
+  function frame(now){
+    if(!host.isConnected){stop();return}
+    p=clamp((now-start)/1120,4);
+    if(p===4){stop();return}
+    draw();raf=requestAnimationFrame(frame);
+  }
+  el("prev").onclick=()=>seek(Math.ceil(p)-1);
+  el("next").onclick=()=>seek(Math.floor(p)+1);
+  el("seek").oninput=e=>seek(+e.target.value);
+  el("x").onchange=()=>{build();seek(0)};
+  el("play").onclick=()=>{
+    if(play){stop();return}
+    if(matchMedia("(prefers-reduced-motion: reduce)").matches){seek(p===4?0:4);return}
+    activeTimeline?.();activeTimeline=stop;
+    if(p===4)p=0;
+    start=performance.now()-p*1120;play=true;draw();raf=requestAnimationFrame(frame);
+  };
+  build();draw();
+}
 function setupMlpEpochs(){
   const lab=E("lab");
   const manual=lab.querySelector(".lab");
   const header=lab.querySelector(".lab-lead");
   header.insertAdjacentHTML("afterend",'<div class="mlp-lenses" role="group" aria-label="选择实验">'+
-    '<button id="show-epochs" aria-pressed="true">连续训练 · 5 个 epoch</button><button id="show-step" aria-pressed="false">拆解一步 · 前向与反向</button><button id="show-reduction" aria-pressed="false">合成一批 · mean / sum</button><button id="show-bias" aria-pressed="false">学习率 · 走多远</button><button id="show-momentum" aria-pressed="false">动量 · 跨轮缓冲</button><button id="show-adam" aria-pressed="false">Adam · 初值校正</button><button id="show-decay" aria-pressed="false">AdamW · 解耦衰减</button><button id="show-schedule" aria-pressed="false">学习率曲线 · 预热 / 余弦</button><button id="show-activation" aria-pressed="false">反传 · 激活门</button><button id="show-he" aria-pressed="false">初始化 · 深层信号</button><button id="show-shared" aria-pressed="false">训练 · 共享参数</button><button id="show-symmetry" aria-pressed="false">初始化 · 打破对称</button></div>'+
+    '<button id="show-epochs" aria-pressed="true">连续训练 · 5 个 epoch</button><button id="show-step" aria-pressed="false">拆解一步 · 前向与反向</button><button id="show-reduction" aria-pressed="false">合成一批 · mean / sum</button><button id="show-bias" aria-pressed="false">学习率 · 走多远</button><button id="show-momentum" aria-pressed="false">动量 · 跨轮缓冲</button><button id="show-adam" aria-pressed="false">Adam · 初值校正</button><button id="show-decay" aria-pressed="false">AdamW · 解耦衰减</button><button id="show-schedule" aria-pressed="false">学习率曲线 · 预热 / 余弦</button><button id="show-activation" aria-pressed="false">反传 · 激活门</button><button id="show-he" aria-pressed="false">初始化 · 深层信号</button><button id="show-shared" aria-pressed="false">训练 · 共享参数</button><button id="show-symmetry" aria-pressed="false">初始化 · 打破对称</button><button id="show-checkpoint" aria-pressed="false">反传 · 激活重算</button></div>'+
     '<section id="epoch-panel" class="sim-card epoch-panel" aria-label="MLP 五轮训练">'+
     '<div class="epoch-title"><div><span class="micro">训练实验 / MLP</span><h3>同一组参数，五次遍历</h3></div><span class="phase-tag" id="epoch-badge"></span></div>'+
     '<p class="epoch-intro">每轮按 A → B → C 遍历三条样本。每条样本更新一次；轮末用同一组参数对三条样本重新求平均损失，不更新。</p>'+
@@ -12508,7 +12604,7 @@ function setupMlpEpochs(){
     '<section id="red-player" class="sim-card epoch-panel" aria-label="小批量损失归约" hidden></section>'+
     '<section id="bias-player" class="sim-card epoch-panel" aria-label="一维偏置的学习率对照" hidden></section>'+
     '<section id="mom-player" class="sim-card epoch-panel" aria-label="MLP 动量比较" hidden></section>'+
-    '<section id="adam-player" class="sim-card epoch-panel" aria-label="Adam 初值校正比较" hidden></section><section id="wd-player" class="sim-card epoch-panel" aria-label="Adam 与 AdamW 比较" hidden></section><section id="sc-player" class="sim-card epoch-panel" aria-label="学习率预热与余弦下降" hidden></section><section id="rgt-player" class="sim-card epoch-panel" aria-label="激活门训练对照" hidden></section><section id="he-player" class="cnn-stack-sheet" aria-label="初始化深层信号对照" hidden></section><section id="sw-player" class="cnn-stack-sheet" aria-label="两支路共享参数对照" hidden></section><section id="sy-player" class="cnn-stack-sheet" aria-label="隐藏单元的初始化对称性对照" hidden></section>');
+    '<section id="adam-player" class="sim-card epoch-panel" aria-label="Adam 初值校正比较" hidden></section><section id="wd-player" class="sim-card epoch-panel" aria-label="Adam 与 AdamW 比较" hidden></section><section id="sc-player" class="sim-card epoch-panel" aria-label="学习率预热与余弦下降" hidden></section><section id="rgt-player" class="sim-card epoch-panel" aria-label="激活门训练对照" hidden></section><section id="he-player" class="cnn-stack-sheet" aria-label="初始化深层信号对照" hidden></section><section id="sw-player" class="cnn-stack-sheet" aria-label="两支路共享参数对照" hidden></section><section id="sy-player" class="cnn-stack-sheet" aria-label="隐藏单元的初始化对称性对照" hidden></section><div id="ck-player" hidden></div>');
   header.textContent="先看参数怎样跨轮累积，再放慢，拆开一次更新。";
   const trace=mlpEpochTrace(), points=trace.filter(f=>f.mean!==undefined);
   const max=points[0].mean, fmt4=x=>x.toFixed(4);
@@ -12543,11 +12639,12 @@ function setupMlpEpochs(){
   setupMlpReduction();setupMlpBiasStudy();setupMlpMomentum(E("mom-player"));setupMlpAdam(E("adam-player"));setupReluGate(E("rgt-player"));setupMlpDecay(E("wd-player"));setupMlpSchedule(E("sc-player"));setupHeInit();setupSharedParameter(E("sw-player"));setupMlpSymmetry(E("sy-player"));
   function select(view){
     activeTimeline?.();
-    panel.hidden=view!=="epochs";manual.hidden=view!=="step";reduction.hidden=view!=="reduction";bias.hidden=view!=="bias";E("mom-player").hidden=view!=="momentum";E("adam-player").hidden=view!=="adam";E("rgt-player").hidden=view!=="activation";E("wd-player").hidden=view!=="decay";E("sc-player").hidden=view!=="schedule";E("he-player").hidden=view!=="he";E("sw-player").hidden=view!=="shared";E("sy-player").hidden=view!=="symmetry";
-    for(const key of ["epochs","step","reduction","bias","momentum","adam","decay","schedule","activation","he","shared","symmetry"])E("show-"+key).setAttribute("aria-pressed",String(key===view));
+    panel.hidden=view!=="epochs";manual.hidden=view!=="step";reduction.hidden=view!=="reduction";bias.hidden=view!=="bias";E("mom-player").hidden=view!=="momentum";E("adam-player").hidden=view!=="adam";E("rgt-player").hidden=view!=="activation";E("wd-player").hidden=view!=="decay";E("sc-player").hidden=view!=="schedule";E("he-player").hidden=view!=="he";E("sw-player").hidden=view!=="shared";E("sy-player").hidden=view!=="symmetry";E("ck-player").hidden=view!=="checkpoint";
+    if(view==="checkpoint"&&!E("ck-board"))setupActivationCheckpoint(E("ck-player"));
+    for(const key of ["epochs","step","reduction","bias","momentum","adam","decay","schedule","activation","he","shared","symmetry","checkpoint"])E("show-"+key).setAttribute("aria-pressed",String(key===view));
   }
   E("epoch-reset").onclick=()=>epochTimeline.seek(0);
-  for(const key of ["epochs","step","reduction","bias","momentum","adam","decay","schedule","activation","he","shared","symmetry"])E("show-"+key).onclick=()=>select(key);
+  for(const key of ["epochs","step","reduction","bias","momentum","adam","decay","schedule","activation","he","shared","symmetry","checkpoint"])E("show-"+key).onclick=()=>select(key);
   select("epochs");
   paintEpoch(0);
 }
