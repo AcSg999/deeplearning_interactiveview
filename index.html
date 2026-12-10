@@ -16765,6 +16765,84 @@ for to_none in (True, False):
  host.addEventListener("toggle",()=>{if(!host.open&&playing)stop()});paint();
 }
 
+function traceGradcheck(which="smooth"){
+ const knot=which!=="smooth",center=which==="smooth"?.8:which==="near"?.08:0;
+ const f=knot?v=>Math.max(0,v):v=>.5*(v*v-1.5)**2;
+ const exact=knot?+(center>0):2*center*(center*center-1.5), steps=[.28,.12,.03,.002,1e-6];
+ return {which,center,exact,y:f(center),rows:steps.map(h=>{
+   const lo=center-h,hi=center+h,A=f(lo),B=f(hi),slope=(B-A)/(2*h);
+   return {h,lo,hi,A,B,slope,error:Math.abs(slope-exact)};
+ })};
+}
+globalThis.NNlabGradcheck=traceGradcheck;
+function setupGradcheck(){
+ const host=document.createElement("details");host.id="fdg-detail";host.className="stack-code";
+ host.innerHTML=`<summary>调试实验 · 用两次前向验梯度：为什么 ReLU 拐点会不一致？</summary>
+ <section class="sim-card tc-board" id="fdg-board">
+ <header><div><span class="micro">PYTORCH / GRADCHECK</span><h3>沿曲线取两点，比较割线与反传梯度</h3></div><span class="phase-tag" id="fdg-status"></span></header>
+ <div class="tc-options"><label>函数与检查点 <select id="fdg-mode"><option value="smooth">平滑损失 · w = 0.8</option><option value="near">ReLU 正侧 · w = 0.08</option><option value="kink">ReLU 拐点 · w = 0</option></select></label><span>FP64 · 只查梯度，不更新 w</span></div>
+ <svg viewBox="0 0 840 272" class="tc-map avp-map" role="img" aria-label="两次前向的取样点沿曲线移动，显示割线与反传值"><g id="fdg-fixed"></g><g id="fdg-flow" aria-hidden="true"></g></svg>
+ <p class="tc-calc" id="fdg-note"></p>
+ <div class="tc-controls"><button id="fdg-prev">上个扰动</button><button id="fdg-play" class="primary">连续播放</button><button id="fdg-next">下个扰动</button><label>进度 <input id="fdg-seek" type="range" min="0" max="5" step=".01" value="0" aria-label="五组中心差分进度"></label></div>
+ </section>
+ <details class="sim-card"><summary>可运行示例：PyTorch gradcheck 对照</summary>
+ <pre><code>import torch
+from torch.autograd import gradcheck
+
+def smooth(w):
+    return 0.5 * (w.square() - 1.5).square()
+
+for f, loc in ((smooth, 0.8), (torch.relu, 0.08), (torch.relu, 0.0)):
+    w = torch.tensor(loc, dtype=torch.float64, requires_grad=True)
+    (autograd,) = torch.autograd.grad(f(w), w)
+    h = 1e-6
+    diff = (f(w.detach() + h) - f(w.detach() - h)) / (2 * h)
+    print(autograd.item(), diff.item())
+    print(gradcheck(f, (w,), eps=h, raise_exception=False))</code></pre>
+ <p>这是确定性标量算例，不是训练轮次。实际 gradcheck 通常用 double；避免在不光滑处把失败误报为代码错误。<a href="https://docs.pytorch.org/docs/stable/generated/torch.autograd.gradcheck.html">PyTorch gradcheck</a> · <a href="https://docs.pytorch.org/docs/stable/notes/autograd.html#gradients-for-non-differentiable-functions">不可微点的梯度约定</a></p>
+ </details>`;
+ E("torch-cards").insertAdjacentElement("afterend",host);
+ const e=k=>E("fdg-"+k),fmt=v=>Math.abs(v)>=.001||!v?v.toFixed(4).replace(/\.?0+$/,""):v.toExponential(2);
+ const tx=(x,y,s,a="")=>`<text x="${x}" y="${y}" text-anchor="middle" ${a}>${s}</text>`;
+ const line=(x,y,X,Y,col,dash=false)=>`<line x1="${x}" y1="${y}" x2="${X}" y2="${Y}" stroke="var(--${col})" stroke-width="2" ${dash?'stroke-dasharray="4 4"':""}/>`;
+ const cap=v=>Math.min(1,Math.max(0,v)),ease=v=>v*v*(3-2*v);
+ const dot=(x,y,c,id)=>`<circle data-fdg-point="${id}" cx="${x}" cy="${y}" r="5" fill="var(--${c})"/>`;
+ let p=0,playing=false,start=0,raf=0;
+ function paint(){
+  const mode=e("mode").value, q=traceGradcheck(mode),i=Math.min(4,Math.floor(p)),sub=p===5?1:p%1,row=q.rows[i];
+  const fs=mode==="smooth"?v=>.5*(v*v-1.5)**2:v=>Math.max(0,v);
+  const local=i>=3,span=local?Math.max(row.h*1.85,.004):.37,[lo,hi]=[q.center-span,q.center+span];
+  const vals=Array.from({length:89},(_,j)=>{const x=lo+(hi-lo)*j/88;return [x,fs(x)];});
+  const yLo=Math.min(...vals.map(q=>q[1])),yHi=Math.max(...vals.map(q=>q[1])),range=yHi-yLo||1;
+  const at=(v,y)=>[65+408*(v-lo)/(hi-lo),209-166*((y-yLo)/range)];
+  const C=at(q.center,q.y);
+  const previous=i?Math.min(span*.93,q.rows[i-1].h):0,travel=ease(cap(sub/.68));
+  const radius=previous+(row.h-previous)*travel,L=at(q.center-radius,fs(q.center-radius)),R=at(q.center+radius,fs(q.center+radius));
+  const landed=sub>=.71,showTangent=mode!=="kink", guideDx=span*.68;
+  const A=at(q.center-guideDx,q.y-guideDx*q.exact),B=at(q.center+guideDx,q.y+guideDx*q.exact);
+  e("fixed").innerHTML=tx(264,17,(local?"局部放大 · ":"")+"两次前向沿同一条曲线")+
+    `<path d="M65 38V211H477" fill="none" stroke="var(--line)"/><polyline points="${vals.map(([x,y])=>at(x,y).join(",")).join(" ")}" stroke="var(--fine)" stroke-width="2.2" fill="none"/>`+
+    line(C[0],C[1],C[0],209,"line",true)+tx(264,230,"w = "+fmt(q.center)+"；横轴 ±"+fmt(span))+
+    (showTangent?line(...A,...B,"forward",true):"")+dot(...C,"forward","center")+
+    tx(657,18,"第 "+(i+1)+" 组 · ε = "+fmt(row.h),'font-weight="700"')+
+    [[50,"L(w − ε)",landed?fmt(row.A):"·"],[85,"L(w + ε)",landed?fmt(row.B):"·"],[130,"中心差分",landed?fmt(row.slope):"·"],[162,"PyTorch 反传",fmt(q.exact)],[204,"绝对差",landed?fmt(row.error):"·"]].map(([y,n,v])=>tx(620,y,n)+tx(766,y,v,'font-weight="700"')).join("")+
+    tx(657,239,mode==="kink"?"拐点没有同一条左右切线":"蓝色虚线：当前位置的切线")+
+    tx(420,262,"中心差分 = [L(w + ε) − L(w − ε)] / (2ε)");
+  e("flow").innerHTML=line(...L,...R,"backward")+dot(...L,"backward","minus")+dot(...R,"backward","plus");
+  const label="扰动 "+(i+1)+" / 5 · "+(landed?"对照梯度":"移动取样点");e("status").textContent=label;
+  e("note").textContent=mode==="kink"?"算例 L=ReLU(w)：左斜率 0、右斜率 1，中心差分一直是 0.5；PyTorch 在 0 采用 0。":mode==="near"?"如果 ε 大到跨过折点，割线会混入左边的平段；缩小 ε，两个点回到同一侧，差分才等于 1。":"平滑处，缩小 ε 通常让割线逼近切线；太小则可能受浮点相消影响。橙色两点是每次实际求值的位置。";
+  e("seek").value=p;e("seek").setAttribute("aria-valuetext",label);
+  e("play").textContent=playing?"暂停":p===5?"重播":p?"继续播放":"连续播放";
+ }
+ function stop(){playing=false;cancelAnimationFrame(raf);if(activeTimeline===stop)activeTimeline=null;if(host.isConnected)paint()}
+ function seek(v){stop();p=Math.min(5,Math.max(0,v));paint()}
+ function frame(ms){if(!host.isConnected)return stop();if(!start)start=ms-p*1280;p=Math.min((ms-start)/1280,5);paint();if(p===5)stop();else raf=requestAnimationFrame(frame)}
+ e("play").onclick=()=>{if(playing)return stop();if(matchMedia("(prefers-reduced-motion: reduce)").matches)return seek(5);activeTimeline?.();if(p===5)p=0;start=0;playing=true;activeTimeline=stop;paint();raf=requestAnimationFrame(frame)};
+ e("prev").onclick=()=>seek(Math.ceil(p)-1);e("next").onclick=()=>seek(Math.floor(p)+1);
+ e("seek").oninput=()=>seek(+e("seek").value);e("mode").onchange=()=>seek(0);
+ host.addEventListener("toggle",()=>{if(!host.open&&playing)stop()});paint();
+}
+
 function setupTorchStart(){
   const board=E("torch-cards");
   if(board.children.length)return;
@@ -16773,6 +16851,7 @@ function setupTorchStart(){
   setupChannelsLast();
   setupHalfScale();
   setupGradSlot();
+  setupGradcheck();
   torchCards.forEach((card,i)=>{
     const id="torch-card-"+i,article=document.createElement("article");
     article.className="torch-card";
