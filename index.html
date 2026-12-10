@@ -10044,11 +10044,12 @@ function setupResEpochs(el){
     E("res-epoch-panel").hidden=mode!=="epochs";
     E("res-spatial-panel").hidden=mode!=="spatial";
     E("res-order-panel").hidden=mode!=="order";
+    E("res-norm-panel").hidden=mode!=="norm";
     E("res-bottleneck-panel").hidden=mode!=="bottleneck";
     E("res-stack-panel").hidden=mode!=="stack";E("res-se-panel").hidden=mode!=="se";
-    E("res-scope-note").hidden=mode==="spatial"||mode==="order"||mode==="bottleneck"||mode==="stack"||mode==="se";
+    E("res-scope-note").hidden=mode==="norm"||mode==="spatial"||mode==="order"||mode==="bottleneck"||mode==="stack"||mode==="se";
     manual.hidden=mode!=="step";lead.hidden=mode!=="step";
-    ["step","epochs","spatial","order","bottleneck","stack","se"].forEach(name=>E("res-lens-"+name).setAttribute("aria-pressed",String(mode===name)));
+    ["step","epochs","spatial","order","norm","bottleneck","stack","se"].forEach(name=>E("res-lens-"+name).setAttribute("aria-pressed",String(mode===name)));
   };
   E("res-lens-step").onclick=()=>el.residualView("step");
   E("res-lens-epochs").onclick=()=>el.residualView("epochs");
@@ -10918,6 +10919,115 @@ function setupResidualMerge(){
   sync();
 }
 
+function residualNormTrace(pre,shift=0,gain=1,axis=0){
+  if(![0,3,-3].includes(shift)||![0,.5,1].includes(gain)||![0,1,2,3].includes(axis))throw RangeError("Invalid normalization example");
+  const x=[1,-2,3,.5].map(x=>x+shift),w=[.5,-.3,1.1,-.65].map(x=>x*gain),e=x.map((_,i)=>+(i===axis));
+  const add=(a,b)=>a.map((v,i)=>v+b[i]),mul=(a,b)=>a.map((v,i)=>v*b[i]),mean=a=>a.reduce((s,v)=>s+v,0)/a.length;
+  function norm(a){
+    const mu=mean(a),center=a.map(v=>v-mu),v=mean(mul(center,center)),std=Math.sqrt(v+1e-5),y=center.map(v=>v/std);
+    return {mu,v,std,y,back:g=>{
+      const g0=mean(g),gp=mean(mul(y,g));return g.map((v,i)=>(v-g0-y[i]*gp)/std);
+    }};
+  }
+  const n=norm(pre?x:add(x,mul(x,w))),f=mul(pre?n.y:x,w),sum=add(x,f),y=pre?sum:n.y;
+  const sumGrad=pre?e:n.back(e),skip=sumGrad,branch=pre?n.back(mul(w,sumGrad)):mul(w,sumGrad);
+  return {x,w,e,mu:n.mu,var:n.v,n:n.y,f,sum,y,sumGrad,skip,branch,dx:add(skip,branch)};
+}
+globalThis.NNlabResidualNorm=residualNormTrace;
+
+function setupResidualNorm(el){
+  E("res-lens-order").insertAdjacentHTML("afterend",'<button id="res-lens-norm" aria-pressed="false">LayerNorm · 放哪边</button>');
+  el.insertAdjacentHTML("beforeend",`<section class="sim-card tc-board" id="res-norm-panel" hidden aria-labelledby="rln-title">
+  <style>
+  #rln-graph text{font-size:11px}
+  #rln-graph .rln-title{font-size:15px}
+  #rln-graph .rln-grad{font-size:10px}
+  #rln-graph .rln-total{font-size:13px}
+  </style>
+  <header><div><span class="micro">RESIDUAL / NORMALIZATION ORDER</span><h3 id="rln-title">LayerNorm 放在哪，决定捷径能绕开什么</h3></div><span class="phase-tag" id="rln-stage"></span></header>
+  <div class="tc-options"><label>输入每项偏移<select id="rln-shift"><option value="0">不偏移</option><option value="3">+3</option><option value="-3">−3</option></select></label>
+  <label>主路强度<select id="rln-gain"><option value="1">F 原样</option><option value=".5">F 减半</option><option value="0">F 关闭</option></select></label>
+  <label>反传种子<select id="rln-axis"><option value="0">y₁</option><option value="1">y₂</option><option value="2">y₃</option><option value="3">y₄</option></select></label></div>
+  <svg id="rln-graph" class="tc-map avp-map" viewBox="0 0 864 263" role="img" aria-labelledby="rln-visual rln-alt"><title id="rln-visual">Pre-LN 与 Post-LN 的数据流和反传</title><desc id="rln-alt"></desc><g id="rln-rows"></g><g id="rln-flow" aria-hidden="true"></g></svg>
+  <p class="tc-calc" id="rln-note"></p>
+  <div class="tc-controls"><button id="rln-prev">上一步</button><button class="primary" id="rln-play">连续播放</button><button id="rln-next">下一步</button><label>进度 <input id="rln-seek" type="range" min="0" max="100" value="0" aria-label="归一化位置演示进度"></label></div>
+  <details class="stack-code"><summary>PyTorch 对照 · 同一向量和 F，对比 ∂yᵢ/∂x</summary><pre><code id="rln-code"></code></pre>
+  <p>单 token、4 个特征；LayerNorm 只跨这 4 项，方差除以 4，无仿射，ε = 10⁻⁵。F 是固定对角映射，不是注意力，也不是完整 Transformer。切换主路强度与偏移，不改变网络拓扑。<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.LayerNorm.html">LayerNorm</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.TransformerEncoderLayer.html">PyTorch norm_first</a></p></details></section>`);
+  const e=k=>E("rln-"+k),marks=[0,14,29,43,58,73,87,100],names=["同一输入","主路与捷径","主路变换","加法与归一化","写入输出","梯度到加法","分路求导","回到输入"];
+  const fmt=x=>Number(x.toFixed(3)).toString().replace("-","−");
+  const pack=v=>"["+v.map(fmt).join(", ")+"]";
+  const S=x=>Math.max(0,Math.min(1,x));let at=0,raf=0,running=false,start=0,data;
+  const text=(x,y,v,c="")=>`<text x="${x}" y="${y}" text-anchor="middle" class="${c}">${v}</text>`;
+  const row=(x,y,v,name,ready,style="")=>text(x-67,y+4,name)+v.map((n,i)=>`<g class="${style}" transform="translate(${x-25+i*43} ${y})"><rect x="-20" y="-11" width="40" height="22" rx="4"/>${text(0,4,ready?fmt(n):"·")}</g>`).join("");
+  const tracks=(j,m)=>{
+    const B=j*432,M=B+155,K=B+348;return [
+      [0,1,M+39,48,M+39,82,m.x,false],[0,j?2:3,M+72,48,K,j?116:150,m.x,true],
+      [1,2,M+39,82,M+39,116,j?m.f:m.n,false],
+      [2,3,M+39,116,M+39,150,j?m.sum:m.f,false],
+      [3,4,M+39,150,M+39,185,j?m.y:m.sum,false],
+      [4,5,M,185,j?M:M+2,j?116:150,m.e,true],
+      [5,6,j?M:M+2,j?116:150,K,223,m.sumGrad,true],
+      [5,6,j?M:M+2,j?116:150,M,223,m.sumGrad,false],
+      [6,7,K,223,M+32,249,m.skip,true],[6,7,M,223,M+10,249,m.branch,false]];
+  };
+  function build(){
+    const sh=+e("shift").value,g=+e("gain").value,a=+e("axis").value;
+    data=[residualNormTrace(true,sh,g,a),residualNormTrace(false,sh,g,a)];
+    e("code").textContent=`import torch
+from torch import nn
+ln = nn.LayerNorm(4, elementwise_affine=False).double()
+w = torch.tensor(${JSON.stringify(data[0].w)}, dtype=torch.float64)
+for pre in (True, False):
+    x = torch.tensor(${JSON.stringify(data[0].x)}, dtype=torch.float64, requires_grad=True)
+    y = x + w * ln(x) if pre else ln(x + w * x)
+    y[${a}].backward()
+    print("Pre" if pre else "Post", y.detach(), x.grad)`;
+  }
+  function paint(){
+    const stage=marks.findLastIndex(x=>at>=x),readout=stage>=5;
+    e("stage").textContent=String(stage+1).padStart(2,"0")+" / 08 · "+names[stage];
+    e("seek").value=Math.floor(at);e("seek").setAttribute("aria-valuetext",names[stage]);
+    e("rows").innerHTML=data.map((m,j)=>{
+      const B=j*432,M=B+155,K=B+348;
+      const names=j?["x","F(x)","x + F","LN","y"]:["x","LN","F(LN)","x + F","y"];
+      const vals=j?[m.x,m.f,m.sum,m.n,m.y]:[m.x,m.n,m.f,m.sum,m.y];
+      const route=j?116:150;
+      return `<g><rect x="${B+8}" y="4" width="416" height="253" rx="8" fill="none" style="stroke:var(--line,#ccc);stroke-width:1"/>`+
+       text(B+216,23,j?"POST-LN · 先加，再归一化":"PRE-LN · 主路先归一化","avp-accent rln-title")+
+       `<path d="M ${M+121} 48 C ${K} 48 ${K} 60 ${K} 92 L ${K} ${route} H ${M+108}" fill="none" stroke="currentColor" stroke-dasharray="4 4" opacity=".25"/>`+
+       text(K,78,"恒等捷径")+text(K,route-12,"x 原样抵达 +","avp-accent")+
+       text(K,169,stage>=2?"μ "+fmt(m.mu)+" / σ² "+fmt(m.var):"归一化只看 4 项")+
+       vals.map((v,i)=>row(M,48+i*34+(i===4?1:0),v,names[i],stage>=i,i===4?"avp-sel":"")).join("")+
+       (readout?text(B+216,212,"∂yᵢ/∂(加法结果) = "+pack(m.sumGrad),"avp-accent rln-grad"):"")+
+       (stage>=6?text(B+112,232,"主路 "+pack(m.branch),"rln-grad")+text(B+318,232,"捷径 "+pack(m.skip),"rln-grad"):"")+
+       (stage>=7?text(B+216,251,"∂yᵢ/∂x = "+pack(m.dx),"avp-grad avp-accent rln-total"):"")+"</g>";
+    }).join("");
+    const tiles=(j,m)=>tracks(j,m).flatMap(([a,b,x,y,X,Y,v,skip],q)=>{
+      if(at<=marks[a]||at>=marks[b])return [];
+      const t=S((at-marks[a])/(marks[b]-marks[a])),z=t*t*(3-2*t),alpha=Math.sin(Math.PI*t)**.28;
+      return v.map((n,i)=>{
+       const jx=x+(X-x)*z+(i-1.5)*20,jy=y+(Y-y)*z-(skip?10:0)*Math.sin(Math.PI*z);
+       return `<g data-norm-token="${j}-${q}-${i}" class="${a>=4?"avp-grad":"avp-sel"}" opacity="${alpha}" transform="translate(${jx} ${jy})"><rect x="-13" y="-9" width="26" height="18" rx="3"/><text x="0" y="4" text-anchor="middle" style="font-size:9px">${fmt(n)}</text></g>`;
+      });
+    }).join("");
+    e("flow").innerHTML=data.map((m,j)=>tiles(j,m)).join("");
+    const msgs=["四项一起进主路和捷径；换输入偏移，看看哪一侧的输出保留它。","青色数值沿两条路径移动；捷径不做任何计算。","Pre-LN 用归一化后的特征算 F；Post-LN 直接拿原输入算 F。","两侧都逐项相加；只有 Post-LN 把这个和送进 LayerNorm。","输出形状都不变，值和梯度路线不同。","反传 yᵢ 给单位种子。Pre-LN 原样给加号；Post-LN 必须先经过 LayerNorm。","到达加法的梯度分给主路与捷径。Post-LN 的两条路都收到被归一化耦合过的梯度。","Pre-LN 的捷径保留单位梯度；Post-LN 的捷径也越不过末端 LayerNorm。关掉 F，可单独检查这条差别。"];
+    e("note").textContent=msgs[stage];e("alt").textContent=msgs[stage]+(stage>=7?" Pre-LN "+pack(data[0].dx)+"；Post-LN "+pack(data[1].dx):"");
+    e("play").textContent=running?"暂停":at>=100?"从头播放":"连续播放";e("play").setAttribute("aria-pressed",String(running));
+  }
+  const pause=()=>{running=false;cancelAnimationFrame(raf);paint()};
+  const seek=p=>{running=false;cancelAnimationFrame(raf);at=p;paint()};
+  function tick(now){if(!running)return;at=Math.min(100,(now-start)/62);if(at>=100){running=false;paint();return}paint();raf=requestAnimationFrame(tick)}
+  e("play").onclick=()=>{if(running)return pause();if(matchMedia("(prefers-reduced-motion: reduce)").matches)return seek(at>=100?0:100);
+   if(at>=100)at=0;running=true;activeTimeline=pause;start=performance.now()-at*62;paint();raf=requestAnimationFrame(tick)};
+  e("seek").onpointerdown=pause;e("seek").oninput=()=>seek(+e("seek").value);
+  e("prev").onclick=()=>seek([...marks].reverse().find(p=>p<at-.1)??0);
+  e("next").onclick=()=>seek(marks.find(p=>p>at+.1)??100);
+  e("shift").onchange=e("gain").onchange=e("axis").onchange=()=>{build();seek(0)};
+  E("res-lens-norm").onclick=()=>el.residualView("norm");
+  build();paint();
+}
+
 function setupResidualLab(){
   const el=E("resnet-lab");
   const stages=["输入","两条支路","相加","激活与损失","拆开梯度","梯度汇总","参数更新"];
@@ -10975,6 +11085,7 @@ function setupResidualLab(){
   setupResEpochs(el);
   setupResSpatial(el);
   setupResOrder(el);
+  setupResidualNorm(el);
   setupResBottleneck(el);
   setupResStack(el);
   setupResSE(el);
