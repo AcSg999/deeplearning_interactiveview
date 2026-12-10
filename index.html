@@ -8418,6 +8418,110 @@ function traceCam(c,useBias){
   const heat=products[0].map((v,i)=>v+products[1][i]),avg=x=>x.reduce((a,b)=>a+b,0)/x.length;
   return {maps,channels,weights,bias,products,heat,pooled:channels.map(avg),raw:avg(heat),logit:avg(heat)+bias};
 }
+// Compare a categorical head to independent binary labels on common logits.
+function cnnHeadCoupling(value=3, index=0, other=1){
+  const z=[other,other,-1.8];z[index]=value;
+  const max=Math.max(...z), g=z.map(x=>Math.exp(x-max)),den=g.reduce((a,b)=>a+b,0);
+  const p=g.map(x=>x/den),sigmoid=z.map(x=>1/(1+Math.exp(-x))), y=[1,1,0], target=index;
+  const ce=max+Math.log(den)-z[target],
+    per=z.map((x,j)=>Math.max(x,0)-x*y[j]+Math.log1p(Math.exp(-Math.abs(x)))),
+    dce=p.map((v,j)=>v-Number(j===target)),dbce=sigmoid.map((v,j)=>v-y[j]);
+  return {z,p,sigmoid,y,ce,per,bce:per.reduce((a,b)=>a+b,0),dce,dbce,target};
+}
+globalThis.NNlabHeadCoupling=cnnHeadCoupling;
+function mountHeadCoupling(anchor){
+  const d=document.createElement("details");d.id="hc-detail";d.className="stack-code";
+  d.innerHTML=`<summary>进阶动画 · 同一张图有猫也有狗：该用 Softmax 还是 Sigmoid？</summary>
+  <section id="hc-board" class="sim-card tc-board">
+    <header><div><span class="micro">CNN / CLASSIFICATION HEAD</span><h3>只能三选一，还是可以同时存在？</h3></div><span id="hc-badge" class="phase-tag"></span></header>
+    <div class="tc-options"><label>改变哪项 <select id="hc-index"><option value="0">猫的 logit</option><option value="1">狗的 logit</option></select></label>
+    <label>另一项的 logit <select id="hc-other"><option value="1">+1</option><option value="-1">−1</option><option value="2">+2</option></select></label></div>
+    <svg id="hc-svg" class="tc-map" style="display:block;margin-inline:auto;max-width:930px;max-height:310px"
+      viewBox="0 0 860 277" role="img" aria-labelledby="hc-title hc-desc"><title id="hc-title">同样三个 logits；Softmax 一根总预算，Sigmoid 每项有独立刻度</title><desc id="hc-desc"></desc>
+      <g id="hc-sheet"></g><g id="hc-tokens" aria-hidden="true"><g data-hc-token="soft"></g><g data-hc-token="sig"></g></g>
+    </svg>
+    <p class="tc-calc" id="hc-note" aria-live="polite"></p>
+    <div class="tc-controls"><button id="hc-prev">上一步</button><button id="hc-play" class="primary">连续播放</button><button id="hc-next">下一步</button>
+      <label>进度 <input id="hc-seek" type="range" min="0" max="100" value="0"><output></output></label></div>
+    <p class="sim-note">固定特征分数，只对比输出头，不做训练。CE 设为被单选的类别，BCE 的目标为猫、狗同时存在。两个损失的数值不用于比谁更好。</p>
+  </section><details class="sim-card"><summary>PyTorch 对照 · 同一组 logits 的概率、损失与梯度</summary><pre id="hc-code"></pre>
+    <p><a href="https://docs.pytorch.org/docs/2.12/generated/torch.nn.CrossEntropyLoss.html">CrossEntropyLoss</a> · <a href="https://docs.pytorch.org/docs/2.12/generated/torch.nn.BCEWithLogitsLoss.html">BCEWithLogitsLoss</a>。两者都直接接 logits，不先过 Softmax 或 Sigmoid。</p>
+  </details>`;
+  anchor.before(d);
+  const e=k=>E("hc-"+k),labels=["猫","狗","自行车"],colors=["#47686b","#9a593c","#777260"],X=[378,537,696],
+    Z=["z₀","z₁","z₂"],pct=x=>(x*100).toFixed(1)+"%",fmt=x=>Number(x.toFixed(4)).toString().replace("-","−");
+  const clip=x=>Math.max(0,Math.min(1,x)),mix=(a,b,t)=>a+(b-a)*t,rm=matchMedia("(prefers-reduced-motion: reduce)");
+  let index=0,answer;
+  function rect(x,y,w,h,c,r=3,key=""){
+    return `<rect x="${x}" y="${y}" width="${Math.max(0,w)}" height="${h}" rx="${r}" style="fill:${c};stroke:none" ${key}></rect>`;
+  }
+  function tile(x,y,n,ink="var(--ink)",anchor="middle",sz=14){
+    return `<text x="${x}" y="${y}" text-anchor="${anchor}" font-size="${sz}" style="fill:${ink}">${n}</text>`;
+  }
+  function packet(i,x,y,label,on,ink){
+    const g=e("tokens").children[i];
+    g.setAttribute("transform",`translate(${x.toFixed(1)} ${y.toFixed(1)})`);
+    g.setAttribute("opacity",on?1:0);
+    if(g.dataset.mark!==label+ink){
+      g.innerHTML=rect(-29,-10,58,20,ink)+tile(0,4,label,"#fff","middle",12);
+      g.dataset.mark=label+ink;
+    }
+  }
+  function render(k){
+    index=k;
+    const sel=+e("index").value,other=+e("other").value,otherLabel=1-sel;
+    const t=clip((k-18)/70), u0=clip(k/19),u=rm.matches?(u0>=.65?1:0):u0*u0*(3-2*u0);
+    const q=answer=cnnHeadCoupling(mix(-1,3,t),sel,other),orig=cnnHeadCoupling(-1,sel,other);
+    const top=X.map((x,j)=>rect(x-70,7,140,39,j===sel?"var(--wash)":"var(--surface)")+
+      tile(x,31,`${labels[j]} · ${Z[j]} = ${fmt(q.z[j])}`)).join("");
+    const guide=`<path d="M${X[sel]} 48V57L207 74M${X[sel]} 48V175" style="fill:none;stroke:#81847e;stroke-dasharray:3 5"></path>`;
+    let pos=309;
+    const budget=rect(309,86,455,20,"var(--wash)")+
+      q.p.map((v,j)=>{const x=pos;pos+=v*455;return rect(x,86,v*455,20,colors[j],0,`data-hc-soft="${j}"`)}).join("");
+    const softText=X.map((x,j)=>tile(x,128,labels[j]+" "+pct(q.p[j]),colors[j])+tile(x,148,"梯度 "+fmt(q.dce[j]),"var(--ink-2)")).join("");
+    const independent=X.map((x,j)=>rect(x-63,184,126,14,"var(--wash)")+
+      rect(x-63,184,q.sigmoid[j]*126,14,colors[j],2,`data-hc-sig="${j}"`)+
+      tile(x,223,labels[j]+" "+pct(q.sigmoid[j]),colors[j])+tile(x,245,"梯度 "+fmt(q.dbce[j]),"var(--ink-2)")).join("");
+    e("sheet").innerHTML=top+guide+budget+softText+independent+
+      tile(20,97,"Softmax · 共享 100%","var(--ink)","start",17)+
+      tile(20,120,"单选标签：只有"+labels[sel],"var(--ink-2)","start")+
+      tile(20,145,"CE 梯度 = p − one-hot","var(--ink-2)","start",12)+
+      tile(20,193,"Sigmoid · 独立刻度","var(--ink)","start",17)+
+      tile(20,216,"多标签：猫 + 狗","var(--ink-2)","start")+
+      tile(20,242,"BCE 梯度 = p − y","var(--ink-2)","start",12)+
+      tile(764,268,"每条独立概率刻度 0 → 100%","var(--ink-2)","end",12);
+    packet(0,mix(X[sel],208,u),mix(49,75,u),Z[sel],k>0&&k<=19,colors[sel]);
+    packet(1,X[sel],mix(49,172,u),Z[sel],k>0&&k<=19,colors[sel]);
+    const old=pct(orig.p[otherLabel]),curr=pct(q.p[otherLabel]),fixed=pct(q.sigmoid[otherLabel]);
+    const msg=k<=18?`只改${labels[sel]}的分数。它会进入 Softmax 的公共分母；在 Sigmoid 中只到自己的那条刻度。`:
+      `没改${labels[otherLabel]}的 logit：Softmax 概率 ${old} → ${curr}，Sigmoid 仍是 ${fixed}。`;
+    if(e("note").textContent!==msg)e("note").textContent=msg;
+    e("desc").textContent=msg;
+    e("badge").textContent=k===100?"对照完成":k<=18?"追踪分数去向":"只调一个 logit";
+    e("code").textContent=`import torch
+import torch.nn.functional as F
+
+z = torch.tensor(${JSON.stringify(q.z.map(x=>+x.toFixed(8)))}, dtype=torch.float64,
+                 requires_grad=True)
+# 两种不同的标签语义：单选一类 vs. 猫与狗可同时存在。
+ce = F.cross_entropy(z[None, :], torch.tensor([${sel}]))
+y = z.new_tensor([1, 1, 0])
+bce = F.binary_cross_entropy_with_logits(z, y, reduction="sum")
+print(z.softmax(dim=0), torch.autograd.grad(ce, z)[0])
+print(z.sigmoid(), torch.autograd.grad(bce, z)[0])
+`;
+  }
+  const t=connectTimeline({prefix:"hc",playId:"hc-play",prevId:"hc-prev",nextId:"hc-next",position:()=>index,
+    end:()=>100,interval:63,render,label:()=>e("badge").textContent,
+    onStart:()=>{if(e("board").getBoundingClientRect().bottom>innerHeight)framePlayback(e("board"))}});
+  const beats=[0,12,18,35,53,70,88,100];
+  e("prev").onclick=()=>t.seek(beats.findLast(k=>k<index)??0);
+  e("next").onclick=()=>t.seek(beats.find(k=>k>index)??100);
+  e("index").onchange=e("other").onchange=()=>t.seek(0);
+  d.addEventListener("toggle",()=>{if(!d.open)t.pause()});
+  render(0);return t;
+}
+
 function setupCamLab(){
   const panel=E("cam-player"),detail=E("cam-detail");
   panel.innerHTML='<header class="stack-head"><div><span class="micro">GAP / CLASS ACTIVATION MAP</span>'+
@@ -8691,16 +8795,17 @@ function setupCnnHead(){
   const t=connectTimeline({prefix:"head",playId:"head-play",prevId:"head-prev",nextId:"head-next",
     position:()=>frame,end:()=>steps.length-1,render:paint,label:i=>steps[i],interval:1040,
     onStart:()=>{if(E("cnn-head-player").getBoundingClientRect().bottom>innerHeight)framePlayback(E("cnn-head-player"))}});
+  const coupling=mountHeadCoupling(E("cam-detail"));
   const cam=setupCamLab(),gradCam=setupGradCamLab();
   E("head-steps").onclick=e=>{const b=e.target.closest("[data-head-stage]");if(b)t.seek(+b.dataset.headStage)};
   for(const id of ["head-shape","head-batch","head-swap","head-target"])E(id).onchange=()=>{
     size=E("head-shape").value;sample=Number(E("head-batch").value);swap=E("head-swap").value==="1";target=+E("head-target").value;
     s=traceCnnHead(size,sample,swap);t.seek(frame);code();
   };
-  E("lens-stack").onclick=()=>{t.pause();cam.pause();gradCam.pause();setupCnnStack();E("lens-stack").focus()};
-  E("lens-pool").onclick=()=>{t.pause();cam.pause();gradCam.pause();setupPoolGrad();E("lens-pool").focus()};
-  E("lens-mean").onclick=()=>{t.pause();cam.pause();gradCam.pause();setupLossMean();E("lens-mean").focus()};
-  E("lens-stable").onclick=()=>{t.pause();cam.pause();gradCam.pause();setupCnnStable();E("lens-stable").focus()};
+  E("lens-stack").onclick=()=>{t.pause();cam.pause();gradCam.pause();coupling.pause();setupCnnStack();E("lens-stack").focus()};
+  E("lens-pool").onclick=()=>{t.pause();cam.pause();gradCam.pause();coupling.pause();setupPoolGrad();E("lens-pool").focus()};
+  E("lens-mean").onclick=()=>{t.pause();cam.pause();gradCam.pause();coupling.pause();setupLossMean();E("lens-mean").focus()};
+  E("lens-stable").onclick=()=>{t.pause();cam.pause();gradCam.pause();coupling.pause();setupCnnStable();E("lens-stable").focus()};
   paint(0);code();
 }
 
