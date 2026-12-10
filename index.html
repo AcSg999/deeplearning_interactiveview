@@ -5386,6 +5386,137 @@ print(branch.flatten(), (x + branch).flatten())`;
   detail.ontoggle=()=>{if(!detail.open&&on)pause()};
   rebuild();draw();return {pause};
 }
+// Compare repeated same-width windows on identical input; each new layer
+// applies its own boundary rule, not just the first layer.
+function tracePaddingPosition(n=9, asymmetric=false, depth=5, input=null){
+  if(!Number.isInteger(n)||n<3||n>20||!Number.isInteger(depth)||depth<1||depth>8||
+     (input&&(!Array.isArray(input)||input.length!==n||!input.every(Number.isFinite))))throw RangeError("padding-position demo");
+  const k=asymmetric?[.5,.375,.125]:[.25,.5,.25], make=(wrap)=>{
+    const rows=[input?input.slice():Array(n).fill(1)],terms=[];
+    for(let t=0;t<depth;t++){
+      const prev=rows.at(-1),taps=prev.map((_,i)=>k.map((w,j)=>{
+        const cell=i+j-1,source=wrap?(cell+n)%n:cell;
+        const v=prev[source]??0;
+        return {cell,source:source<0||source>=n?null:source,v,w,product:v*w};
+      }));
+      terms.push(taps);rows.push(taps.map(a=>a.reduce((s,p)=>s+p.product,0)));
+    }
+    return {rows,terms};
+  };
+  return {n,k,depth,zero:make(false),circular:make(true)};
+}
+globalThis.NNlabPaddingPosition=tracePaddingPosition;
+function mountPaddingPosition(anchor){
+  const host=document.createElement("details");
+  host.id="pz-detail";host.className="stack-code";
+  host.innerHTML=`<summary>进阶 · 原图每格都一样，卷积怎么知道边界在哪？</summary>
+   <section id="pz-board" class="epoch-panel" aria-labelledby="pz-title">
+    <header class="stack-head"><div><span class="micro">CNN / POSITION FROM PADDING</span>
+      <h3 id="pz-title">从边缘传到中间</h3></div>
+      <div class="head-controls"><label>追踪位置 <select id="pz-pick"></select></label>
+       <label>共享卷积核 <select id="pz-k"><option value="0">对称 · ¼, ½, ¼</option><option value="1">左重 · ½, ⅜, ⅛</option></select></label>
+       <span class="phase-tag" id="pz-badge"></span></div></header>
+    <svg id="pz-graph" viewBox="0 0 940 288" role="img" aria-labelledby="pz-svg-title pz-desc" style="width:100%;max-height:314px;display:block">
+     <title id="pz-svg-title">每层窗口的三个加权值，比较补零和循环填充</title><desc id="pz-desc"></desc>
+     <defs><pattern id="pz-stripe" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="7" height="7" fill="var(--surface)"/><path d="M0 0V7" stroke="var(--line)" stroke-width="2"/></pattern></defs>
+     <g id="pz-sheet"></g><g id="pz-tokens" aria-hidden="true"><g></g><g></g><g></g><g></g><g></g><g></g></g>
+    </svg>
+    <p id="pz-note" class="head-detail" style="min-height:2.6em;margin-block:.35em"></p>
+    <div class="tc-controls"><button id="pz-prev">上一步</button><button id="pz-play" class="primary">连续播放</button><button id="pz-next">下一步</button>
+      <label>进度 <input id="pz-seek" type="range" min="0" max="120" value="0"><output></output></label></div>
+    <p class="sim-note">每层步幅都是 1，宽度始终是 9，窗口从上一层取三格。补零能留下距边界的线索；对称核不能区分互为镜像的位置。循环填充保留的是循环平移对称性。本例只算前向，不训练。</p>
+   </section><details class="sim-card"><summary>PyTorch 对照 · 同一个核，用每层输出继续算</summary><pre id="pz-code"><code></code></pre>
+    <p><a href="https://openaccess.thecvf.com/content_CVPR_2020/papers/Kayhan_On_Translation_Invariance_in_CNNs_Convolutional_Layers_Can_Exploit_Absolute_CVPR_2020_paper.pdf">Kayhan &amp; van Gemert · CVPR 2020</a> · 本例用定值输入隔离边界效应，不是论文的分类训练实验。<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Conv1d.html">PyTorch Conv1d</a></p></details>`;
+  anchor.before(host);
+  const e=k=>E("pz-"+k),rm=matchMedia("(prefers-reduced-motion: reduce)"),cold="#47686b",warm="#925237";
+  const x0=269,d=55,start=190,box=48,X=j=>x0+d*j;
+  const clip=x=>Math.min(1,Math.max(0,x)), mix=(a,b,t)=>a+(b-a)*t;
+  const fmt=x=>String(+(x.toFixed(6))).replace("-","−");
+  const rect=(x,y,w,h,ink,st="none",a="")=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" fill="${ink}" stroke="${st}" ${a}/>`;
+  const tt=(x,y,n,size=14,color="var(--ink)",at="middle",bold=false)=>`<text x="${x}" y="${y}" text-anchor="${at}" font-size="${size}" fill="${color}"${bold?' font-weight="650"':''}>${n}</text>`;
+  const path=(x,y,X,Y,ink="#a2a39a",dash="")=>`<path d="M${x} ${y}L${X} ${Y}" stroke="${ink}" fill="none" stroke-dasharray="${dash}"/>`;
+  e("pick").innerHTML=Array.from({length:9},(_,j)=>`<option value="${j}" ${j===4?"selected":""}>第 ${j+1} 格${j===4?" · 中央":j===0?" · 左边缘":j===8?" · 右边缘":""}</option>`).join("");
+  let at=0,q=tracePaddingPosition();
+  const colors=[warm,cold];
+  function grid(row,pick,y,color,old,fade){
+    return row.map((v,j)=>{
+      const heat=(1-(old?mix(old[j],v,fade):v));
+      return rect(X(j)-box/2,y,box,31,"var(--surface)",j===pick?color:"var(--line)")+
+        rect(X(j)-box/2+1,y+1,box-2,29,color,"none",`opacity="${clip(heat*1.18).toFixed(3)}"`)+
+        tt(X(j),y+21,old&&fade!==1?"·":String(+v.toFixed(j===pick?5:3)),j===pick?11:12,"var(--ink)","middle",j===pick);
+    }).join("");
+  }
+  function render(step){
+    at=step;
+    const ti=Math.min(4,Math.floor(step/24)),p=(step-ti*24)/24,
+      j=+e("pick").value, seen=p>=.70,fr=clip((p-.12)/.56),u=fr*fr*(3-2*fr);
+    let html="";
+    const notes=[];
+    for(let s=0;s<2;s++){
+      const Q=s?q.circular:q.zero,ink=colors[s],y=10+119*s,from=Q.rows[ti],to=Q.rows[ti+1],a=Q.terms[ti][j];
+      html+=tt(start,y+20,s?"循环填充":"补 0",15,ink,"end",true)+
+        tt(start,y+85,"第 "+(ti+1)+" 层 →",12,"var(--ink-2)","end")+
+        grid(from,j,y,ink,null,1)+grid(to,j,y+64,ink,from,seen?1:0);
+      for(const t of [a[0],a[1],a[2]]){
+        const x=X(t.cell);
+        if(t.cell<0||t.cell>=q.n)
+          html+=rect(x-box/2,y,box,31,s?"var(--surface)":"url(#pz-stripe)",ink)+tt(x,y+21,s?fmt(t.v):"0",13,ink);
+        html+=path(x,y+34,X(j),y+61,ink,"3 4");
+      }
+      html+=tt(918,y+21,"上层输入",12,"var(--ink-2)","end")+
+        tt(918,y+84,seen?"输出 "+fmt(to[j]):"逐项加权",13,ink,"end",true);
+      for(let i=0;i<3;i++){
+        const t=a[i],g=e("tokens").children[s*3+i],x=X(t.cell),target=X(j)+(i-1)*26;
+        g.setAttribute("transform",`translate(${mix(x,target,u).toFixed(2)} ${mix(y+24,y+59,u).toFixed(2)})`);
+        g.setAttribute("opacity",!rm.matches&&p>.12&&p<.69?"1":"0");
+        const val=fmt(t.product);
+        if(g.dataset.label!==val){
+          g.innerHTML=rect(-23,-9,46,18,ink)+tt(0,4,val,10,"white");g.dataset.label=val;
+        }
+      }
+      notes.push(a.map(t=>fmt(t.product)).join(" + ")+" = "+fmt(to[j]));
+    }
+    html+=tt(start,270,"补零影响已到",13,"var(--ink-2)","end");
+    for(let j0=0;j0<q.n;j0++){
+      let first=q.zero.rows.findIndex(row=>row[j0]!==1);
+      const active=first>0&&first<=ti+Number(seen),x=X(j0);
+      html+=rect(x-box/2,252,box,25,active?"#ead9ca":"var(--surface)",j0===j?warm:"var(--line)")+
+        tt(x,270,active?"L"+first:"·",12,active?"#683722":"var(--ink-2)");
+    }
+    e("sheet").innerHTML=html;
+    const first=q.zero.rows.findIndex(row=>row[j]!==1),changed=first>0&&first<=ti+Number(seen);
+    const msg=seen?
+      `第 ${j+1} 格 · 补零 ${notes[0]}；循环 ${notes[1]}。${changed?`这格在第 ${first} 层第一次偏离 1。`:"边界影响还未到这格。"}`:
+      "移动的标签携带三个「输入值 × 核权重」。向下一层同列汇入后，三个数相加写成一个格。";
+    if(e("note").textContent!==msg)e("note").textContent=msg;
+    e("desc").textContent=msg;
+    e("badge").textContent=step===120?"五层走完":`第 ${ti+1} / 5 层`;
+  }
+  const snaps=[0,18,24,42,48,66,72,90,96,114,120];
+  const t=connectTimeline({prefix:"pz",playId:"pz-play",prevId:"pz-prev",nextId:"pz-next",position:()=>at,end:()=>120,interval:62,render,label:()=>e("badge").textContent,
+    onStart:()=>{if(e("board").getBoundingClientRect().bottom>innerHeight)framePlayback(e("board"))}});
+  function change(){
+    q=tracePaddingPosition(9,e("k").value==="1");
+    e("code").firstElementChild.textContent=`import torch
+from torch.nn import functional as F
+
+w = torch.tensor([${q.k}], dtype=torch.float64).reshape(1, 1, 3)
+zero = circ = torch.ones((1, 1, 9), dtype=torch.float64)
+for layer in range(1, 6):
+    zero = F.conv1d(zero, w, padding=1)
+    circ = F.conv1d(F.pad(circ, (1, 1), mode="circular"), w)
+    print(layer, zero.flatten().tolist(), circ.flatten().tolist())
+`;
+    t.seek(0);
+  }
+  e("prev").onclick=()=>t.seek(snaps.findLast(x=>x<at)??0);
+  e("next").onclick=()=>t.seek(snaps.find(x=>x>at)??120);
+  e("k").onchange=change;e("pick").onchange=()=>t.seek(at);
+  host.addEventListener("toggle",()=>{if(!host.open)t.pause()});change();
+  return t;
+}
+
 function setupPaddingLab(){
   const host=E("cnn-padding");
   host.innerHTML=samplingTabs("padding")+'<section class="pad-sheet" id="pad-player" aria-labelledby="pad-title">'+
@@ -5464,11 +5595,12 @@ function setupPaddingLab(){
   }
   E("pad-kernel").onchange=E("pad-mode").onchange=choose;
   const copies=setupPaddingCopies(),windowFold=setupWindowFold(),convMatmul=setupConvMatmul(),convInputGrad=setupConvInputGrad(),sameResidual=setupSameResidual();
+  const positionLab=mountPaddingPosition(E("pdc-detail"));
   E("pad-edge").onclick=()=>t.seek(data.frames.length-1);
-  E("lens-sampling").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();sameResidual.pause();setupSamplingLab();E("lens-sampling").focus()};
-  E("lens-coverage").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();sameResidual.pause();setupCoverageLab();E("lens-coverage").focus()};
-  E("lens-transpose").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();sameResidual.pause();setupTransposeConv();E("lens-transpose").focus()};
-  E("lens-fit").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();sameResidual.pause();setupFirstFit();E("lens-fit").focus()};
+  E("lens-sampling").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();sameResidual.pause();positionLab.pause();setupSamplingLab();E("lens-sampling").focus()};
+  E("lens-coverage").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();sameResidual.pause();positionLab.pause();setupCoverageLab();E("lens-coverage").focus()};
+  E("lens-transpose").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();sameResidual.pause();positionLab.pause();setupTransposeConv();E("lens-transpose").focus()};
+  E("lens-fit").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();sameResidual.pause();positionLab.pause();setupFirstFit();E("lens-fit").focus()};
   render(0);writeSnippet();
 }
 // With no padding: stride advances the anchor; dilation spaces taps relative to it.
