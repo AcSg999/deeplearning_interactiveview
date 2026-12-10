@@ -3439,6 +3439,125 @@ function lstmBackwardTrace(intervene=false){
     gh=prevH;gc=prevC;return r;
   });
 }
+// Isolate the memory route of a one-unit LSTM from its read/write feedback.
+// h0 is an independent constant; only the g gate receives recurrent input.
+function lstmPathTrace(f=.9,w=-1.4){
+  const i=.65,o=.8,inputs=[.35,-.25,.5,-.45],c=[.6],h=[0],rows=[];
+  for(const [j,x] of inputs.entries()){
+    const g=Math.tanh(x+w*h[j]),keep=f*c[j],write=i*g;
+    c.push(keep+write);h.push(o*Math.tanh(c[j+1]));
+    const feedback=j===0?0:i*(1-g*g)*w*o*(1-Math.tanh(c[j])**2);
+    rows.push({x,g,keep,write,feedback,local:f+feedback});
+  }
+  const full=[0,0,0,0,1],direct=[0,0,0,0,1];
+  for(let j=3;j>=0;j--){
+    const q=rows[j];q.upstream=full[j+1];q.straight=q.upstream*f;
+    q.bypass=q.upstream*q.feedback;full[j]=q.straight+q.bypass;direct[j]=direct[j+1]*f;
+  }
+  return {f,w,i,o,inputs,c,h,rows,full,direct};
+}
+globalThis.NNlabLstmPaths=lstmPathTrace;
+function mountLstmPaths(host){
+  const detail=document.createElement("details");
+  detail.id="lp-detail";detail.className="stack-code";
+  detail.innerHTML=`<summary>进阶动画 · 遗忘门接近 1，梯度就一定保得住吗？</summary>
+  <section id="lp-board" class="sim-card tc-board">
+    <header><div><span class="micro">LSTM / DIRECT PATH VS TOTAL GRADIENT</span><h3>同一份梯度，走直线和绕路</h3></div><span class="phase-tag" id="lp-badge"></span></header>
+    <div class="tc-options"><label>遗忘门 f <select id="lp-f"><option value=".9">0.90</option><option value=".55">0.55</option></select></label>
+    <label>隐藏反馈权重 <select id="lp-w"><option value="-1.4">−1.4 · 抵消</option><option value="0">0 · 无绕路</option><option value="1.0">+1.0 · 同向</option></select></label></div>
+    <svg id="lp-svg" class="tc-map" style="width:100%;max-width:930px;max-height:300px;margin-inline:auto;display:block"
+        viewBox="0 0 850 265" role="img" aria-labelledby="lp-title lp-desc">
+      <title id="lp-title">从 c₄ 回到 c₀：蓝色直路，赭色反馈支路；每步相加</title><desc id="lp-desc"></desc>
+      <defs><marker id="lp-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#808280"/></marker></defs>
+      <g id="lp-scenes"></g><g id="lp-tokens" aria-hidden="true"><g data-lp-token="0"></g><g data-lp-token="1"></g></g>
+    </svg>
+    <p class="tc-calc" id="lp-note" aria-live="polite"></p>
+    <div class="tc-controls"><button id="lp-prev">上一步</button><button class="primary" id="lp-play">连续播放</button><button id="lp-next">下一步</button>
+      <label>进度 <input id="lp-seek" type="range" min="0" max="100" value="0"><output></output></label></div>
+    <p class="sim-note">一维单元，令 L=c₄、独立固定 h₀=0。只让 h 反馈到候选写入 g。这是固定参数的反传，不是训练。<a href="https://docs.pytorch.org/docs/2.12/generated/torch.nn.LSTMCell.html">PyTorch LSTMCell</a></p>
+  </section>
+  <details class="sim-card"><summary>PyTorch 对照 · 四步 LSTMCell 与 c₀ 的梯度</summary><pre id="lp-code"></pre></details>`;
+  host.append(detail);
+  const e=k=>E("lp-"+k),fmt=n=>Number(n.toFixed(5)).toString().replace("-","−"),X=[67,246,425,604,783];
+  const sub=["₀","₁","₂","₃","₄"], blue="#3b666e",ochre="#8e5639";
+  const mix=(a,b,t)=>a+(b-a)*t,clamp=t=>Math.max(0,Math.min(1,t));
+  const ease=t=>{t=clamp(t);return t*t*(3-2*t)};
+  const reduced=matchMedia("(prefers-reduced-motion: reduce)");
+  let index=0,q=lstmPathTrace();
+  function state(x,label,value,grad){
+    return `<rect x="${x-51}" y="24" width="102" height="53" rx="5" fill="var(--wash)" stroke="var(--line)"></rect>
+    <text x="${x}" y="45" text-anchor="middle" font-size="14" fill="var(--ink)">${label}</text>
+    <text x="${x}" y="65" text-anchor="middle" font-size="15" fill="var(--ink)">${value}</text>
+    <text x="${x}" y="234" text-anchor="middle" font-size="14" fill="var(--ink-2)">${grad}</text>`;
+  }
+  function packet(k,x,y,n,colour,live){
+    const g=e("tokens").children[k];g.setAttribute("opacity",+live);
+    g.setAttribute("transform",`translate(${x.toFixed(2)} ${y.toFixed(2)})`);
+    if(g.dataset.value!==n+"|"+colour){
+      g.dataset.value=n+"|"+colour;
+      g.innerHTML=`<rect x="-34" y="-12" width="68" height="24" rx="4" style="fill:${colour};stroke:none"/><text y="4" text-anchor="middle" font-size="13" style="fill:#fff;font-weight:700">${n}</text>`;
+    }
+  }
+  function render(k){
+    index=k;
+    const block=Math.min(3,Math.floor(k/25)),j=3-block,u=clamp((k-25*block)/24),
+      t=reduced.matches?(u<.42?0:u<.86?.6:1):ease((u-.08)/.84);
+    const a=X[j],z=X[j+1],m=(a+z)/2,r=q.rows[j],done=u>=.92;
+    const paths=q.rows.map((r,i)=>{
+      const L=X[i],R=X[i+1],M=(L+R)/2,on=i===j;
+      return `<path d="M${R-14} 106H${L+14}" fill="none" style="stroke:${on?blue:"var(--line)"};stroke-width:${on?2:1};stroke-dasharray:none" marker-end="url(#lp-arrow)"/>
+      <path d="M${R-14} 108 Q${R-49} 171 ${M} 171 Q${L+49} 171 ${L+14} 108" fill="none" style="stroke:${on&&r.feedback?ochre:"var(--line)"};stroke-dasharray:${r.feedback?"none":"3 4"};stroke-width:${on?2:1}" marker-end="url(#lp-arrow)"/>
+      <text x="${M}" y="95" text-anchor="middle" font-size="13" fill="var(--ink-2)">直路 × ${fmt(q.f)}</text>
+      <text x="${M}" y="194" text-anchor="middle" font-size="12" fill="var(--ink-2)">${i===0?"h₀ 独立 · 无反馈":`经 h 与 g × ${fmt(r.feedback)}`}</text>`;
+    }).join("");
+    e("scenes").innerHTML=paths+X.map((x,i)=>state(x,"c"+sub[i],fmt(q.c[i]),i>j||i===j&&done?"∂L = "+fmt(q.full[i]):"∂L = …")).join("")+
+      `<circle cx="${a}" cy="106" r="13" fill="var(--surface)" stroke="${blue}"/><text x="${a}" y="111" text-anchor="middle" fill="var(--ink)">+</text>`;
+    const active=!done&&u>.055;
+    packet(0,mix(z-14,a+14,t),106,fmt(r.straight),blue,active);
+    packet(1,mix(z-14,a+14,t),108+63*Math.sin(Math.PI*t),fmt(r.bypass),ochre,active&&r.feedback!==0);
+    e("badge").textContent=k===100?"抵达 c₀":`反传 · c${sub[j+1]} → c${sub[j]}`;
+    const text=k===100?`只算 c 直路：f⁴ = ${fmt(q.direct[0])}。沿全部路径求得 ∂L/∂c₀ = ${fmt(q.full[0])}。遗忘门与回写反馈是两回事。`:
+      done?`两路汇合：${fmt(r.straight)} + (${fmt(r.bypass)}) = ${fmt(q.full[j])}，这才是 c${sub[j]} 收到的梯度。`:
+      `上游梯度 ${fmt(r.upstream)} 分两路：直路乘遗忘门；绕路沿 c → h → g → 下一格 c 的依赖反向返回。`;
+    if(e("note").textContent!==text)e("note").textContent=text;
+    e("desc").textContent=text;
+  }
+  function program(){
+    e("code").textContent=`import math
+import torch
+from torch import nn
+
+logit = lambda p: math.log(p / (1 - p))
+cell = nn.LSTMCell(1, 1).double()
+with torch.no_grad():
+    cell.weight_ih.zero_()
+    cell.weight_hh.zero_()
+    cell.bias_hh.zero_()
+    # PyTorch 的门参数顺序为 i, f, g, o。
+    cell.bias_ih.copy_(torch.tensor(
+        [logit(0.65), logit(${q.f}), 0., logit(0.8)], dtype=torch.float64))
+    cell.weight_ih[2, 0] = 1.
+    cell.weight_hh[2, 0] = ${q.w}
+
+c0 = torch.tensor([[0.6]], dtype=torch.float64, requires_grad=True)
+c = c0
+h = torch.zeros_like(c0)  # 独立的 h0
+for x in [0.35, -0.25, 0.5, -0.45]:
+    h, c = cell(torch.tensor([[x]], dtype=torch.float64), (h, c))
+dx, = torch.autograd.grad(c, (c0,))
+print("仅直路", ${q.f}**4, "全部路径", dx.item())`;
+  }
+  const timeline=connectTimeline({prefix:"lp",playId:"lp-play",prevId:"lp-prev",nextId:"lp-next",
+    position:()=>index,end:()=>100,interval:68,render,label:()=>e("badge").textContent,
+    onStart:()=>{if(e("board").getBoundingClientRect().bottom>innerHeight)framePlayback(e("board"))}});
+  const marks=[0,12,24,37,49,62,74,87,100];
+  e("prev").onclick=()=>timeline.seek(marks.findLast(k=>k<index)??0);
+  e("next").onclick=()=>timeline.seek(marks.find(k=>k>index)??100);
+  e("f").onchange=e("w").onchange=()=>{q=lstmPathTrace(+e("f").value,+e("w").value);program();timeline.seek(0)};
+  detail.addEventListener("toggle",()=>{if(!detail.open)timeline.pause()});
+  program();render(0);
+}
+
 function setupLstmMemory(host){
   host.innerHTML='<div class="epoch-title"><div><span class="micro">LSTM / CELL STATE</span><h3>记忆与读出是两回事</h3></div><span class="phase-tag" id="lstm-beat"></span></div>'+
     '<div class="controls res-mode lstm-switch" role="group" aria-label="LSTM 计算方向"><button id="lstm-forward" aria-pressed="true">前向 · 记忆与读出</button><button id="lstm-back" aria-pressed="false">反向 · 梯度两路</button><label class="future-freeze"><input type="checkbox" id="lstm-intervene"> 只在 t = 2 压低输出门（logit − 3）</label></div>'+
@@ -4606,6 +4725,7 @@ function setupRecurrentEpochs(el){
   setupRnnFuture(E("rnn-future-panel"));
   E("rnn-future-panel").insertAdjacentHTML("afterend",'<section id="lstm-panel" class="sim-card epoch-panel" hidden aria-label="LSTM 记忆与读出"></section>');
   setupLstmMemory(E("lstm-panel"));
+  mountLstmPaths(E("lstm-panel"));
   E("lstm-panel").insertAdjacentHTML("afterend",'<section id="rnn-clip-panel" class="sim-card epoch-panel" hidden aria-label="梯度放大与裁剪"></section>');
   setupRnnClip(E("rnn-clip-panel"));
   E("rnn-clip-panel").insertAdjacentHTML("afterend",'<section id="rnn-tb-panel" class="cnn-stack-sheet" hidden aria-label="分段反向传播"></section>');
