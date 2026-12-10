@@ -13551,6 +13551,174 @@ function mlpAdamTrace(correct=true){
   return seq;
 }
 globalThis.NNlabAdam=Object.freeze({trace:mlpAdamTrace,examples:()=>structuredClone(epochExamples)});
+// Same MLP, samples and optimizer hyperparameters on both lanes.
+// The only intervention is whether state is reloaded at the checkpoint.
+function traceAdamResume(epoch=2){
+  if(![2,3,4].includes(epoch))throw RangeError("checkpoint epoch");
+  const cut=epoch*3,rate=.03,b1=.9,b2=.999,eps=1e-8;
+  const base=structuredClone(initial),examples=structuredClone(epochExamples);
+  const map=(p,fn)=>({w:p.w.map(r=>r.map(fn)),b:p.b.map(fn),v:p.v.map(fn),c:fn(p.c)});
+  function zip(a,b,fn){return {w:a.w.map((r,i)=>r.map((n,j)=>fn(n,b.w[i][j]))),b:a.b.map((n,i)=>fn(n,b.b[i])),v:a.v.map((n,i)=>fn(n,b.v[i])),c:fn(a.c,b.c)}}
+  const zero=map(base,()=>0),mean=p=>examples.reduce((sum,{x,y})=>sum+differentiate(p,x,y).loss,0)/examples.length;
+  function run(reset){
+    let p=base,m=zero,v=zero,t=0;
+    const row=[{p,m,v,t,loss:mean(p),n:0,preT:0,prior:p,preM:m,preV:v}];
+    for(let n=1;n<=15;n++){
+      if(reset&&n===cut+1){m=zero;v=zero;t=0;}
+      const s=examples[(n-1)%examples.length],prior=p,preT=t,preM=m,preV=v;
+      const {grad}=differentiate(p,s.x,s.y);
+      t++;
+      m=zip(m,grad,(a,g)=>b1*a+(1-b1)*g);v=zip(v,grad,(a,g)=>b2*a+(1-b2)*g*g);
+      const direction=zip(m,v,(u,s)=>(u/(1-b1**t))/(Math.sqrt(s/(1-b2**t))+eps));
+      p=update(p,direction,rate);
+      row.push({p,m,v,t,prior,preM,preV,preT,grad,direction,loss:mean(p),n,sample:s.id});
+    }
+    return row;
+  }
+  return {epoch,cut,rate,b1,b2,eps,base,examples,full:run(false),fresh:run(true)};
+}
+globalThis.NNlabAdamResume=traceAdamResume;
+function mountAdamResume(host){
+  const wrap=document.createElement("details");wrap.className="stack-code";wrap.id="ar-detail";
+  wrap.innerHTML=`<summary>续训实验 · 同一份权重，为什么下一步不一样？</summary>
+  <section id="ar-board" class="epoch-panel" aria-labelledby="ar-title">
+    <header class="stack-head"><div><span class="micro">MLP / ADAM CHECKPOINT</span><h3 id="ar-title">模型没变，但优化器记得什么？</h3></div>
+    <div class="head-controls"><label>保存点 <select id="ar-cut"><option value="2">第 2 轮末</option><option value="3">第 3 轮末</option><option value="4">第 4 轮末</option></select></label>
+      <label>观察参数 <select id="ar-field"><option value="c">输出偏置 c</option><option value="v">读出 v₁</option><option value="w">首个权重 W₁₁</option></select></label>
+      <span class="phase-tag" id="ar-badge"></span></div></header>
+    <svg id="ar-graph" viewBox="0 0 940 282" role="img" aria-labelledby="ar-graph-title ar-desc" style="display:block;width:100%;max-height:330px">
+      <title id="ar-graph-title">训练损失与两种续训状态</title><desc id="ar-desc"></desc>
+      <g id="ar-sheet"></g><g id="ar-tokens" aria-hidden="true"><g></g><g></g><g></g></g>
+    </svg>
+    <p id="ar-note" class="head-detail" style="min-height:2.7em;margin-block:.35em"></p>
+    <div class="tc-controls"><button id="ar-prev">上一步</button><button id="ar-play" class="primary">连续播放</button><button id="ar-next">下一步</button>
+     <label>进度 <input id="ar-seek" type="range" min="0" max="135" value="0"><output></output></label></div>
+    <p class="sim-note">五轮、每轮 A → B → C，固定学习率 0.03，轮末用当时的权重计算相同三条样本的平均训练损失。这里只隔离 Adam 状态，不代表哪种续训总会更好。</p>
+  </section><details class="sim-card"><summary>PyTorch 对照 · 写入并读回 checkpoint</summary><pre id="ar-code"><code></code></pre>
+   <p>实际随机训练还要保存随机数状态、数据顺序以及使用中的调度器或 AMP 状态；本例没有这些变量。<a href="https://docs.pytorch.org/tutorials/beginner/saving_loading_models.html#saving-loading-a-general-checkpoint-for-inference-and-or-resuming-training">PyTorch 续训文档</a></p>
+  </details>`;
+  host.append(wrap);
+  const e=x=>E("ar-"+x),rm=matchMedia("(prefers-reduced-motion: reduce)"),blue="#47686b",orange="#925237";
+  const txt=(x,y,v,s=14,c="var(--ink)",a="middle",b=false)=>`<text x="${x}" y="${y}" text-anchor="${a}" font-size="${s}" fill="${c}"${b?' font-weight="650"':''}>${v}</text>`;
+  const box=(x,y,w,h,c,stroke="none")=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4" fill="${c}" stroke="${stroke}"/>`;
+  const ln=(x,y,X,Y,c="var(--line)",d="")=>`<path d="M${x} ${y} L${X} ${Y}" fill="none" stroke="${c}" stroke-dasharray="${d}"/>`;
+  const fmt=x=>String(+x.toPrecision(5)).replace("-","−"),mix=(a,b,t)=>a+(b-a)*t,C=x=>Math.min(1,Math.max(0,x));
+  let at=0,q=traceAdamResume();
+  function piece(i,from,to,p,label,color){
+    const g=e("tokens").children[i],s=p*p*(3-2*p);
+    g.setAttribute("transform",`translate(${mix(from[0],to[0],s).toFixed(2)} ${mix(from[1],to[1],s).toFixed(2)})`);
+    g.setAttribute("opacity",!rm.matches&&p>0&&p<1?"1":"0");
+    if(g.dataset.label!==label+color){
+      g.innerHTML=box(-35,-10,70,20,color)+txt(0,4,label,12,"#fff");g.dataset.label=label+color;
+    }
+  }
+  const read=(f,p)=>f==="v"?p.v[0]:f==="w"?p.w[0][0]:p.c;
+  function render(step){
+    at=step;
+    const fork=q.cut*8,start=fork,end=fork+15,during=step>=start&&step<end,pp=during?C((step-start)/15):0;
+    const tick=step>=end?(step-15)/8:step/8,n=during?q.cut:Math.min(15,Math.floor(tick)),frac=during?0:C(tick-n);
+    const channels=[q.full,q.fresh],col=[blue,orange],L=40,R=436,Y0=230,T=30;
+    const ymax=Math.max(.0001,...channels.flatMap(l=>l.filter((x,i)=>i%3===0).map(x=>x.loss)))*1.08;
+    const x=i=>L+(R-L)*i/15,y=v=>Y0-(Y0-T)*v/ymax;
+    let art=txt(L,19,"五轮平均训练损失",15,"var(--ink)","start",true)+ln(L,33,L,Y0,"#aaa193")+ln(L,Y0,R,Y0,"#aaa193")+
+      ln(x(q.cut),T,x(q.cut),Y0,"#958d80","4 4")+txt(x(q.cut),250,"保存点",12,"var(--ink-2)");
+    for(const k of [0,1,2,3,4,5])art+=txt(x(k*3),270,k?k+" 轮":"初始",11,"var(--ink-2)");
+    const show=Math.floor(n/3)*3;
+    const newPoint=show>0&&!during&&n===show&&step!==135;
+    channels.forEach((line,i)=>{
+      const c=col[i],pts=[];
+      for(let j=0;j<=show;j+=3)pts.push([x(j),y(line[j].loss)]);
+      const chartPts=pts.map(v=>v.slice());
+      if(newPoint){
+        const u=C(frac/.75),last=chartPts.at(-1),orig=chartPts.at(-2);
+        last[0]=mix(orig[0],last[0],u);last[1]=mix(orig[1],last[1],u);
+      }
+      const str=chartPts.map(([a,b])=>a.toFixed(1)+","+b.toFixed(1)).join(" ");
+      art+=`<polyline points="${str}" stroke="${c}" stroke-width="2.4" fill="none" ${i?'stroke-dasharray="6 4"':""}/>`;
+      art+=pts.map(([a,b],j)=>`<circle cx="${a}" cy="${b}" r="3.3" fill="${c}" opacity="${newPoint&&j===pts.length-1?C(frac/.75):1}"/>`).join("");
+    });
+    const f=e("field").value;
+    const lanes=[q.full[n],q.fresh[n]],forked=step>=end;
+    const info=(row,i,y0)=>{
+      const c=col[i],preFork=n<=q.cut,firstAfter=n===q.cut+1;
+      const lost=i===1&&n===q.cut&&(during?pp>.48:step>=end);
+      const w=read(f,row.p),tm=lost?0:row.t,one=lost?0:read(f,row.m),two=lost?0:read(f,row.v);
+      const label=i?"只恢复模型权重":"模型和 Adam 都恢复";
+      const status=during?(lost?"新优化器":pp>.41?"正在读回":"待恢复"):preFork&&!forked?"共同训练":"续训中";
+      return box(492,y0,417,93,"var(--surface)","var(--line)")+
+        txt(511,y0+23,label,15,c,"start",true)+txt(889,y0+23,status,12,"var(--ink-2)","end")+
+        txt(512,y0+48,"参数 "+fmt(w),14,"var(--ink)","start")+txt(665,y0+48,(lost?"步数 0":"步数 "+tm),13,"var(--ink-2)","start")+
+        txt(512,y0+73,"m "+fmt(one)+"   ·   v "+fmt(two),14,"var(--ink)","start")+
+        txt(889,y0+73,firstAfter?"Δ "+fmt(w-read(f,row.prior)):"损失 "+fmt(row.loss),13,c,"end");
+    };
+    art+=info(lanes[0],0,33)+info(lanes[1],1,171);
+    if(during)art+=txt(699,151,"checkpoint  ·  相同模型参数",14,"var(--ink-2)","middle",true);
+    e("sheet").innerHTML=art;
+    piece(0,[699,147],[561,60],pp,"参数",blue);
+    piece(1,[699,147],[561,197],pp,"参数",orange);
+    piece(2,[770,149],[771,86],pp,"m,v,t",blue);
+    const next=q.full[q.cut+1],reset=q.fresh[q.cut+1];
+    const text=during?"读回后，两条路的权重和前向完全相同。只读权重那条没有 Adam 的 m、v 和计步 t。":
+      n===q.cut+1?`续训第一步：同一个梯度 ${fmt(read(f,next.grad))}。步数 ${next.preT}→${next.t} 和 ${reset.preT}→${reset.t}，参数更新不同。`:
+      forked?`从同一保存点走开后，参数和损失开始分叉；曲线只把轮末实际测得的点连在一起。`:
+      n?`共同更新 ${n}／${q.cut}；这一轮结束后继续用本轮留下的参数和 Adam 状态。`:"两条路径从同一个 MLP、同一批固定样本开始。先训练，再从选定的保存点分叉。";
+    if(e("note").textContent!==text)e("note").textContent=text;
+    e("desc").textContent=text;
+    e("badge").textContent=step===135?"五轮完成":during?"保存点 → 恢复":n?"第 "+Math.ceil(n/3)+" / 5 轮":"初始";
+  }
+  const z=connectTimeline({prefix:"ar",playId:"ar-play",prevId:"ar-prev",nextId:"ar-next",position:()=>at,end:()=>135,interval:55,render,label:()=>e("badge").textContent,
+   onStart:()=>{if(e("board").getBoundingClientRect().bottom>innerHeight)framePlayback(e("board"))}});
+  function configure(){
+    q=traceAdamResume(+e("cut").value);
+    const {base:X,examples:S}=q;
+    e("code").firstElementChild.textContent=`import io
+import torch
+from torch import nn
+
+def make():
+    model = nn.Sequential(nn.Linear(2, 2), nn.ReLU(), nn.Linear(2, 1)).double()
+    with torch.no_grad():
+        model[0].weight.copy_(torch.tensor(${JSON.stringify(X.w)}, dtype=torch.float64))
+        model[0].bias.copy_(torch.tensor(${JSON.stringify(X.b)}, dtype=torch.float64))
+        model[2].weight.copy_(torch.tensor([${JSON.stringify(X.v)}], dtype=torch.float64))
+        model[2].bias.fill_(${X.c})
+    return model, torch.optim.Adam(model.parameters(), lr=0.03)
+
+xs = torch.tensor(${JSON.stringify(S.map(q=>q.x))}, dtype=torch.float64)
+ys = torch.tensor(${JSON.stringify(S.map(q=>q.y))}, dtype=torch.float64)
+def epoch(model, optim):
+    for x, y in zip(xs, ys):
+        optim.zero_grad()
+        ((model(x)[0] - y).square() / 2).backward()
+        optim.step()
+    with torch.no_grad():
+        return ((model(xs).flatten() - ys).square().mean() / 2).item()
+
+model, optim = make()
+for k in range(${q.epoch}):
+    epoch(model, optim)
+file = io.BytesIO()
+torch.save({"model": model.state_dict(), "adam": optim.state_dict()}, file)
+for full in (True, False):
+    file.seek(0)
+    saved = torch.load(file, weights_only=True)
+    m, o = make()
+    m.load_state_dict(saved["model"])
+    if full:
+        o.load_state_dict(saved["adam"])
+    print("full" if full else "weights only",
+          [epoch(m, o) for _ in range(${5-q.epoch})])
+`;
+    z.seek(0);
+  }
+  const marks=()=>[...Array.from({length:q.cut+1},(_,i)=>i*8),q.cut*8+8,q.cut*8+15,
+    ...Array.from({length:15-q.cut},(_,i)=>(q.cut+1+i)*8+15)];
+  e("prev").onclick=()=>z.seek(marks().findLast(k=>k<at)??0);
+  e("next").onclick=()=>z.seek(marks().find(k=>k>at)??135);
+  e("cut").onchange=configure;e("field").onchange=()=>z.seek(at);
+  wrap.addEventListener("toggle",()=>{if(!wrap.open)z.pause()});configure();
+}
+
 function setupMlpAdam(host){
   const adam=mlpAdamTrace(),raw=mlpAdamTrace(false);
   let at=0,field="c",moves=[];
@@ -13635,6 +13803,7 @@ function setupMlpAdam(host){
     render:paint,interval:950,label:i=>i?"第 "+adam[i].epoch+" 轮，样本 "+adam[i].sample:"初始权重",onStart:()=>framePlayback(host)});
   E("adam-field").onchange=e=>{field=e.target.value;paint(at)};
   E("adam-reset").onclick=()=>{field="c";E("adam-field").value="c";tl.seek(0)};
+  mountAdamResume(host);
   paint(0);
 }
 function reluGateTrace(alpha){
