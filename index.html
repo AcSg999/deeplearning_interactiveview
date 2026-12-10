@@ -2439,6 +2439,115 @@ function setupDenseBottleneck(){
   E("db-layer").oninput=e=>{layer=Number(e.target.value);clock.seek(at)};
   paint();
 }
+function denseLossTrace(axis="channels",all=false){
+  const A=[[3,4,2,5],[6,3,5,2],[2,5,4,3],[4,2,6,3]];
+  const input=axis==="space"?[[1,-1,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0]]:
+    [[1,1,1,1],[-1,-1,-1,-1],[0,0,0,0],[0,0,0,0]];
+  const B=A.map((p,c)=>p.map((v,i)=>v+input[c][i]));
+  const W=[[1,1,0,0],[0,0,1,1],[1,-1,0,0],[0,0,1,-1]].slice(0,all?4:2);
+  const mix=x=>W.map(w=>[0,1,2,3].map(i=>w.reduce((sum,v,c)=>sum+v*x[c][i],0)));
+  const avg=x=>x.map(p=>p.reduce((sum,v)=>sum+v,0)/4);
+  const M=mix(A),N=mix(B),mixed=mix(input),pooled=avg(mixed),P=avg(M),Q=avg(N);
+  return {A,B,W,M,N,P,Q,input,mixed,pooled};
+}
+globalThis.NNlabDenseLoss=denseLossTrace;
+function setupDenseLoss(el){
+  const section=document.createElement('details');section.id='dx-detail';section.className='stack-code';
+  section.innerHTML=`<summary>深一层 · 两份不同特征，为什么过了过渡层却变成一样？</summary>
+  <section class="tc-board" id="dx-board" aria-labelledby="dx-title">
+    <header><div><span class="micro">DENSENET / WHAT INFORMATION IS LOST?</span><h3 id="dx-title">看差异在哪一步消失</h3></div><span class="phase-tag" id="dx-badge"></span></header>
+    <div class="tc-options"><label>输入 B 相对 A 的变化 <select id="dx-axis"><option value="channels">两个通道反向变化</option><option value="space">同一通道两格反向变化</option></select></label><label>输出通道数 <select id="dx-width"><option value="2">4 → 2 · θ = 0.5</option><option value="4">4 → 4 · θ = 1</option></select></label></div>
+    <svg class="tc-map avp-map" viewBox="0 0 840 304" role="img" aria-label="差异值在输入、通道混合与空间平均三层中的移动"><g id="dx-graph"></g></svg>
+    <p class="tc-calc" id="dx-note"></p>
+    <div class="tc-controls"><button type="button" id="dx-prev">上一拍</button><button type="button" id="dx-play" class="primary">连续播放</button><button type="button" id="dx-next">下一拍</button><label>进度 <input type="range" id="dx-seek" min="0" max="100" value="0" step="1" aria-label="过渡层差异进度"></label></div>
+  </section>
+  <details class="sim-card"><summary>展开算例 · 看两份绝对输出、1×1 权重和 PyTorch 代码</summary><pre class="formula" id="dx-values"></pre><pre><code id="dx-code"></code></pre>
+  <p>这里用的是 BN 和 ReLU 之后的示例值，不是预训练权重。θ 只决定输出通道数；θ=1 本身不保证卷积可逆，本例的 4×4 权重特意选成满秩。2×2 平均仍可能丢掉空间差异。见 <a href="https://arxiv.org/abs/1608.06993">DenseNet 论文 §3</a> 和 <a href="https://github.com/pytorch/vision/blob/main/torchvision/models/densenet.py">Torchvision 的 _Transition</a>。</p></details>`;
+  el.append(section);
+  const e=k=>E('dx-'+k),cap=v=>Math.max(0,Math.min(1,v)),fmt=v=>v>0?'+'+v:String(v);
+  const center=[253,397,541,685],dy=[57,167,264];
+  const t=(x,y,z,c='ink',style='')=>`<text x="${x}" y="${y}" text-anchor="middle" style="fill:var(--${c});${style}">${z}</text>`;
+  const wire=(x,y,u,v)=>`<path d="M${x} ${y} C${x} ${y+17} ${u} ${v-17} ${u} ${v}" fill="none" stroke="var(--line)" stroke-width="1.4"/>`;
+  const loc=(c,i,l)=>[center[c]+(i%2-.5)*28,dy[l]+((i>>1)-.5)*25];
+  function cell(x,y,value,visible=true,size=25){
+    const c=value>0?'blue':value<0?'violet':'line';
+    return `<rect x="${x-size/2}" y="${y-11}" width="${size}" height="22" rx="3" style="fill:var(--surface);stroke:var(--${visible?c:'line'})"/>`+t(x,y+4,visible?fmt(value):'·',visible&&value?c:'muted','font-size:12px');
+  }
+  function packet(tag,a,b,f,v){
+    if(f<=0||f>=1||v===0)return '';
+    const z=cap(f),s=z*z*(3-2*z),x=a[0]+(b[0]-a[0])*s,y=a[1]+(b[1]-a[1])*s;
+    return `<g data-dx-token="${tag}" transform="translate(${x} ${y})">${cell(0,0,v,true,29)}</g>`;
+  }
+  let data=denseLossTrace(),p=0,raf=0,start=0,running=false;
+  function draw(){
+    const S=p<42?0:p<87?1:2, k=e('width').value==='4'?2:0;
+    const label=S===0?'1 / 3 · 通道差值':S===1?'2 / 3 · 卷积结果与空间汇合':'3 / 3 · 池化结果';
+    e('badge').textContent=label;e('seek').value=Math.round(p);e('seek').setAttribute('aria-valuetext',label+' · '+Math.round(p)+'%');
+    e('play').textContent=running?'暂停':p===100?'重播':p?'继续播放':'连续播放';
+    const {W,input,mixed,pooled}=data;
+    let g=t(83,52,'输入 Δ = B − A','ink','font-weight:700')+t(83,74,'4 × 2 × 2','muted')+
+      t(83,160,'1×1 通道混合','ink','font-weight:700')+t(83,182,W.length+' × 2 × 2','muted')+
+      t(83,259,'2×2 平均池化','ink','font-weight:700')+t(83,280,W.length+' × 1 × 1','muted');
+    const X=center[k];
+    W[k].forEach((w,c)=>{if(w)g+=wire(center[c],86,X,131)});
+    g+=wire(X,200,X,251);
+    input.forEach((row,c)=>{g+=t(center[c],24,'输入 C'+(c+1),'muted');
+      row.forEach((v,i)=>{g+=cell(...loc(c,i,0),v)});
+    });
+    mixed.forEach((row,c)=>{
+      g+=t(center[c],130,'混合 C'+(c+1),c===k?'blue':'muted',c===k?'font-weight:700':'');
+      row.forEach((v,i)=>{g+=cell(...loc(c,i,1),v,p>=42)});
+      g+=cell(center[c],dy[2],pooled[c],p>=87,56);
+    });
+    if(p<42) W[k].forEach((w,c)=>{
+      if(w)g+=packet('c'+c,loc(c,0,0),loc(k,0,1),(p-2-c*5)/27,w*input[c][0]);
+    });
+    else if(p<87) mixed[k].forEach((v,i)=>{
+      g+=packet('p'+i,loc(k,i,1),[center[k],dy[2]],(p-44-i*3)/26,v);
+    });
+    const channelGone=mixed.every(r=>r.every(v=>v===0)),allGone=pooled.every(v=>v===0);
+    g+=t(794,172,'Δ '+(p>=42?(channelGone?'全 0':'仍在'):'待算'),channelGone?'muted':'blue','font-size:13px');
+    g+=t(794,269,'Δ '+(p>=87?(allGone?'全 0':'仍在'):'待算'),allGone?'muted':'blue','font-size:13px');
+    const local=p<42?`混合 C${k+1} 采用权重 [${W[k].join(', ')}]`:
+      `池化 C${k+1}：(${mixed[k].map(fmt).join('，')}) 的平均${p>=87?' = '+fmt(pooled[k]):''}`;
+    g+=t(463,296,local,'muted','font-size:13px');
+    e('graph').innerHTML=g;
+    const axis=e('axis').value;
+    e('note').textContent=S===0?`同一位置沿通道加权。跟着有颜色的差值看它们流入混合 C${k+1}。`:
+      S===1?(channelGone?'降通道时两个变化在每格抵消，1×1 后已经全为 0；空间平均没有造成这次损失。':
+        axis==='space'?'两格的变化仍在。沿着同一通道流到同一个池化格，看正负能否相抵。':'保留的差分通道还看得见两个输入通道的反向变化。'):
+      allGone?(channelGone?'池化前就分不清 A 和 B。把 θ 调到 1，观察这组差异是否还在。':'1×1 后 A 和 B 仍不同；做空间平均才变成一样。即便 θ=1，也不能还原两格。'):
+        '池化后仍看得到这次通道差异：同一通道的四格变化同号，平均不会抵消。';
+  }
+  function values(){
+    const {A,B,W,M,N,P,Q}=data;
+    e('values').textContent=['A = '+JSON.stringify(A),'B = '+JSON.stringify(B),'W = '+JSON.stringify(W),'卷积 A = '+JSON.stringify(M),'卷积 B = '+JSON.stringify(N),'池化 A = '+JSON.stringify(P),'池化 B = '+JSON.stringify(Q)].join('\n');
+    e('code').textContent=`import torch
+import torch.nn.functional as F
+
+A = ${JSON.stringify(A)}
+B = ${JSON.stringify(B)}
+W = ${JSON.stringify(W)}
+a = torch.tensor(A, dtype=torch.float64).reshape(1, 4, 2, 2)
+b = torch.tensor(B, dtype=a.dtype).reshape_as(a)
+w = torch.tensor(W, dtype=a.dtype).reshape(-1, 4, 1, 1)
+u, v = F.conv2d(a, w), F.conv2d(b, w)
+print(v - u)  # 1×1 之后，空间格还在
+print(F.avg_pool2d(v, 2, 2) - F.avg_pool2d(u, 2, 2))`;
+  }
+  function stop(){running=false;cancelAnimationFrame(raf);if(activeTimeline===stop)activeTimeline=null;if(section.isConnected)draw();}
+  function seek(v){stop();p=Math.max(0,Math.min(100,v));draw();}
+  function tick(now){if(!section.isConnected)return stop();p=Math.min(100,(now-start)/38);if(p>=100)return stop();draw();raf=requestAnimationFrame(tick);}
+  const beats=[0,42,87,100];
+  e('prev').onclick=()=>seek(beats.findLast(x=>x<p-.08)??0);
+  e('next').onclick=()=>seek(beats.find(x=>x>p+.08)??100);
+  e('seek').oninput=()=>seek(+e('seek').value);
+  e('axis').onchange=e('width').onchange=()=>{data=denseLossTrace(e('axis').value,e('width').value==='4');values();seek(0)};
+  e('play').onclick=()=>{if(running)return stop();if(reducedMotion.matches)return seek(100);activeTimeline?.();if(p>=100)p=0;framePlayback(e('board'));running=true;activeTimeline=stop;start=performance.now()-p*38;raf=requestAnimationFrame(tick);draw();};
+  section.addEventListener('toggle',()=>{if(!section.open&&running)stop();});
+  values();draw();
+}
+
 function setupTransitionLab(){
   const el=E("densenet-transition"),forwardLabels=["输入","混合通道","选择窗口","池化完成"];
   const reverseLabels=["从池化格出发","梯度分给四格","沿卷积权重回到输入","核梯度跨位置相加"];
@@ -2455,6 +2564,7 @@ function setupTransitionLab(){
     '<aside><div class="sim-card sim-caption"><div class="step" id="tr-explanation" aria-live="polite"></div><div class="tr-ablation"><button id="tr-mute" aria-pressed="false">将所选通道置零</button><output id="tr-delta" aria-live="polite"></output></div></div>'+
     '<p class="sim-note">别混淆：1×1 不看邻格；2×2 平均只在各自通道内看邻格。</p></aside></div>'+
     '<p class="sim-note">结构来源：<a href="https://openaccess.thecvf.com/content_cvpr_2017/papers/Huang_Densely_Connected_Convolutional_CVPR_2017_paper.pdf#page=3">DenseNet 论文 §3</a>。此页用 JavaScript 离线计算。</p>';
+  setupDenseLoss(el);
   E("tr-in-choices").innerHTML=transitionPlanes.map((_,i)=>'<button data-input-plane="'+i+'">C'+(i+1)+'</button>').join("");
   E("tr-out-choices").innerHTML=transitionWeights.map((_,i)=>'<button data-output-plane="'+i+'">C'+(i+1)+'</button>').join("");
   E("tr-pool").innerHTML=baseline.pooled[0].map((_,i)=>'<button data-pool-cell="'+i+'" aria-label="池化位置 '+(i+1)+'"></button>').join("");
