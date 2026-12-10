@@ -12007,6 +12007,108 @@ for pre in (True, False):
   build();paint();
 }
 
+// Replayed Bernoulli outcomes (p=.5), not random draws on scrub. Two samples, one batch per epoch.
+function traceStochDepth(mode="row"){
+ const draws=[[0,1],[1,1],[1,0],[0,0],[1,0]],x=[1,2],target=[1.5,3],evalLoss=w=>x.reduce((s,v,i)=>s+((1+w)*v-target[i])**2,0)/4;
+ let w=.125;
+ return draws.map(([a,b],i)=>{
+  const m=mode==="eval"?[1,1]:mode==="batch"?[2*a,2*a]:[2*a,2*b];
+  const f=x.map(v=>w*v),r=f.map((v,j)=>v*m[j]),y=x.map((v,j)=>v+r[j]);
+  const d=y.map((v,j)=>(v-target[j])/2),df=d.map((v,j)=>v*m[j]),gw=df.reduce((s,v,j)=>s+v*x[j],0);
+  const loss=y.reduce((s,v,j)=>s+(v-target[j])**2,0)/4,next=mode==="eval"?w:w-.08*gw;
+  const q={epoch:i+1,x,w,m,f,r,y,d,df,gw,loss,next,clean:evalLoss(next),before:evalLoss(w)};w=next;return q;
+ });
+}
+globalThis.NNlabStochDepth=traceStochDepth;
+function setupStochDepth(el){
+ const host=document.createElement("details");host.className="stack-code";host.id="sdp-detail";
+ host.innerHTML=`<summary>训练实验 · DropPath 丢掉残差支路时，梯度还能回来吗？</summary>
+ <section class="sim-card tc-board" id="sdp-board">
+ <header><div><span class="micro">RESNET / STOCHASTIC DEPTH</span><h3>关掉的是残差，不是捷径</h3></div><span id="sdp-status" class="phase-tag"></span></header>
+ <div class="tc-options"><label>训练门控<select id="sdp-mode"><option value="row">Row · 每样本独立</option><option value="batch">Batch · 整批同开同关</option><option value="eval">Eval · 关闭门控，不训练</option></select></label><span>p = 0.5 · 保留时乘 2</span></div>
+ <svg viewBox="0 0 840 266" class="tc-map avp-map" role="img" aria-label="样本 A B 的残差门、捷径、输出与参数梯度"><g id="sdp-fixed"></g><g id="sdp-flow" aria-hidden="true"></g></svg>
+ <p id="sdp-note" class="tc-calc"></p>
+ <div class="tc-controls"><button id="sdp-prev">上一步</button><button class="primary" id="sdp-play">连续播放</button><button id="sdp-next">下一步</button><label>进度 <input type="range" id="sdp-seek" min="0" max="20" step=".01" value="0" aria-label="五轮残差门控进度"></label></div>
+ </section>
+ <details class="sim-card"><summary>结构示例：用 torchvision 给残差支路加门</summary>
+ <pre><code>from torch import nn
+from torchvision.ops import StochasticDepth
+
+class DropPathResidual(nn.Module):
+    def __init__(self, width):
+        super().__init__()
+        self.branch = nn.Linear(width, width, bias=False)
+        self.gate = StochasticDepth(p=0.5, mode="row")
+
+    def forward(self, x):
+        return x + self.gate(self.branch(x))
+
+model = DropPathResidual(2)
+model.eval()  # 现在 gate(z) = z；不是乘 2，也不是关闭模型</code></pre>
+ <p>本图 F(x)=wx，训练时固定回放 5 轮掩码，A、B 组成唯一完整批次，每轮更新一次。Eval 只看首个权重下的一次前向，不算训练。普通实现先计算 F(x) 再乘门，不表示省掉了这次支路计算。<a href="https://docs.pytorch.org/vision/stable/generated/torchvision.ops.stochastic_depth.html">Torchvision API</a>。</p>
+ </details>`;
+ el.append(host);
+ const e=k=>E("sdp-"+k),stages=["计算支路","应用掩码","残差相加","反传与更新"],all=Object.fromEntries(["row","batch","eval"].map(s=>[s,traceStochDepth(s)]));
+ const fmt=x=>String(+x.toFixed(3)),limit=()=>e("mode").value==="eval"?3:20;
+ const txt=(x,y,v,cls="")=>`<text x="${x}" y="${y}" text-anchor="middle" class="${cls}">${v}</text>`;
+ const tile=(x,y,v,cls="",attr="")=>`<g class="${cls}" ${attr} transform="translate(${x} ${y})"><rect x="-29" y="-12" width="58" height="24" rx="4"/>${txt(0,4,v)}</g>`;
+ const line=(d,c)=>`<path d="${d}" fill="none" stroke="var(--${c})" stroke-width="1.6"/>`;
+ const lerp=(a,b,t)=>a+(b-a)*t;
+ let p=0,running=false,raf=0,start=0;
+ function paint(){
+  const mode=e("mode").value,n=limit(),epoch=Math.min(4,Math.floor(p/4)),phase=p===n?n===3?2:3:Math.floor(p%4);
+  const t=p===n?1:p%1,u=t*t*(3-2*t),q=all[mode][epoch],end=mode!=="eval"&&p===n,reverse=phase===3;
+  e("fixed").innerHTML=[["输入 x",109],["残差 F(x)",228],["门 × m",345],["相加 y",488],["验证损失 · 不加随机门",710]].map(([s,x])=>txt(x,18,s)).join("")+
+   [0,1].map(j=>{
+    const y=71+j*98,z=y+34,gate=q.m[j],showGate=phase>=1,showOut=phase>=3||phase===2&&t>=.88,stop=!gate&&showGate;
+    return txt(34,y+13,j?"样本 B":"样本 A")+
+      line(`M109 ${y}L228 ${y}L345 ${y}L488 ${y}`,stop?"fine":reverse?"backward":"forward")+
+      line(`M109 ${y}Q124 ${z},156 ${z}H440Q477 ${z},488 ${y}`,reverse?"backward":"forward")+
+      txt(303,z+16,reverse?`恒等捷径收到 ∂L/∂y = ${fmt(q.d[j])}`:"恒等捷径 · 始终原样通过")+
+      tile(109,y,fmt(q.x[j]))+tile(228,y,reverse?"∂ "+fmt(q.df[j]):fmt(q.f[j]))+
+      tile(345,y,showGate?"× "+gate:"·",stop?"avp-back":"avp-sel")+tile(488,y,showOut?fmt(q.y[j]):"·","avp-sel")+
+      (stop&&reverse?txt(345,y-19,"残差梯度 = 0"):"");
+   }).join("")+(()=>{
+   const done=end?5:mode==="eval"?0:epoch+(reverse?1:0);
+   const values=[all[mode][0].before,...all[mode].map(s=>s.clean)].slice(0,done+1);
+   const pt=(v,i)=>[607+i*40,180-244*v],pts=values.map(pt),path=pts.map(([x,y])=>x+","+y).join(" ");
+   return line("M607 180H807","fine")+`<polyline points="${path}" fill="none" stroke="var(--forward)" stroke-width="2"/>`+
+     pts.map(([x,y])=>`<circle cx="${x}" cy="${y}" r="3.5" fill="var(--forward)"/>`).join("")+
+     Array.from({length:6},(_,i)=>txt(607+i*40,198,i)).join("")+txt(709,220,mode==="eval"?"仅前向 · 无权重更新":"用更新后的权重重新前向");
+   })()+txt(420,249,reverse?`训练门控损失 ${fmt(q.loss)} · ∂L/∂w = ${fmt(q.gw)} · w : ${fmt(q.w)} → ${fmt(q.next)}`:`当前权重 w = ${fmt(q.w)} · F(x) = wx， y = x + m · F(x)`);
+  e("flow").innerHTML=t>0&&p<n?[0,1].map(j=>{
+   const y=71+j*98,gate=q.m[j];
+   const chip=(lane,x,z,v)=>tile(x,z,v,"avp-token",`data-sdp-token="${j}-${lane}"`);
+   if(phase===0)return chip("split",lerp(109,228,u),y,fmt(q.x[j]));
+   if(phase===1)return chip("gate",lerp(228,345,u),y,fmt(q.f[j]));
+   if(phase===2&&t>=.88)return "";
+   if(phase===2)return (gate?chip("res",lerp(345,488,u),y,fmt(q.r[j])):"")+
+     chip("skip",lerp(121,488,u),y+34*Math.min(1,u/.13,(1-u)/.13),fmt(q.x[j]));
+   return (u>.53&&!gate?"":chip("back",lerp(488,228,u),y,fmt(u>.55?q.df[j]:q.d[j])))+
+     chip("skip",lerp(488,109,u),y+34*Math.min(1,u/.13,(1-u)/.13),fmt(q.d[j]));
+  }).join(""):"";
+  const label=mode==="eval"?"EVAL · "+stages[phase]:`EPOCH ${epoch+1} / 5 · ${stages[phase]}`;
+  e("status").textContent=label;
+  e("note").textContent=[
+   "两行用同一个权重算 F(x)，但每个样本有各自的输入。",
+   mode==="eval"?"评估时两样本都乘 1，不采样。":"训练时被保留的残差乘 2，使门值期望为 1；被丢弃的残差变为 0。",
+   "即使残差为 0，捷径 x 仍抵达加号，输出就是 x，不是全零。",
+   "同一门值也作用于反传：被丢弃样本的支路梯度为 0，捷径梯度仍传到输入。这里 SGD 没用动量和权重衰减。"
+  ][phase];
+  e("seek").value=p;e("seek").setAttribute("aria-valuetext",label);
+  e("play").textContent=running?"暂停":p===n?"重播":p?"继续播放":"连续播放";
+ }
+ function stop(){running=false;cancelAnimationFrame(raf);if(activeTimeline===stop)activeTimeline=null;paint()}
+ function seek(v){stop();p=Math.min(limit(),Math.max(0,v));paint()}
+ function frame(ms){if(!start)start=ms-p*525;p=Math.min(limit(),(ms-start)/525);paint();if(p===limit())stop();else raf=requestAnimationFrame(frame)}
+ e("play").onclick=()=>{if(running)return stop();if(matchMedia("(prefers-reduced-motion: reduce)").matches)return seek(limit());
+  if(activeTimeline)activeTimeline();if(p===limit())p=0;activeTimeline=stop;running=true;start=0;paint();raf=requestAnimationFrame(frame)};
+ e("seek").oninput=()=>seek(+e("seek").value);
+ e("prev").onclick=()=>seek(Math.ceil(p)-1);e("next").onclick=()=>seek(Math.floor(p)+1);
+ e("mode").onchange=()=>{e("seek").max=limit();seek(0)};
+ host.addEventListener("toggle",()=>{if(!host.open&&running)stop()});paint();
+}
+
 function setupResidualLab(){
   const el=E("resnet-lab");
   const stages=["输入","两条支路","相加","激活与损失","拆开梯度","梯度汇总","参数更新"];
@@ -12068,6 +12170,7 @@ function setupResidualLab(){
   setupResBottleneck(el);
   setupResStack(el);
   setupResSE(el);
+  setupStochDepth(el);
 }
 
 const epochExamples=[
