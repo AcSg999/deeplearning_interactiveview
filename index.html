@@ -12800,12 +12800,87 @@ for use_checkpoint in (False, True):
   };
   build();draw();
 }
+function nnlabGeluTrace(x){
+  const phi=z=>Math.exp(-z*z/2)/Math.sqrt(2*Math.PI);
+  const n=192,h=x/n;let s=phi(0)+phi(x);
+  for(let j=1;j<n;j++)s+=phi(j*h)*(j%2?4:2);
+  const cdf=.5+h*s/3;
+  return {relu:Math.max(0,x),reluGrad:Number(x>0),gelu:x*cdf,geluGrad:cdf+x*phi(x),cdf};
+}
+globalThis.NNlabGeluTrace=nnlabGeluTrace;
+function setupGeluLesson(host){
+  host.innerHTML=`<section class="merge-sheet" id="ge-board" aria-labelledby="ge-title">
+  <header class="merge-head"><div><span class="micro">MLP / ACTIVATION CURVES</span><h2 id="ge-title">负数遇到 ReLU、GELU，梯度还过得去吗？</h2></div><span id="ge-phase" class="phase-tag"></span></header>
+  <div class="merge-readout"><label>同一输入 x <input id="ge-z" type="range" min="-3" max="3" step=".05" value="-1.25"> <output id="ge-val"></output></label></div>
+  <svg viewBox="0 0 900 244" id="ge-map" role="img" aria-labelledby="ge-desc" style="display:block;width:100%;max-height:36vh;color:var(--ink)">
+  <desc id="ge-desc"></desc><g id="ge-base"></g><g id="ge-flow" aria-hidden="true"></g></svg>
+  <p id="ge-note" class="stack-note"></p>
+  <div class="merge-controls in-transport"><button id="ge-prev">上一步</button><button class="primary" id="ge-play">连续播放</button><button id="ge-next">下一步</button><label>进度 <input id="ge-seek" type="range" min="0" max="3" step=".005" value="0"></label></div>
+  <details><summary>PyTorch 对照代码</summary><pre><code>import torch
+from torch.nn import functional as F
+x = torch.tensor(-1.25, dtype=torch.float64, requires_grad=True)
+for op in (F.relu, F.gelu):
+    y = op(x)
+    print(y.item(), torch.autograd.grad(y, x)[0].item())</code></pre></details>
+  <p class="stack-note">假设上游梯度为 1；展示单个激活，不是训练。ReLU 在 0 使用 PyTorch 的零梯度。<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.GELU.html">PyTorch GELU 定义</a></p></section>`;
+  const e=id=>E("ge-"+id),interp=(a,b,t)=>a+(b-a)*t,unit=t=>Math.max(0,Math.min(1,t)),f=v=>Math.abs(v)<.0005?"0":v.toFixed(3).replace("-","−");
+  const reduced=matchMedia("(prefers-reduced-motion: reduce)");
+  const ease=t=>t*t*(3-2*t);
+  const palette=["var(--ink)","var(--accent,#a24232)"];
+  const sx=[50,508],xp=(i,v)=>sx[i]+(v+3)*54,yp=v=>135-v*29;
+  const text=(x,y,s,size=13,col="currentColor")=>`<text x="${x}" y="${y}" font-size="${size}" text-anchor="middle" fill="${col}">${s}</text>`;
+  const line=(x,y,X,Y,col="currentColor",dash="")=>`<path fill="none" stroke="${col}" opacity=".6" stroke-dasharray="${dash}" d="M${x} ${y}L${X} ${Y}"/>`;
+  const vals=u=>[nnlabGeluTrace(u).relu,nnlabGeluTrace(u).gelu];
+  const shift=(i,x,y,t)=>`<g data-gelu-sample="${i}" transform="translate(${x.toFixed(2)} ${y.toFixed(2)})"><circle r="6" fill="${palette[i]}"/>${text(46,-11,t,13,palette[i])}</g>`;
+  const stage=["同一输入","映射到曲线","读出激活","切线读梯度"];
+  let time=0,running=false,serial=0,last=null;
+  e("base").innerHTML=[0,1].map(i=>{
+    const px=xp(i,0),xa=xp(i,-3),xb=xp(i,3);
+    const curve=Array.from({length:121},(_,k)=>{const x=-3+k*.05;return [xp(i,x).toFixed(2),yp(vals(x)[i]).toFixed(2)].join(" ")}).join(" L");
+    return text(px,18,i?"GELU · xΦ(x)":"ReLU · max(0, x)",15)+line(xa,135,xb,135)+line(px,32,px,191)+
+    [-3,-2,-1,0,1,2,3].map(x=>text(xp(i,x),207,String(x),11)).join("")+
+    `<path d="M${curve}" fill="none" stroke="${palette[i]}" stroke-width="2.6"/>`;
+  }).join("")+line(450,16,450,220,"currentColor","2 4");
+  function render(){
+    const x=+e("z").value, q=nnlabGeluTrace(x);
+    e("val").textContent=f(x);
+    e("phase").textContent=(Math.min(3,Math.ceil(time))+1)+" / 4 · "+stage[Math.min(3,Math.ceil(time))];
+    e("flow").innerHTML=[q.relu,q.gelu].map((y,i)=>{
+      const A=xp(i,x),Y=yp(y),grad=i?q.geluGrad:q.reluGrad;
+      const span=.57*ease(unit(time-2)),dy=grad*span;
+      const motion=interp(182,Y,ease(unit(time)));
+      return line(A,182,A,motion,palette[i],"3 4")+
+        shift(i,A,motion,time>=1?"y = "+f(y):"x = "+f(x))+
+        (span>.01?line(xp(i,x-span),yp(y-dy),xp(i,x+span),yp(y+dy),palette[i],"2 3"):"")+
+        (time>2.32?text(xp(i,0),233,"反传到 x："+f(grad),13,palette[i]):"");
+    }).join("");
+    const note=time===0?"同一个 x 送进两条曲线的同一横坐标。":time<1?"两路同拍移动到各自的输出。":time<=2?
+      "ReLU 输出 "+f(q.relu)+"；GELU 把输入乘上 Φ(x) = "+f(q.cdf)+"，输出 "+f(q.gelu)+"。":
+      "曲线切线的斜率就是这一点的局部梯度。ReLU："+f(q.reluGrad)+"；GELU："+f(q.geluGrad)+"。"+(q.geluGrad<0?"这个负值处 GELU 的斜率也可以为负。":"");
+    e("note").textContent=note;e("desc").textContent=note;e("seek").value=time;
+  }
+  function stop(){running=false;cancelAnimationFrame(serial);if(activeTimeline===stop)activeTimeline=null;e("play").textContent="连续播放";}
+  function seek(v){stop();time=Math.max(0,Math.min(3,v));render();}
+  function tick(now){
+    if(!running||host.hidden||!host.isConnected){stop();return;}
+    if(last===null)last=now;
+    time=Math.min(3,time+(now-last)/1450);last=now;render();
+    if(time===3){stop();return;}
+    serial=requestAnimationFrame(tick);
+  }
+  e("play").onclick=()=>{if(running){stop();return;}activeTimeline?.();if(reduced.matches){seek(3);return;}if(time>=3)time=0;
+    running=true;last=null;activeTimeline=stop;e("play").textContent="暂停";serial=requestAnimationFrame(tick);};
+  e("seek").oninput=()=>seek(+e("seek").value);e("z").oninput=render;
+  e("prev").onclick=()=>seek(Math.ceil(time)-1);e("next").onclick=()=>seek(Math.floor(time)+1);
+  render();
+}
+
 function setupMlpEpochs(){
   const lab=E("lab");
   const manual=lab.querySelector(".lab");
   const header=lab.querySelector(".lab-lead");
   header.insertAdjacentHTML("afterend",'<div class="mlp-lenses" role="group" aria-label="选择实验">'+
-    '<button id="show-epochs" aria-pressed="true">连续训练 · 5 个 epoch</button><button id="show-step" aria-pressed="false">拆解一步 · 前向与反向</button><button id="show-reduction" aria-pressed="false">合成一批 · mean / sum</button><button id="show-bias" aria-pressed="false">学习率 · 走多远</button><button id="show-momentum" aria-pressed="false">动量 · 跨轮缓冲</button><button id="show-adam" aria-pressed="false">Adam · 初值校正</button><button id="show-decay" aria-pressed="false">AdamW · 解耦衰减</button><button id="show-schedule" aria-pressed="false">学习率曲线 · 预热 / 余弦</button><button id="show-activation" aria-pressed="false">反传 · 激活门</button><button id="show-he" aria-pressed="false">初始化 · 深层信号</button><button id="show-shared" aria-pressed="false">训练 · 共享参数</button><button id="show-symmetry" aria-pressed="false">初始化 · 打破对称</button><button id="show-checkpoint" aria-pressed="false">反传 · 激活重算</button></div>'+
+    '<button id="show-epochs" aria-pressed="true">连续训练 · 5 个 epoch</button><button id="show-step" aria-pressed="false">拆解一步 · 前向与反向</button><button id="show-reduction" aria-pressed="false">合成一批 · mean / sum</button><button id="show-bias" aria-pressed="false">学习率 · 走多远</button><button id="show-momentum" aria-pressed="false">动量 · 跨轮缓冲</button><button id="show-adam" aria-pressed="false">Adam · 初值校正</button><button id="show-decay" aria-pressed="false">AdamW · 解耦衰减</button><button id="show-schedule" aria-pressed="false">学习率曲线 · 预热 / 余弦</button><button id="show-activation" aria-pressed="false">反传 · 激活门</button><button id="show-he" aria-pressed="false">初始化 · 深层信号</button><button id="show-shared" aria-pressed="false">训练 · 共享参数</button><button id="show-symmetry" aria-pressed="false">初始化 · 打破对称</button><button id="show-checkpoint" aria-pressed="false">反传 · 激活重算</button><button id="show-gelu" aria-pressed="false">激活曲线 · ReLU / GELU</button></div>'+
     '<section id="epoch-panel" class="sim-card epoch-panel" aria-label="MLP 五轮训练">'+
     '<div class="epoch-title"><div><span class="micro">训练实验 / MLP</span><h3>同一组参数，五次遍历</h3></div><span class="phase-tag" id="epoch-badge"></span></div>'+
     '<p class="epoch-intro">每轮按 A → B → C 遍历三条样本。每条样本更新一次；轮末用同一组参数对三条样本重新求平均损失，不更新。</p>'+
@@ -12817,7 +12892,7 @@ function setupMlpEpochs(){
     '<section id="red-player" class="sim-card epoch-panel" aria-label="小批量损失归约" hidden></section>'+
     '<section id="bias-player" class="sim-card epoch-panel" aria-label="一维偏置的学习率对照" hidden></section>'+
     '<section id="mom-player" class="sim-card epoch-panel" aria-label="MLP 动量比较" hidden></section>'+
-    '<section id="adam-player" class="sim-card epoch-panel" aria-label="Adam 初值校正比较" hidden></section><section id="wd-player" class="sim-card epoch-panel" aria-label="Adam 与 AdamW 比较" hidden></section><section id="sc-player" class="sim-card epoch-panel" aria-label="学习率预热与余弦下降" hidden></section><section id="rgt-player" class="sim-card epoch-panel" aria-label="激活门训练对照" hidden></section><section id="he-player" class="cnn-stack-sheet" aria-label="初始化深层信号对照" hidden></section><section id="sw-player" class="cnn-stack-sheet" aria-label="两支路共享参数对照" hidden></section><section id="sy-player" class="cnn-stack-sheet" aria-label="隐藏单元的初始化对称性对照" hidden></section><div id="ck-player" hidden></div>');
+    '<section id="adam-player" class="sim-card epoch-panel" aria-label="Adam 初值校正比较" hidden></section><section id="wd-player" class="sim-card epoch-panel" aria-label="Adam 与 AdamW 比较" hidden></section><section id="sc-player" class="sim-card epoch-panel" aria-label="学习率预热与余弦下降" hidden></section><section id="rgt-player" class="sim-card epoch-panel" aria-label="激活门训练对照" hidden></section><section id="he-player" class="cnn-stack-sheet" aria-label="初始化深层信号对照" hidden></section><section id="sw-player" class="cnn-stack-sheet" aria-label="两支路共享参数对照" hidden></section><section id="sy-player" class="cnn-stack-sheet" aria-label="隐藏单元的初始化对称性对照" hidden></section><div id="ck-player" hidden></div><div id="ge-player" hidden></div>');
   header.textContent="先看参数怎样跨轮累积，再放慢，拆开一次更新。";
   const trace=mlpEpochTrace(), points=trace.filter(f=>f.mean!==undefined);
   const max=points[0].mean, fmt4=x=>x.toFixed(4);
@@ -12852,12 +12927,13 @@ function setupMlpEpochs(){
   setupMlpReduction();setupMlpBiasStudy();setupMlpMomentum(E("mom-player"));setupMlpAdam(E("adam-player"));setupReluGate(E("rgt-player"));setupMlpDecay(E("wd-player"));setupMlpSchedule(E("sc-player"));setupHeInit();setupSharedParameter(E("sw-player"));setupMlpSymmetry(E("sy-player"));
   function select(view){
     activeTimeline?.();
-    panel.hidden=view!=="epochs";manual.hidden=view!=="step";reduction.hidden=view!=="reduction";bias.hidden=view!=="bias";E("mom-player").hidden=view!=="momentum";E("adam-player").hidden=view!=="adam";E("rgt-player").hidden=view!=="activation";E("wd-player").hidden=view!=="decay";E("sc-player").hidden=view!=="schedule";E("he-player").hidden=view!=="he";E("sw-player").hidden=view!=="shared";E("sy-player").hidden=view!=="symmetry";E("ck-player").hidden=view!=="checkpoint";
+    panel.hidden=view!=="epochs";manual.hidden=view!=="step";reduction.hidden=view!=="reduction";bias.hidden=view!=="bias";E("mom-player").hidden=view!=="momentum";E("adam-player").hidden=view!=="adam";E("rgt-player").hidden=view!=="activation";E("wd-player").hidden=view!=="decay";E("sc-player").hidden=view!=="schedule";E("he-player").hidden=view!=="he";E("sw-player").hidden=view!=="shared";E("sy-player").hidden=view!=="symmetry";E("ck-player").hidden=view!=="checkpoint";E("ge-player").hidden=view!=="gelu";
+    if(view==="gelu"&&!E("ge-board"))setupGeluLesson(E("ge-player"));
     if(view==="checkpoint"&&!E("ck-board"))setupActivationCheckpoint(E("ck-player"));
-    for(const key of ["epochs","step","reduction","bias","momentum","adam","decay","schedule","activation","he","shared","symmetry","checkpoint"])E("show-"+key).setAttribute("aria-pressed",String(key===view));
+    for(const key of ["epochs","step","reduction","bias","momentum","adam","decay","schedule","activation","he","shared","symmetry","checkpoint","gelu"])E("show-"+key).setAttribute("aria-pressed",String(key===view));
   }
   E("epoch-reset").onclick=()=>epochTimeline.seek(0);
-  for(const key of ["epochs","step","reduction","bias","momentum","adam","decay","schedule","activation","he","shared","symmetry","checkpoint"])E("show-"+key).onclick=()=>select(key);
+  for(const key of ["epochs","step","reduction","bias","momentum","adam","decay","schedule","activation","he","shared","symmetry","checkpoint","gelu"])E("show-"+key).onclick=()=>select(key);
   select("epochs");
   paintEpoch(0);
 }
