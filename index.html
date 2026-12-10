@@ -10581,6 +10581,128 @@ print(torch.autograd.grad(b, x)[0])`;
  paint();
 }
 
+// Two linear Inception-style reductions with the same output shape.  A fixed
+// 3×3 kernel is applied to both.  No bias/activation: isolate rank and locality.
+function traceInceptionDirection(site=4, amount=2, aligned=false){
+  if(![0,4,8].includes(site)||!Number.isFinite(amount))throw new RangeError("projection experiment");
+  const A=[1,2,1,2,3,2,1,2,1],B=[2,1,2,1,2,1,2,1,2],K=[1,0,1,0,2,0,1,0,1];
+  const a=A.slice(),b=B.slice(),dB=aligned?amount:-amount;
+  a[site]+=amount;b[site]+=dB;
+  const dot=(l,r)=>l.reduce((s,x,j)=>s+x*r[j],0);
+  const lanes=[1,-1].map(sign=>{
+    const base=A.map((v,i)=>v+sign*B[i]),z=a.map((v,i)=>v+sign*b[i]);
+    return {base,z,y0:dot(base,K),y:dot(z,K),delta:z[site]-base[site],dx:[K.slice(),K.map(x=>x*sign)]};
+  });
+  return {A,B,a,b,K,site,amount,dB,lanes};
+}
+globalThis.NNlabInceptionDirection=traceInceptionDirection;
+function setupInceptionDirection(anchor){
+  const host=document.createElement("details");
+  host.id="ipd-detail";host.className="stack-code";
+  host.innerHTML=`<summary>实验 · 1×1 降维能抹掉哪种变化？</summary>
+  <section id="ipd-board" class="epoch-panel" aria-labelledby="ipd-title">
+    <header class="stack-head"><div><span class="micro">GOOGLENET / CHANNEL PROJECTION</span>
+      <h3 id="ipd-title">同一格，两种投影</h3></div>
+      <div class="head-controls"><label>通道变化 <select id="ipd-direction"><option value="0">A 加，B 减</option><option value="1">A、B 同加</option></select></label>
+      <label>像素 <select id="ipd-site"><option value="4">中央</option><option value="0">左上</option><option value="8">右下</option></select></label>
+      <span class="phase-tag" id="ipd-badge"></span></div></header>
+    <svg id="ipd-graph" viewBox="0 0 920 273" role="img" aria-labelledby="ipd-svg-title ipd-desc" style="width:100%;max-height:310px;display:block">
+      <title id="ipd-svg-title">像素改变后，和投影与差投影分别怎样通过 3×3 卷积</title><desc id="ipd-desc"></desc>
+      <g id="ipd-sheet"></g><g id="ipd-tokens" aria-hidden="true"><g></g><g></g><g></g><g></g><g></g><g></g></g>
+    </svg>
+    <p id="ipd-note" class="head-detail" style="min-height:2.7em;margin-block:.35em"></p>
+    <div class="tc-controls"><button id="ipd-prev">上一步</button><button id="ipd-play" class="primary">连续播放</button><button id="ipd-next">下一步</button>
+      <label>进度 <input id="ipd-seek" type="range" min="0" max="100" value="0"><output></output></label></div>
+    <p class="sim-note">只观察一个支路：1×1 减少通道数，空间仍是 3×3。这个支路丢掉的变化，接在后面的 3×3 无法找回来；Inception 其他并行支路仍可能保留它。</p>
+  </section>
+  <details class="sim-card"><summary>PyTorch 对照 · 两次卷积、一个输出的反向梯度</summary><pre id="ipd-code"><code></code></pre>
+    <p>没有训练，也不是论文权重；省略偏置和 ReLU，只隔离线性投影。<a href="https://openaccess.thecvf.com/content_cvpr_2015/papers/Szegedy_Going_Deeper_With_2015_CVPR_paper.pdf#page=4">原论文图 2(b)</a> · <a href="https://docs.pytorch.org/docs/main/generated/torch.nn.functional.conv2d.html">PyTorch conv2d</a></p>
+  </details>`;
+  anchor.before(host);
+  const e=k=>E("ipd-"+k),rm=matchMedia("(prefers-reduced-motion: reduce)"),cold="#47686b",warm="#925237";
+  const rect=(x,y,w,h,fill,stroke="none")=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" fill="${fill}" stroke="${stroke}"/>`;
+  const tt=(x,y,n,size=14,color="var(--ink)",at="middle",bold=false)=>`<text x="${x}" y="${y}" text-anchor="${at}" font-size="${size}" fill="${color}"${bold?' font-weight="650"':''}>${n}</text>`;
+  const line=(x,y,u,v)=>`<path d="M${x} ${y}L${u} ${v}" fill="none" stroke="var(--line-2, #a3a39b)"/>`;
+  const mix=(a,b,t)=>a+(b-a)*t,fmt=n=>String(+(n.toFixed(2))).replace("-","−"),sd=n=>n===0?"0":(n>0?"+":"−")+fmt(Math.abs(n));
+  const span=(x,a,b)=>Math.min(1,Math.max(0,(x-a)/(b-a)));
+  const hudY=[38,160],outX=842,gs=30,gridX=520,inX=31;
+  const xy=(x,y,k)=>[x+gs*(k%3+.5),y+gs*(Math.floor(k/3)+.5)];
+  function grid(x,y,arr,old,pick,color){
+    return arr.map((v,k)=>{
+      const [X,Y]=xy(x,y,k),mark=k===pick,changed=mark&&Math.abs(v-old[k])>.0001;
+      return rect(X-14,Y-14,28,28,mark?"var(--wash)":"var(--surface)",mark?color:"var(--line)")+
+        tt(X,Y+5,fmt(v),13,changed?color:"var(--ink)","middle",mark);
+    }).join("");
+  }
+  let at=0;
+  const route=(k,beg,end,from,to,n,color,visible)=>{
+    const el=e("tokens").children[k],t=span(at,beg,end),v=t*t*(3-2*t);
+    el.setAttribute("transform",`translate(${mix(from[0],to[0],v).toFixed(2)} ${mix(from[1],to[1],v).toFixed(2)})`);
+    el.setAttribute("opacity",!rm.matches&&visible&&at>beg&&at<end?"1":"0");
+    if(el.dataset.label!==n+color){
+      el.innerHTML=rect(-19,-9,38,18,color)+tt(0,4,n,12,"white","middle",true);
+      el.dataset.label=n+color;
+    }
+  };
+  function render(step){
+    at=step;
+    const site=+e("site").value,aligned=e("direction").value==="1",f=span(step,0,19),q=traceInceptionDirection(site,2*f,aligned);
+    const final=traceInceptionDirection(site,2,aligned),o=span(step,40,60),t=span(step,72,89);
+    let html=tt(inX,25,"A · 输入通道",14,"var(--ink)","start",true)+tt(inX,147,"B · 输入通道",14,"var(--ink)","start",true)+
+      grid(inX,hudY[0],q.a,q.A,site,cold)+grid(inX,hudY[1],q.b,q.B,site,warm);
+    for(let i=0;i<2;i++){
+      const y=hudY[i],cy=y+45,join=[365,cy],colors=[cold,warm];
+      const {base,z,y0}=q.lanes[i],L=final.lanes[i],delta=L.y-L.y0,ex=i?"A − B":"A + B";
+      const current=base.map((x,j)=>mix(x,z[j],o));
+      html+=line(126,hudY[0]+45,join[0]-51,cy)+line(126,hudY[1]+45,join[0]-51,cy)+
+        rect(306,cy-17,118,34,"var(--surface)","var(--line)")+
+        tt(join[0],cy+5,"1×1 · "+ex,14,colors[i],"middle",true)+line(426,cy,gridX-6,cy)+
+        tt(gridX,y-12,"仍为 3×3",13,"var(--ink-2)","start")+grid(gridX,y,current,base,site,colors[i])+
+        line(gridX+93,cy,outX-45,cy)+tt(693,cy-10,"3×3",14,"var(--ink-2)")+
+        tt(693,cy+18,"所选格权重 ×"+q.K[site],12,"var(--ink-2)")+
+        rect(outX-37,cy-24,74,48,"var(--surface)","var(--line)")+
+        tt(outX,cy+7,fmt(mix(y0,L.y,t)),21,colors[i],"middle",true)+
+        tt(outX,cy+44,t===1?"输出 Δ "+sd(delta):"卷积输出",12,"var(--ink-2)");
+      route(i*2,20,40,xy(inX,hudY[0],site),[join[0]-24,cy-12],"+2",cold,true);
+      route(i*2+1,20,40,xy(inX,hudY[1],site),[join[0]+24,cy+12],sd(final.dB),warm,true);
+      route(4+i,60,73,xy(gridX,y,site),[outX-39,cy],sd(delta),colors[i],delta!==0);
+    }
+    e("sheet").innerHTML=html;
+    const diff=final.lanes.map(z=>sd(z.y-z.y0)),base=final.lanes.map(z=>z.y0);
+    const msg=step<20?"只改同一位置的两个通道。初始空间特征图和卷积核都固定。":
+      step<40?"同一格的两个通道值送往两种 1×1 投影。相加和相减各只输出一个通道。":
+      step<60?`A + B 在这格变化 ${sd(final.lanes[0].delta)}；A − B 变化 ${sd(final.lanes[1].delta)}。其他格没变。`:
+      step<90?`3×3 后续卷积给这格权重 ${q.K[site]}；两个输出的变化分别是 ${diff.join(" 与 ")}。`:
+      `A+B：${base[0]} → ${final.lanes[0].y}；A−B：${base[1]} → ${final.lanes[1].y}。同一个输入变化，只对其中一种投影不可见。`;
+    if(e("note").textContent!==msg)e("note").textContent=msg;
+    e("desc").textContent=msg;
+    e("badge").textContent=step===100?"对照完成":step<20?"输入改变":step<60?"投影到一张图":"下游 3×3";
+    e("code").firstElementChild.textContent=`import torch
+from torch.nn import functional as F
+
+x = torch.tensor(${JSON.stringify([final.A,final.B])}, dtype=torch.float64).reshape(1, 2, 3, 3)
+changed = x.clone()
+changed[0, :, ${Math.floor(site/3)}, ${site%3}] += x.new_tensor([2, ${final.dB}])
+changed.requires_grad_()
+K = x.new_tensor(${JSON.stringify(q.K)}).reshape(1, 1, 3, 3)
+for sign in (1, -1):
+    w = x.new_tensor([1, sign]).reshape(1, 2, 1, 1)
+    z = F.conv2d(changed, w)
+    y = F.conv2d(z, K)
+    y0 = F.conv2d(F.conv2d(x, w), K)
+    print(y0.item(), y.item(), torch.autograd.grad(y, changed)[0].flatten().tolist())
+`;
+  }
+  const t=connectTimeline({prefix:"ipd",playId:"ipd-play",prevId:"ipd-prev",nextId:"ipd-next",position:()=>at,end:()=>100,
+    interval:66,render,label:()=>e("badge").textContent,
+    onStart:()=>{if(e("board").getBoundingClientRect().bottom>innerHeight)framePlayback(e("board"))}});
+  const beats=[0,19,40,60,73,89,100];
+  e("prev").onclick=()=>t.seek(beats.findLast(n=>n<at)??0);
+  e("next").onclick=()=>t.seek(beats.find(n=>n>at)??100);
+  e("site").onchange=e("direction").onchange=()=>t.seek(0);
+  host.addEventListener("toggle",()=>{if(!host.open)t.pause()});render(0);
+}
+
 function setupInception(){
   const host=E("cnn-inception");
   host.innerHTML='<section class="in-morph" id="in-morph-root"></section><section id="in-player" class="inception-sheet" aria-labelledby="in-title" hidden><header class="in-head">'+
@@ -10606,6 +10728,7 @@ function setupInception(){
     '<p>可复制到独立 Python 环境验证形状与权重数；不是整网或预训练权重。<a href="#cnn/coding">先手写一个 CNN →</a></p></details>';
   setupInceptionFeatureFlow();
   setupInceptionPoolOrder();
+  setupInceptionDirection(E("in-aux-detail"));
   const chooseView=flow=>{
     activeTimeline?.();
     E("in-morph-root").hidden=!flow;E("in-player").hidden=flow;
