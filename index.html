@@ -16282,11 +16282,103 @@ function setupBroadcastBias(){
   build(true);paint();
 }
 
+// Shape and stride are in logical axis order; offsets are in elements, not bytes.
+function traceChannelsLast(kind="last",pixel=2){
+ const shape=kind==="last"?[1,3,2,2]:[1,2,2,3];
+ const strides=kind==="last"?[12,1,6,3]:[12,2,1,4];
+ const items=Array.from({length:12},(_,i)=>{
+  const c=i/4|0,s=i%4,h=s/2|0,w=s%2;
+  const value=1+i, dst=kind==="last"?3*s+c:i;
+  return {i,c,s,h,w,value,dst,focus:s===pixel};
+ });
+ const storage=Array.from({length:12},(_,j)=>items.find(q=>q.dst===j).value);
+ return {kind,pixel,shape,strides,items,storage,old:[12,4,2,1],chosen:items.filter(q=>q.focus).map(q=>q.dst)};
+}
+globalThis.NNlabChannelsLast=traceChannelsLast;
+function setupChannelsLast(){
+ const drawer=document.createElement("details");drawer.id="chl-detail";drawer.className="stack-code";
+ drawer.innerHTML=`<summary>张量实验 · channels_last 和 permute 是一回事吗？</summary>
+ <section class="sim-card tc-board" id="chl-board">
+ <header><div><span class="micro">PYTORCH / SHAPE × STRIDE</span><h3>通道相邻，是在形状里，还是在内存里？</h3></div><span class="phase-tag" id="chl-stage"></span></header>
+ <div class="tc-options"><label>操作<select id="chl-mode"><option value="last">转换 channels_last</option><option value="view">permute 到 NHWC</option></select></label>
+ <label>查找像素<select id="chl-pixel"><option value="0">(0, 0)</option><option value="1">(0, 1)</option><option value="2" selected>(1, 0)</option><option value="3">(1, 1)</option></select></label></div>
+ <svg class="tc-map avp-map" viewBox="0 0 842 228" role="img" aria-label="元素从原存储地址移动到新地址；比较逻辑形状和步幅">
+ <g id="chl-cells"></g><g id="chl-flow" aria-hidden="true"></g></svg><p class="tc-calc" id="chl-note"></p>
+ <div class="tc-controls"><button id="chl-prev">上一步</button><button id="chl-play" class="primary">连续播放</button><button id="chl-next">下一步</button><label>进度 <input id="chl-seek" type="range" min="0" max="100" value="0" aria-label="张量内存地址进度"></label></div>
+ </section>
+ <details class="sim-card"><summary>PyTorch 对照：shape、stride 和卷积接口</summary><pre><code>import torch
+from torch.nn import functional as F
+x = torch.arange(1., 13.).reshape(1, 3, 2, 2)
+a = x.to(memory_format=torch.channels_last)
+v = x.permute(0, 2, 3, 1)
+assert a.shape == x.shape and a.stride() == (12, 1, 6, 3)
+assert v.shape == (1, 2, 2, 3) and v.stride() == (12, 2, 1, 4)
+assert v.data_ptr() == x.data_ptr()
+k = torch.tensor([1., -1., 2.]).reshape(1, 3, 1, 1)
+torch.testing.assert_close(F.conv2d(x, k), F.conv2d(a, k))</code></pre>
+ <p>这例四维输入各轴都不退化到 C=1 或 H=W=1；地址差按元素数算。channels_last 不要求把 Conv2d 输入改成 NHWC，也不保证每个模型都更快。<a href="https://docs.pytorch.org/tutorials/intermediate/memory_format_tutorial.html">PyTorch 官方教程</a></p>
+ </details>`;
+ E("torch-cards").insertAdjacentElement("afterend",drawer);
+ const e=k=>E("chl-"+k),marks=[0,29,66,100],names=["查看原布局","移动元素或重排轴","读取新布局","验证同一像素"];
+ const col=["var(--forward)","var(--backward)","var(--green)"],axisNames=["N","C","H","W"];
+ const x=j=>178+j*52;
+ const txt=(x,y,s,cls="")=>`<text x="${x}" y="${y}" text-anchor="middle" class="${cls}">${s}</text>`;
+ const tile=(x,y,s,c,sel,id="")=>`<g transform="translate(${x} ${y})" ${id}><rect x="-16" y="-13" width="32" height="26" rx="4" style="stroke:${col[c]};stroke-width:${sel?2.3:1};opacity:${sel?1:.80}"/>${txt(0,4,s)}</g>`;
+ const meta=(j,y,axes,sizes,metric)=>axes.map((s,i)=>txt((j===0?244:594)+i*39,y,s+sizes[i])).join("")+
+   txt((j===0?244:594)+58,y+22,"stride "+metric.join(", "));
+ const ease=t=>{t=Math.min(1,Math.max(0,t));return t*t*(3-2*t)};
+ let p=0,running=false,raf=0,start=0;
+ function paint(){
+  const d=traceChannelsLast(e("mode").value,+e("pixel").value),physical=d.kind==="last",r=marks.findLastIndex(v=>p>=v);
+  const axes=physical?axisNames:["N","H","W","C"];
+  e("cells").innerHTML=txt(73,42,"原始 12 个槽位")+d.items.map(t=>tile(x(t.i),39,t.value,t.c,t.focus)).join("")+
+    d.items.map(t=>txt(x(t.i),67,t.i)).join("")+
+    txt(73,127,physical?"重新打包后":"共享同一存储")+
+    d.items.map(t=>tile(x(t.dst),124,r>=2?t.value:"·",t.c,t.focus&&r>=2)).join("")+
+    d.items.map(t=>txt(x(t.i),152,t.i)).join("")+
+    txt(108,184,"逻辑 shape / stride")+meta(0,183,axisNames,[1,3,2,2],d.old)+
+    txt(470,184,"→")+meta(1,183,axes,r>=2?d.shape:["·","·","·","·"],r>=2?d.strides:["·","·","·","·"]);
+  let flow="";
+  if(p>5&&p<66){
+   if(physical){
+    for(const t of d.items){
+     const v=ease((p-7-t.i*.67)/48);
+     if(v===0||v===1)continue;
+     flow+=tile(x(t.i)+(x(t.dst)-x(t.i))*v,39+85*v+Math.sin(v*Math.PI)*(t.c-1)*13,t.value,t.c,t.focus,`data-chl-key="v${t.i}"`);
+    }
+   }else{
+    const t=ease((p-5)/61),order=[0,3,1,2];
+    for(let j=0;j<4;j++)flow+=tile(244+j*39+(350+(order[j]-j)*39)*t,173-19*Math.sin(Math.PI*t),axisNames[j],j%3,j===1,`data-chl-key="a${j}"`);
+   }
+  }
+  e("flow").innerHTML=flow;
+  e("note").textContent=[
+   "按 NCHW 读第 "+(d.pixel/2|0)+" 行、第 "+d.pixel%2+" 列：三个通道分开放，原地址是 "+d.items.filter(x=>x.focus).map(x=>x.i).join("、")+"。",
+   physical?"只搬内存里的值，不修改 N、C、H、W 的含义。":"只移动轴标签：新视图和原张量共用这一排内存，没有复制元素。",
+   physical?"逻辑 shape 仍是 NCHW；C 走一步，地址只差 1 个元素。":"逻辑 shape 变成 NHWC，但 C 走一步，仍要跨 4 个元素。",
+   "三个通道的新地址是 "+d.chosen.join("、")+"。"+(physical?"像素值不变，仍可直接喂给原 Conv2d。":"值没有搬，只是查地址时换了轴顺序。")
+  ][r];
+  e("stage").textContent=(r+1)+"/4 · "+names[r];e("seek").value=Math.round(p);
+  e("seek").setAttribute("aria-valuetext",names[r]+" · "+Math.round(p)+"%");
+  e("play").textContent=running?"暂停":p===100?"重播":p?"继续播放":"连续播放";
+ }
+ function stop(){running=false;cancelAnimationFrame(raf);if(activeTimeline===stop)activeTimeline=null;paint()}
+ function seek(v){p=v;stop()}
+ function tick(ms){p=Math.min(100,(ms-start)/47);if(p===100)stop();else{paint();raf=requestAnimationFrame(tick)}}
+ e("play").onclick=()=>{if(running){stop();return}activeTimeline?.();framePlayback(e("board"));if(reducedMotion.matches){seek(100);return}if(p===100)p=0;running=true;activeTimeline=stop;start=performance.now()-47*p;paint();raf=requestAnimationFrame(tick)};
+ e("seek").oninput=()=>seek(+e("seek").value);
+ e("prev").onclick=()=>seek([...marks].reverse().find(t=>t<p-.1)??0);
+ e("next").onclick=()=>seek(marks.find(t=>t>p+.1)??100);
+ e("mode").onchange=e("pixel").onchange=()=>seek(0);
+ drawer.ontoggle=()=>{if(!drawer.open&&running)stop()};paint();
+}
+
 function setupTorchStart(){
   const board=E("torch-cards");
   if(board.children.length)return;
   setupTorchAccumulation();
   setupBroadcastBias();
+  setupChannelsLast();
   torchCards.forEach((card,i)=>{
     const id="torch-card-"+i,article=document.createElement("article");
     article.className="torch-card";
