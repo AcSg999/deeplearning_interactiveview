@@ -7297,6 +7297,91 @@ y[0, 0, 0, 0].mul(9).backward()</code></pre>
  detail.ontoggle=()=>{if(!detail.open&&running)pause()};
  build();paint();return {pause};
 }
+// The ceil tail may extend beyond the requested padding. Such slots do not exist.
+function traceAvgTail(include, probe){
+ const x=Array.from({length:4},(_,r)=>Array.from({length:4},(_,c)=>4*r+c+1));
+ const windows=Array.from({length:9},(_,j)=>{
+  const i=j/3|0,k=j%3, cells=[];
+  for(let r=i*2-1;r<i*2+2;r++)for(let c=k*2-1;c<k*2+2;c++){
+   const real=x[r]?.[c]!==undefined, inside=r>=-1&&r<5&&c>=-1&&c<5;
+   cells.push({r,c,kind:real?"real":inside?"pad":"void",v:real?x[r][c]:0});
+  }
+  const den=cells.filter(t=>t.kind==="real"||(include&&t.kind==="pad")).length;
+  const sum=cells.reduce((s,t)=>s+t.v,0);
+  return {i,k,cells,den,sum,y:sum/den};
+ });
+ const w=windows[probe],g=12;
+ const dx=x.map((row,r)=>row.map((_,c)=>w.cells.some(t=>t.r===r&&t.c===c)?g/w.den:0));
+ return {x,w,windows,dx,g};
+}
+globalThis.NNlabAvgTail=traceAvgTail;
+function setupAvgTail(){
+ const detail=E("avt-detail");
+ E("avt-panel").innerHTML=`<section class="sim-card tc-board" id="avt-board">
+ <header><div><span class="micro">AVGPOOL / CEIL TAIL</span><h3>尾窗的空白，不全是补进去的零</h3></div><span class="phase-tag" id="avt-stage"></span></header>
+ <div class="tc-options"><label>显式补零<select id="avt-pad"><option value="1">计入分母</option><option value="0">不计入分母</option></select></label><label>输出位置<select id="avt-probe"><option value="8">右下角 (2, 2)</option><option value="5">右边 (1, 2)</option><option value="0">左上角 (0, 0)</option></select></label></div>
+ <svg class="tc-map avp-map" viewBox="0 0 840 243" role="img" aria-label="取样进入分子和分母，再把梯度送回真实输入"><g id="avt-cells"></g><g id="avt-flow" aria-hidden="true"></g></svg><p class="tc-calc" id="avt-note"></p>
+ <div class="tc-controls"><button id="avt-prev">上一步</button><button id="avt-play" class="primary">连续播放</button><button id="avt-next">下一步</button><label>进度 <input id="avt-seek" type="range" min="0" max="100" value="0" aria-label="平均池化尾窗进度"></label></div>
+ </section><details class="sim-card"><summary>PyTorch 对照：实际输出与反传</summary><pre><code>import torch
+from torch.nn import functional as F
+x = torch.arange(1., 17.).reshape(1, 1, 4, 4).requires_grad_()
+kw = dict(kernel_size=3, stride=2, padding=1)
+floor = F.avg_pool2d(x, **kw)
+ceil = F.avg_pool2d(x, **kw, ceil_mode=True, count_include_pad=True)
+assert floor.shape[-2:] == (2, 2) and ceil.shape[-2:] == (3, 3)
+assert ceil[0, 0, 2, 2].item() == 4
+(12 * ceil[0, 0, 2, 2]).backward()
+assert x.grad[0, 0, 3, 3].item() == 3</code></pre>
+ <p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.AvgPool2d.html">PyTorch AvgPool2d</a> · 虚线 0 是 padding=1；× 是落在声明的填充区外，不计入分母。</p></details>`;
+ const e=k=>E("avt-"+k),m=[0,35,64,100],names=["定位尾窗","合计分子","除以有效分母","梯度回到输入"];
+ const fmt=x=>String(Number(x.toFixed(3)));
+ const txt=(x,y,s,cls="")=>`<text x="${x}" y="${y}" text-anchor="middle" class="${cls}">${s}</text>`;
+ const cell=(x,y,s,cls="",data="")=>`<g transform="translate(${x} ${y})" class="${cls}" ${data}><rect x="-12" y="-12" width="24" height="24" rx="3"/>${txt(0,4,s)}</g>`;
+ const input=(r,c)=>[41+(c+1)*27,53+(r+1)*25],output=(r,c)=>[639+c*32,80+r*32];
+ let p=0,running=false,raf=0,start=0;
+ function draw(){
+  const on=+e("pad").value===1,id=+e("probe").value,{x,w,windows,dx,g}=traceAvgTail(on,id);
+  const j=m.findLastIndex(z=>p>=z);
+  const panel=Array.from({length:49},(_,n)=>{
+   const r=(n/7|0)-1,c=n%7-1,hit=w.cells.find(z=>z.r===r&&z.c===c);
+   const v=x[r]?.[c],outside=r===5||c===5;
+   return cell(...input(r,c),outside?"×":v??0,(outside?"avp-pad ":v===undefined?"avp-pad ":"")+(hit?"avp-sel":""));
+  }).join("");
+  const floor=windows.filter(z=>z.i<2&&z.k<2).map(z=>[z.i,z.k,String(Number(z.y.toFixed(2)))]);
+  const ceil=windows.map(z=>[z.i,z.k,String(Number(z.y.toFixed(2)))]);
+  e("cells").innerHTML=txt(123,23,"真实输入 · 显式补零 · 越界")+txt(359,23,"只追踪一个输出")+txt(650,23,"floor 2×2  /  ceil 3×3")+
+    panel+txt(358,58,j>=1?"分子 Σ = "+w.sum:"真实格进入分子")+
+    txt(358,96,j>=2?w.sum+" ÷ "+w.den+" = "+fmt(w.y):"数一数分母格",j>=2?"avp-accent":"")+
+    txt(358,147,j>=2?"上游梯度 "+g:"")+txt(358,188,j>=3?g+" ÷ "+w.den+" = "+fmt(g/w.den):"")+
+    floor.map(([r,c,v])=>cell(554+c*43,55+r*27,v)).join("")+
+    ceil.map(([r,c,v])=>cell(662+c*51,55+r*27,r===w.i&&c===w.k&&j<2?"·":v,r===w.i&&c===w.k?"avp-sel":"")).join("")+
+    txt(704,154,"输入梯度 · 4×4")+dx.flatMap((row,r)=>row.map((v,c)=>cell(...[output(r,c)[0],175+r*16],j===3?fmt(v):"·",v&&j===3?"avp-grad":"").replace('y="-12"','y="-7"').replace('height="24"','height="14"'))).join("");
+  const forward=p>0&&p<35,back=p>64&&p<100;
+  e("flow").innerHTML=(forward||back?w.cells:[]).map((q,i)=>{
+   if(q.kind!=="real"&&(!on||back||q.kind==="void"))return "";
+   const k=Math.max(0,Math.min(1,(forward?p/35:(p-64)/36)*1.4-i*.044));
+   if(k===0||k===1)return "";
+   const t=k*k*(3-2*k),a=forward?input(q.r,q.c):[358,154],b=forward?[358,q.kind==="real"?58:96]:[output(q.r,q.c)[0],175+q.r*16];
+   return cell(a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t+Math.sin(Math.PI*t)*(i-4)*4,
+      forward?q.v:fmt(g/w.den),"avp-token "+(back?"avp-back":q.kind==="pad"?"avp-pad":""),`data-avt-token="${i}"`);
+  }).join("");
+  const counts=["real","pad","void"].map(k=>w.cells.filter(c=>c.kind===k).length);
+  e("note").textContent=[`这个窗口有 ${counts[0]} 个真实格、${counts[1]} 个显式补零、${counts[2]} 个越出填充区的格。`,`分子是 ${w.sum}：真实值相加，补零不改变和。`,`分母是 ${w.den}：${on?"真实格加显式补零":"只数真实格"}；× 永远不计入。`,`每个真实格收到 ${g} ÷ ${w.den} = ${fmt(g/w.den)}；两类空位都没有输入梯度。`][j];
+  e("stage").textContent=(j+1)+"/4 · "+names[j];e("seek").value=Math.round(p);
+  e("seek").setAttribute("aria-valuetext",names[j]+" · "+Math.round(p)+"%");
+  e("play").textContent=running?"暂停":p===100?"重播":p?"继续播放":"连续播放";
+ }
+ function pause(){running=false;cancelAnimationFrame(raf);if(activeTimeline===pause)activeTimeline=null;draw()}
+ function seek(v){p=v;pause()}
+ function tick(now){p=Math.min(100,(now-start)/46);if(p===100)pause();else{draw();raf=requestAnimationFrame(tick)}}
+ e("play").onclick=()=>{if(running){pause();return}activeTimeline?.();framePlayback(e("board"));if(reducedMotion.matches){seek(100);return}if(p===100)p=0;running=true;activeTimeline=pause;start=performance.now()-46*p;draw();raf=requestAnimationFrame(tick)};
+ e("seek").oninput=()=>seek(+e("seek").value);
+ e("prev").onclick=()=>seek([...m].reverse().find(z=>z<p-.1)??0);
+ e("next").onclick=()=>seek(m.find(z=>z>p+.1)??100);
+ e("pad").onchange=e("probe").onchange=()=>seek(0);
+ detail.ontoggle=()=>{if(!detail.open&&running)pause()};
+ draw();return {pause};
+}
 // Fixed output; changing one input value can reroute four independent switches.
 function traceAdaptiveMax(spike){
   const x=Array.from({length:5},(_,r)=>Array.from({length:7},(_,c)=>r*7+c+1));
@@ -7400,6 +7485,7 @@ function setupPoolGrad(){
     '<details class="stack-code" id="ceilp-detail"><summary>进阶 · 奇数边缘怎么池化？</summary><section id="ceilp-player" class="epoch-panel" aria-labelledby="ceilp-title"></section></details>'+
     '<details class="stack-code" id="maxu-detail"><summary>进阶 · 反池化能不能恢复原图？</summary><section id="maxu-player" class="epoch-panel"></section></details>'+
     '<details class="stack-code" id="avp-detail"><summary>进阶 · 补零算不算平均池化的分母？</summary><section id="avp-panel" class="epoch-panel"></section></details>'+
+    '<details class="stack-code" id="avt-detail"><summary>进阶 · ceil 尾窗：哪些空位根本不能算进分母？</summary><section id="avt-panel" class="epoch-panel"></section></details>'+
     '<details class="stack-code" id="am-detail"><summary>进阶 · 自适应最大池化：一个像素收几路梯度？</summary><section id="am-panel" class="epoch-panel"></section></details>'+
     '<details class="stack-code" id="ap-detail"><summary>进阶 · 自适应平均池化为什么会重叠？</summary><section id="ap-player" class="epoch-panel"></section></details>'+
     '<details class="stack-code"><summary>PyTorch 对照：复现当前算子和 backward</summary><pre><code id="pool-demo-code"></code></pre>'+
@@ -7513,8 +7599,8 @@ function setupPoolGrad(){
   E("pool-kind").onchange=()=>{
     kind=E("pool-kind").value; data=tracePoolGrad(stride,tie,kind);t.seek(frame);snippet();
   };
-  const adaptive=setupAdaptivePool(),unpool=setupMaxUnpool(),ceilPool=setupCeilPool(),avgPad=setupAvgPad(),adaptMax=setupAdaptiveMax();
-  const pause=()=>{t.pause();adaptive.pause();unpool.pause();ceilPool.pause();avgPad.pause();adaptMax.pause()};
+  const adaptive=setupAdaptivePool(),unpool=setupMaxUnpool(),ceilPool=setupCeilPool(),avgPad=setupAvgPad(),avgTail=setupAvgTail(),adaptMax=setupAdaptiveMax();
+  const pause=()=>{t.pause();adaptive.pause();unpool.pause();ceilPool.pause();avgPad.pause();avgTail.pause();adaptMax.pause()};
   E("lens-stack").onclick=()=>{pause();setupCnnStack();E("lens-stack").focus()};
   E("lens-head").onclick=()=>{pause();setupCnnHead();E("lens-head").focus()};
   E("lens-mean").onclick=()=>{pause();setupLossMean();E("lens-mean").focus()};
