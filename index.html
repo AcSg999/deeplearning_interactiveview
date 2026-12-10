@@ -4100,9 +4100,91 @@ function embeddingRowTrace(variant=0,pad=true,scale=false){
   return {W,ids,dy,reads,counts,back,grad,pad,scale};
 }
 globalThis.NNlabEmbeddingRowTrace=embeddingRowTrace;
+function traceTiedEmbedding(token,target,history){
+  const W=[[.60,-.20],[-.25,.47],[.16,.72]],s=history?[.5,-.4]:[0,0];
+  const ctx=W[token].map((w,i)=>Math.tanh(w+.4*s[i]));
+  const sum=x=>x.reduce((a,b)=>a+b,0),dot=(a,b)=>sum(a.map((x,i)=>x*b[i]));
+  const logits=W.map(v=>dot(v,ctx)),hi=Math.max(...logits),ex=logits.map(x=>Math.exp(x-hi)),Z=sum(ex),prob=ex.map(x=>x/Z);
+  const dl=prob.map((p,i)=>p-Number(i===target)),g=ctx.map((_,j)=>sum(dl.map((v,i)=>v*W[i][j])));
+  const input=W.map((_,i)=>i===token?g.map((v,j)=>v*(1-ctx[j]**2)):[0,0]);
+  const output=dl.map(v=>ctx.map(w=>v*w)),total=input.map((v,i)=>v.map((x,j)=>x+output[i][j]));
+  return {W,s,ctx,logits,prob,dl,g,input,output,total,loss:hi+Math.log(Z)-logits[target]};
+}
+globalThis.NNlabTiedEmbedding=traceTiedEmbedding;
+function setupTiedEmbedding(host){
+  host.innerHTML=`<section class="sim-card tc-board" id="te-board">
+  <header><div><span class="micro">RNN / TIED EMBEDDING</span><h3>输入查表和输出打分，用的是同一张表</h3></div><span class="phase-tag" id="te-phase"></span></header>
+  <div class="tc-options"><button id="te-back">返回 · Embedding 查表</button><label>输入 id<select id="te-token"><option value="0">0</option><option value="1" selected>1</option><option value="2">2</option></select></label><label>预期下一个 id<select id="te-target"><option value="0">0</option><option value="1">1</option><option value="2" selected>2</option></select></label><label>上一隐藏状态<select id="te-history"><option value="0">全零</option><option value="1" selected>[0.5, −0.4]</option></select></label></div>
+  <svg class="tc-map avp-map" viewBox="0 0 840 253" role="img" aria-labelledby="te-title te-desc">
+  <title id="te-title">一张共享表上的查表和分类梯度</title><desc id="te-desc"></desc><g id="te-base"></g><g id="te-flow" aria-hidden="true"></g></svg>
+  <p class="tc-calc" id="te-note"></p>
+  <div class="tc-controls"><button id="te-prev">上一步</button><button class="primary" id="te-play">连续播放</button><button id="te-next">下一步</button><label>进度 <input type="range" id="te-seek" min="0" max="4" step=".01" value="0" aria-label="共享词表前向和反传进度"></label></div>
+  </section><details class="sim-card"><summary>PyTorch 对照 · 两条梯度从哪里来？</summary><p>绑定的是同一个参数对象，不是每次复制两张值相同的表。这个例子只有一次前向和反传，不做参数更新；分别 detach 其中一边只用于教学观察。<a href="https://aclanthology.org/E17-2025/">Press &amp; Wolf：输入与输出嵌入共享</a></p><pre><code id="te-code"></code></pre></details>`;
+  const el=k=>E("te-"+k),clamp=v=>Math.max(0,Math.min(1,v)),f=x=>x.toFixed(3),vec=a=>"["+a.map(f).join(", ")+"]";
+  const tx=(x,y,t,sz=14)=>`<text x="${x}" y="${y}" text-anchor="middle" style="font-size:${sz}px">${t}</text>`;
+  const cell=(x,y,w,t,c="",id="")=>`<g class="${c}" data-te="${id}" transform="translate(${x} ${y})"><rect x="${-w/2}" y="-13" width="${w}" height="26" rx="4"/>${tx(0,5,t,t.startsWith("[")?12:14)}</g>`;
+  const labels=["01 · 查一行","02 · 用所有行打分","03 · 分类梯度回流","04 · 查表梯度汇合","完成 · 同一张梯度表"];
+  const tips=["按 id 只取一行。这里用简化 RNN：h = tanh(查表向量 + 0.4 × 上一隐藏状态)。",
+    "h 和词表每一行都算点积，得到所有词的分数，再经 softmax 算交叉熵。",
+    "输出端的点积用过每一行，所以这一轮分类支路给三行都送梯度。",
+    "输入端只读过一行，因此查表支路只在输入 id 那一行再加一份；未读取的行仍有分类梯度。",
+    "每行的最终梯度是两路相加。共享不会把未查表的行锁住；这里没有执行 optimizer.step。"];
+  let d,i,j,at=0,run=false,raf=0,t0;
+  function build(){
+    i=+el("token").value;j=+el("target").value;d=traceTiedEmbedding(i,j,+el("history").value);
+    el("code").textContent=`import torch
+from torch.nn.functional import cross_entropy
+W = torch.tensor(${JSON.stringify(d.W)}, dtype=torch.float64, requires_grad=True)
+labels = torch.tensor([${j}])
+previous = W.new_tensor(${JSON.stringify(d.s)})
+for entry, classifier in ((W, W), (W, W.detach()), (W.detach(), W)):
+    h = (entry[${i}] + .4 * previous).tanh()
+    loss = cross_entropy((classifier @ h)[None,:], labels)
+    print(torch.autograd.grad(loss, W)[0])  # 总和 / 仅查表 / 仅分类`;
+  }
+  function draw(){
+    const phase=Math.floor(at),Y=k=>82+k*57;
+    let b=tx(111,24,"词表 W（同一个参数）")+tx(309,24,"分数 / p")+tx(486,24,"分类 ∂W")+tx(657,24,"查表 ∂W")+tx(779,24,"∇W 合计");
+    for(let k=0;k<3;k++){
+      const y=Y(k);
+      b+=tx(22,y+4,"#"+k,12)+cell(111,y,128,vec(d.W[k]),k===i?"avp-sel":"")+
+        cell(309,y,151,at>=1.89?f(d.logits[k])+" / "+f(d.prob[k]):"—",k===j?"avp-sel":"")+
+        cell(486,y,128,at>=2.82?vec(d.output[k]):"—","avp-grad")+
+        cell(653,y,112,at>=3.84?(k===i?vec(d.input[k]):"[0, 0]"):"—",k===i?"avp-sel":"")+
+        cell(779,y,113,at>=4?vec(d.total[k]):"—",at>=4?"avp-sel":"");
+    }
+    b+=tx(205,239,at>=.91?"h = "+vec(d.ctx):"等待查表",13)+tx(486,239,at>=1.9?"交叉熵 = "+f(d.loss):"目标 id = "+j,13);
+    let flow="";
+    function fly(key,x,y,A,B,val,a,c,style="avp-token"){
+      const u=clamp((at-a)/(c-a)),q=u*u*(3-2*u);
+      if(u>0&&u<1)flow+=cell(x+(A-x)*q,y+(B-y)*q,106,val,style,key);
+    }
+    fly("lookup",111,Y(i),205,233,vec(d.W[i]),.04,.9);
+    for(let k=0;k<3;k++){
+      fly("score-"+k,205,227,309,Y(k),f(d.logits[k]),1.03+k*.12,1.66+k*.10);
+      fly("out-"+k,309,Y(k),486,Y(k),vec(d.output[k]),2.03+k*.1,2.60+k*.08,"avp-token avp-back");
+    }
+    fly("input",205,228,653,Y(i),vec(d.input[i]),3.01,3.83,"avp-token");
+    el("base").innerHTML=b;el("flow").innerHTML=flow;el("phase").textContent=labels[phase];el("note").textContent=tips[phase];el("desc").textContent=tips[phase];
+    el("seek").value=Math.floor(at*100)/100;el("seek").setAttribute("aria-valuetext",labels[phase]);el("play").textContent=run?"暂停":at===4?"重播":at?"继续播放":"连续播放";
+  }
+  function stop(){run=false;cancelAnimationFrame(raf);if(activeTimeline===stop)activeTimeline=null;if(host.isConnected&&el("play"))draw()}
+  function seek(v){at=Math.max(0,Math.min(4,v));stop()}
+  function tick(t){if(!el("play")){stop();return}at=Math.min(4,(t-t0)/1130);if(at===4){stop();return}draw();raf=requestAnimationFrame(tick)}
+  el("prev").onclick=()=>seek(Math.ceil(at)-1);el("next").onclick=()=>seek(Math.floor(at)+1);el("seek").oninput=e=>seek(+e.target.value);
+  el("token").onchange=el("target").onchange=el("history").onchange=()=>{build();seek(0)};
+  el("play").onclick=()=>{
+    if(run){stop();return}
+    if(matchMedia("(prefers-reduced-motion: reduce)").matches){seek(at===4?0:4);return}
+    activeTimeline?.();activeTimeline=stop;if(at===4)at=0;
+    t0=performance.now()-at*1130;run=true;draw();raf=requestAnimationFrame(tick);
+  };
+  el("back").onclick=()=>{stop();setupEmbeddingRows(host);E("er-tied").focus()};
+  build();draw();
+}
 function setupEmbeddingRows(host){
   host.innerHTML=`<header class="stack-head"><div><span class="micro">EMBEDDING / LOOKUP &amp; GRADIENT</span><h2>同一个词出现两次，哪一行收梯度？</h2></div><div class="head-controls">
-    <label>一组词元编号<select id="er-input"><option value="0">[2, 0, 2, 1]</option><option value="1">[1, 1, 0, 1]</option><option value="2">[3, 2, 1, 0]</option></select></label>
+    <button id="er-tied">进阶 · 一张表两种用途</button><label>一组词元编号<select id="er-input"><option value="0">[2, 0, 2, 1]</option><option value="1">[1, 1, 0, 1]</option><option value="2">[3, 2, 1, 0]</option></select></label>
     <label>重复编号<select id="er-scale"><option value="0">按出现次数求和</option><option value="1">除以该编号的次数</option></select></label>
     <label>编号 0<select id="er-pad"><option value="1">保留为 padding</option><option value="0">普通词元</option></select></label></div></header>
     <p class="stack-note">上面是词表的 4 行，每行 2 维；下面是序列的 4 个位置。先按编号取行，再把每个位置的上游梯度送回原行。两个轴长度恰好都为 4，但含义不同。</p>
@@ -4111,6 +4193,7 @@ function setupEmbeddingRows(host){
     <div class="stack-transport"><button id="er-prev">上一步</button><button id="er-play" class="primary">连续播放</button><button id="er-next">下一步</button>${timelineMarkup("er")}</div>
     <details class="stack-code"><summary>PyTorch 对照：用上游梯度检验梯度表</summary><pre><code id="er-code"></code></pre><p>动画分次写入是为了看清累加，不代表框架每次必须按这个顺序执行。<code>padding_idx</code> 只阻断该表项的反传，本例采用初始为零的 pad 行；它并不替代下游序列的掩码。<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Embedding.html">Embedding 文档</a>。</p></details>`;
   const get=k=>E("er-"+k),xx=i=>192+161*i,yTop=66,yLow=167;
+  E("er-tied").onclick=()=>{pause();setupTiedEmbedding(host);E("te-back").focus()};
   const pair=v=>"["+v.map(x=>String(+x.toFixed(3))).join(", ")+"]";
   const mark=[0,10,19,28,37,46,51,61,70,79,88,100];
   const clamp01=x=>Math.min(1,Math.max(0,x)),ease=t=>{t=clamp01(t);return t*t*(3-2*t)};
