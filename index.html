@@ -9245,6 +9245,101 @@ function mountLeNetMorph(){
   return {show,stop,resume};
 }
 
+// A centre-tap-only C3 exercise. Cross-channel wiring uses LeNet-5 Table I.
+function lenetC3MaskTraining(out){
+  const X=[[.4,-.6,.8,.9,-.1,.2],[-.5,.7,.25,-.7,.7,.2],[.8,.3,-.6,.25,.9,-.4],[-.2,-.7,.6,.5,-.8,.4]];
+  const M=Array.from({length:6},(_,i)=>Number(lenetC3[out].includes(i)));
+  const targets=X.map(x=>x.reduce((a,t,i)=>a+t*(M[i]?(.48-.17*i):(.73-.21*i)),0));
+  const sum=a=>a.reduce((q,w)=>q+w,0),n=X.length,eta=.35;
+  function run(masked){
+    let w=M.map((m,k)=>m*(k%2?-.18:.22)),rows=[];
+    function calc(w){
+      const effective=w.map((v,i)=>masked?v*M[i]:v), y=X.map(x=>sum(x.map((v,i)=>v*effective[i])));
+      const err=y.map((v,i)=>v-targets[i]);
+      return {effective,y,loss:sum(err.map(v=>v*v))/(2*n),
+        grad:w.map((_,k)=>sum(X.map((x,i)=>x[k]*err[i]))*(masked?M[k]:1)/n)};
+    }
+    for(let epoch=0;epoch<5;epoch++){
+      const probe=calc(w),next=w.map((v,i)=>v-eta*probe.grad[i]);
+      rows.push({w,...probe,next,newLoss:calc(next).loss});w=next;
+    }
+    return rows;
+  }
+  return {X,M,targets,eta,dense:run(false),masked:run(true)};
+}
+globalThis.NNlabLenetC3MaskTraining=lenetC3MaskTraining;
+function setupLeNetC3MaskTraining(){
+ const host=E("cm-detail"),pane=E("cm-player");
+ pane.innerHTML=`<section class="merge-sheet" id="cm-board" aria-labelledby="cm-title">
+ <header class="merge-head"><div><span class="micro">LENET-5 / PARTIAL CONNECTIVITY</span><h2 id="cm-title">权重初始化为零，就等于没接这根线吗？</h2></div><span class="phase-tag" id="cm-phase"></span></header>
+ <div class="merge-readout"><label>C3 输出 <select id="cm-out">${lenetC3.map((_,i)=>i===15?"":`<option value="${i}">${i+1}</option>`).join("")}</select></label><output id="cm-mask"></output></div>
+ <svg id="cm-map" viewBox="0 0 910 260" role="img" aria-labelledby="cm-desc" style="display:block;width:100%;max-height:37vh;color:var(--ink)">
+ <desc id="cm-desc"></desc><g id="cm-base"></g><g id="cm-flow" aria-hidden="true"></g></svg>
+ <p class="stack-note" id="cm-note"></p>
+ <div class="merge-controls in-transport"><button id="cm-prev">上一步</button><button id="cm-play" class="primary">连续播放</button><button id="cm-next">下一步</button><label>进度 <input id="cm-seek" type="range" min="0" max="15" step=".005" value="0"></label></div>
+ <details><summary>写代码时，mask 应该放在哪儿？</summary><pre><code>class MaskedConv(nn.Conv2d):
+    def __init__(self, mask):
+        super().__init__(mask.shape[1], mask.shape[0], 5)
+        self.register_buffer('mask', mask[:, :, None, None])
+
+    def forward(self, x):
+        return F.conv2d(x, self.weight * self.mask, self.bias)</code></pre>
+ <p>这里的 weight 仍是稠密参数；每次乘 mask 只保证数学上的不连接，不会自动省掉卷积计算。用 PyTorch 时需导入 nn 和 torch.nn.functional as F。</p></details>
+ <p class="stack-note">沿用 <a href="https://bottou.org/papers/lecun-98h">原版 LeNet-5 的 C3 通道接线</a>。算例每通道只保留 5×5 核的中心一格，不跑完整 LeNet；每轮遍历同一批四条样本，用整批 MSE/2 更新一次。</p></section>`;
+ const e=id=>E("cm-"+id),fmt=v=>Math.abs(v)<.0005?"0":v.toFixed(3).replace("-","−");
+ const sat=v=>Math.min(1,Math.max(0,v)),mix=(a,b,t)=>a+(b-a)*t;
+ const text=(x,y,t,sz=13,col="currentColor")=>`<text x="${x}" y="${y}" text-anchor="middle" font-size="${sz}" fill="${col}">${t}</text>`;
+ const line=(d,col,dash="")=>`<path d="${d}" stroke="${col}" fill="none" stroke-dasharray="${dash}" opacity=".52"/>`;
+ const chips=(x,y,v,id,col)=>`<g data-c3-chip="${id}" transform="translate(${x.toFixed(2)} ${y.toFixed(2)})"><rect x="-30" y="-11" width="60" height="23" rx="3" stroke="${col}" fill="var(--paper,#f5f3ec)"/>${text(0,5,fmt(v),12,col)}</g>`;
+ const reduced=matchMedia("(prefers-reduced-motion: reduce)");let time=0,running=false,tickId=0,last=null;
+ let data=lenetC3MaskTraining(0);
+ function draw(){
+   const r=Math.min(4,Math.floor(time/3)),p=time-3*r,mode=Math.min(2,Math.floor(p));
+   const C=["var(--ink)","var(--accent,#ad4638)"],rowNames=["只初始化为零","每次前向都乘 mask"];
+   let base="",flow="";
+   const blocked=data.M.findIndex(v=>!v);
+   [data.dense[r],data.masked[r]].forEach((v,j)=>{
+     const Y=20+125*j,xs=Array.from({length:6},(_,i)=>235+i*85);
+     base+=text(91,Y+29,rowNames[j],15,C[j])+text(91,Y+59,"L："+fmt(v.loss)+" → "+fmt(v.newLoss),12);
+     xs.forEach((x,i)=>{
+       const maskOff=!data.M[i],phase=sat(p%1),w0=v.effective[i],d=t=>mix(Y+42,Y+91,t);
+       base+=text(x,Y+10,(i+1)+" · "+(maskOff?"未接线":"已接线"),12);
+       base+=line(`M${x} ${Y+49}V${Y+92}`,C[j],maskOff?"4 4":"");
+       const col=(maskOff?C[1]:C[j]), y=mode===0?d(phase):mode===1?d(1-phase):d(phase);
+       const value=mode===0?data.X[0][i]*w0:mode===1?v.grad[i]:mix(v.w[i],v.next[i],p>=3?1:phase);
+       flow+=chips(x,y,value,j+"-"+i,col);
+       if(i===blocked)base+=text(x,Y+117,"观察这个未接通道",10,col);
+     });
+     const points=(j?data.masked:data.dense).map((k,i)=>[742+i*28,Y+87-38*k.newLoss/Math.max(.04,data.dense[0].loss)]);
+     base+=text(805,Y+13,"五轮更新后损失",12);
+     base+=line("M"+points.map(q=>q.join(",")).join("L"),C[j]);
+     base+=points.map(([x,y],i)=>`<circle cx="${x}" cy="${y}" r="${i===r?4:2.6}" fill="${C[j]}"/>`).join("");
+   });
+   e("base").innerHTML=base;e("flow").innerHTML=flow;e("seek").value=time;
+   const stage=["前向 · 第一个样本的贡献","反向 · 整批梯度","更新 · 一次 SGD"];
+   e("phase").textContent="EPOCH "+(r+1)+" / 5 · "+stage[mode];
+   e("mask").textContent="原版通道："+data.M.map((v,i)=>v?i+1:null).filter(Boolean).join("、");
+   e("note").textContent=mode===0?"前向显示第一个样本的 xᵢwᵢ；四个样本都参与本轮损失。":
+     mode===1?"反向使用整批四个样本。未接通道即使初始为 0，只要没有持续掩码，梯度也不一定是 0。":
+     "未接通道 "+(blocked+1)+"：只置零版权重 "+fmt(data.dense[r].next[blocked])+"，每次乘 mask 版权重仍为 "+fmt(data.masked[r].next[blocked])+"。更新后，再进入下一轮。";
+   e("desc").textContent=e("note").textContent;
+ }
+ function stop(){running=false;cancelAnimationFrame(tickId);if(activeTimeline===stop)activeTimeline=null;e("play").textContent="连续播放";}
+ function seek(q){stop();time=Math.max(0,Math.min(15,q));draw();}
+ function tick(now){
+  if(!running||!host.open||host.closest("[hidden]")){stop();return;}
+  if(last===null)last=now;
+  time=Math.min(15,time+(now-last)/620);last=now;draw();
+  if(time===15){stop();return;}tickId=requestAnimationFrame(tick);
+ }
+ e("play").onclick=()=>{if(running){stop();return;}activeTimeline?.();if(reduced.matches){seek(15);return;}if(time>=15)time=0;running=true;last=null;activeTimeline=stop;e("play").textContent="暂停";tickId=requestAnimationFrame(tick);};
+ e("seek").oninput=()=>seek(+e("seek").value);
+ e("prev").onclick=()=>seek(Math.ceil(time)-1);e("next").onclick=()=>seek(Math.floor(time)+1);
+ e("out").onchange=()=>{data=lenetC3MaskTraining(+e("out").value);seek(0)};
+ host.addEventListener("toggle",()=>{if(host.open)requestAnimationFrame(()=>{if(host.open&&host.getBoundingClientRect().bottom>innerHeight)framePlayback(host)});else stop();});
+ draw();
+}
+
 function setupLeNet(){
   const host=E("cnn-lenet");
   host.innerHTML='<section class="lenet-sheet" aria-labelledby="lenet-title"><header class="lenet-head">'+
@@ -9266,6 +9361,7 @@ function setupLeNet(){
     '<details class="stack-code" id="ls-detail"><summary>S2 实验 · 同尺寸，有参数还是无参数？</summary><section class="cnn-stack-sheet" id="ls-player"></section></details>'+
     '<details class="stack-code" id="lse-detail"><summary>S2 五轮训练 · 两个参数怎样学？</summary><section id="lse-player" class="epoch-panel"></section></details>'+
     '<details class="stack-code" id="lc3-detail"><summary>C3 实验 · 改一格，哪些输出受影响？</summary><section id="lc3-player" class="epoch-panel"></section></details>'+
+    '<details class="stack-code" id="cm-detail"><summary>C3 五轮训练 · 置零不等于断开连接</summary><section id="cm-player"></section></details>'+
     '<details class="stack-code" id="lc5-detail"><summary>C5 实验 · 为什么一个全连接能变成滑窗？</summary><section class="epoch-panel" id="lc5-player"></section></details>'+
     '<details class="stack-code" id="lr-detail"><summary>输出实验 · 比较原型距离</summary><section id="lr-player"></section></details>'+
     '<details class="stack-code" id="lre-detail"><summary>五轮训练 · 固定原型，学出特征</summary><section id="lre-player" class="epoch-panel"></section></details>'+
@@ -9351,7 +9447,7 @@ function setupLeNet(){
     trace=lenetShape(+e.target.value);
     timeline.seek(0);
   };
-  paint(0);setupLeNetReadout();setupLeNetSubsample();setupLeNetS2Epochs();setupLeNetC3Local();setupLeNetC5();setupLeNetProtoEpochs();
+  paint(0);setupLeNetReadout();setupLeNetSubsample();setupLeNetS2Epochs();setupLeNetC3Local();setupLeNetC3MaskTraining();setupLeNetC5();setupLeNetProtoEpochs();
 }
 
 // The original paper's two consecutive 28×28 modules. Counts exclude bias.
