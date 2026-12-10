@@ -8018,6 +8018,123 @@ print(y[0, 0], idx[0, 0], x.grad)`;
   detail.ontoggle=()=>{if(!detail.open&&running)pause()};
   build();paint();return {pause};
 }
+function traceStridePhase(pattern, shift){
+  const x=Array.from({length:12},(_,i)=>pattern==="stripe"?i%2:([0,0,0,0,1,2,1,0,0,0,0,0][i]));
+  const rolled=x.map((_,i)=>x[(i-shift+12)%12]);
+  const blur=row=>row.map((v,i)=>(row[(i+row.length-1)%row.length]+2*v+row[(i+1)%row.length])/4);
+  const dec=row=>row.filter((_,i)=>i%2===0);
+  const lane=row=>({raw:dec(row),filtered:blur(row),before:dec(blur(row)),after:blur(dec(row))});
+  return {x,rolled,base:lane(x),moved:lane(rolled)};
+}
+
+function mountStridePhase(){
+  const host=E("sp-detail"),p=E("sp-panel"),e=id=>E("sp-"+id);
+  p.innerHTML=`<header class="stack-head"><div><span class="micro">SPATIAL LAB / ALIASING</span><h2 id="sp-title">只移一格，为什么整行特征变了？</h2></div>
+  <div class="tc-options"><label>输入<select id="sp-pattern"><option value="stripe">交替条纹</option><option value="bump">局部凸起</option></select></label>
+  <label>向右平移<select id="sp-shift"><option value="1">1 格</option><option value="2">2 格</option></select></label></div></header>
+  <p class="stack-note">固定每隔一格取样。对照两种顺序：先滤波再取样，还是先取样再滤波？</p>
+  <div id="sp-board" class="stack-stage" style="padding:4px 10px">
+  <svg id="sp-paper" viewBox="0 0 900 297" role="img" aria-labelledby="sp-title sp-note" style="display:block;width:100%;max-height:295px;background:var(--surface)"></svg>
+  <p id="sp-note" class="stack-note" style="min-height:2.7em;margin:5px 0"></p>
+  <div class="pad-transport"><button id="sp-prev">上一步</button><button class="primary" id="sp-play">连续播放</button><button id="sp-next">下一步</button>${timelineMarkup("sp")}</div></div>
+  <details class="stack-code"><summary>PyTorch 对照 · Conv1d 循环补边 + stride 2</summary><pre><code id="sp-code"></code></pre>
+  <p>用循环补边隔离边界影响。这是一维算例，不代表所有输入都能得到相同结果。两格输入位移对应两种输出各自的一格位移。
+  <a href="https://proceedings.mlr.press/v97/zhang19a.html">Zhang：Making Convolutional Networks Shift-Invariant Again</a> ·
+  <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.functional.conv1d.html">PyTorch Conv1d</a></p></details>`;
+  let at=0,q,shift=1,pattern="stripe";
+  const reduce=matchMedia("(prefers-reduced-motion: reduce)");
+  const ink="var(--ink)",muted="var(--ink-2)", border="var(--line)", tile="var(--surface)",
+    hue=["#356b65","#a45032"], tint=["#d9ebe5","#f2dfd3"];
+  const names=["平移输入","各自处理第一步","写入第一步输出","继续取样 / 滤波","对比最终输出"];
+  const label=i=>names[Math.min(4,Math.floor(i/30))];
+  const cell=(x,y,v,k,hot=false,w=25)=>`<g><rect x="${x-w/2}" y="${y-11}" width="${w}" height="22" rx="3" fill="${hot?tint[k]:tile}" stroke="${hot?hue[k]:border}"/><text x="${x}" y="${y+4}" fill="${ink}" text-anchor="middle" font-size="10" font-family="monospace">${v}</text></g>`;
+  const caption=(x,y,s,color=muted,size=12)=>`<text x="${x}" y="${y}" fill="${color}" font-size="${size}" font-family="system-ui">${s}</text>`;
+  const range=(v,a,b)=>Math.max(0,Math.min(1,(v-a)/(b-a)));
+  const smooth=v=>v*v*(3-2*v);
+  function paint(i){
+    at=i;
+    const f=reduce.matches?[0,30,60,90,120].filter(x=>x<=i).at(-1):i, mov=smooth(range(f,6,30));
+    const pathA=q.moved, pathB=q.base;
+    let h=caption(12,16,"原输入 x",muted,11)+caption(12,48,"平移后 x′",muted,11);
+    const top=j=>218+j*41;
+    q.x.forEach((v,j)=>{h+=cell(top(j),13,v,0,v>0,31)+cell(top(j),45,"·",0,false,31);});
+    q.x.forEach((v,j)=>{
+      if(j+shift<12)h+=cell(top(j+mov*shift),45,v,0,v>0,31);
+      else if(mov===0)h+=cell(top(j),45,v,0,v>0,31);
+      else if(mov>=1)h+=cell(top(j+shift-12),45,v,0,v>0,31);
+    });
+    h+=`<line x1="8" x2="892" y1="65" y2="65" stroke="${border}"/><line x1="451" x2="451" y1="74" y2="292" stroke="${border}"/>`;
+    for(let k=0;k<2;k++){
+      const ox=k?455:0, X=j=>ox+58+j*30, out=j=>X(2*j);
+      h+=caption(ox+12,87,k?"02 / 先取样 → 再滤波":"01 / 先滤波 → 再取样",hue[k],14);
+      q.rolled.forEach((v,j)=>{h+=cell(X(j),110,f>=30?v:"·",k,f>=30&&(!k||j%2===0));});
+      const mid=k?pathA.raw:pathA.filtered, motion=smooth(range(f,30,59));
+      const final=k?pathA.after:pathA.before, motion2=smooth(range(f,76,109));
+      mid.forEach((v,j)=>{const x=k?out(j):X(j);h+=cell(x,165,f>=60?v:"·",k,f>=60);});
+      final.forEach((v,j)=>{h+=cell(out(j),224,f>=110?v:"·",k,f>=110,29);});
+      if(f>=30&&f<60)mid.forEach((v,j)=>{
+        const x=k?out(j):X(j);
+        if(k)h+=cell(x,110+55*motion,v,k,true);
+        else for(const [offset,w] of [[-1,1],[0,2],[1,1]]){
+          const from=(j+offset+12)%12, sx=X(from), y=110+55*motion;
+          h+=j===4&&motion>.08&&motion<.84 ?
+            cell(sx+(x-sx)*motion,y+offset*13,q.rolled[from]*w/4,k,true,23) :
+            `<circle cx="${sx+(x-sx)*motion}" cy="${y}" r="${w===2?3.4:2.4}" fill="${hue[k]}" opacity=".8"/>`;
+        }
+      });
+      if(f>=76&&f<110)final.forEach((v,j)=>{
+        const x=out(j);
+        if(!k)h+=cell(x,165+59*motion2,v,k,true);
+        else for(const [offset,w] of [[-1,1],[0,2],[1,1]]){
+          const sx=out((j+offset+6)%6);
+          h+=j===2&&motion2>.08&&motion2<.84 ?
+            cell(sx+(x-sx)*motion2,165+59*motion2+offset*13,mid[(j+offset+6)%6]*w/4,k,true,23) :
+            `<circle cx="${sx+(x-sx)*motion2}" cy="${165+59*motion2}" r="${w===2?3.4:2.4}" fill="${hue[k]}" opacity=".8"/>`;
+        }
+      });
+      h+=caption(ox+12,143,k?"取 0 / 2 / 4 / 6 / 8 / 10":"邻居 × ¼ ＋ 自身 × ½ ＋ 邻居 × ¼",hue[k],10);
+      h+=caption(ox+12,201,k?"在已有的 6 格上平滑":"只保留偶数索引",hue[k],10);
+      const original=k?pathB.after:pathB.before;
+      h+=caption(ox+12,264,"未平移  ["+(f>=110?original.join(", "):"等待本轮结果")+"]",muted,11);
+      h+=caption(ox+12,284,"已平移  ["+(f>=110?final.join(", "):"·")+"]",hue[k],11);
+    }
+    e("paper").innerHTML=h;
+    const diff=(a,b)=>a.reduce((s,v,j)=>s+Math.abs(v-b[j]),0)/a.length;
+    e("note").textContent=f>=110?
+      `输出逐格平均绝对差：先滤 ${diff(pathA.before,pathB.before).toFixed(3)}，后滤 ${diff(pathA.after,pathB.after).toFixed(3)}。`+
+      (shift===2?"这里应该比较平移后的对齐位置：输入移两格，两路输出都移一格。":pattern==="stripe"?"条纹若先取样就变成常量，事后平滑无法挽回。":"先滤会改变峰值，不意味着平移差消失。"):
+      f<30?"同一排数沿水平方向平移。末端绕回到左边，排除填充边界影响。":
+      f<76?"左边先把邻居贡献合并；右边先丢掉奇数位置。较大的圆点表示自身权重是邻居的两倍。":
+      "左边从已平滑的整行向下取样；右边只能在剩下的六个数之间做滤波。";
+  }
+  const tl=connectTimeline({prefix:"sp",playId:"sp-play",prevId:"sp-prev",nextId:"sp-next",position:()=>at,end:()=>120,render:paint,interval:56,label,
+    onStart:()=>{if(e("board").getBoundingClientRect().bottom>innerHeight)framePlayback(e("board"))}});
+  function reset(){
+    shift=+e("shift").value;pattern=e("pattern").value;q=traceStridePhase(pattern,shift);
+    e("code").textContent=`import torch
+from torch.nn import functional as F
+
+x = torch.tensor(${JSON.stringify(q.x)}, dtype=torch.float64)[None, None]
+x_shift = x.roll(${shift}, dims=-1)
+w = torch.tensor([1., 2., 1.], dtype=x.dtype).view(1, 1, 3) / 4
+def blur(u, stride=1):
+    return F.conv1d(F.pad(u, (1, 1), mode="circular"), w, stride=stride)
+
+for u in (x, x_shift):
+    print(blur(u, 2).flatten().tolist())   # blur, then sample
+    print(blur(u[..., ::2]).flatten().tolist())  # sample, then blur
+`;
+    tl.seek(0);
+  }
+  const stops=[0,30,60,76,110,120];
+  e("prev").onclick=()=>tl.seek(stops.findLast(v=>v<at)??0);
+  e("next").onclick=()=>tl.seek(stops.find(v=>v>at)??120);
+  e("pattern").onchange=e("shift").onchange=reset;
+  e("play").addEventListener("click",event=>{if(reduce.matches){event.stopImmediatePropagation();tl.seek(at===120?0:120)}},true);
+  host.addEventListener("toggle",()=>{if(!host.open)tl.pause()});
+  reset();return tl;
+}
+
 function setupPoolGrad(){
   E("cnn-stack").innerHTML=stackLenses("pool")+
     '<section class="cnn-stack-sheet" id="cnn-pool-player" aria-labelledby="pool-title">'+
@@ -8037,6 +8154,7 @@ function setupPoolGrad(){
     '<details class="stack-code" id="avp-detail"><summary>进阶 · 补零算不算平均池化的分母？</summary><section id="avp-panel" class="epoch-panel"></section></details>'+
     '<details class="stack-code" id="avt-detail"><summary>进阶 · ceil 尾窗：哪些空位根本不能算进分母？</summary><section id="avt-panel" class="epoch-panel"></section></details>'+
     '<details class="stack-code" id="am-detail"><summary>进阶 · 自适应最大池化：一个像素收几路梯度？</summary><section id="am-panel" class="epoch-panel"></section></details>'+
+    '<details class="stack-code" id="sp-detail"><summary>进阶 · 平移一格，步幅为什么改了整行？</summary><section id="sp-panel" class="cnn-stack-sheet"></section></details>'+
     '<details class="stack-code" id="ap-detail"><summary>进阶 · 自适应平均池化为什么会重叠？</summary><section id="ap-player" class="epoch-panel"></section></details>'+
     '<details class="stack-code"><summary>PyTorch 对照：复现当前算子和 backward</summary><pre><code id="pool-demo-code"></code></pre>'+
     '<p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.MaxPool2d.html">MaxPool2d</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.AvgPool2d.html">AvgPool2d</a> · <a href="#cnn/coding">去手写 CNN →</a></p></details>';
@@ -8150,7 +8268,8 @@ function setupPoolGrad(){
     kind=E("pool-kind").value; data=tracePoolGrad(stride,tie,kind);t.seek(frame);snippet();
   };
   const adaptive=setupAdaptivePool(),unpool=setupMaxUnpool(),ceilPool=setupCeilPool(),avgPad=setupAvgPad(),avgTail=setupAvgTail(),adaptMax=setupAdaptiveMax();
-  const pause=()=>{t.pause();adaptive.pause();unpool.pause();ceilPool.pause();avgPad.pause();avgTail.pause();adaptMax.pause()};
+  const stridePhase=mountStridePhase();
+  const pause=()=>{t.pause();adaptive.pause();unpool.pause();ceilPool.pause();avgPad.pause();avgTail.pause();adaptMax.pause();stridePhase.pause()};
   E("lens-stack").onclick=()=>{pause();setupCnnStack();E("lens-stack").focus()};
   E("lens-head").onclick=()=>{pause();setupCnnHead();E("lens-head").focus()};
   E("lens-mean").onclick=()=>{pause();setupLossMean();E("lens-mean").focus()};
