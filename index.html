@@ -1666,6 +1666,28 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .sy-note{font-size:.86rem;min-height:2.85em;margin:.25rem 0}
 .sy-control label{flex:1;min-width:145px}
 .sy-control input{flex:1;min-width:0}
+.tc-board{padding:16px 20px;background:var(--surface)}
+.tc-board header,.tc-options,.tc-controls{display:flex;flex-wrap:wrap;align-items:center;gap:8px 15px}
+.tc-board header{justify-content:space-between;align-items:flex-start}
+.tc-board h3{margin:.22rem 0 .38rem}
+.tc-controls label,.tc-options label{display:inline-flex;align-items:center;gap:6px;font-size:.8rem}
+.tc-controls label{flex:1;min-width:140px}
+.tc-controls input{flex:1;min-width:0}
+.tc-map{display:block;width:100%;max-height:320px;margin:9px 0 0;border:1px solid var(--line);border-radius:11px}
+.tc-map text{fill:var(--ink);font:600 12px var(--mono)}
+.tc-map .tc-head,.tc-map .tc-label{font:650 13px system-ui,sans-serif}
+.tc-map .tc-target{fill:var(--forward);font-weight:800}
+.tc-map .tc-now{stroke:var(--forward);stroke-width:1;stroke-dasharray:4 5;opacity:.55}
+.tc-map rect{fill:var(--wash);stroke:var(--line)}
+.tc-map .tc-active rect{stroke:var(--forward);stroke-width:2}
+.tc-map .tc-changed rect{fill:color-mix(in srgb,var(--backward) 12%,var(--wash));stroke:var(--backward)}
+.tc-map .tc-changed-text{fill:var(--backward)}
+.tc-map path{stroke:var(--forward);stroke-dasharray:3 5;stroke-width:1.2;opacity:.68}
+.tc-map .tc-future{stroke:var(--backward)}
+.tc-map .tc-token rect{fill:var(--surface);stroke:var(--forward);stroke-width:1.7}
+.tc-map .tc-token.tc-future rect{stroke:var(--backward)}
+.tc-map .tc-token.tc-future text{fill:var(--backward);stroke:none}
+.tc-calc{font-size:.87rem;min-height:2.8em;margin:.45rem 0 .5rem}
 </style>
 </head>
 <body>
@@ -4081,10 +4103,111 @@ print(e.weight.grad)  # 按词表行排列`;
   build();paint();
 }
 
+function temporalConvTrace(causal=true,perturb=true,dilation=2){
+  const original=[2,1,-1,3,0,-2,4,1],data=original.slice();if(perturb)data[5]+=5;
+  const k1=[.5,-1,.5],k2=[1,.5,-.25];
+  const layer=(x,k,d)=>x.map((_,t)=>{
+    const idx=k.map((_,i)=>t+(i-(causal?2:1))*d);
+    const parts=idx.map((v,i)=>({i:v,valid:v>=0&&v<x.length,x:x[v]??0,w:k[i],term:k[i]*(x[v]??0)}));
+    return {idx,parts,y:parts.reduce((a,q)=>a+q.term,0)};
+  });
+  const a=layer(data,k1,1),b=layer(a.map(q=>q.y),k2,dilation);
+  const oldA=layer(original,k1,1),oldB=layer(oldA.map(q=>q.y),k2,dilation);
+  return {original,data,k1,k2,a,b,oldA,oldB,causal,perturb,dilation};
+}
+globalThis.NNlabTemporalConv=temporalConvTrace;
+function setupCausalConv(host){
+  host.innerHTML=`<section id="tc-board" class="sim-card tc-board">
+  <header><div><span class="micro">SEQUENCE · TEMPORAL CONVOLUTION</span><h3>改未来的输入，过去的输出会变吗？</h3></div><span class="phase-tag" id="tc-stage"></span></header>
+  <div class="tc-options"><label>填充 <select id="tc-mode"><option value="1">只在左侧 · 因果</option><option value="0">左右对称</option></select></label><label>第二层间距 <select id="tc-d"><option value="2">dilation = 2</option><option value="1">dilation = 1</option></select></label><label>追踪时刻 <select id="tc-t">${Array.from({length:8},(_,i)=>`<option value="${i}"${i===4?" selected":""}>t = ${i}</option>`).join("")}</select></label><label><input type="checkbox" id="tc-change" checked> 将 x₅ 从 −2 改到 3</label></div>
+  <svg viewBox="0 0 846 277" class="tc-map" role="img" aria-labelledby="tc-title tc-desc"><title id="tc-title">追踪两层时间卷积的乘积移动，以及被改动的输出</title><desc id="tc-desc"></desc><g id="tc-base"></g><g id="tc-links" aria-hidden="true"></g><g id="tc-data"></g><g id="tc-flow" aria-hidden="true"></g></svg>
+  <p id="tc-calc" class="tc-calc"></p>
+  <div class="tc-controls"><button id="tc-prev">上一步</button><button id="tc-play" class="primary">连续播放</button><button id="tc-next">下一步</button><label>进度 <input type="range" min="0" max="100" value="0" id="tc-seek" aria-label="时间卷积进度"></label></div></section>
+  <details class="sim-card"><summary>公式和 PyTorch 写法 · 原论文</summary>
+  <p>这是单通道、stride=1、核宽 3 的两层示例，没有激活或残差，不是整套 TCN。因果卷积按时间从旧到新乘权重：d=2 时读取 t−4、t−2、t；第二层的有效历史因此变宽，但不会读取未来。对称填充可以拿到右边的位置，不适用于只知道历史的实时预测。<a href="https://vladlen.info/papers/TCN.pdf#page=3">Bai 等 · TCN 原文 §3.1</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.functional.conv1d.html">PyTorch Conv1d</a></p>
+  <pre><code>from torch.nn import functional as F
+# x: [N, C_in, T], w: [C_out, C_in, K], stride=1
+def causal_conv(x, w, dilation=1):
+    left = dilation * (w.shape[-1] - 1)
+    return F.conv1d(F.pad(x, (left, 0)), w, dilation=dilation)</code></pre></details>`;
+  const e=k=>E("tc-"+k), x=i=>179+i*79, ys=[57,132,218], marks=[0,23,52,74,100], head=["输入与时间线","第 1 层 · 输入乘权重","第 1 层已写回","第 2 层 · 相邻或隔格取样","对照 x₅ 改动前后的输出"];
+  let p=0,running=false,raf=0,start=0,q,target;
+  const round=n=>String(Number(n.toFixed(3)));
+  const text=(x,y,v,cls="")=>`<text x="${x}" y="${y}" text-anchor="middle" class="${cls}">${v}</text>`;
+  const tile=(X,Y,id,v,cls="")=>`<g class="${cls}" id="${id}" transform="translate(${X} ${Y})"><rect x="-26" y="-15" width="52" height="30" rx="6"/>${text(0,4,v)}</g>`;
+  const gx=i=>i<0?108:i>=8?801:x(i);
+  function build(){
+    target=+e("t").value;q=temporalConvTrace(e("mode").value==="1",e("change").checked,+e("d").value);
+    e("base").innerHTML=[["输入 x",57],["第 1 层 h",132],["第 2 层 y",218]].map(([n,y])=>text(58,y+4,n,"tc-label")).join("")+
+      Array.from({length:8},(_,i)=>text(x(i),21,"t = "+i,"tc-head"+(i===target?" tc-target":""))).join("")+
+      `<line x1="${x(target)}" x2="${x(target)}" y1="28" y2="242" class="tc-now"/>`+
+      text(72,256,"改动 Δy","tc-label");
+    e("data").innerHTML=ys.flatMap((Y,row)=>q.data.map((v,i)=>tile(x(i),Y,`tc-cell-${row}-${i}`,row===0?round(v):"·",
+      (i===target?"tc-active ":"")+(row===0&&i===5&&q.perturb?"tc-changed":"")))).join("")+
+      q.data.map((_,i)=>text(x(i),256,"","tc-delta").replace('class="tc-delta"','id="tc-delta-'+i+'" class="tc-delta"')).join("");
+    e("flow").innerHTML=Array.from({length:3},(_,i)=>tile(0,0,"tc-token-"+i,"","tc-token")).join("");
+    e("links").innerHTML=Array.from({length:3},(_,i)=>`<path id="tc-path-${i}" fill="none"/>`).join("");
+  }
+  const look=(id,v)=>e(id).querySelector("text").textContent=v;
+  function paint(){
+    const stage=marks.findLastIndex(v=>p>=v),last=p>=100,layer=p<52?0:1,from=ys[layer],to=ys[layer+1];
+    const part=(layer===0?q.a:q.b)[target].parts;
+    const active=layer===0?p>=12&&p<52:p>=65&&p<100,move=layer===0?(p-19)/30:(p-71)/27;
+    const visible=(a,b,c)=>Math.min(c,Math.max(a,b));
+    for(let i=0;i<3;i++){
+      const v=part[i],X=gx(v.i)+(v.valid?0:(i-1)*15),end=x(target),u=visible(0,move-(i-1)*.035,1);
+      const f=u*u*(3-2*u),node=e("token-"+i),path=e("path-"+i);
+      node.style.display=path.style.display=active?"":"none";
+      node.classList.toggle("tc-future",v.i>target&&v.valid);
+      look("token-"+i,p<(layer===0?23:74)?round(v.x):round(v.term));
+      node.setAttribute("transform",`translate(${X+(end-X)*f} ${from+(to-from)*f-16*Math.sin(Math.PI*f)})`);
+      path.classList.toggle("tc-future",v.i>target&&v.valid);
+      path.setAttribute("d",`M${X} ${from+16} Q${(end+X)/2} ${to-36} ${end} ${to-15}`);
+    }
+    for(let i=0;i<8;i++){
+      const h=q.a[i].y,y=q.b[i].y,delta=y-q.oldB[i].y;
+      look("cell-1-"+i,p>=52?round(h):"·");look("cell-2-"+i,last?round(y):"·");
+      e("cell-1-"+i).classList.toggle("tc-changed",p>=52&&h!==q.oldA[i].y);
+      e("cell-2-"+i).classList.toggle("tc-changed",last&&delta!==0);
+      e("delta-"+i).textContent=last?(delta>0?"+":"")+round(delta):"";
+      e("delta-"+i).classList.toggle("tc-changed-text",last&&delta!==0);
+    }
+    const pack=q.b[target];
+    const term=({i,x,w,valid},name)=>(valid?name+i:"补零")+"("+round(x)+") × "+round(w);
+    const eq=(k,name)=>k.parts.map(v=>term(v,name)).join(" ＋ ")+" = "+round(k.y);
+    const earliest=q.b.findIndex((v,i)=>v.y!==q.oldB[i].y);
+    const summary=earliest<0?"没有输入改动。":`最早变动在 t = ${earliest}；t = ${target} 的输出 ${round(q.oldB[target].y)} → ${round(pack.y)}。`;
+    const words=[
+      `选中 t = ${target}；${q.perturb?"橙色输入是被改动的 x₅。":"当前保留原始输入。"}越界的格子是补零，不是未来的数据。`,
+      "h"+target+" = "+eq(q.a[target],"x"),
+      "第 1 层的各位置独立计算。第 2 层只取标出的三个 h；把间距加大，不会增加参数个数。",
+      "y"+target+" = "+eq(pack,"h"),
+      summary+(q.causal?" 左侧填充使 x₅ 不影响 t < 5。":" 对称填充让较早的输出也能读到右边。")
+    ];
+    e("calc").textContent=words[stage];e("desc").textContent=words[stage];e("stage").textContent=(stage+1)+" / 5 · "+head[stage];
+    e("seek").value=Math.round(p);e("seek").setAttribute("aria-valuetext",head[stage]+" · "+Math.round(p)+"%");
+    e("play").textContent=running?"暂停":last?"重播":p>0?"继续播放":"连续播放";
+  }
+  const stop=()=>{cancelAnimationFrame(raf);running=false;if(activeTimeline===stop)activeTimeline=null};
+  const seek=n=>{stop();p=n;paint()};
+  const tick=t=>{p=Math.min(100,(t-start)/53);if(p===100)stop();paint();if(running)raf=requestAnimationFrame(tick)};
+  e("play").onclick=()=>{
+    if(running)return seek(p);
+    if(matchMedia("(prefers-reduced-motion: reduce)").matches)return seek(100);
+    if(p===100)p=0;
+    framePlayback(e("board"));start=performance.now()-53*p;running=true;activeTimeline=stop;paint();raf=requestAnimationFrame(tick);
+  };
+  e("prev").onclick=()=>seek([...marks].reverse().find(n=>n<p-.05)??0);
+  e("next").onclick=()=>seek(marks.find(n=>n>p+.05)??100);
+  e("seek").onpointerdown=stop;e("seek").oninput=()=>seek(+e("seek").value);
+  for(const k of ["mode","t","d","change"])e(k).onchange=()=>{const old=p;build();seek(old)};
+  build();paint();
+}
+
 function setupRecurrentEpochs(el){
   const manual=E("rnn-player");
   manual.insertAdjacentHTML("beforebegin",'<div class="mlp-lenses" role="group" aria-label="循环实验模式">'+
-    '<button id="rnn-lens-step" aria-pressed="true">拆解一步 · 双向时间图</button><button id="rnn-lens-epochs" aria-pressed="false">连续训练 · 5 个 epoch</button><button id="rnn-lens-future" aria-pressed="false">对照 · 未来输入</button><button id="rnn-lens-lstm" aria-pressed="false">LSTM · 记忆与读出</button><button id="rnn-lens-clip" aria-pressed="false">梯度放大与裁剪</button><button id="rnn-lens-truncate" aria-pressed="false">分段反传 · detach</button><button id="rnn-lens-endpoints" aria-pressed="false">读出 · 双向终态</button><button id="rnn-lens-gru" aria-pressed="false">GRU · 两路记忆</button><button id="rnn-lens-embedding" aria-pressed="false">Embedding · 重复编号</button></div>'+
+    '<button id="rnn-lens-step" aria-pressed="true">拆解一步 · 双向时间图</button><button id="rnn-lens-epochs" aria-pressed="false">连续训练 · 5 个 epoch</button><button id="rnn-lens-future" aria-pressed="false">对照 · 未来输入</button><button id="rnn-lens-lstm" aria-pressed="false">LSTM · 记忆与读出</button><button id="rnn-lens-clip" aria-pressed="false">梯度放大与裁剪</button><button id="rnn-lens-truncate" aria-pressed="false">分段反传 · detach</button><button id="rnn-lens-endpoints" aria-pressed="false">读出 · 双向终态</button><button id="rnn-lens-gru" aria-pressed="false">GRU · 两路记忆</button><button id="rnn-lens-embedding" aria-pressed="false">Embedding · 重复编号</button><button id="rnn-lens-causal" aria-pressed="false">因果卷积 · 未来泄漏</button></div>'+
     '<section id="rnn-epoch-panel" class="sim-card epoch-panel" hidden aria-label="双向 RNN 五轮训练">'+
     '<div class="epoch-title"><div><span class="micro">训练实验 / BiRNN</span><h3>同一个 w，汇总三个时间位的梯度</h3></div><span class="phase-tag" id="rnn-epoch-badge"></span></div>'+
     '<div class="controls res-mode" role="group" aria-label="循环网络层数"><button id="rnn-epoch-one" aria-pressed="true">单层双向</button><button id="rnn-epoch-two" aria-pressed="false">双层双向</button></div>'+
@@ -4106,6 +4229,8 @@ function setupRecurrentEpochs(el){
   setupRnnTruncate(E("rnn-tb-panel"));
   E("rnn-tb-panel").insertAdjacentHTML("afterend",'<section id="rnn-embedding-panel" class="cnn-stack-sheet" hidden aria-label="Embedding 查表与梯度"></section>');
   setupEmbeddingRows(E("rnn-embedding-panel"));
+  E("rnn-embedding-panel").insertAdjacentHTML("afterend",'<section id="rnn-causal-panel" class="cnn-stack-sheet" hidden aria-label="因果和对称时间卷积"></section>');
+  setupCausalConv(E("rnn-causal-panel"));
   E("rnn-clip-panel").insertAdjacentHTML("afterend",'<section id="rnn-endpoints-panel" class="sim-card epoch-panel" hidden aria-label="双向终态与时间位对照"></section>');
   setupRnnEndpoints(E("rnn-endpoints-panel"));
   E("rnn-endpoints-panel").insertAdjacentHTML("afterend",'<section id="gru-panel" class="cnn-stack-sheet" hidden aria-label="GRU 更新和重置门"></section>');
@@ -4152,8 +4277,8 @@ function setupRecurrentEpochs(el){
     E("rnn-epoch-panel").hidden=mode!=="epochs";E("rnn-future-panel").hidden=mode!=="future";
     E("rnn-film").hidden=manual.hidden;el.querySelector(".rnn-details").hidden=manual.hidden;
     E("lstm-panel").hidden=mode!=="lstm";E("rnn-clip-panel").hidden=mode!=="clip";E("rnn-tb-panel").hidden=mode!=="truncate";
-    E("rnn-endpoints-panel").hidden=mode!=="endpoints";E("gru-panel").hidden=mode!=="gru";E("rnn-embedding-panel").hidden=mode!=="embedding";
-    for(const key of ["step","epochs","future","lstm","clip","truncate","endpoints","gru","embedding"])E("rnn-lens-"+key).setAttribute("aria-pressed",String(key===mode));
+    E("rnn-endpoints-panel").hidden=mode!=="endpoints";E("gru-panel").hidden=mode!=="gru";E("rnn-embedding-panel").hidden=mode!=="embedding";E("rnn-causal-panel").hidden=mode!=="causal";
+    for(const key of ["step","epochs","future","lstm","clip","truncate","endpoints","gru","embedding","causal"])E("rnn-lens-"+key).setAttribute("aria-pressed",String(key===mode));
   }
   function changeDepth(value){
     depth=value;trace=rnnEpochTrace(depth);
@@ -4162,7 +4287,7 @@ function setupRecurrentEpochs(el){
   }
   E("rnn-lens-step").onclick=()=>view("step");E("rnn-lens-epochs").onclick=()=>view("epochs");
   E("rnn-lens-future").onclick=()=>view("future");E("rnn-lens-lstm").onclick=()=>view("lstm");E("rnn-lens-clip").onclick=()=>view("clip");E("rnn-lens-truncate").onclick=()=>view("truncate");
-  E("rnn-lens-endpoints").onclick=()=>view("endpoints");E("rnn-lens-gru").onclick=()=>view("gru");E("rnn-lens-embedding").onclick=()=>view("embedding");
+  E("rnn-lens-endpoints").onclick=()=>view("endpoints");E("rnn-lens-gru").onclick=()=>view("gru");E("rnn-lens-embedding").onclick=()=>view("embedding");E("rnn-lens-causal").onclick=()=>view("causal");
   E("rnn-epoch-one").onclick=()=>changeDepth(1);E("rnn-epoch-two").onclick=()=>changeDepth(2);
   for(const [i,key] of ["rnn-epoch-arrow-forward","rnn-epoch-arrow-back"].entries())E(key).onclick=()=>{timeline.pause();dir=i;paint(at)};
   E("rnn-epoch-reset").onclick=()=>timeline.seek(0);
