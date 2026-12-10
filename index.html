@@ -1688,6 +1688,10 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .tc-map .tc-token.tc-future rect{stroke:var(--backward)}
 .tc-map .tc-token.tc-future text{fill:var(--backward);stroke:none}
 .tc-calc{font-size:.87rem;min-height:2.8em;margin:.45rem 0 .5rem}
+.go-map .go-pre rect{stroke:var(--forward);stroke-width:1.5;fill:var(--surface)}
+.go-map .go-post rect{stroke:var(--backward);stroke-width:1.5;fill:var(--surface)}
+.go-map path{stroke:var(--line);stroke-width:1.5}
+.go-map text{font-size:12px}
 </style>
 </head>
 <body>
@@ -3790,6 +3794,75 @@ for t, g in enumerate(torch.autograd.grad(states[-1], states)):
   prep();render();
   return ()=>{prep();seek(0)};
 }
+function gruResetOrder(mixed=true,uniform=false){
+  const h=[1.2,-.8],r=uniform?[.5,.5]:[.2,.8],z=[.35,.70], a=[.10,-.15];
+  const w=[[.75,mixed?-.50:0],[mixed?.50:0,.60]];
+  const one=(pre)=>{const gated=h.map((v,i)=>v*r[i]);
+    const products=w.map((row,j)=>row.map((v,i)=>v*(pre?gated[i]:h[i])*(pre?1:r[j])));
+    const sum=products.map(row=>row[0]+row[1]);
+    const n=sum.map((v,i)=>Math.tanh(a[i]+v)),out=n.map((v,i)=>z[i]*h[i]+(1-z[i])*v);
+    return {products,sum,n,out};
+  };return {h,r,z,a,w,pre:one(true),post:one(false)};
+}
+globalThis.NNlabGruResetOrder=gruResetOrder;
+function setupGruResetOrder(host){
+ host.innerHTML=`<section class="sim-card tc-board" id="go-board">
+ <header><div><span class="micro">GRU / RESET GATE ORDER</span><h3>同一扇重置门，放在矩阵前还是后？</h3></div><span class="phase-tag" id="go-stage"></span></header>
+ <div class="tc-options"><label><input type="checkbox" id="go-mix" checked>允许隐藏通道混合</label><label><input type="checkbox" id="go-uniform">两通道用相同门值</label>
+ <label>追踪候选<select id="go-unit"><option value="0">第 1 通道</option><option value="1">第 2 通道</option></select></label></div>
+ <svg class="tc-map go-map" viewBox="0 0 860 230" role="img" aria-labelledby="go-title go-desc"><title id="go-title">对比先门控再混合与先混合再门控</title><desc id="go-desc"></desc><g id="go-content"></g><g id="go-float" aria-hidden="true"></g></svg>
+ <p class="tc-calc" id="go-read"></p>
+ <div class="tc-controls"><button id="go-back">上一步</button><button id="go-play" class="primary">连续播放</button><button id="go-next">下一步</button><label>进度 <input type="range" id="go-seek" min="0" max="100" value="0" aria-label="重置门顺序进度"></label></div></section>
+ <details class="sim-card"><summary>公式、权重和复现条件</summary><p><b>论文：</b>W(r ⊙ h)；<b>PyTorch：</b>r ⊙ (Wh + b_hh)。此处 b_hh=0，输入贡献 a 与更新门 z 固定；用实际候选 n=tanh(a+·) 更新 h。关闭通道混合（W 为对角阵）或统一 r 时，本例两条路径相等。如果 PyTorch 的隐藏偏置非零，即使 W 和门控能交换，也要另行考虑偏置的位置。</p>
+ <p><a href="https://arxiv.org/pdf/1406.1078">Cho 等，原始 GRU §2.3</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.GRU.html">PyTorch GRU 实现说明</a></p></details>`;
+ const e=n=>E("go-"+n), marks=[0,33,66,100], labels=["同样的输入","先做第一种运算","合成候选输入","写入新隐藏状态"];
+ const f=n=>Number(n.toFixed(3)).toString();
+ let p=0,running=false,raf=0,start=0;
+ const txt=(x,y,s)=>`<text x="${x}" y="${y}" text-anchor="middle">${s}</text>`;
+ const token=(x,y,s,cls,idx)=>`<g class="${cls}" id="go-token-${idx}" transform="translate(${x} ${y})"><rect x="-25" y="-12" width="50" height="24" rx="5"/>${txt(0,4,s)}</g>`;
+ const signed=x=>x>0?"+"+f(x):f(x);
+ function render(){
+  const q=gruResetOrder(e("mix").checked,e("uniform").checked),j=+e("unit").value;
+  const stage=marks.findLastIndex(k=>p>=k), t=Math.min(1,Math.max(0,(p-(stage===0?0:stage===1?33:66))/(stage===0?33:34)));
+  const smooth=t*t*(3-2*t);
+  e("content").innerHTML=txt(168,23,"旧值 h")+txt(319,23,"第一步")+txt(470,23,"第二步")+txt(620,23,"候选 n")+txt(773,23,"新状态 hₜ")
+   +[0,1].map((l)=>{
+    const y=79+104*l,s=l?q.post:q.pre;
+    return `<path d="M134 ${y}H811"/>`+txt(80,y-13,l?"PyTorch":"原论文")+txt(80,y+12,l?"先混合":"先门控")
+     +txt(168,y-28,"h = "+q.h.map(f).join(" / "))
+     +txt(319,y-28,l?"W · h":"r ⊙ h")
+     +txt(470,y-28,l?"乘 r"+(j+1)+" = "+f(q.r[j]):"行权重 "+q.w[j].map(f).join(" / "))
+     +txt(620,y-28,"tanh(a + ·)")+txt(773,y-28,"z · h + (1−z) · n")
+     +txt(470,y+34,stage>=2?"合计 "+f(s.sum[j]):"")+txt(620,y+34,stage>=2?f(s.n[j]):"")+txt(773,y+34,stage===3?f(s.out[j]):"");
+   }).join("");
+  e("float").innerHTML=[0,1].map(l=>{
+   const s=l?q.post:q.pre,y=79+104*l,first=l?q.w[j].map((v,i)=>v*q.h[i]):q.h.map((v,i)=>v*q.r[i]);
+   if(stage<2)return q.h.map((h,i)=>{
+    const sx=(stage===0?168:319)+(i-.5)*56,ex=(stage===0?319:470)+(i-.5)*56;
+    const v=stage===0?(t<.46?h:first[i]):(t<.46?first[i]:s.products[j][i]);
+    return token(sx+(ex-sx)*smooth,y-(i?1:-1)*11*Math.sin(Math.PI*smooth),f(v),l?"go-post":"go-pre",2*l+i);
+   }).join("");
+   return token(470+303*smooth,y-12*Math.sin(Math.PI*smooth),f(t<.32?s.sum[j]:t<.74?s.n[j]:s.out[j]),l?"go-post":"go-pre",2*l);
+  }).join("");
+  const d=q.post.out[j]-q.pre.out[j];
+  const words=[`相同的 h、权重与门值 r = [${q.r.join(", ")}]，追踪第 ${j+1} 行的两个来源。`,
+    "第一行分别用输入通道自己的门值；第二行先用权重混合，此时旧值还没有经过门。",
+    `两路送去 tanh 的循环贡献：原论文 ${f(q.pre.sum[j])}，PyTorch ${f(q.post.sum[j])}。两边加相同的输入贡献 ${f(q.a[j])}。`,
+    `最终 hₜ：原论文 ${f(q.pre.out[j])}，PyTorch ${f(q.post.out[j])}（差 ${signed(d)}）。`+(Math.abs(d)<1e-12?" 当前条件下门控和矩阵可以交换。":" 门值不同且矩阵混合通道，换顺序会改结果。")];
+  e("read").textContent=words[stage];e("desc").textContent=words[stage];
+  e("stage").textContent=(stage+1)+"/4 · "+labels[stage];e("seek").value=Math.round(p);e("seek").setAttribute("aria-valuetext",labels[stage]+" · "+Math.round(p)+"%");
+  e("play").textContent=running?"暂停":p===100?"重播":p?"继续播放":"连续播放";
+ }
+ function stop(){running=false;cancelAnimationFrame(raf);if(activeTimeline===stop)activeTimeline=null;render()}
+ function seek(v){stop();p=Math.min(100,Math.max(0,v));render()}
+ function tick(t){p=Math.min(100,(t-start)/38);render();if(p===100)stop();else raf=requestAnimationFrame(tick)}
+ e("play").onclick=()=>{if(running){stop();return}activeTimeline?.();framePlayback(e("board"));if(matchMedia("(prefers-reduced-motion: reduce)").matches){seek(100);return}if(p===100)p=0;running=true;activeTimeline=stop;start=performance.now()-38*p;render();raf=requestAnimationFrame(tick)};
+ e("seek").oninput=ev=>seek(+ev.target.value);
+ e("back").onclick=()=>seek([...marks].reverse().find(v=>v<p-.01)??0);
+ e("next").onclick=()=>seek(marks.find(v=>v>p+.01)??100);
+ for(const k of ["mix","uniform","unit"])e(k).onchange=()=>seek(p);
+ render();
+}
 function setupGruGates(host){
   host.innerHTML=`
   <header class="stack-head"><div><span class="micro">RNN / GATED RECURRENT UNIT</span><h3>GRU：上一拍的信息从哪条路留下？</h3></div>
@@ -4207,7 +4280,7 @@ def causal_conv(x, w, dilation=1):
 function setupRecurrentEpochs(el){
   const manual=E("rnn-player");
   manual.insertAdjacentHTML("beforebegin",'<div class="mlp-lenses" role="group" aria-label="循环实验模式">'+
-    '<button id="rnn-lens-step" aria-pressed="true">拆解一步 · 双向时间图</button><button id="rnn-lens-epochs" aria-pressed="false">连续训练 · 5 个 epoch</button><button id="rnn-lens-future" aria-pressed="false">对照 · 未来输入</button><button id="rnn-lens-lstm" aria-pressed="false">LSTM · 记忆与读出</button><button id="rnn-lens-clip" aria-pressed="false">梯度放大与裁剪</button><button id="rnn-lens-truncate" aria-pressed="false">分段反传 · detach</button><button id="rnn-lens-endpoints" aria-pressed="false">读出 · 双向终态</button><button id="rnn-lens-gru" aria-pressed="false">GRU · 两路记忆</button><button id="rnn-lens-embedding" aria-pressed="false">Embedding · 重复编号</button><button id="rnn-lens-causal" aria-pressed="false">因果卷积 · 未来泄漏</button></div>'+
+    '<button id="rnn-lens-step" aria-pressed="true">拆解一步 · 双向时间图</button><button id="rnn-lens-epochs" aria-pressed="false">连续训练 · 5 个 epoch</button><button id="rnn-lens-future" aria-pressed="false">对照 · 未来输入</button><button id="rnn-lens-lstm" aria-pressed="false">LSTM · 记忆与读出</button><button id="rnn-lens-clip" aria-pressed="false">梯度放大与裁剪</button><button id="rnn-lens-truncate" aria-pressed="false">分段反传 · detach</button><button id="rnn-lens-endpoints" aria-pressed="false">读出 · 双向终态</button><button id="rnn-lens-gru" aria-pressed="false">GRU · 两路记忆</button><button id="rnn-lens-embedding" aria-pressed="false">Embedding · 重复编号</button><button id="rnn-lens-gorder" aria-pressed="false">GRU · 门放在哪</button><button id="rnn-lens-causal" aria-pressed="false">因果卷积 · 未来泄漏</button></div>'+
     '<section id="rnn-epoch-panel" class="sim-card epoch-panel" hidden aria-label="双向 RNN 五轮训练">'+
     '<div class="epoch-title"><div><span class="micro">训练实验 / BiRNN</span><h3>同一个 w，汇总三个时间位的梯度</h3></div><span class="phase-tag" id="rnn-epoch-badge"></span></div>'+
     '<div class="controls res-mode" role="group" aria-label="循环网络层数"><button id="rnn-epoch-one" aria-pressed="true">单层双向</button><button id="rnn-epoch-two" aria-pressed="false">双层双向</button></div>'+
@@ -4235,6 +4308,8 @@ function setupRecurrentEpochs(el){
   setupRnnEndpoints(E("rnn-endpoints-panel"));
   E("rnn-endpoints-panel").insertAdjacentHTML("afterend",'<section id="gru-panel" class="cnn-stack-sheet" hidden aria-label="GRU 更新和重置门"></section>');
   setupGruGates(E("gru-panel"));
+  E("gru-panel").insertAdjacentHTML("afterend",'<section id="gru-order-panel" hidden aria-label="GRU 重置门顺序"></section>');
+  setupGruResetOrder(E("gru-order-panel"));
   let depth=1,dir=0,at=0,trace=rnnEpochTrace(),timeline;
   const dec=n=>n.toFixed(5),row=(label,value)=>'<div><b>'+label+'</b><code>'+value+'</code></div>';
   function paint(i){
@@ -4277,8 +4352,8 @@ function setupRecurrentEpochs(el){
     E("rnn-epoch-panel").hidden=mode!=="epochs";E("rnn-future-panel").hidden=mode!=="future";
     E("rnn-film").hidden=manual.hidden;el.querySelector(".rnn-details").hidden=manual.hidden;
     E("lstm-panel").hidden=mode!=="lstm";E("rnn-clip-panel").hidden=mode!=="clip";E("rnn-tb-panel").hidden=mode!=="truncate";
-    E("rnn-endpoints-panel").hidden=mode!=="endpoints";E("gru-panel").hidden=mode!=="gru";E("rnn-embedding-panel").hidden=mode!=="embedding";E("rnn-causal-panel").hidden=mode!=="causal";
-    for(const key of ["step","epochs","future","lstm","clip","truncate","endpoints","gru","embedding","causal"])E("rnn-lens-"+key).setAttribute("aria-pressed",String(key===mode));
+    E("rnn-endpoints-panel").hidden=mode!=="endpoints";E("gru-panel").hidden=mode!=="gru";E("gru-order-panel").hidden=mode!=="gorder";E("rnn-embedding-panel").hidden=mode!=="embedding";E("rnn-causal-panel").hidden=mode!=="causal";
+    for(const key of ["step","epochs","future","lstm","clip","truncate","endpoints","gru","embedding","causal","gorder"])E("rnn-lens-"+key).setAttribute("aria-pressed",String(key===mode));
   }
   function changeDepth(value){
     depth=value;trace=rnnEpochTrace(depth);
@@ -4287,7 +4362,7 @@ function setupRecurrentEpochs(el){
   }
   E("rnn-lens-step").onclick=()=>view("step");E("rnn-lens-epochs").onclick=()=>view("epochs");
   E("rnn-lens-future").onclick=()=>view("future");E("rnn-lens-lstm").onclick=()=>view("lstm");E("rnn-lens-clip").onclick=()=>view("clip");E("rnn-lens-truncate").onclick=()=>view("truncate");
-  E("rnn-lens-endpoints").onclick=()=>view("endpoints");E("rnn-lens-gru").onclick=()=>view("gru");E("rnn-lens-embedding").onclick=()=>view("embedding");E("rnn-lens-causal").onclick=()=>view("causal");
+  E("rnn-lens-endpoints").onclick=()=>view("endpoints");E("rnn-lens-gru").onclick=()=>view("gru");E("rnn-lens-gorder").onclick=()=>view("gorder");E("rnn-lens-embedding").onclick=()=>view("embedding");E("rnn-lens-causal").onclick=()=>view("causal");
   E("rnn-epoch-one").onclick=()=>changeDepth(1);E("rnn-epoch-two").onclick=()=>changeDepth(2);
   for(const [i,key] of ["rnn-epoch-arrow-forward","rnn-epoch-arrow-back"].entries())E(key).onclick=()=>{timeline.pause();dir=i;paint(at)};
   E("rnn-epoch-reset").onclick=()=>timeline.seek(0);
