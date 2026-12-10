@@ -16373,12 +16373,115 @@ torch.testing.assert_close(F.conv2d(x, k), F.conv2d(a, k))</code></pre>
  drawer.ontoggle=()=>{if(!drawer.open&&running)stop()};paint();
 }
 
+// A fixed single-sample training fixture: only the gradient crosses the FP16 bottleneck.
+function traceHalfScale(){
+ const p2=2**-26,rate=2**23;
+ const half=x=>{
+  const a=Math.abs(x);
+  if(a>=65520)return Math.sign(x)*Infinity;
+  if(!a)return x;
+  const unit=2**Math.max(-24,Math.floor(Math.log2(a))-10);
+  const q=a/unit,i=Math.floor(q),f=q-i;
+  return Math.sign(x)*unit*(f>.5||f===.5&&i%2?i+1:i);
+ };
+ return Object.fromEntries([["none",1],["safe",4096],["high",2**44]].map(([id,S])=>{
+  let w=0;const rows=[];
+  for(let i=1;i<=5;i++){
+   const L=Math.fround(.5*p2*(w-1)**2),g=Math.fround(p2*(w-1));
+   const passed=half(g*S),skipped=!Number.isFinite(passed),u=skipped?null:Math.fround(passed/S);
+   const next=skipped?w:Math.fround(w-rate*u),after=Math.fround(.5*p2*(next-1)**2),nextScale=skipped?S/2:S;
+   rows.push({i,w,L,g,S,passed:skipped?null:passed,u,next,after,skipped,nextScale});w=next;S=nextScale;
+  }
+  return [id,rows];
+ }));
+}
+globalThis.NNlabHalfScale=traceHalfScale;
+function setupHalfScale(){
+ const d=document.createElement("details");d.className="stack-code";d.id="hsc-detail";
+ d.innerHTML=`<summary>训练实验 · 小梯度进 FP16 变成 0，怎么救？</summary>
+ <section class="sim-card tc-board" id="hsc-board"><header><div><span class="micro">PYTORCH / FP16 GRADIENT SCALING</span><h3>先放大梯度穿过 FP16，再还原到 FP32</h3></div><span class="phase-tag" id="hsc-status"></span></header>
+ <div class="tc-options"><label>第三条曲线<select id="hsc-mode"><option value="high">初始 scale 过大</option><option value="none">不显示过大 scale</option></select></label></div>
+ <svg viewBox="0 0 840 248" class="tc-map avp-map" role="img" aria-label="无缩放、正常缩放和溢出缩放的梯度与五轮损失对照"><g id="hsc-cells"></g><g id="hsc-flow" aria-hidden="true"></g></svg>
+ <p class="tc-calc" id="hsc-note"></p><div class="tc-controls"><button id="hsc-prev">上一步</button><button id="hsc-play" class="primary">连续播放</button><button id="hsc-next">下一步</button><label>进度 <input id="hsc-seek" type="range" min="0" max="20" step=".01" value="0" aria-label="五轮梯度缩放进度"></label></div>
+ </section>
+ <details class="sim-card"><summary>PyTorch 对照：在 CPU 上复现 FP16 过窄，不宣称在网页运行 PyTorch</summary>
+ <pre><code>import torch
+# 单样本；为隔离精度问题，在反传路上才模拟写入 FP16。
+# 这不是 autocast 调度，也不模拟完整的 GradScaler 实现。
+A, rate = 2.**-26, 2.**23
+for scale0 in (1., 4096., 2.**44):
+    w, S = torch.tensor(0.), scale0
+    for epoch in range(5):
+        w.requires_grad_()
+        L = .5 * A * (w - 1).square()
+        (scaled,) = torch.autograd.grad(L*S, w)
+        stored = scaled.to(torch.float16)
+        with torch.no_grad():
+            if torch.isfinite(stored):
+                w = w - rate * (stored.float()/S)
+            else:
+                S /= 2
+        print(epoch+1, w.item(), float(stored), S)</code></pre>
+ <p>每轮完整遍历唯一样本，故 1 epoch = 1 次尝试更新；跳过则权重不动。这里放大的是 L 的反传信号，比较的始终是未放大的 L。真实 FP16 训练在 step 前解除缩放，遇到非有限梯度会跳过更新。<a href="https://docs.pytorch.org/docs/stable/notes/amp_examples.html">PyTorch AMP 示例</a></p>
+ </details>`;
+ E("torch-cards").insertAdjacentElement("afterend",d);
+ const e=k=>E("hsc-"+k),all=traceHalfScale(),names=["计算未放大损失","缩放信号通过 FP16","转回 FP32 并除 scale","更新或跳过"];
+ const fmt=v=>v===null?"溢出":v===0?"0":Math.abs(v)>=.01&&Math.abs(v)<10000?String(+v.toFixed(4)):v.toExponential(2);
+ const txt=(x,y,s,cls="")=>`<text x="${x}" y="${y}" text-anchor="middle" class="${cls}">${s}</text>`;
+ const tile=(x,y,s,cls="",id="")=>`<g class="${cls}" transform="translate(${x} ${y})" ${id}><rect x="-40" y="-13" width="80" height="26" rx="3"/>${txt(0,4,s)}</g>`;
+ const pos=[201,312,424,533],rows=[62,109,156];
+ const chart=(values,j,count)=>{
+  function pt(i,v){return [650+i*27,163-116*(v/all.none[0].L)]}
+  const curve=values.map((v,i)=>pt(i,v)),path=curve.slice(0,count+1).map(([a,b])=>a+","+b).join(" ");
+  const color=["var(--fine)","var(--forward)","var(--backward)"][j];
+  return `<polyline fill="none" stroke="${color}" stroke-width="2" ${j===2?'stroke-dasharray="4 2"':""} points="${path}"/>`+
+     curve.slice(0,count+1).map(([a,b])=>`<circle cx="${a}" cy="${b}" r="3.1" fill="${color}"/>`).join("");
+ };
+ const ease=t=>{t=Math.min(1,Math.max(0,t));return t*t*(3-2*t)};
+ let p=0,running=false,raf=0,start=0;
+ function paint(){
+  const epoch=Math.min(4,Math.floor(p/4)),q=Math.min(3,Math.floor(p%4)),sub=p===20?1:p%1;
+  const phase=p===20?3:q,done=p===20?5:epoch+(q===3?1:0),ids=e("mode").value==="high"?["none","safe","high"]:["none","safe"];
+  e("cells").innerHTML=pos.map((x,i)=>txt(x,20,["原梯度（FP32）","写入 FP16","解除缩放","FP32 权重"][i])).join("")+
+   ids.map((id,j)=>{
+    const a=all[id][epoch],y=rows[j],values=[a.g,phase>=1?a.passed:"·",phase>=2?a.u:"·",phase>=3?a.next:a.w];
+    return txt(69,y-2,["不缩放","合适缩放","过大缩放"][j]).replace('class=""','style="fill:'+["var(--fine)","var(--forward)","var(--backward)"][j]+'"')+txt(69,y+15,"S="+fmt(a.S))+
+     values.map((v,i)=>tile(pos[i],y,typeof v==="string"?v:fmt(v),a.skipped&&i===1&&phase>=1?"avp-back":i===phase?"avp-sel":"")).join("")+
+     chart([all[id][0].L,...all[id].map(x=>x.after)],j,done);
+   }).join("")+txt(725,20,"未缩放的 loss / 初值")+
+   Array.from({length:6},(_,i)=>txt(650+i*27,185,i)).join("")+txt(725,208,"完成的轮次")+
+   txt(372,223,"FP16 最小正非零值 2⁻²⁴；第 1 轮的原梯度只有 −2⁻²⁶。");
+  e("flow").innerHTML=(sub>0&&sub<1&&p<20?ids:[]).map((id,j)=>{
+   const a=all[id][epoch],t=ease(sub),seg=Math.min(phase,2),vals=[a.g*a.S,a.passed,a.u];
+   if(a.skipped&&seg===2)return "";
+   const [x,y]=[pos[seg]+(pos[seg+1]-pos[seg])*t,rows[j]-20*Math.sin(t*Math.PI)];
+   return tile(x,y,fmt(vals[seg]),"avp-token",`data-hsc-chip="${id}"`);
+  }).join("");
+  e("note").textContent=[
+   "从同一权重与同一目标开始。这里缩放只影响反传临时信号，不改变训练目标。",
+   "不缩放：微小梯度舍入成 0；过大的 scale 则可能把中间梯度放成无穷。",
+   "先转回 FP32，再除以同一个 scale，恢复原来的数量级；不会把更新放大这么多倍。",
+   ids.length===3&&all.high[epoch].skipped?"过大组本轮跳过更新并将 scale 减半；合适组继续训练。":"更新后的实际 loss 进入曲线；下一轮从新权重而不是初始权重开始。"
+  ][phase];
+  e("status").textContent="EPOCH "+(epoch+1)+" / 5 · "+names[phase];e("seek").value=p;
+  e("seek").setAttribute("aria-valuetext",e("status").textContent);
+  e("play").textContent=running?"暂停":p===20?"重播":p?"继续播放":"连续播放";
+ }
+ function stop(){running=false;cancelAnimationFrame(raf);if(activeTimeline===stop)activeTimeline=null;paint()}
+ function seek(x){p=x;stop()}
+ function tick(x){p=Math.min(20,(x-start)/430);if(p===20)stop();else{paint();raf=requestAnimationFrame(tick)}}
+ e("play").onclick=()=>{if(running){stop();return}activeTimeline?.();framePlayback(e("board"));if(reducedMotion.matches){seek(20);return}if(p===20)p=0;running=true;activeTimeline=stop;start=performance.now()-430*p;paint();raf=requestAnimationFrame(tick)};
+ e("prev").onclick=()=>seek(Math.max(0,Math.ceil(p)-1));e("next").onclick=()=>seek(Math.min(20,Math.floor(p)+1));
+ e("seek").oninput=()=>seek(+e("seek").value);e("mode").onchange=()=>seek(0);d.ontoggle=()=>{if(!d.open&&running)stop()};paint();
+}
+
 function setupTorchStart(){
   const board=E("torch-cards");
   if(board.children.length)return;
   setupTorchAccumulation();
   setupBroadcastBias();
   setupChannelsLast();
+  setupHalfScale();
   torchCards.forEach((card,i)=>{
     const id="torch-card-"+i,article=document.createElement("article");
     article.className="torch-card";
