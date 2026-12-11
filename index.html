@@ -13767,6 +13767,92 @@ function traceSqueezeGate(delta=0,gate="learned"){
   return {x,avg,hidden,logits,s,y};
 }
 globalThis.NNlabSqueezeGate=traceSqueezeGate;
+const ecaFixture=[[1,0,2,1],[1,2,3,2],[2,1,3,2],[-1,0,1,0],[0,1,1,2],[1,-2,0,1]];
+function traceECA(k=3,delta=4,near=false,input=ecaFixture){
+ const order=near?[0,1,2,4,3,5]:[0,1,2,3,4,5];
+ const w=k===5?[.2,-.45,.6,.3,.7]:[-.45,.6,.3],radius=(w.length-1)/2;
+ const x=order.map(i=>input[i].map((v,j)=>v+(i===4&&j===3?delta:0)));
+ const avg=x.map(v=>v.reduce((a,b)=>a+b,0)/4);
+ const logit=avg.map((_,i)=>w.reduce((a,b,j)=>a+b*(avg[i+j-radius]??0),0));
+ const gate=logit.map(z=>1/(1+Math.exp(-z))),y=x.map((v,i)=>v.map(a=>a*gate[i]));
+ const d=order.indexOf(4)-2+radius,grad=(w[d]??0)*gate[2]*(1-gate[2])/4;
+ return {order,x,avg,logit,gate,y,w,grad};
+}
+globalThis.NNlabECA=traceECA;
+function setupECA(){
+ const host=E("res-se-panel");
+ host.insertAdjacentHTML("beforeend",`<details id="eca-detail" class="stack-code"><summary>和 SE 对照：ECA 为什么对通道的排列敏感？</summary>
+ <section id="eca-panel" class="epoch-panel"><header class="epoch-title"><div><span class="micro">NNLAB / EFFICIENT CHANNEL ATTENTION</span><h3>移动 E，C 的门是否变？</h3></div><strong id="eca-phase"></strong></header>
+ <div class="epoch-control"><button type="button" id="eca-prev">上一拍</button><button type="button" id="eca-play" class="primary">播放全过程</button><button type="button" id="eca-next">下一拍</button>
+ <label>Conv1d 窗口 <select id="eca-k"><option>3</option><option>5</option></select></label>
+ <label>E 右下格改变量 <select id="eca-delta"><option>4</option><option>0</option><option>-4</option></select></label>
+ <label>进度 <input id="eca-seek" type="range" min="0" max="100" value="0"></label></div>
+ <svg id="eca-board" viewBox="0 0 870 282" role="img" aria-label="两条通道轴分别展示 E 的位置与 C 门控窗口" style="display:block;width:100%;border:1px solid var(--line);border-radius:6px"></svg>
+ <p class="epoch-note" id="eca-note"></p>
+ <details><summary>PyTorch 核对代码与适用边界</summary><p>教学权重固定，窗口 3 或 5 是可控对照，不复现论文中由通道数选窗口的规则，也不代表训练后通道有固定语义。Conv1d 沿通道描述符的位置滑动，不是在 2×2 特征图上滑动。图中两路用同一通道集合；只交换 D、E 在固定核下的排列。</p>
+ <pre><code id="eca-code"></code></pre><a href="https://openaccess.thecvf.com/content_CVPR_2020/html/Wang_ECA-Net_Efficient_Channel_Attention_for_Deep_Convolutional_Neural_Networks_CVPR_2020_paper.html">Wang 等 · ECA-Net (CVPR 2020)</a></details></section></details>`);
+ const e=k=>E("eca-"+k),svg=e("board"),names="ABCDEF",colors=["var(--forward)","var(--backward)"],line="var(--line)",ink="var(--ink)",mute="var(--muted)",paper="var(--surface)";
+ const M=(x,y,t,fill=ink,n=13,anchor='middle')=>`<text x="${x}" y="${y}" fill="${fill}" font-size="${n}" text-anchor="${anchor}">${t}</text>`;
+ const rect=(x,y,w,h,stroke=line,fill=paper)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4" stroke="${stroke}" fill="${fill}"/>`;
+ const P=(a,b,x,y,c=line,op=1)=>`<path d="M${a} ${b}L${x} ${y}" stroke="${c}" opacity="${op}"/>`;
+ const F=x=>(Math.abs(x)<1e-12?"0":x.toFixed(3)),clamp=u=>Math.max(0,Math.min(1,u)),ease=t=>{t=clamp(t);return t*t*(3-2*t)},mx=i=>138+i*85;
+ let n=0,raf=0,start=0,mode=3,delta=4,demos=[];
+ function reset(){mode=+e("k").value;delta=+e("delta").value;demos=[traceECA(mode,delta,false),traceECA(mode,delta,true)];paint()}
+ function paint(){
+  const phase=n<26?0:n<57?1:n<86?2:3,shift=ease((n-8)/18),hit=ease((n-48)/39);
+  let h=M(18,22,"每个 2×2 通道 → 空间均值 → 通道轴上的局部权重 → σ 门控",mute,12,'start');
+  h+=P(17,139,853,139);
+  demos.forEach((r,row)=>{
+   const y=69+119*row,rad=mode>>1,c=colors[row],left=2-rad,right=2+rad;
+   h+=M(19,y-20,row?"换位":"原顺序",c,13,'start')+M(19,y+2,row?"E 靠近 C":"E 保持原位",mute,11,'start');
+   h+=P(mx(0),y,mx(5),y,line,.55);
+   if(n>=26)h+=rect(mx(left)-33,y-37,mx(right)-mx(left)+66,76,c,"none");
+   for(let id=0;id<6;id++){
+    const j=r.order.indexOf(id),progress=row?shift:1,x=mx(id)+(mx(j)-mx(id))*progress;
+    const lift=row&&(id===3||id===4)? Math.sin(progress*Math.PI)*(id===3?-15:15):0;
+    const Y=y+lift,selected=n>=26&&left<=j&&j<=right,C=id===2,E=id===4;
+    h+=`<g data-eca-id="${row}-${id}" transform="translate(${x} ${Y})">`+rect(-27,-22,54,44,C?c:line)+M(0,-4,names[id],C?c:ink,14)+M(0,14,F(r.avg[j]),E?c:mute,11)+"</g>";
+    if(selected){
+     const w=r.w[j-left],v=r.avg[j]*w;
+     if(n<58)h+=M(mx(j),y+33,"× "+F(w),c,11);
+     if(n>=48&&n<88){
+      const ty=y+32-(j-left)*17,xx=x+(638-x)*hit,yy=y+25+(ty-y-25)*hit;
+      h+=`<g data-eca-term="${row}-${j}" transform="translate(${xx} ${yy})">`+rect(-22,-8,44,16,c)+M(0,4,F(v),c,10)+"</g>";
+     }
+    }
+   }
+   h+=P(606,y,832,y,line,.7);
+   h+=rect(668,y-23,91,46,phase===3?c:line)+M(713,y-5,"门值 σ(z)",mute,12)+M(713,y+14,phase===3?F(r.gate[2]):"·",c,15);
+   h+=rect(764,y-23,90,46,phase===3?c:line)+M(809,y-5,"C 左上格",mute,12)+M(809,y+14,phase===3?F(r.y[2][0]):"·",c,15);
+   h+=M(714,y+49,phase===3?"∂门值/∂E 像素 = "+F(r.grad):" ",mute,11,'start');
+  });
+  h+=M(18,277,"E 的空间均值变化量 = "+F(delta/4)+"；C 原像素始终不变。",mute,12,'start');
+  svg.innerHTML=h;e("seek").value=n;e("seek").setAttribute("aria-valuetext",n+"/100");
+  e("phase").textContent=["压缩与换位","选 C 的窗口","累加加权项","按 C 的门乘回"][phase];
+  e("note").textContent=mode===3?"窗口为 3：原顺序的 E 在 C 窗外，导数为 0；换位后即使 C 本身没变，它的门也会受 E 影响。":"窗口为 5：两边的 E 都进窗口，但相对 C 的位置不同，乘的共享核系数也不同。";
+  e("play").textContent=raf?"暂停":n===100?"重播":n?"继续":"播放全过程";
+ }
+ function stop(){if(raf)cancelAnimationFrame(raf);raf=0;if(activeTimeline===stop)activeTimeline=null;paint()}
+ function jump(i){stop();n=i;paint()}
+ function step(t){n=Math.min(100,Math.floor((t-start)/46));paint();if(n===100)return stop();raf=requestAnimationFrame(step)}
+ e("play").onclick=()=>{if(raf)return stop();if(matchMedia("(prefers-reduced-motion: reduce)").matches)return jump(n===100?0:100);activeTimeline?.();if(n===100)n=0;activeTimeline=stop;framePlayback(e("panel"));start=performance.now()-n*46;raf=requestAnimationFrame(step);paint()};
+ const marks=[0,26,52,72,86,100];e("prev").onclick=()=>jump([...marks].reverse().find(i=>i<n)??0);e("next").onclick=()=>jump(marks.find(i=>i>n)??100);e("seek").oninput=()=>jump(+e("seek").value);for(const k of ['k','delta'])e(k).onchange=()=>{stop();reset()};
+ e("detail").addEventListener("toggle",()=>{if(!e("detail").open)stop()});
+ e("code").textContent=`import torch
+from torch.nn import functional as F
+x = torch.tensor(${JSON.stringify(ecaFixture)}, dtype=torch.float64)
+x[4,3] += 4
+for order in ([0,1,2,3,4,5], [0,1,2,4,3,5]):
+    v = x[order].clone().requires_grad_()
+    avg = v.mean(1).reshape(1,1,-1)
+    k = v.new_tensor([-.45,.60,.30]).reshape(1,1,-1)
+    gate = F.conv1d(avg,k,padding=1).sigmoid().reshape(-1)
+    out = gate[:,None] * v
+    jac, = torch.autograd.grad(gate[2],v)
+    print(gate[2].item(),out[2,0].item(),jac[order.index(4),3].item())
+`;
+ reset()
+}
 function setupResSE(el){
   E("res-lens-stack").insertAdjacentHTML("afterend",'<button id="res-lens-se" aria-pressed="false">SE · 通道门控</button>');
   const host=document.createElement("section");
@@ -15837,6 +15923,7 @@ function setupResidualLab(){
   setupResBottleneck(el);
   setupResStack(el);
   setupResSE(el);
+  setupECA();
   setupStochDepth(el);
 }
 
@@ -21073,6 +21160,7 @@ const nnExperiments=[
  {key:"teacher-feedback",route:"rnn/start",root:"rnn-demo",id:"tf-detail",seek:"tf-seek",open:"rnn-lens-epochs",opts:{mode:"tf-mode",sample:"tf-sample"},kind:"五轮训练",title:"RNN 喂真值或自己预测",tags:"teacher forcing 自回归 GRU 解码 预测反馈"},
  {key:"repvgg-fuse",route:"resnet/merge",root:"resnet-merge",id:"rp-detail",seek:"rp-seek",opts:{stride:"rp-stride",input:"rp-in",output:"rp-out",site:"rp-site"},kind:"卷积实验",title:"RepVGG：三路卷积重参数化",tags:"RepVGG 结构重参数化 卷积合并 identity BN 部署 推理 1x1 3x3"},
  {key:"resnet-stack-real",route:"resnet/lab",root:"resnet-lab",id:"rv-detail",seek:"rv-seek",open:"res-lens-epochs",opts:{lane:"rv-lane",block:"rv-block"},kind:"五轮训练",title:"真实卷积栈有无恒等捷径",tags:"resnet 反传 深层 梯度 六块 shortcut PyTorch"},
+ {key:"resnet-eca",route:"resnet/lab",root:"resnet-lab",id:"eca-detail",seek:"eca-seek",open:"res-lens-se",opts:{k:"eca-k",delta:"eca-delta"},kind:"机制演示",title:"ECA 通道位置与局部窗",tags:"ECA Conv1d 通道注意力 换位 门控 局部 梯度"},
  {key:"resnet-fixup",route:"resnet/lab",root:"resnet-lab",id:"fx-detail",seek:"fx-seek",open:"res-lens-norm",opts:{depth:"fx-depth"},kind:"五轮训练",title:"Fixup 残差缩放与梯度按层打开",tags:"Fixup ResNet 零初始化 非归一化 学习率 梯度 深度 缩放"},
  {key:"resnet-zero-gamma",route:"resnet/lab",root:"resnet-lab",id:"zg-detail",seek:"zg-seek",open:"res-lens-norm",opts:{init:"zg-init",target:"zg-target"},kind:"五轮训练",title:"零 γ 残差支路怎样启动",tags:"resnet zero gamma 缩放 零初始化 残差 恒等"},
  {key:"dead-relu",route:"mlp/lab",root:"lab",id:"dr-detail",seek:"dr-seek",open:"show-epochs",opts:{sample:"dr-sample"},kind:"5 轮训练",title:"损失在降，为什么还有神经元学不动",tags:"Dying ReLU LeakyReLU 梯度 激活 SGD 死亡神经元"},
