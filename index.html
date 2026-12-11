@@ -11969,6 +11969,127 @@ print(layer.weight, params.original0.grad, params.original1.grad)`;
  play.onclick=()=>{if(raf){stop();return;}if(matchMedia('(prefers-reduced-motion: reduce)').matches){time=100;draw();stop();return;}if(time>=100)time=0;play.textContent='暂停';play.setAttribute('aria-pressed','true');raf=requestAnimationFrame(tick);};
  seek.oninput=()=>{stop();time=+seek.value;draw();};$('source').onchange=$('scale').onchange=draw;draw();
 }
+const cxK=[[.03,-.08,.06,.13,.65,.10,-.03,.07,-.02],[-.04,.14,.02,.09,.48,.12,.05,-.09,.11]];
+const cxA=[[.65,-.37],[-.27,.51],[.20,.64],[-.22,-.32],[.52,.27],[-.63,.08],[.41,-.46],[.05,.73]];
+const cxB=[[.31,-.22,.14,.17,-.19,.29,.11,-.33],[-.13,.26,-.25,.39,.18,-.10,.28,.10]];
+const cxX=[[.20,.56,-.10, .44,1.04,.73, -.22,.17,.90],[-.60,.02,.30, .17,1.28,-.13, .80,-.40,.16]];
+const cxDot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0);
+function nnConvNeXtBlock(X,p,g){
+ const col=p%3,row=Math.floor(p/3),mean=x=>x.reduce((s,y)=>s+y,0)/x.length;
+ const source=cxK[0].map((_,i)=>{
+  const y=row+Math.floor(i/3)-1,x=col+i%3-1;
+  return x<0||x>=3||y<0||y>=3?-1:y*3+x;
+ });
+ const dw=cxK.map((k,c)=>k.reduce((s,a,i)=>s+(source[i]<0?0:a*X[c][source[i]]),0));
+ const mu=mean(dw),r=1/Math.sqrt(mean(dw.map(x=>(x-mu)**2))+1e-6),norm=dw.map(x=>(x-mu)*r);
+ const lift=cxA.map(w=>cxDot(w,norm)),z=lift.map(nnlabGeluTrace),active=z.map(x=>x.gelu);
+ const mix=cxB.map(w=>cxDot(w,active)),branch=mix.map(x=>g*x),skip=X.map(c=>c[p]),y=skip.map((x,i)=>x+branch[i]);
+ const upstream=[1,-.60],dm=upstream.map(x=>g*x),dh=z.map((v,i)=>v.geluGrad*(dm[0]*cxB[0][i]+dm[1]*cxB[1][i]));
+ const dn=dw.map((_,i)=>dh.reduce((s,a,j)=>s+a*cxA[j][i],0)),cross=mean(dn.map((x,i)=>x*norm[i]));
+ const ddw=dn.map((a,i)=>r*(a-mean(dn)-norm[i]*cross));
+ const dBranch=cxK.map((k,c)=>Array.from({length:9},(_,j)=>source.reduce((a,i,h)=>a+(i===j?ddw[c]*k[h]:0),0)));
+ const dx=dBranch.map((v,c)=>v.map((a,j)=>a+(p===j?upstream[c]:0)));
+ return {source,skip,dw,norm,lift,active,mix,branch,y,upstream,ddw,dBranch,dx,dg:cxDot(upstream,mix)};
+}
+globalThis.NNlabConvNeXtBlock=nnConvNeXtBlock;
+function setupNNConvNeXtBlock(){
+ const host=E('cxb-player'),fold=E('cxb-detail');if(!host||!fold)return;
+ host.innerHTML=`<style>
+ #cxb-player{padding:13px 16px;scroll-margin-top:68px}#cxb-player h3{margin:1px 0 3px}
+ #cxb-board{display:block;width:100%;max-width:940px;margin:9px auto;border:1px solid var(--line);border-radius:4px}
+ #cxb-seek{width:min(68%,515px);accent-color:#537c67;vertical-align:middle}
+ #cxb-note{min-height:2.45em;margin:7px 0}
+ </style><h3>ConvNeXt：先各看空间，再交换通道</h3>
+ <p class="epoch-note">同一像素的两条特征先各自过 depthwise，再在此位置沿通道归一化。8 格通道展开后经过 GELU 再收回 2 格，最后和原像素相加。</p>
+ <div class="epoch-control"><button type="button" class="btn" id="cxb-play" aria-pressed="false">播放整个块</button>
+ <label>输出位置 <select id="cxb-cell"><option value="4">中央 (1,1)</option><option value="0">左上 (0,0)</option><option value="5">右边 (1,2)</option></select></label>
+ <label>残差系数 γ <select id="cxb-scale"><option value="1e-6">10⁻⁶ · 原论文初始化</option><option value="0.25" selected>0.25 · 看清分支</option><option value="1">1 · 不缩放</option></select></label></div>
+ <svg id="cxb-board" viewBox="0 0 930 345" role="img" aria-label="两张小特征图各自做空间卷积；每一位置经归一化与通道混合后，与独立的快捷支路相加。"></svg>
+ <label for="cxb-seek">过程 </label><input type="range" id="cxb-seek" min="0" max="100" value="0"><p id="cxb-note" class="epoch-note"></p>
+ <details><summary>用 PyTorch 逐层复现并检查反传</summary><pre><code id="cxb-code"></code></pre></details>
+ <p class="epoch-note">教学缩小版：2 通道、3×3 显示窗口、手设权重；原论文块通常用 7×7 depthwise。这里固定随机深度为恒等，γ 两个通道设为同一示例值，LayerNorm 仿射采用初始值。只算一次前向/反向，不是训练。见 <a href="https://arxiv.org/abs/2201.03545" target="_blank" rel="noopener">ConvNeXt 原论文</a> 与 <a href="https://github.com/facebookresearch/ConvNeXt/blob/main/models/convnext.py" target="_blank" rel="noopener">作者实现</a>。</p>`;
+ const $=k=>host.querySelector('#cxb-'+k),seek=$('seek'),play=$('play'),svg=$('board');
+ const ink='#3d3025',muted='#756353',green='#426c56',rust='#9b512e',rule='#c6b59e',paper='#f8f1e5';
+ const T=(x,y,s,c=ink,n=13,a='start')=>`<text x="${x}" y="${y}" fill="${c}" font-size="${n}" text-anchor="${a}">${s}</text>`;
+ const R=(x,y,w,h,c,l='none',rr=4)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rr}" fill="${c}" stroke="${l}"/>`;
+ const L=(a,b,c=rule,extra='')=>`<path d="M${a[0]},${a[1]} L${b[0]},${b[1]}" stroke="${c}" fill="none" ${extra}/>`;
+ const F=x=>x!==0&&Math.abs(x)<.001?x.toExponential(1):x.toFixed(3),pp=v=>v.map(F).join(' / ');
+ const mix=(a,b,t)=>a+(b-a)*t,ease=(t,a,b)=>{const q=Math.min(1,Math.max(0,(t-a)/(b-a)));return q*q*(3-2*q)};
+ const card=(x,y,w,title,v,col=green,fill='#e4ebdf')=>R(x,y,w,46,fill,rule)+T(x+8,y+16,title,col,11)+T(x+8,y+34,v,ink,14);
+ const token=(id,a,b,u,val,col=green,arc=0)=>{
+  if(u<=0||u>=1)return '';
+  return `<g data-cxb-token="${id}" transform="translate(${mix(a[0],b[0],u)} ${mix(a[1],b[1],u)+arc*Math.sin(Math.PI*u)})">${R(-25,-10,50,20,col===rust?'#f0d9c6':'#d8e8dd',col)}${T(0,4,val,col,10,'middle')}</g>`;
+ };
+ let now=0,raf=0,last=0;
+ function draw(){
+ const p=+$('cell').value,g=+$('scale').value,m=nnConvNeXtBlock(cxX,p,g),t=now/100;
+ seek.value=Math.round(now);seek.setAttribute('aria-valuetext',Math.round(now)+'% · '+(t<.26?'分通道卷积':t<.63?'通道混合':t<.80?'残差相加':'反向传播'));
+ let movers='',h=R(0,0,930,345,paper)+L([16,219],[913,219]);
+ h+=T(18,23,'01 · 空间卷积，不混通道',green,15)+T(374,23,'02 · 同一像素，混合通道',green,15)+T(774,23,'03 · 残差加回',green,15);
+ const skip=ease(t,.31,.77);
+ for(let c=0;c<2;c++){
+  const x0=22+c*104,y0=61;
+  h+=T(x0,y0-12,'通道 '+c,green,11);
+  for(let i=0;i<9;i++){
+   const xx=x0+(i%3)*27,yy=y0+Math.floor(i/3)*26,inside=m.source.includes(i);
+   h+=R(xx,yy,25,24,i===p?'#cadfd1':inside?'#e7eee1':'#f9f1e5',rule,2)+T(xx+12.5,yy+16,cxX[c][i].toFixed(2),ink,8.3,'middle');
+   const ki=m.source.indexOf(i);if(![1,4,7].includes(ki))continue;
+   const start=.03+.068*((ki-1)/3),v=ease(t,start,start+.066);
+   movers+=token('tap-'+c+'-'+i,[xx+12,yy+11],[278,81+49*c],v,F(cxK[c][ki]*cxX[c][i]),green,c?23:-24);
+  }
+  h+=card(228,58+c*49,111,'空间和 · C'+c,t>=.26?F(m.dw[c]):'…');
+ }
+ h+=T(22,156,'越界补 0 · 动画抽取部分乘积，求和仍用全部格',muted,11);
+ h+=L([338,100],[360,100])+L([466,100],[493,100])+L([599,100],[620,100])+L([725,100],[750,100])+L([811,100],[828,100]);
+ h+=card(360,77,106,'LayerNorm · C2',t>=.35?pp(m.norm):'…');
+ h+=R(493,56,106,92,'#e5eddf',rule)+T(501,73,'2→8 · Linear+GELU',green,10);
+ for(let j=0;j<8;j++){
+  const x=501+(j%4)*24,y=80+Math.floor(j/4)*26;
+  h+=R(x,y,22,23,t>=.53?'#d1e1d1':'#f2f0e5',rule,2)+T(x+11,y+15,t>=.53?m.active[j].toFixed(1):'·',ink,9,'middle');
+  const v=ease(t,.35+j*.010,.46+j*.010);
+  movers+=token('expand-'+j,[418,103],[x+11,y+12],v,F(m.lift[j]),green,j%2?14:-11);
+ }
+ h+=card(620,77,105,'8→2 · Linear',t>=.63?pp(m.mix):'…')
+   +card(750,77,63,'× γ',t>=.70?F(g):'…')
+   +card(824,77,101,'相加 · y',t>=.79?pp(m.y):'…');
+ for(const [id,a,b,t0,t1,val] of [
+  ['norm',[294,104],[415,102],.26,.35,F(m.norm[0])],
+  ['contract',[551,100],[666,104],.53,.63,F(m.mix[0])],
+  ['scale',[669,103],[780,103],.63,.70,F(m.branch[0])],
+  ['merge',[790,104],[869,102],.70,.79,F(m.branch[0])]])
+  h+=token(id,a,b,ease(t,t0,t1),val);
+ h+=L([54,146],[54,183],rust)+L([54,183],[869,183],rust,'stroke-dasharray="4 4"')+L([869,183],[869,124],rust)
+   +T(73,204,'捷径 · 原位像素 '+pp(m.skip),rust,13);
+ h+=token('shortcut',[116,183],[858,183],skip,pp(m.skip),rust);
+ const kv=(x,w,title,v)=>card(x,265,w,title,v,rust,'#f3e6d8');
+ h+=T(20,244,'04 · 同一像素的梯度：捷径原样返回，残差支路另外加回',rust,15)
+  +kv(22,178,'捷径 ∂L/∂x',t>=.84?pp(m.upstream):'…')+kv(220,205,'分支回原位',t>=.95?pp(m.dBranch.map(a=>a[p])):'…')
+  +kv(451,196,'原位总和',t>=.95?pp(m.dx.map(a=>a[p])):'…')+kv(670,245,'邻格也收到分支梯度',t>=.95?F(Math.max(...m.dx.flatMap(a=>a.filter((_,i)=>i!==p).map(Math.abs))))+' · 最大绝对值':'…');
+ const q=ease(t,.82,.96);
+ h+=token('return-branch',[863,244],[320,287],q,F(m.dBranch[0][p]),rust,-10);
+ h+=token('return-skip',[483,244],[112,287],q,F(m.upstream[0]),rust,12);
+ svg.innerHTML=h+movers;
+ $('note').textContent=g===1e-6?'γ 很小时，残差贡献近零，y 接近原输入；捷径梯度仍在。这不表示残差分支永久没有梯度。':'位置 ( '+Math.floor(p/3)+', '+p%3+' )：看到 C2 扩到 C8 再回到 C2，但整块的 H、W 和最终通道数都不变。两支路相加，不是拼接。';
+ $('code').textContent=`import torch
+import torch.nn.functional as F
+x = torch.tensor([${JSON.stringify(cxX)}], dtype=torch.float64).reshape(1, 2, 3, 3).requires_grad_()
+kernel = x.new_tensor(${JSON.stringify(cxK)}).reshape(2, 1, 3, 3)
+a, b = x.new_tensor(${JSON.stringify(cxA)}), x.new_tensor(${JSON.stringify(cxB)})
+d = F.conv2d(x, kernel, padding=1, groups=2)
+n = F.layer_norm(d.permute(0, 2, 3, 1), (2,), eps=1e-6)
+h = F.gelu(F.linear(n, a))
+branch = F.linear(h, b).permute(0, 3, 1, 2)
+y = x + ${g} * branch
+site = (${Math.floor(p/3)}, ${p%3})
+u = x.new_tensor([1., -.6])
+(y[0, :, *site] * u).sum().backward()
+print(y[0, :, *site], x.grad[0, :, *site])`;
+ }
+ function stop(){cancelAnimationFrame(raf);raf=0;last=0;play.setAttribute('aria-pressed','false');play.textContent=now>=100?'重播':'播放整个块';}
+ function tick(t){if(!host.isConnected||!fold.open){stop();return;}now=Math.min(100,now+(last?Math.min(65,t-last):0)/62);last=t;draw();if(now<100)raf=requestAnimationFrame(tick);else stop();}
+ play.onclick=()=>{if(raf){stop();return;}if(matchMedia('(prefers-reduced-motion: reduce)').matches){now=100;draw();stop();return;}if(now>=100)now=0;play.textContent='暂停';play.setAttribute('aria-pressed','true');raf=requestAnimationFrame(tick);};
+ seek.oninput=()=>{stop();now=+seek.value;draw();};$('cell').onchange=$('scale').onchange=draw;draw();
+}
 function setupFusionBoundary(){
  const host=E('fb-player'),fold=E('fb-detail'),G=k=>E('fb-'+k);
  host.innerHTML=`<style>#fb-player{padding:12px;scroll-margin-top:68px}#fb-player h3{margin:0}
@@ -12049,6 +12170,7 @@ function setupCnnStack(){
     '<p class="stack-note">青绿色框是理论感受野：网络结构允许读取的位置。实际影响只可能沿池化选中的位置、激活的 ReLU 和非零权重传播；不是框里的格子都参与同一个输出。</p></section>'+
     '<details class="stack-code" id="wq-detail"><summary>部署实验 · INT8 权重：共享尺度和逐通道尺度</summary><section class="epoch-panel" id="wq-player"></section></details>'+
     '<details class="stack-code" id="wst-detail"><summary>卷积核实验 · 给每个权重加同一个数，结果会变吗？</summary><section class="epoch-panel" id="wst-player"></section></details>'+
+    '<details class="stack-code" id="cxb-detail"><summary>结构进阶 · ConvNeXt：从逐通道卷积到残差相加</summary><section class="epoch-panel" id="cxb-player"></section></details>'+
     '<details class="stack-code" id="wnd-detail"><summary>权重实验 · Weight Norm：长度和方向如何分开更新？</summary><section class="epoch-panel" id="wnd-player"></section></details>'+
     '<details class="stack-code" id="glu-detail"><summary>门控实验 · GLU：四通道如何拆成内容与门？</summary><section class="epoch-panel" id="glu-player"></section></details>'+
     '<details class="stack-code" id="gmp-detail"><summary>池化实验 · GeM：平均到最大怎样连续过渡？</summary><section class="epoch-panel" id="gmp-player"></section></details>'+
@@ -12133,6 +12255,7 @@ function setupCnnStack(){
     render:paint,label:i=>stackLayers[reverse?3-i:i].name,interval:1350,onStart:()=>framePlayback(host.querySelector(".cnn-stack-sheet")),onPause:()=>E("stack-packets").replaceChildren()});
   const dropout=setupDropoutGate(),weightQuant=setupWeightQuant(),activationZero=setupActivationZero(),fusionBoundary=setupFusionBoundary();
   setupNNWS();
+  setupNNConvNeXtBlock();
   setupNNWeightDirection();
   setupNNGatedSplit();
   setupNNGeMPool();
@@ -21896,6 +22019,7 @@ const nnExperiments=[
  {key:"weight-int8",route:"cnn/stack",root:"cnn-stack",id:"wq-detail",seek:"wq-seek",opts:{size:"wq-size",pos:"wq-pos"},kind:"部署实验",title:"INT8 权重怎样让小卷积核归零",tags:"量化 权重量化 int8 quantization 逐通道 共享尺度 fake quant"},
  {key:"activation-zero-point",route:"cnn/stack",root:"cnn-stack",id:"az-detail",seek:"az-seek",opts:{range:"az-range",pos:"az-pos"},kind:"部署实验",title:"激活量化的零点与卷积补边",tags:"量化 激活量化 零点 补零 zero point padding uint8 quantization 仿射"},
  {key:"ws-shift",route:"cnn/stack",root:"cnn-stack",id:"wst-detail",seek:"wst-seek",opts:{mode:"wst-mode",input:"wst-input",filter:"wst-filter"},kind:"卷积实验",title:"WS：卷积核整体平移，输出为何不变",tags:"weight standardization 权重标准化 卷积核 梯度 标准差"},
+ {key:"convnext-block",route:"cnn/stack",root:"cnn-stack",id:"cxb-detail",seek:"cxb-seek",opts:{scale:"cxb-scale",cell:"cxb-cell"},kind:"整网结构",title:"ConvNeXt 残差块：空间卷积与通道混合",tags:"ConvNeXt depthwise LayerNorm GELU LayerScale 空间 通道 残差"},
  {key:"weight-direction",route:"cnn/stack",root:"cnn-stack",id:"wnd-detail",seek:"wnd-seek",opts:{scale:"wnd-scale",source:"wnd-source"},kind:"权重实验",title:"Weight Norm：长度支路与切向梯度",tags:"weight normalization weight_norm 重参数化 长度 方向 径向 切向 投影"},
  {key:"gated-split",route:"cnn/stack",root:"cnn-stack",id:"glu-detail",seek:"glu-seek",opts:{kind:"glu-kind",gate:"glu-gate"},kind:"门控实验",title:"GLU 与 SwiGLU：拆分、配对和两条梯度",tags:"GLU SwiGLU gated linear SiLU sigmoid 门控 通道 切分 饱和"},
  {key:"gem-pool",route:"cnn/stack",root:"cnn-stack",id:"gmp-detail",seek:"gmp-seek",opts:{power:"gmp-p",tie:"gmp-tie"},kind:"池化实验",title:"GeM 池化：从四格平分到最大值独占",tags:"GeM pooling pooling generalized mean 平均 最大 并列 反传 指数 池化"},
