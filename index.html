@@ -11640,6 +11640,89 @@ print((z/T).softmax(1), L.item(), z.grad)`;
  b.onclick=()=>{if(raf){stop();return}if(matchMedia('(prefers-reduced-motion: reduce)').matches){u=100;draw();stop();return}if(u>=100)u=0;b.textContent='暂停';b.setAttribute('aria-pressed','true');raf=requestAnimationFrame(tick);};
  s.oninput=()=>{stop();u=+s.value;draw();};$('temp').onchange=$('label').onchange=draw;draw();
 }
+function nnFocalGradient(z,gamma){
+ // Positive class; q=1-p_t is evaluated directly to avoid cancellation.
+ const e=Math.exp(-Math.abs(z)),q=z>=0?e/(1+e):1/(1+e),p=z>=0?1/(1+e):e/(1+e);
+ const ce=Math.max(0,-z)+Math.log1p(e),weight=gamma===0?1:Math.pow(q,gamma);
+ const throughLoss=-weight*q,throughWeight=gamma===0?0:-gamma*ce*weight*p;
+ return {p,q,ce,weight,loss:weight*ce,ceGrad:-q,throughLoss,throughWeight,grad:throughLoss+throughWeight};
+}
+globalThis.NNlabFocalGradient=nnFocalGradient;
+function setupNNFocalGradient(){
+ const host=E('flg-player'),fold=E('flg-detail');if(!host||!fold)return;
+ host.innerHTML=`<style>
+ #flg-player{padding:12px 16px;scroll-margin-top:64px}
+ #flg-player h3{margin:4px 0}
+ #flg-board{display:block;width:100%;max-width:920px;margin:10px auto 6px;border:1px solid var(--line);border-radius:4px;font-variant-numeric:tabular-nums}
+ #flg-seek{width:min(62%,500px);vertical-align:middle;accent-color:#527b67}
+ </style>
+ <h3>Focal Loss 不只是给交叉熵乘一个常数</h3>
+ <p class="epoch-note">两个样本的正确类都是 1，分数固定。先看前向损失，再看梯度从「交叉熵」和「权重」两条路汇回原始分数 z。</p>
+ <div class="epoch-control">
+ <button type="button" class="btn" id="flg-play" aria-pressed="false">播放前向与反传</button>
+ <label>聚焦 γ <select id="flg-gamma"><option>0</option><option>1</option><option selected>2</option><option>4</option></select></label>
+ <label>难例的正确类概率 <select id="flg-hard"><option value="0.1">0.10</option><option value="0.2" selected>0.20</option><option value="0.4">0.40</option></select></label>
+ <label><input id="flg-detach" type="checkbox"> 切断权重的梯度（对照）</label></div>
+ <svg id="flg-board" viewBox="0 0 898 315" role="img" aria-label="比较易例和难例：同一损失的两个梯度分量从上层移动到下层，并与交叉熵基线比较"></svg>
+ <label for="flg-seek">过程 </label><input type="range" id="flg-seek" min="0" max="100" value="0"><p class="epoch-note" id="flg-note"></p>
+ <details><summary>用 PyTorch 复现数值与 detach 对照</summary><pre><code id="flg-code"></code></pre></details>
+ <p class="epoch-note">固定两个样本，省略类别平衡系数 αₜ，不做参数训练。看 <a href="https://openaccess.thecvf.com/content_ICCV_2017/html/Lin_Focal_Loss_for_ICCV_2017_paper.html" rel="noopener" target="_blank">Lin 等（ICCV 2017）原论文</a>。</p>`;
+ const $=k=>host.querySelector('#flg-'+k),s=$('seek'),b=$('play'),svg=$('board');
+ const dark='#3b3026',green='#48715d',rust='#995433',paper='#f8f1e5',faint='#e5dbca',rule='#cbbca7';
+ const fmt=x=>Math.abs(x)>0&&Math.abs(x)<.0001?x.toExponential(1):x.toFixed(4);
+ const tx=(x,y,v,c=dark,size=13,end='start')=>`<text x="${x}" y="${y}" fill="${c}" font-size="${size}" text-anchor="${end}">${v}</text>`;
+ const rect=(x,y,w,h,c,l='none',r=4)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${c}" stroke="${l}"/>`;
+ const blend=(a,b,t)=>a+(b-a)*t;
+ const ease=(t,a,b)=>{const x=Math.max(0,Math.min(1,(t-a)/(b-a)));return x*x*(3-2*x);};
+ let u=0,raf=0,last=0;
+ function draw(){
+  const gamma=+$('gamma').value,ph=+$('hard').value,cut=$('detach').checked,t=u/100,push=ease(t,.06,.38),ret=ease(t,.49,.92),complete=t>=.92;
+  s.value=Math.round(u);s.setAttribute('aria-valuetext',Math.round(u)+'% · '+(t<.46?'前向':'反传'));
+  let html=rect(0,0,898,315,paper)+'<path d="M449 14 V299 M20 141 H878" stroke="'+rule+'"/>';
+  for(const [j,p] of [.9,ph].entries()){
+   const x=20+449*j,q=nnFocalGradient(Math.log(p/(1-p)),gamma),g1=Math.abs(q.throughLoss),g2=cut?0:Math.abs(q.throughWeight),ceg=Math.abs(q.ceGrad);
+   const scale=238/1.35,mark=x+139,fy=101,by=255;
+   html+=tx(x,28,j?'02  难例':'01  易例',green,17)+tx(x+408,28,'pₜ = '+p.toFixed(2),dark,15,'end')
+    +tx(x,62,'交叉熵 −log pₜ')+tx(x+217,62,'权重 (1 − pₜ)^γ')
+    +rect(x,72,150,32,'#fffaf2',rule)+rect(x+218,72,134,32,'#fffaf2',rule)
+    +tx(x+75,93,fmt(q.ce),dark,15,'middle')+tx(x+285,93,fmt(q.weight),dark,15,'middle')
+    +tx(x+188,92,'×',dark,15,'middle')+tx(x,127,'前向损失：'+(t<.36?'等待相乘':fmt(q.loss)),green,14);
+   if(t<.41){
+    const X=blend(x+218,x+160,push),Y=blend(fy+8,133,push);
+    html+=`<g data-flg-forward="${j}" transform="translate(${X} ${Y})">${rect(0,-13,75,23,'#e4d6c4',rule)}${tx(37.5,4,fmt(q.weight),dark,13,'middle')}</g>`;
+   }
+   html+=tx(x,164,'返回分数 z 的梯度',dark,15)+tx(x+408,164,'柱长 = 梯度绝对值',dark,12,'end')
+    +tx(x,194,'经交叉熵：'+fmt(q.throughLoss),green)+tx(x+214,194,cut?'经权重：已切断':'经权重：'+fmt(q.throughWeight),rust)
+    +'<path d="M'+(x+84)+' 204 L'+(x+157)+' 244 M'+(x+286)+' 204 L'+(x+239)+' 244" stroke="'+rule+'" fill="none"/>'
+    +rect(mark,by,238,13,faint)+`<path d="M${mark+ceg*scale} ${by-5} v24" stroke="#47443e" stroke-width="1.4" stroke-dasharray="3 3"/>`
+    +tx(x,266,'两路相加',green)+tx(mark,291,'虚线：只用 CE  ',dark,11)+tx(x+408,291,'总梯度 '+(complete?fmt(-(g1+g2)):'…'),green,14,'end');
+   if(t>=.45&&!complete){
+    for(const [k,a,to,c,val] of [[1,x+39,mark,green,g1],[2,x+248,mark+g1*scale,rust,g2]]){
+     if(k===2&&cut)continue;
+     const len=blend(81,val*scale,ret),X=blend(a,to,ret),Y=blend(210,by,ret);
+     html+=`<g data-flg-back="${j}-${k}" transform="translate(${X} ${Y})">${rect(0,0,Math.max(.12,len),blend(22,13,ret),c,'none',2)}${ret<.54?tx(len/2,15,fmt(-val),'#fffaf2',11,'middle'):''}</g>`;
+    }
+   } else if(complete){
+    html+=rect(mark,by,g1*scale,13,green,'none',1)+rect(mark+g1*scale,by,g2*scale,13,rust,'none',1);
+   }
+  }
+  svg.innerHTML=html;
+  $('note').textContent=cut?'权重的数值没变，所以前向损失没变；只少了从权重返回的梯度。':gamma===0?'γ=0 时权重恒为 1，权重分支的梯度为 0，退化成交叉熵。':'权重也依赖分数。同一个前向损失，切断权重梯度会得到不同更新；对难例，总梯度甚至可能比交叉熵更大。';
+  $('code').textContent=`import torch
+import torch.nn.functional as F
+z = torch.logit(torch.tensor([0.90, ${ph}], dtype=torch.float64)).requires_grad_()
+ce = F.softplus(-z)
+w = torch.sigmoid(-z).pow(${gamma})
+actual = torch.autograd.grad((w * ce).sum(), z, retain_graph=True)[0]
+detached = torch.autograd.grad((w.detach() * ce).sum(), z)[0]
+print("Focal:", actual)
+print("Detach weight:", detached)`;
+ }
+ function stop(){cancelAnimationFrame(raf);raf=0;last=0;b.setAttribute('aria-pressed','false');b.textContent=u>=100?'重播':'播放前向与反传';}
+ function tick(now){if(!host.isConnected||!fold.open){stop();return}u=Math.min(100,u+(last?Math.min(64,now-last):0)/53);last=now;draw();if(u<100)raf=requestAnimationFrame(tick);else stop();}
+ b.onclick=()=>{if(raf){stop();return;}if(matchMedia('(prefers-reduced-motion: reduce)').matches){u=100;draw();stop();return;}if(u>=100)u=0;b.textContent='暂停';b.setAttribute('aria-pressed','true');raf=requestAnimationFrame(tick);};
+ s.oninput=()=>{stop();u=+s.value;draw();};$('gamma').onchange=$('hard').onchange=$('detach').onchange=draw;draw();
+}
 function setupFusionBoundary(){
  const host=E('fb-player'),fold=E('fb-detail'),G=k=>E('fb-'+k);
  host.innerHTML=`<style>#fb-player{padding:12px;scroll-margin-top:68px}#fb-player h3{margin:0}
@@ -11720,6 +11803,7 @@ function setupCnnStack(){
     '<p class="stack-note">青绿色框是理论感受野：网络结构允许读取的位置。实际影响只可能沿池化选中的位置、激活的 ReLU 和非零权重传播；不是框里的格子都参与同一个输出。</p></section>'+
     '<details class="stack-code" id="wq-detail"><summary>部署实验 · INT8 权重：共享尺度和逐通道尺度</summary><section class="epoch-panel" id="wq-player"></section></details>'+
     '<details class="stack-code" id="wst-detail"><summary>卷积核实验 · 给每个权重加同一个数，结果会变吗？</summary><section class="epoch-panel" id="wst-player"></section></details>'+
+    '<details class="stack-code" id="flg-detail"><summary>分类实验 · Focal Loss 怎样改变易例与难例的梯度？</summary><section class="epoch-panel" id="flg-player"></section></details>'+
     '<details class="stack-code" id="stm-detail"><summary>分类实验 · Softmax 降温时，信心和梯度怎么变？</summary><section class="epoch-panel" id="stm-player"></section></details>'+
     '<details class="stack-code" id="dwr-detail"><summary>卷积结构 · 深度可分少了什么？两个方向能同时学出来吗？</summary><section class="epoch-panel" id="dwr-player"></section></details>'+
     '<details class="stack-code" id="sns-detail"><summary>谱归一化 · 每个窗口增益 ≤1，整层也 ≤1 吗？</summary><section class="epoch-panel" id="sns-player"></section></details>'+
@@ -11800,6 +11884,7 @@ function setupCnnStack(){
     render:paint,label:i=>stackLayers[reverse?3-i:i].name,interval:1350,onStart:()=>framePlayback(host.querySelector(".cnn-stack-sheet")),onPause:()=>E("stack-packets").replaceChildren()});
   const dropout=setupDropoutGate(),weightQuant=setupWeightQuant(),activationZero=setupActivationZero(),fusionBoundary=setupFusionBoundary();
   setupNNWS();
+  setupNNFocalGradient();
   setupNNTemp();
   setupNNDepthRank();
   setupNNSpectral();
@@ -21559,6 +21644,7 @@ const nnExperiments=[
  {key:"weight-int8",route:"cnn/stack",root:"cnn-stack",id:"wq-detail",seek:"wq-seek",opts:{size:"wq-size",pos:"wq-pos"},kind:"部署实验",title:"INT8 权重怎样让小卷积核归零",tags:"量化 权重量化 int8 quantization 逐通道 共享尺度 fake quant"},
  {key:"activation-zero-point",route:"cnn/stack",root:"cnn-stack",id:"az-detail",seek:"az-seek",opts:{range:"az-range",pos:"az-pos"},kind:"部署实验",title:"激活量化的零点与卷积补边",tags:"量化 激活量化 零点 补零 zero point padding uint8 quantization 仿射"},
  {key:"ws-shift",route:"cnn/stack",root:"cnn-stack",id:"wst-detail",seek:"wst-seek",opts:{mode:"wst-mode",input:"wst-input",filter:"wst-filter"},kind:"卷积实验",title:"WS：卷积核整体平移，输出为何不变",tags:"weight standardization 权重标准化 卷积核 梯度 标准差"},
+ {key:"focal-grad",route:"cnn/stack",root:"cnn-stack",id:"flg-detail",seek:"flg-seek",opts:{gamma:"flg-gamma",hard:"flg-hard"},kind:"分类实验",title:"Focal Loss：同一个损失，两条梯度路径",tags:"focal loss 分类 不平衡 难例 梯度 detach 交叉熵"},
  {key:"softmax-temp",route:"cnn/stack",root:"cnn-stack",id:"stm-detail",seek:"stm-seek",opts:{temp:"stm-temp",label:"stm-label"},kind:"分类实验",title:"Softmax 温度：预测没变，信心与梯度变了",tags:"softmax temperature 温度缩放 校准 置信度 交叉熵 梯度"},
  {key:"depth-rank",route:"cnn/stack",root:"cnn-stack",id:"dwr-detail",seek:"dwr-seek",opts:{mult:"dwr-mult",input:"dwr-input"},kind:"卷积实验",title:"深度可分卷积：从一个局部方向到两个",tags:"MobileNet depthwise multiplier 深度可分 秩 卷积核"},
  {key:"spectral-conv",route:"cnn/stack",root:"cnn-stack",id:"sns-detail",seek:"sns-seek",opts:{kernel:"sns-kernel",size:"sns-size"},kind:"卷积实验",title:"卷积谱归一化：单个滑窗不等于整层",tags:"spectral normalization 谱归一化 滑窗 重叠 奇异值"},
