@@ -10226,6 +10226,95 @@ def receptive_map(notch=False):
  d.addEventListener("toggle",()=>{if(!d.open&&playing)stop()});paint();return {pause:stop};
 }
 
+function setupWeightQuant(){
+ const e=E('wq-player'),fold=E('wq-detail'),G=s=>E('wq-'+s);
+ e.innerHTML=`<style>#wq-player{padding:12px;scroll-margin-top:70px}#wq-player h3{margin:0}#wq-player .epoch-control,#wq-player .epoch-note{margin:6px 0}#wq-board{display:block;margin:auto;width:100%;max-width:960px;background:#f4efe5;border:1px solid #bbae98}#wq-seek{flex:1;min-width:100px;accent-color:#356d60}</style>
+ <header class="epoch-title"><div><span class="micro">NNLAB / CNN / WEIGHT-ONLY INT8</span><h3>一个大权重，会不会让另一个卷积核消失？</h3></div><strong id="wq-stage"></strong></header>
+ <div class="epoch-control"><button id="wq-prev" type="button">上一拍</button><button id="wq-play" class="primary" type="button">播放完整过程</button><button id="wq-next" type="button">下一拍</button>
+ <label>大核中的权重 <select id="wq-size"><option value="8">8.00</option><option value="2">2.00</option><option value="0.5">0.50</option></select></label>
+ <label>输出位置 <select id="wq-pos"><option value="0">左上</option><option value="1">右上</option><option value="2">左下</option><option value="3">右下</option></select></label>
+ <input type="range" min="0" max="100" value="0" id="wq-seek" aria-label="权重量化动画进度"></div>
+ <svg id="wq-board" viewBox="0 0 900 322" role="img" aria-label="两种尺度量化对同一卷积核的整数和卷积输出"></svg>
+ <p class="epoch-note" id="wq-note"></p><details><summary>PyTorch 对照：实际量化网格与卷积数据</summary><pre><code id="wq-code"></code></pre><p>这里只对权重做对称 [-127,127] 量化并反量化，输入保持浮点。用反量化权重做浮点卷积，演示舍入误差，不测整数内核、显存或速度。<a href="https://docs.pytorch.org/docs/stable/generated/torch.fake_quantize_per_channel_affine.html">PyTorch 逐通道假量化文档</a></p></details>`;
+ G('code').textContent="import torch\nimport torch.nn.functional as F\n\n# Weight-only, symmetric [-127, 127]. Activations stay float32.\ndef experiment(outlier=8.0, per_channel=False, corner=0):\n    x = torch.tensor([[1.,3.,2.],[4.,5.,2.],[1.,2.,6.]])[None,None]\n    w = torch.tensor([[[[.012,-.017],[.020,.029]]],\n                      [[[outlier,-1.0],[.6,-.3]]]])\n    local = w.abs().amax(dim=(1,2,3)) / 127\n    if per_channel:\n        s = local\n        dq = torch.fake_quantize_per_channel_affine(\n            w,s,torch.zeros(2,dtype=torch.int32),0,-127,127)\n    else:\n        s = local.max().repeat(2)\n        dq = torch.fake_quantize_per_tensor_affine(w,s[0].item(),0,-127,127)\n    codes = torch.round(w / s[:,None,None,None]).clamp(-127,127).int()\n    r,c = divmod(corner,2)\n    y=F.conv2d(x,w)[0,:,r,c]\n    yq=F.conv2d(x,dq)[0,:,r,c]\n    return s.tolist(),codes.reshape(2,4).tolist(),dq.reshape(2,4).tolist(),y.tolist(),yq.tolist()\n\nif __name__ == '__main__':\n    for axis in (False,True):\n        print('per channel' if axis else 'shared',experiment(8.,axis))\n";
+ const X=[[1,3,2],[4,5,2],[1,2,6]],stops=[0,31,63,100];
+ const mono='text-anchor="middle" font-family="monospace"',ink='#2a2c24',gray='#736b5e',teal='#346f61',rust='#a05537',line='#c6baa4',paper='#eee6d7',leaf='#d6e6d8';
+ const R=(x,y,w,h,c,a='')=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${c}" rx="2" ${a}/>`;
+ const T=(x,y,s,h=12,c=ink,a='')=>`<text x="${x}" y="${y}" font-size="${h}" fill="${c}" ${a}>${s}</text>`;
+ const L=(x,y,a,b,c=line,ex='')=>`<path d="M${x} ${y} L${a} ${b}" fill="none" stroke="${c}" ${ex}/>`;
+ const cap=t=>Math.max(0,Math.min(1,t)),mix=(a,b,t)=>a+(b-a)*cap(t),fmt=v=>Number(v.toFixed(5)).toString().replace('-', '−');
+ function nearest(x){
+  const m=Math.floor(x),f=x-m;return f===.5?m+(Math.abs(m)%2):Math.round(x);
+ }
+ function qTrace(outlier,pos){
+  const w=[[.012,-.017,.020,.029],[outlier,-1,.6,-.3]],s=w.map(p=>Math.max(...p.map(Math.abs))/127);
+  const row=Math.floor(pos/2),col=pos%2,x=[X[row][col],X[row][col+1],X[row+1][col],X[row+1][col+1]];
+  const dot=(l,r)=>l.reduce((n,v,i)=>n+v*r[i],0),y=w.map(a=>dot(a,x));
+  const variants=[false,true].map(local=>{
+   const scale=local?s:[Math.max(...s),Math.max(...s)],q=w.map((l,i)=>l.map(v=>Math.max(-127,Math.min(127,nearest(v/scale[i]))))),dq=q.map((l,i)=>l.map(v=>v*scale[i]));
+   const yq=dq.map(l=>dot(l,x));return {scale,q,dq,yq};
+  });return {w,x,y,variants,row,col};
+ }
+ const svg=G('board'),seek=G('seek'),play=G('play');let t=0,raf=0,running=false;
+ function draw(p){
+  t=p;seek.value=Math.floor(t);
+  const d=qTrace(+G('size').value,+G('pos').value);
+  G('stage').textContent=t<31?'01 / 选尺度':t<63?'02 / 舍入到整数网格':'03 / 还原并卷积';
+  let s=T(20,27,'01 / 3×3 输入与浮点权重',16)+T(315,27,'02 / 两把刻度尺，同一组小权重',16)+T(637,27,'03 / 回到同一卷积窗口',16);
+  s+=L(289,15,289,280)+L(613,15,613,280);
+  for(let r=0;r<3;r++)for(let c=0;c<3;c++){
+   const x=20+37*c,y=77+37*r,k=r>=d.row&&r<=d.row+1&&c>=d.col&&c<=d.col+1;
+   s+=R(x,y,35,35,k?leaf:paper,`stroke="${k?teal:line}"`)+T(x+17,y+22,X[r][c],13,ink,mono);
+  }
+  s+=T(20,63,'相同 2×2 输入窗口',11,gray)+T(150,63,'两个 2×2 卷积核',11,gray);
+  for(const [i,w] of d.w.entries()){
+   s+=T(150,88+69*i,i?'大核 · 通道 1':'小核 · 通道 0',12,i?rust:teal);
+   for(let j=0;j<4;j++){const x=151+56*(j%2),y=94+69*i+24*Math.floor(j/2);
+    s+=R(x,y,52,21,paper)+T(x+26,y+14,fmt(w[j]),10,ink,mono);}
+  }
+  s+=T(20,240,`原浮点输出 · 通道 0: ${fmt(d.y[0])}`,11,teal)+T(20,262,`原浮点输出 · 通道 1: ${fmt(d.y[1])}`,11,rust);
+  for(const [i,q] of d.variants.entries()){
+   const y=60+i*101,color=i?teal:rust;
+   s+=T(314,y,`${i?'逐通道':'共享'} · 小核 s = ${fmt(q.scale[0])}`,13,color,`data-wq-scale="${q.scale[0]}"`);
+   s+=T(637,y,`大核 s = ${fmt(q.scale[1])}`,11,gray,`data-wq-large-scale="${q.scale[1]}"`);
+   for(let j=0;j<4;j++){
+    const U=315+70*j,a=d.w[0][j]/q.scale[0],b=q.q[0][j],f=cap((t-31)/32);
+    s+=R(U,y+17,64,57,paper)+T(U+32,y+34,fmt(d.w[0][j]),10,ink,mono);
+    let x0=U+32,y0=y+47;
+    // The gold or teal chip takes the same value to its integer grid slot.
+    if(t>31&&t<63){
+     const xx=mix(180+56*(j%2),x0,f),yy=mix(108+24*Math.floor(j/2),y0,f);
+     s+=L(180+56*(j%2),108+24*Math.floor(j/2),x0,y0,color,'opacity=".25"');
+     s+=`<g data-wq-moving="${i}-${j}" transform="translate(${xx} ${yy})">${R(-20,-9,40,17,color)}${T(0,3,fmt(mix(a,b,f)),9,'#fff7e7',mono)}</g>`;
+    }
+    s+=T(x0,y0+12,t>=63?b:'·',13,color,mono+` data-wq-code="${b}"`);
+  }
+   s+=R(637,y+18,246,58,t>=63?(i?leaf:'#ecd4c2'):paper);
+   for(const [j,v] of q.yq.entries())s+=T(649,y+37+20*j,`通道 ${j}：${t>=63?fmt(v):'—'}  ·  Δ ${t>=63?fmt(v-d.y[j]):'—'}`,12,j?rust:teal,`data-wq-out="${v}"`);
+  }
+  s+=R(20,285,862,25,'#e8dfcc')+T(28,302,'数字经历 w ÷ s → 就近取整 q → q × s，再代回卷积；两个方案使用同一输入。',11,gray);
+  svg.innerHTML=s;
+  const zero=d.variants[0].q[0].every(x=>x===0);
+  G('note').textContent=t<31?'共享尺度由两个卷积核里绝对值最大的权重决定；逐通道各自选尺度。':
+    t<63?'小核的四个数相同，刻度间距不同。同一权重可以舍入到 0，也可以落到不同的非零整数。':
+    zero?'共享尺度把整个小核舍入成 0；逐通道保留了四个权重。把大权重从 8 调小，观察这个效应何时减弱。':
+    '大核不那么大时，共享尺度也能表示部分小权重；逐通道不是每个权重用一把尺，而是每个输出核一把尺。';
+ }
+ function stop(){cancelAnimationFrame(raf);running=false;play.setAttribute('aria-pressed','false');play.textContent=t>=100?'重播':'播放完整过程';}
+ function go(v){stop();draw(v);stop()}
+ play.onclick=()=>{
+  if(running){stop();return}
+  if(matchMedia('(prefers-reduced-motion: reduce)').matches){go(t>=100?0:100);return}
+  if(t>=100)draw(0);running=true;play.textContent='暂停';play.setAttribute('aria-pressed','true');framePlayback(e);
+  const start=performance.now()-t*48;
+  const run=now=>{if(!running||!fold.open||!e.isConnected){stop();return}draw(Math.min(100,(now-start)/48));if(t<100)raf=requestAnimationFrame(run);else stop()};
+  raf=requestAnimationFrame(run);
+ };
+ seek.oninput=()=>go(+seek.value);G('prev').onclick=()=>go(stops.filter(x=>x<t).pop()??0);G('next').onclick=()=>go(stops.find(x=>x>t)??100);
+ for(const j of ['size','pos'])G(j).onchange=()=>go(t);
+ fold.addEventListener('toggle',()=>{if(!fold.open)stop()});draw(0);return{pause:stop};
+}
+
 function setupCnnStack(){
   const host=E("cnn-stack");
   host.innerHTML=stackLenses("stack")+'<section class="cnn-stack-sheet" aria-labelledby="stack-title"><header class="stack-head">'+
@@ -10238,6 +10327,7 @@ function setupCnnStack(){
     '<div><label>输出通道 <select id="stack-channel"></select></label><label>输出行 <input id="stack-row" type="range" min="1" step="1"></label><label>输出列 <input id="stack-col" type="range" min="1" step="1"></label></div></div>'+
     '<div class="stack-transport"><button id="stack-prev">上一步</button><button class="primary" id="stack-play">连续播放</button><button id="stack-next">下一步</button>'+timelineMarkup("stack")+'</div>'+
     '<p class="stack-note">青绿色框是理论感受野：网络结构允许读取的位置。实际影响只可能沿池化选中的位置、激活的 ReLU 和非零权重传播；不是框里的格子都参与同一个输出。</p></section>'+
+    '<details class="stack-code" id="wq-detail"><summary>部署实验 · INT8 权重：共享尺度和逐通道尺度</summary><section class="epoch-panel" id="wq-player"></section></details>'+
     '<details class="stack-code" id="do-detail"><summary>进阶 · Dropout 和 Dropout2d 的掩码</summary><section id="do-panel" class="cnn-stack-sheet" aria-labelledby="do-title"></section></details>'+
     '<details class="stack-code"><summary>PyTorch 对照：保留批次与通道轴</summary><pre><code>import torch\nfrom torch import nn\n\nnet = nn.Sequential(\n    nn.Conv2d(1, 2, 3), nn.ReLU(),\n    nn.MaxPool2d(2, stride=2),\n    nn.Conv2d(2, 3, 3), nn.ReLU(),\n)\nx = torch.ones(1, 1, 12, 12)\nwith torch.no_grad():\n    for layer in net:\n        x = layer(x)\n        print(tuple(x.shape))</code></pre>'+
     '<p>此片段复现张量形状，不复现图中的固定权重。<a href="#cnn/coding">去手写 CNN →</a> · <a href="https://arxiv.org/abs/1603.07285">卷积尺寸参考：Dumoulin &amp; Visin</a></p></details>';
@@ -10311,12 +10401,12 @@ function setupCnnStack(){
   grids.onclick=e=>{const b=e.target.closest("[data-stack-stage]");if(b)timeline.seek(reverse?3-(+b.dataset.stackStage):+b.dataset.stackStage)};
   timeline=connectTimeline({prefix:"stack",playId:"stack-play",prevId:"stack-prev",nextId:"stack-next",position:()=>at,end:()=>trace.length-1,
     render:paint,label:i=>stackLayers[reverse?3-i:i].name,interval:1350,onStart:()=>framePlayback(host.querySelector(".cnn-stack-sheet")),onPause:()=>E("stack-packets").replaceChildren()});
-  const dropout=setupDropoutGate();
+  const dropout=setupDropoutGate(),weightQuant=setupWeightQuant();
   setupReceptiveWeights(host);
-  E("lens-head").onclick=()=>{timeline.pause();dropout.pause();setupCnnHead();E("lens-head").focus()};
-  E("lens-pool").onclick=()=>{timeline.pause();dropout.pause();setupPoolGrad();E("lens-pool").focus()};
-  E("lens-mean").onclick=()=>{timeline.pause();dropout.pause();setupLossMean();E("lens-mean").focus()};
-  E("lens-stable").onclick=()=>{timeline.pause();dropout.pause();setupCnnStable();E("lens-stable").focus()};
+  E("lens-head").onclick=()=>{timeline.pause();dropout.pause();weightQuant.pause();setupCnnHead();E("lens-head").focus()};
+  E("lens-pool").onclick=()=>{timeline.pause();dropout.pause();weightQuant.pause();setupPoolGrad();E("lens-pool").focus()};
+  E("lens-mean").onclick=()=>{timeline.pause();dropout.pause();weightQuant.pause();setupLossMean();E("lens-mean").focus()};
+  E("lens-stable").onclick=()=>{timeline.pause();dropout.pause();weightQuant.pause();setupCnnStable();E("lens-stable").focus()};
   function setDirection(mode){
     reverse=mode;E("stack-fwd").setAttribute("aria-pressed",String(!mode));E("stack-rev").setAttribute("aria-pressed",String(mode));
     E("stack-middle-label").hidden=!mode;
@@ -19491,6 +19581,7 @@ const nnExperiments=[
  {key:"lenet-c3",route:"cnn/lenet",root:"cnn-lenet",id:"lc3-detail",seek:"lc3-seek",opts:{out:"lc3-out",src:"lc3-src"},kind:"结构实验",title:"C3 部分接线与反传",tags:"c3 稀疏 连接 部分连接 卷积反传"},
  {key:"lenet-c5",route:"cnn/lenet",root:"cnn-lenet",id:"lc5-detail",seek:"lc5-seek",opts:{size:"lc5-size",channel:"lc5-channel"},kind:"结构实验",title:"C5 单窗口线性层与滑窗",tags:"c5 全连接 滑窗 参数共享"},
  {key:"lenet-prototypes",route:"cnn/lenet",root:"cnn-lenet",id:"lre-detail",seek:"lre-seek",kind:"五轮训练",title:"固定原型怎样学出特征",tags:"rbf 原型距离 固定 分类 特征"},
+ {key:"weight-int8",route:"cnn/stack",root:"cnn-stack",id:"wq-detail",seek:"wq-seek",opts:{size:"wq-size",pos:"wq-pos"},kind:"部署实验",title:"INT8 权重怎样让小卷积核归零",tags:"量化 权重量化 int8 quantization 逐通道 共享尺度 fake quant"},
  {key:"gap-transfer",route:"cnn/stack",root:"cnn-stack",id:"gt-detail",seek:"gt-seek",open:"lens-head",opts:{size:"gt-size",sample:"gt-sample"},kind:"5 轮训练",title:"只用一种尺寸训练，换尺寸还能分类吗",tags:"全局平均池化 分辨率 可变尺寸 GAP flatten Linear transfer 分类头"},
  {key:"stride-phase",route:"cnn/stack",root:"cnn-stack",id:"sp-detail",seek:"sp-seek",open:"lens-pool",opts:{pattern:"sp-pattern",shift:"sp-shift"},kind:"采样实验",title:"步幅取样与平移混叠",tags:"抗混叠 步幅 stride blurpool 条纹 平移 取样"},
  {key:"padding-position",route:"cnn/padding",root:"cnn-padding",id:"pz-detail",seek:"pz-seek",opts:{kernel:"pz-k",pixel:"pz-pick"},kind:"采样实验",title:"边界补零怎样传到第五层",tags:"位置 泄露 padding 边界 补零 卷积 层叠 循环"},
