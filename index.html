@@ -15735,6 +15735,81 @@ for full in (True, False):
   wrap.addEventListener("toggle",()=>{if(!wrap.open)z.pause()});configure();
 }
 
+function traceAdaptiveSparse(schedule=0){
+ const xs=schedule?[0,1,0,1]:[0,0,0,1],ys=[1.2,2.4],lr=.20,eps=1e-10;
+ const evalLoss=w=>xs.reduce((a,k)=>a+(w[k]-ys[k])**2/2,0)/xs.length;
+ return [false,true].map(rms=>{
+  let w=[.2,.2],s=[0,0];const rows=[{w,s,g:[0,0],updates:[0,0],loss:evalLoss(w),k:-1}];
+  for(let t=0;t<20;t++){
+   const k=xs[t%4],g=w.map((v,j)=>j===k?v-ys[j]:0);
+   s=g.map((v,j)=>rms?.8*s[j]+.2*v*v:s[j]+v*v);
+   const updates=g.map((v,j)=>-lr*v/(Math.sqrt(s[j])+eps));
+   w=w.map((v,j)=>v+updates[j]);rows.push({w,s,g,updates,loss:evalLoss(w),k});
+  }
+  return rows;
+ });
+}
+globalThis.NNlabAdaptiveSparse=traceAdaptiveSparse;
+function setupAdaptiveSparse(host){
+ if(!host)return;
+ host.innerHTML=`<style>#asp-player{padding:12px;scroll-margin-top:72px}#asp-player h3{margin:2px 0}#asp-player .epoch-control,#asp-player .epoch-note{margin:6px 0}</style>
+ <header class="epoch-title"><div><span class="micro">NNLAB / OPTIMIZER / SQUARED GRADIENT</span><h3>特征几步没出现，优化器还记得它吗？</h3></div><strong id="asp-label"></strong></header>
+ <div class="epoch-control"><button id="asp-play" class="primary" type="button">播放五轮</button><button id="asp-prev" type="button">上一步</button><button id="asp-next" type="button">下一步</button>
+ <label>样本顺序 <select id="asp-mode"><option value="0">A A A B · B 稀少</option><option value="1">A B A B · 均衡</option></select></label>
+ <label>进度 <input id="asp-seek" type="range" min="0" max="400" value="0"></label></div>
+ <svg id="asp-board" viewBox="0 0 900 337" role="img" aria-label="AdaGrad 保留平方梯度，RMSprop 会衰减历史；并排展示状态与损失" style="display:block;width:100%;max-width:900px;margin:6px auto;border:1px solid var(--line);border-radius:5px"></svg>
+ <p id="asp-note" class="epoch-note">每轮按显示顺序遍历四个单样本，共 20 步。只追踪特征 B；A 出现时，B 有显式的零梯度，和 <code>grad=None</code> 不同。色条平滑过渡，数值在步末提交。</p>
+ <details><summary>用 PyTorch 验证</summary><p>无偏置模型。A=[1,0]，B=[0,1]；标签各为 1.2、2.4。两种优化器从相同的权重、同样的学习率与 epsilon 开始；RMSprop 的 α=0.8，不用动量与 centered。</p>
+ <pre><code id="asp-code"></code></pre><a href="https://docs.pytorch.org/docs/stable/generated/torch.optim.Adagrad.html">AdaGrad</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.optim.RMSprop.html">RMSprop</a></details>`;
+ const e=k=>E("asp-"+k),blue="var(--forward)",orange="var(--backward)",ink="var(--ink)",line="var(--line)",muted="var(--muted)",colors=[blue,orange],names=["AdaGrad","RMSprop"];
+ const T=(x,y,s,size=13,fill=ink,anchor="middle")=>`<text x="${x}" y="${y}" text-anchor="${anchor}" fill="${fill}" font-size="${size}">${s}</text>`;
+ const F=x=>+x.toFixed(3);
+ let pos=0,start=0,run=false,raf=0,m=0,trace=traceAdaptiveSparse();
+ function draw(code=false){
+  const i=Math.floor(pos/20),k=Math.min(19,i),t=pos===400?1:(pos%20)/20,u=t*t*(3-2*t),sample=trace[0][k+1].k, X=j=>449+19.2*j;
+  const maxS=Math.max(...trace.flatMap(r=>r.map(x=>x.s[1]))),maxL=trace[0][0].loss;
+  let h=T(208,24,"本步样本 → B 的平方梯度缓存",16)+T(650,24,"同一尺度 · B 的缓存和全量损失",16);
+  h+=T(81,49,"样本",11,muted)+T(211,49,"到达缓存",11,muted)+T(350,49,"已提交缓存",11,muted);
+  h+=T(448,47,"缓存 s_B",11,muted,"start")+T(448,185,"损失 L",11,muted,"start");
+  h+=`<path d="M426 16V319M449 62V159H839M449 198V294H839" stroke="${line}" fill="none"/>`;
+  for(let epoch=1;epoch<=5;epoch++){
+   const x=X(epoch*4);
+   h+=`<path d="M${x} 65V292" stroke="${line}" stroke-dasharray="4 4" opacity=".72"/>`+T(x,313,epoch+" 轮",10,muted);
+  }
+  for(const [a,r] of trace.entries()){
+   const c=colors[a],z=r[i],old=r[k],next=r[k+1],yy=103+a*130;
+   const d=next.g[1]**2,carry=a?.8*old.s[1]:old.s[1],sVal=old.s[1]+(next.s[1]-old.s[1])*u;
+   h+=T(24,yy-40,names[a],15,c,"start")+`<path d="M82 ${yy}H217" stroke="${c}" opacity=".29" stroke-dasharray="4 3"/>`+
+    `<circle cx="81" cy="${yy}" r="15" fill="var(--surface)" stroke="${c}"/>`+T(81,yy+5,sample?'B':'A',14,c)+
+    `<g data-asp-squares="${a}" transform="translate(${102+102*u} ${yy})"><circle r="13" fill="var(--surface)" stroke="${c}"/>${T(0,4,d===0?"0":"g²",11,c)}</g>`;
+   h+=`<rect x="234" y="${yy-12}" width="164" height="24" rx="4" stroke="${line}" fill="var(--surface)"/>
+     <rect x="234" y="${yy-12}" width="${164*sVal/maxS}" height="24" rx="4" fill="${c}" opacity=".28"/>`+
+    T(316,yy+5,F(z.s[1]),13,ink);
+   h+=T(24,yy+36,"本步加 "+F(a?.2*d:d)+"　保留旧值 "+F(carry),12,muted,"start")+
+     T(24,yy+56,"w_B = "+F(z.w[1])+"　Δw_B = "+F(i?z.updates[1]:0),12,ink,"start");
+   for(const [key,at,span,max] of [["s",159,94,maxS],["loss",294,94,maxL]]){
+    const read=q=>key==="s"?q.s[1]:q.loss;
+    const Y=q=>at-span*read(q)/max;
+    const path=r.slice(0,i+1).map((q,j)=>X(j)+","+Y(q));
+    h+=`<polyline points="${path.join(' ')}" stroke="${c}" stroke-width="2" fill="none"/><circle cx="${X(i)}" cy="${Y(z)}" r="4" fill="${c}"/>`;
+   }
+  }
+  e("board").innerHTML=h;e("seek").value=pos;
+  e("label").textContent=i===20?"五轮完成":i===0&&pos===0?"训练前":("第 "+(Math.floor(k/4)+1)+" / 5 轮 · "+i+" / 20 步已提交");
+  e("seek").setAttribute("aria-valuetext",e("label").textContent);
+  e("play").textContent=run?"暂停":pos===400?"重播":pos?"继续播放":"播放五轮";
+  if(code)e("code").textContent="import torch\nfor op in (torch.optim.Adagrad, torch.optim.RMSprop):\n    w = torch.tensor([.2,.2], dtype=torch.float64, requires_grad=True)\n    kw = dict(alpha=.8) if op is torch.optim.RMSprop else {}\n    opt = op([w], lr=.2, eps=1e-10, **kw)\n    for epoch in range(5):\n        for k in "+(m?'[0,1,0,1]':'[0,0,0,1]')+":\n            opt.zero_grad()\n            ((w[k] - [1.2,2.4][k])**2 / 2).backward()\n            opt.step()\n        print(op.__name__, epoch+1, w.tolist())";
+ }
+ function pause(){if(!run)return;run=false;cancelAnimationFrame(raf);if(activeTimeline===pause)activeTimeline=null;draw(true)}
+ function seek(n){pause();pos=n;draw(true)}
+ function frame(now){if(!run)return;pos=Math.min(400,Math.floor((now-start)/15));draw();if(pos>=400)pause();else raf=requestAnimationFrame(frame)}
+ e("play").onclick=()=>{if(run)return pause();if(matchMedia("(prefers-reduced-motion: reduce)").matches)return seek(pos===400?0:400);activeTimeline?.();if(pos===400)pos=0;activeTimeline=pause;framePlayback(host);start=performance.now()-15*pos;run=true;draw();raf=requestAnimationFrame(frame)};
+ e("prev").onclick=()=>seek(Math.max(0,(Math.ceil(pos/20)-1)*20));e("next").onclick=()=>seek(Math.min(400,(Math.floor(pos/20)+1)*20));
+ e("seek").oninput=()=>seek(+e("seek").value);
+ e("mode").onchange=()=>{pause();m=+e("mode").value;trace=traceAdaptiveSparse(m);seek(0)};
+ E("asp-detail")?.addEventListener("toggle",()=>{if(!E("asp-detail").open)pause()});
+ draw(true);
+}
 function setupMlpAdam(host){
   const adam=mlpAdamTrace(),raw=mlpAdamTrace(false);
   let at=0,field="c",moves=[];
@@ -15821,6 +15896,9 @@ function setupMlpAdam(host){
   E("adam-reset").onclick=()=>{field="c";E("adam-field").value="c";tl.seek(0)};
   mountAdamResume(host);
   paint(0);
+  host.insertAdjacentHTML('beforeend','<details class="stack-code" id="asp-detail"><summary>进阶 · AdaGrad 与 RMSprop 怎么记住很少出现的特征？</summary><section id="asp-player" class="epoch-panel"></section></details>');
+  setupAdaptiveSparse(E("asp-player"));
+
 }
 function reluGateTrace(alpha){
   const x=[-1,0,1],y=[.3,.5,.7],rate=.7,scale=.15;
@@ -20288,6 +20366,7 @@ const nnExperiments=[
  {key:"dead-relu",route:"mlp/lab",root:"lab",id:"dr-detail",seek:"dr-seek",open:"show-epochs",opts:{sample:"dr-sample"},kind:"5 轮训练",title:"损失在降，为什么还有神经元学不动",tags:"Dying ReLU LeakyReLU 梯度 激活 SGD 死亡神经元"},
  {key:"clip-geometry",route:"mlp/lab",root:"lab",id:"gc-detail",seek:"gc-seek",open:"show-epochs",kind:"五轮训练",title:"梯度裁剪的长度与方向",tags:"范数 逐元素 clip_grad_norm clip_grad_value SGD"},
  {key:"nesterov-sgd",route:"mlp/lab",root:"lab",id:"nv-detail",seek:"nv-seek",open:"show-momentum",opts:{rate:"nv-rate"},kind:"五轮训练",title:"普通动量与 Nesterov：五轮优化轨迹",tags:"nesterov sgd 动量 缓冲 更新 梯度 凸 等高线"},
+ {key:"adaptive-sparse",route:"mlp/lab",root:"lab",id:"asp-detail",seek:"asp-seek",open:"show-adam",opts:{mode:"asp-mode"},kind:"五轮训练",title:"AdaGrad 与 RMSprop：稀疏特征的平方梯度缓存",tags:"adagrad rmsprop 稀疏 特征 平方梯度 零梯度 自适应学习率"},
  {key:"adam-resume",route:"mlp/lab",root:"lab",id:"ar-detail",seek:"ar-seek",open:"show-adam",opts:{cut:"ar-cut",field:"ar-field"},kind:"五轮训练",title:"Adam 续训：权重和优化器状态",tags:"续训 adam checkpoint 检查点 断点 动量 状态 保存点"},
 ];
 let nnExperimentLocation=null;
