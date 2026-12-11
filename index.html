@@ -10923,7 +10923,7 @@ function setupCnnStable(){
     '<table class="stable-board"><thead><tr><th scope="col">步骤</th><th scope="col">先求概率、再取 log</th><th scope="col">稳定的 log-softmax</th></tr></thead><tbody id="stable-values"></tbody></table>'+
     '<p class="head-detail" id="stable-explain"></p>'+
     '<div class="stack-transport"><button id="stable-prev">上一步</button><button class="primary" id="stable-play">连续播放</button><button id="stable-next">下一步</button>'+timelineMarkup("stable")+'</div>'+
-    '<p class="stack-note">单样本、固定分数、无权重更新。浏览器演示双精度；实际溢出阈值取决于 dtype。</p></section>'+
+    '<p class="stack-note">单样本、固定分数、无权重更新。浏览器演示双精度；实际溢出阈值取决于 dtype。<a href="#cnn/stack/softmax-temp">继续看按温度缩放 →</a></p></section>'+
     '<details class="stack-code"><summary>PyTorch 对照：从 logits 直接算损失</summary><pre><code id="stable-code"></code></pre>'+
     '<p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.functional.log_softmax.html">PyTorch log_softmax</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.CrossEntropyLoss.html">CrossEntropyLoss</a></p></details>';
   const steps=["读入分数","做指数变换","求和归一化","读正确类的对数","比较损失"];
@@ -11577,6 +11577,69 @@ print(y.flatten(), x.grad.flatten())`;
  b.onclick=()=>{if(raf){stop();return}if(matchMedia('(prefers-reduced-motion: reduce)').matches){u=100;draw();stop();return}if(u>=100)u=0;b.textContent='暂停';b.setAttribute('aria-pressed','true');raf=requestAnimationFrame(tick);};
  seek.oninput=()=>{stop();u=+seek.value;draw();};$('input').onchange=$('mult').onchange=draw;draw();
 }
+function nnSoftmaxTemp(z=[2,1,0],target=0,T=.25){
+ const best=z.indexOf(Math.max(...z)),top=z[best],scaled=z.map(v=>v/T),r=z.map(v=>(v-top)/T),e=r.map(Math.exp),den=e.reduce((a,b)=>a+b,0),
+  p=e.map(v=>v/den),L=Math.log(den)-r[target],d=p.map((v,i)=>v-(i===target?1:0)),g=d.map(v=>v/T);
+ return {best,scaled,p,L,d,g,norm:Math.hypot(...g)};
+}
+globalThis.NNlabSoftmaxTemp=nnSoftmaxTemp;
+function setupNNTemp(){
+ const host=E('stm-player'),fold=E('stm-detail');if(!host||!fold)return;
+ host.innerHTML=`<style>#stm-player{padding:12px 16px;scroll-margin-top:63px}#stm-player h3{margin:5px 0}#stm-board{display:block;width:100%;max-width:920px;margin:10px auto;border:1px solid var(--line);border-radius:5px;font-variant-numeric:tabular-nums}#stm-seek{width:min(65%,492px);accent-color:#587c68;vertical-align:middle}</style>
+ <h3>预测仍然是 A，为什么预测错时梯度反而更大？</h3>
+ <p class="epoch-note">固定 logits = [2, 1, 0]。温度 T &gt; 0：先除以 T 再做 Softmax。先选正确类 A 看一次，再换正确类 B；两次的预测概率完全相同。</p>
+ <div class="epoch-control"><button type="button" id="stm-play" class="btn">播放缩放与反传</button>
+ <label>目标温度 <select id="stm-temp"><option value="0.25">0.25 · 降温</option><option value="0.5">0.5 · 降温</option><option value="2">2 · 升温</option><option value="4">4 · 升温</option></select></label>
+ <label>正确类 <select id="stm-label"><option value="0">A · 预测正确</option><option value="1">B · 预测错误</option><option value="2">C · 预测错误</option></select></label></div>
+ <svg id="stm-board" viewBox="0 0 888 326" role="img" aria-label="三个分数同时缩放，概率柱变化；反传时梯度经除温度返回原始分数"></svg>
+ <label for="stm-seek">过程 </label><input id="stm-seek" type="range" min="0" max="100" value="0"><p class="epoch-note" id="stm-note"></p>
+ <details><summary>用 PyTorch 复现本页数字</summary><pre><code id="stm-code"></code></pre></details>
+ <p class="epoch-note"><a href="https://proceedings.mlr.press/v70/guo17a.html" target="_blank" rel="noopener">Guo 等：温度缩放做概率校准</a>。推理后校准通常冻结模型，用留出的验证数据拟合 T；下方梯度是把 z/T 放进训练损失的假设实验，不是校准时更新模型，也不代表调温一定能改善校准。</p>`;
+ const $=k=>host.querySelector('#stm-'+k),s=$('seek'),b=$('play'),svg=$('board'),z=[2,1,0],names=['A','B','C'];
+ const base=['#a2653e','#507c68','#6c7991'],fill=['#eddbc9','#d6e7df','#dbe3ed'];
+ const txt=(x,y,t,c='#352d23',n=14,a='start')=>`<text x="${x}" y="${y}" fill="${c}" font-size="${n}" text-anchor="${a}">${t}</text>`;
+ const box=(x,y,w,h,c,l='#bfb3a1')=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="5" fill="${c}" stroke="${l}"/>`;
+ const f=x=>(Math.abs(x)<1e-10?0:x).toFixed(3);
+ const e=(t,l,h)=>(t=Math.min(1,Math.max(0,(t-l)/(h-l))),t*t*(3-2*t));
+ let u=0,raf=0,last=0;
+ function draw(){
+  s.value=Math.round(u);const p=u/100,T0=+$('temp').value,k=+$('label').value,S=1+(T0-1)*e(p,.07,.58),
+   q=nnSoftmaxTemp(z,k,S),q1=nnSoftmaxTemp(z,k,1),one=e(p,.10,.59),back=e(p,.70,.94),grad=p>=.94;
+  let t='<rect width="888" height="326" fill="#f6efe4"/>'+
+   txt(20,26,'01  /  原始分数 z')+txt(221,26,'02  /  z ÷ T')+txt(453,26,'03  /  概率 p')+txt(738,26,'预测 '+names[q.best],'#40725f',15)+
+   '<path d="M20 43 H866 M20 255 H866" stroke="#c4b8a6"/>';
+  for(let j=0;j<3;j++){
+   const y=71+57*j,hi=j===k,c=base[j],p1=q1.p[j],pr=q.p[j];
+   t+=box(20,y-16,116,32,hi?'#f0dcc5':'#fcf6ed')+txt(31,y+5,names[j]+'　'+z[j]+(hi?'  ✓':''),c);
+   t+=box(262,y-16,94,32,'#fcf6ed')+txt(309,y+5,f(q.scaled[j]),c,14,'middle');
+   t+=box(453,y-11,258,23,'#e9e0d3')+
+    `<rect x="454" y="${y-9}" width="${Math.max(0,256*pr)}" height="19" rx="4" fill="${fill[j]}"/><path d="M${454+p1*256} ${y-13} v26" stroke="${c}" stroke-dasharray="3 2"/>`+
+    txt(733,y+5,f(pr),c,14)+txt(837,y+5,grad?f(q.g[j]):'·',c,14,'end');
+   if(p<.59){
+    const x=143+106*one;t+=`<g data-stm-token="${j}" transform="translate(${x} ${y})">${box(0,-11,48,22,fill[j],c)}${txt(24,5,f(q.scaled[j]),c,11,'middle')}</g>`;
+   }else if(p<.95){
+    const x=394-230*back;t+=`<g data-stm-back="${j}" transform="translate(${x} ${y+21})">${box(0,-11,51,21,fill[j],c)}${txt(25,4,p>.82?f(q.g[j]):f(q.d[j]),c,11,'middle')}</g>`;
+   }
+  }
+  t+=txt(20,236,'✓ 正确类　｜　虚线 T=1', '#654c36',12)+txt(837,236,'末列：原始 z 的梯度','#406857',12,'end')+
+     txt(20,280,'温度 '+f(S)+'　　CE '+f(q.L)+'　　T=1 的 CE '+f(q1.L),'#674936')+
+     txt(20,305,grad?'∂L/∂z = (p − one-hot) ÷ T　｜　梯度长度 '+f(q.norm)+'（T=1：'+f(q1.norm)+'）':
+     p>=.60?'梯度返程：先从概率减去标签，再沿 z/T 除以 T。':'同样的 z，除温度后改变间距；虚线原位保留，用来对照。','#406857');
+  svg.innerHTML=t;
+  $('note').textContent='目标温度 T='+T0+' 时，预测仍是 A。选另一个正确类，只有损失和梯度会变，三个概率不动。';
+  $('code').textContent=`import torch
+import torch.nn.functional as F
+z = torch.tensor([[2., 1., 0.]], dtype=torch.float64, requires_grad=True)
+T = ${T0}
+L = F.cross_entropy(z/T, torch.tensor([${k}]))
+L.backward()
+print((z/T).softmax(1), L.item(), z.grad)`;
+ }
+ function stop(){cancelAnimationFrame(raf);raf=0;last=0;b.setAttribute('aria-pressed','false');b.textContent=u>=100?'重播':'播放缩放与反传';}
+ function tick(t){if(!host.isConnected||!fold.open){stop();return}const dt=last?Math.min(65,t-last):0;last=t;u=Math.min(100,u+dt/44);draw();if(u<100)raf=requestAnimationFrame(tick);else stop();}
+ b.onclick=()=>{if(raf){stop();return}if(matchMedia('(prefers-reduced-motion: reduce)').matches){u=100;draw();stop();return}if(u>=100)u=0;b.textContent='暂停';b.setAttribute('aria-pressed','true');raf=requestAnimationFrame(tick);};
+ s.oninput=()=>{stop();u=+s.value;draw();};$('temp').onchange=$('label').onchange=draw;draw();
+}
 function setupFusionBoundary(){
  const host=E('fb-player'),fold=E('fb-detail'),G=k=>E('fb-'+k);
  host.innerHTML=`<style>#fb-player{padding:12px;scroll-margin-top:68px}#fb-player h3{margin:0}
@@ -11657,6 +11720,7 @@ function setupCnnStack(){
     '<p class="stack-note">青绿色框是理论感受野：网络结构允许读取的位置。实际影响只可能沿池化选中的位置、激活的 ReLU 和非零权重传播；不是框里的格子都参与同一个输出。</p></section>'+
     '<details class="stack-code" id="wq-detail"><summary>部署实验 · INT8 权重：共享尺度和逐通道尺度</summary><section class="epoch-panel" id="wq-player"></section></details>'+
     '<details class="stack-code" id="wst-detail"><summary>卷积核实验 · 给每个权重加同一个数，结果会变吗？</summary><section class="epoch-panel" id="wst-player"></section></details>'+
+    '<details class="stack-code" id="stm-detail"><summary>分类实验 · Softmax 降温时，信心和梯度怎么变？</summary><section class="epoch-panel" id="stm-player"></section></details>'+
     '<details class="stack-code" id="dwr-detail"><summary>卷积结构 · 深度可分少了什么？两个方向能同时学出来吗？</summary><section class="epoch-panel" id="dwr-player"></section></details>'+
     '<details class="stack-code" id="sns-detail"><summary>谱归一化 · 每个窗口增益 ≤1，整层也 ≤1 吗？</summary><section class="epoch-panel" id="sns-player"></section></details>'+
     '<details class="stack-code" id="fb-detail"><summary>层叠实验 · 两层卷积合成一个核，边缘为何会变？</summary><section class="epoch-panel" id="fb-player"></section></details>'+
@@ -11736,6 +11800,7 @@ function setupCnnStack(){
     render:paint,label:i=>stackLayers[reverse?3-i:i].name,interval:1350,onStart:()=>framePlayback(host.querySelector(".cnn-stack-sheet")),onPause:()=>E("stack-packets").replaceChildren()});
   const dropout=setupDropoutGate(),weightQuant=setupWeightQuant(),activationZero=setupActivationZero(),fusionBoundary=setupFusionBoundary();
   setupNNWS();
+  setupNNTemp();
   setupNNDepthRank();
   setupNNSpectral();
   setupReceptiveWeights(host);
@@ -21494,6 +21559,7 @@ const nnExperiments=[
  {key:"weight-int8",route:"cnn/stack",root:"cnn-stack",id:"wq-detail",seek:"wq-seek",opts:{size:"wq-size",pos:"wq-pos"},kind:"部署实验",title:"INT8 权重怎样让小卷积核归零",tags:"量化 权重量化 int8 quantization 逐通道 共享尺度 fake quant"},
  {key:"activation-zero-point",route:"cnn/stack",root:"cnn-stack",id:"az-detail",seek:"az-seek",opts:{range:"az-range",pos:"az-pos"},kind:"部署实验",title:"激活量化的零点与卷积补边",tags:"量化 激活量化 零点 补零 zero point padding uint8 quantization 仿射"},
  {key:"ws-shift",route:"cnn/stack",root:"cnn-stack",id:"wst-detail",seek:"wst-seek",opts:{mode:"wst-mode",input:"wst-input",filter:"wst-filter"},kind:"卷积实验",title:"WS：卷积核整体平移，输出为何不变",tags:"weight standardization 权重标准化 卷积核 梯度 标准差"},
+ {key:"softmax-temp",route:"cnn/stack",root:"cnn-stack",id:"stm-detail",seek:"stm-seek",opts:{temp:"stm-temp",label:"stm-label"},kind:"分类实验",title:"Softmax 温度：预测没变，信心与梯度变了",tags:"softmax temperature 温度缩放 校准 置信度 交叉熵 梯度"},
  {key:"depth-rank",route:"cnn/stack",root:"cnn-stack",id:"dwr-detail",seek:"dwr-seek",opts:{mult:"dwr-mult",input:"dwr-input"},kind:"卷积实验",title:"深度可分卷积：从一个局部方向到两个",tags:"MobileNet depthwise multiplier 深度可分 秩 卷积核"},
  {key:"spectral-conv",route:"cnn/stack",root:"cnn-stack",id:"sns-detail",seek:"sns-seek",opts:{kernel:"sns-kernel",size:"sns-size"},kind:"卷积实验",title:"卷积谱归一化：单个滑窗不等于整层",tags:"spectral normalization 谱归一化 滑窗 重叠 奇异值"},
  {key:"conv-fusion-boundary",route:"cnn/stack",root:"cnn-stack",id:"fb-detail",seek:"fb-seek",opts:{sample:"fb-sample",pos:"fb-pos"},kind:"部署实验",title:"两层卷积核合并时的边界误差",tags:"卷积核合并 等效核 层间裁切 padding kernel fusion boundary"},
