@@ -6080,6 +6080,80 @@ function setupRoiAlign(){
  e("row").onchange=build;e("cell").onchange=()=>draw(true);fold.addEventListener("toggle",()=>{if(!fold.open)pause()});build();
  return {pause};
 }
+const padAdjX=[2,5,1,4],padAdjW=[2,-1,3,1,-2],padAdjModes=["constant","reflect","replicate"];
+function tracePadAdjoint(side=0){
+ const j=side?3:0;
+ return padAdjModes.map(mode=>{
+  const grad=[0,0,0,0];
+  const taps=padAdjW.map((w,k)=>{
+   const p=j+k-2;
+   const i=p>=0&&p<4?p:mode==="constant"?-1:mode==="reflect"?(p<0?-p:6-p):Math.min(3,Math.max(0,p));
+   const v=i<0?0:padAdjX[i];if(i>=0)grad[i]+=w;
+   return {p,i,w,v,product:v*w};
+  });
+  return {mode,grad,taps,y:taps.reduce((a,t)=>a+t.product,0)};
+ });
+}
+globalThis.NNlabPadAdjoint=tracePadAdjoint;
+function setupPadAdjoint(){
+ const host=E("padj-player"),fold=E("padj-detail");if(!host)return {pause(){}};
+ host.innerHTML=`<style>#padj-player{padding:12px;scroll-margin-top:72px}#padj-player h3{margin:2px 0}#padj-player .epoch-control,#padj-player .epoch-note{margin:6px 0}</style>
+ <header class="epoch-title"><div><span class="micro">NNLAB / CNN / BOUNDARY GRADIENT</span><h3>补出来的格子，梯度最后给了谁？</h3></div><strong id="padj-pass"></strong></header>
+ <div class="epoch-control"><button id="padj-play" class="primary" type="button">播放全过程</button><button id="padj-prev" type="button">上一步</button><button id="padj-next" type="button">下一步</button>
+ <label>输出位置 <select id="padj-side"><option value="0">左端 y₀</option><option value="1">右端 y₃</option></select></label><label>进度 <input id="padj-seek" type="range" min="0" max="120" value="0"></label></div>
+ <svg id="padj-board" viewBox="0 0 900 306" role="img" aria-label="原输入、五个取样格和汇总梯度；并排对比三种边界填充" style="display:block;width:100%;max-width:900px;margin:6px auto;border:1px solid var(--line);border-radius:5px"></svg>
+ <p class="epoch-note" id="padj-note"></p><details><summary>用 PyTorch 验证 · 只反传一个输出</summary><p>输入形状 (1,1,4)，卷积核长度 5，两端各补 2 格，输出仍是 4 格。没有偏置；令 L=y₀ 或 L=y₃，便于单独看这扇窗口。</p><pre><code id="padj-code"></code></pre><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.functional.pad.html">PyTorch · F.pad</a></details>`;
+ const e=k=>E("padj-"+k),blue="var(--forward)",orange="var(--backward)",ink="var(--ink)",line="var(--line)",muted="var(--muted)",tn=["补零 · constant","镜像 · reflect","复制边缘 · replicate"],ticks=[0,40,76,120];
+ const T=(x,y,s,size=13,fill=ink)=>`<text x="${x}" y="${y}" text-anchor="middle" fill="${fill}" font-size="${size}">${s}</text>`;
+ const box=(x,y,w,c,op=.08)=>`<rect x="${x-w/2}" y="${y-12}" width="${w}" height="24" rx="4" fill="${c}" fill-opacity="${op}" stroke="${c}"/>`;
+ const ease=p=>p*p*(3-2*p),clip=p=>Math.max(0,Math.min(1,p));
+ let t=0,start=0,run=false,raf=0;
+ function draw(code=false){
+  const side=+e("side").value,j=side?3:0,d=tracePadAdjoint(side),f=ease(clip(t/40)),g=ease(clip((t-76)/44));
+  let h="";
+  for(let a=0;a<3;a++){
+   const z=d[a],o=a*300,X=i=>o+67+i*55,P=k=>o+50+k*50;
+   if(a)h+=`<path d="M${o} 9V295" stroke="${line}"/>`;
+   h+=T(o+150,23,tn[a],16)+T(o+150,43,"原输入 · x₀ 至 x₃",11,muted)+T(o+150,108,"进入同一扇窗口 · " +z.taps.map(k=>k.p).join("  /  "),11,muted);
+   padAdjX.forEach((v,i)=>{h+=box(X(i),66,38,line)+T(X(i),71,v);});
+   z.taps.forEach((k,i)=>{
+    h+=box(P(i),131,38,k.i<0?line:blue,k.p<0||k.p>3?.17:.05);
+    h+=T(P(i),158,"× "+k.w,12,blue);
+    if(k.i>=0&&t<=42){
+     const x=X(k.i),y=66,q=P(i);
+     h+=`<path d="M${x} ${y+12}L${q} 119" stroke="${blue}" opacity=".24"/>`;
+     h+=`<g data-padj-token="${a}-${i}" transform="translate(${x+(q-x)*f} ${y+(131-y)*f})"><circle r="10" fill="var(--surface)" stroke="${blue}"/>${T(0,4,k.v,11,blue)}</g>`;
+    }else h+=T(P(i),136,k.v,13,k.i<0?muted:blue);
+    if(t>=76&&k.i>=0){
+     const x=P(i),q=X(k.i),loop=i%2===0?1:-1;
+     h+=`<path d="M${x} 214L${q} 263" stroke="${orange}" opacity=".3"/>`;
+     if(t<120)h+=`<g data-padj-return="${a}-${i}" transform="translate(${x+(q-x)*g+loop*9*Math.sin(Math.PI*g)} ${214+49*g})"><circle r="10" fill="var(--surface)" stroke="${orange}"/>${T(0,4,k.w,11,orange)}</g>`;
+    }
+    if(t>=76&&k.i<0)h+=T(P(i),217,"截断",10,muted);
+   });
+   h+=T(o+150,184,t<40?"先决定每个格子的来源":"y"+(side?"₃":"₀")+" = "+z.taps.map(k=>"("+k.product+")").join(" + ")+" = "+z.y,12,blue);
+   h+=T(o+150,241,"累加回原输入 · ∂L/∂x",11,muted);
+   z.grad.forEach((v,i)=>{h+=box(X(i),274,38,t===120&&v!==0?orange:line)+T(X(i),279,t===120?v:"·",13,t===120?orange:muted);});
+  }
+  e("board").innerHTML=h;e("seek").value=t;
+  const note=t<40?"蓝色数字从原输入移入卷积窗口。镜像不重复最边缘格；复制会重复最边缘格。":t<76?"同样的卷积核，窗口换了输入来源，输出也会变。接下来只对这个输出反传。":t<120?"橙色权重沿原路返回。补零来自常数，梯度不回到 x；同一 x 收到的几笔贡献要相加。":"镜像里的两对权重正负抵消：有路径不代表梯度非零。复制边缘则把多笔贡献加到边缘格。切换到右端，看看合流位置如何改变。";
+  if(e("note").textContent!==note)e("note").textContent=note;
+  e("pass").textContent=t<40?"01 / 补边":t<76?"02 / 卷积":"03 / 反传";
+  e("seek").setAttribute("aria-valuetext",e("pass").textContent+" · "+t+" / 120");
+  e("play").textContent=run?"暂停":t===120?"重播":t?"继续播放":"播放全过程";
+  if(code)e("code").textContent="import torch\nimport torch.nn.functional as F\nx = torch.tensor([[["+padAdjX+"]]], dtype=torch.float64, requires_grad=True)\nw = x.new_tensor([[["+padAdjW+"]]])\nfor mode in ('constant', 'reflect', 'replicate'):\n    z = F.pad(x, (2, 2), mode=mode)\n    y = F.conv1d(z, w)[0, 0, "+j+"]\n    (dx,) = torch.autograd.grad(y, x)\n    print(mode, y.item(), dx.flatten().tolist())";
+ }
+ function pause(){if(!run)return;run=false;cancelAnimationFrame(raf);if(activeTimeline===pause)activeTimeline=null;draw(true)}
+ function seek(p){pause();t=p;draw(true)}
+ function frame(now){if(!run)return;t=Math.min(120,Math.floor((now-start)/48));draw();if(t>=120)pause();else raf=requestAnimationFrame(frame)}
+ e("play").onclick=()=>{if(run)return pause();if(matchMedia("(prefers-reduced-motion: reduce)").matches)return seek(t===120?0:120);
+  activeTimeline?.();if(t===120)t=0;framePlayback(host);activeTimeline=pause;start=performance.now()-48*t;run=true;draw();raf=requestAnimationFrame(frame);
+ };
+ e("prev").onclick=()=>seek([...ticks].reverse().find(x=>x<t)??0);
+ e("next").onclick=()=>seek(ticks.find(x=>x>t)??120);
+ e("seek").oninput=()=>seek(+e("seek").value);e("side").onchange=()=>seek(t);
+ fold?.addEventListener("toggle",()=>{if(!fold.open)pause()});draw(true);return {pause};
+}
 const pullPixels=[[0,0,3,0,0],[0,3,9,3,0],[0,0,6,0,0]];
 const pullOptions=[[1,0],[-1,0],[.5,.5],[0,-1]];
 function traceAffinePull(demo=0){
@@ -6537,6 +6611,7 @@ function setupPaddingLab(){
     '<details class="stack-code" id="sa-detail"><summary>进阶 · SAME 残差：尺寸相同，位置还对吗？</summary><section id="sa-panel" class="epoch-panel"></section></details>'+
     '<details class="stack-code" id="pb-detail"><summary>进阶 · PixelCNN 感受野盲区：没有路径的过去像素</summary><section id="pb-player" class="epoch-panel"></section></details>'+
     '<details class="stack-code" id="rc-detail"><summary>进阶 · 二维因果卷积：目标像素会不会被偷看？</summary><section id="rc-player" class="epoch-panel"></section></details>'+
+    '<details class="stack-code" id="padj-detail"><summary>进阶 · 边界填充：梯度回到了哪个输入？</summary><section id="padj-player" class="epoch-panel"></section></details>'+
     '<details class="stack-code" id="roi-detail"><summary>进阶 · RoIAlign：亚像素候选框怎么取特征？</summary><section id="roi-player" class="epoch-panel"></section></details>'+
     '<details class="stack-code" id="afp-detail"><summary>进阶 · affine_grid：变换是推像素，还是拉取样本？</summary><section id="afp-player" class="epoch-panel"></section></details>'+
     '<details class="stack-code" id="gdc-detail"><summary>进阶 · grid_sample：对齐角点还是图像外缘？</summary><section id="gdc-player" class="epoch-panel"></section></details>'+
@@ -6605,14 +6680,14 @@ function setupPaddingLab(){
   setupPartialMaskConv();
   setupCoordConv();
   setupShiftStudy();
-  const deform=setupDeformOffset(),raster=setupRasterCausal(),blind=setupPixelBlind(),gridCorners=setupGridCorners(),affinePull=setupAffinePull(),roiAlign=setupRoiAlign();
+  const deform=setupDeformOffset(),raster=setupRasterCausal(),blind=setupPixelBlind(),gridCorners=setupGridCorners(),affinePull=setupAffinePull(),roiAlign=setupRoiAlign(),padAdjoint=setupPadAdjoint();
   const copies=setupPaddingCopies(),windowFold=setupWindowFold(),convMatmul=setupConvMatmul(),convInputGrad=setupConvInputGrad(),sameResidual=setupSameResidual();
   const positionLab=mountPaddingPosition(E("pdc-detail"));
   E("pad-edge").onclick=()=>t.seek(data.frames.length-1);
-  E("lens-sampling").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();sameResidual.pause();positionLab.pause();deform.pause();raster.pause();blind.pause();roiAlign.pause();affinePull.pause();gridCorners.pause();setupSamplingLab();E("lens-sampling").focus()};
-  E("lens-coverage").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();sameResidual.pause();positionLab.pause();deform.pause();raster.pause();blind.pause();roiAlign.pause();affinePull.pause();gridCorners.pause();setupCoverageLab();E("lens-coverage").focus()};
-  E("lens-transpose").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();sameResidual.pause();positionLab.pause();deform.pause();raster.pause();blind.pause();roiAlign.pause();affinePull.pause();gridCorners.pause();setupTransposeConv();E("lens-transpose").focus()};
-  E("lens-fit").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();sameResidual.pause();positionLab.pause();deform.pause();raster.pause();blind.pause();roiAlign.pause();affinePull.pause();gridCorners.pause();setupFirstFit();E("lens-fit").focus()};
+  E("lens-sampling").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();sameResidual.pause();positionLab.pause();deform.pause();raster.pause();blind.pause();padAdjoint.pause();roiAlign.pause();affinePull.pause();gridCorners.pause();setupSamplingLab();E("lens-sampling").focus()};
+  E("lens-coverage").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();sameResidual.pause();positionLab.pause();deform.pause();raster.pause();blind.pause();padAdjoint.pause();roiAlign.pause();affinePull.pause();gridCorners.pause();setupCoverageLab();E("lens-coverage").focus()};
+  E("lens-transpose").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();sameResidual.pause();positionLab.pause();deform.pause();raster.pause();blind.pause();padAdjoint.pause();roiAlign.pause();affinePull.pause();gridCorners.pause();setupTransposeConv();E("lens-transpose").focus()};
+  E("lens-fit").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();sameResidual.pause();positionLab.pause();deform.pause();raster.pause();blind.pause();padAdjoint.pause();roiAlign.pause();affinePull.pause();gridCorners.pause();setupFirstFit();E("lens-fit").focus()};
   render(0);writeSnippet();
 }
 // With no padding: stride advances the anchor; dilation spaces taps relative to it.
@@ -20126,6 +20201,7 @@ const nnExperiments=[
  {key:"inception-aux",route:"cnn/inception",root:"cnn-inception",id:"in-aux-epochs-detail",seek:"aep-seek",kind:"五轮训练",title:"辅助头怎样改变主头的学习",tags:"googlenet inception 辅助头 辅助损失 4a 4d"},
  {key:"pixel-blind",route:"cnn/padding",root:"cnn-padding",id:"pb-detail",seek:"pb-seek",opts:{src:"pb-source"},kind:"算子实验",title:"PixelCNN 盲区与垂直／水平双流",tags:"pixelcnn blind spot receptive field 盲区 因果 卷积 感受野"},
  {key:"pixel-causal",route:"cnn/padding",root:"cnn-padding",id:"rc-detail",seek:"rc-seek",opts:{mode:"rc-mode",site:"rc-site"},kind:"算子实验",title:"二维因果卷积：首层读到答案了吗？",tags:"PixelCNN 掩码 mask 因果 卷积 泄漏 raster"},
+ {key:"pad-adjoint",route:"cnn/padding",root:"cnn-padding",id:"padj-detail",seek:"padj-seek",opts:{side:"padj-side"},kind:"边界实验",title:"补零、镜像与边缘复制：边界反传",tags:"padding reflect replicate constant 反射 镜像 复制 填充 边界 梯度"},
  {key:"roi-align",route:"cnn/padding",root:"cnn-padding",id:"roi-detail",seek:"roi-seek",opts:{row:"roi-row",cell:"roi-cell"},kind:"采样实验",title:"RoIPool 与 RoIAlign：候选框的量化跳变",tags:"RoIAlign RoIPool 候选框 目标检测 实例分割 双线性 Mask R-CNN"},
  {key:"affine-pull",route:"cnn/padding",root:"cnn-padding",id:"afp-detail",seek:"afp-seek",opts:{mode:"afp-mode"},kind:"采样实验",title:"affine_grid：反向查询与图案平移",tags:"affine_grid 仿射 空间变换 平移 反查 空间采样 双线性"},
  {key:"grid-corners",route:"cnn/padding",root:"cnn-padding",id:"gdc-detail",seek:"gdc-seek",opts:{grid:"gdc-grid",pad:"gdc-pad"},kind:"采样实验",title:"grid_sample：角点对齐和半像素偏移",tags:"grid_sample align_corners 像素中心 半像素 双线性 插值 边界"},
