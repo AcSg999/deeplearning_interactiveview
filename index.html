@@ -1286,6 +1286,25 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .packed-row[data-packed=axis]>span,.packed-row>span.packed-empty{color:var(--muted)}
 .packed-row[data-packed=b]>span:has(code){border-bottom:1px solid var(--line)}
 .packed-divider{color:var(--muted);border-top:1px solid var(--line);margin-top:7px;padding-top:4px;font-size:10px;letter-spacing:.04em}
+#packed-morph-controls{scroll-margin-top:3.75rem;min-height:2.4rem}
+#packed-morph-plate{border:1px solid var(--line);border-radius:6px;background:#f5f0e3;overflow:hidden}
+#packed-morph-art{display:block;width:100%;max-height:42vh;font:15px var(--mono)}
+#packed-morph-art text{text-anchor:middle;fill:#2b3c34}
+#packed-morph-art rect{stroke:#b6ab95;fill:#faf6eb;stroke-width:1}
+#packed-morph-art .pv-label{text-anchor:start;font-family:system-ui,sans-serif;font-size:15px;fill:#4b604f}
+#packed-morph-art .pv-warm{fill:#98523a}
+#packed-morph-art .pv-axis,#packed-morph-art .pv-batch{font-size:13px;fill:#746c5a;letter-spacing:.07em}
+#packed-morph-art .pv-off rect,#packed-morph-art .pv-pad rect{fill:#eae3d4;stroke:#a89e89;stroke-dasharray:3 3}
+#packed-morph-art .pv-off text,#packed-morph-art .pv-pad text{fill:#756a54;font-size:13px}
+#packed-morph-art .pv-rule{fill:none;stroke:#cbc1ae;stroke-dasharray:2 5}
+#packed-morph-art .pv-edge{fill:none;stroke:#a89c86;marker-end:url(#pv-tip)}
+#packed-morph-art .pv-skip{marker-end:none;stroke-dasharray:2 5;stroke:#b8b0a0}
+#packed-morph-art .pv-complete-d rect{stroke:#98523a;fill:#f0dfcf}
+#packed-morph-art .pv-complete-p rect{stroke:#587460;fill:#e0eadc}
+#packed-morph-art .pv-token text{fill:#fff8e9;font:11.5px var(--mono)}
+#packed-morph-art .pv-token.rust rect{fill:#9d573f;stroke:#86442e}
+#packed-morph-art .pv-token.moss rect{fill:#486b55;stroke:#345542}
+#packed-morph-plate #packed-note{border-top:1px solid #dbcfb9;min-height:3.8rem;margin:0;padding:.48rem .75rem .6rem}
 #packed-note{font-size:12px;min-height:40px;margin:7px 0 3px}
 #po-detail{scroll-margin-top:68px}
 .po-board{grid-template-columns:repeat(4,minmax(0,1fr))}
@@ -3353,15 +3372,123 @@ function rnnPackedTrace(length,pad){
     batchSizes:a.map((_,t)=>1+Number(t<length))};
 }
 globalThis.NNlabRnnPackedTrace=rnnPackedTrace;
+// Two scalar reverse scans of sequence B. Animation travels along the real
+// read and recurrence edges; the number in motion is an input or prior state.
+function setupPackedMorph(read,staticStep){
+  const art=E("packed-morph-art"),seek=E("packed-seek"),button=E("packed-play"),counter=seek.nextElementSibling;
+  const x=[213,399,585,771],links=[{id:"d",y:159,ink:"rust"},{id:"p",y:244,ink:"moss"}];
+  const stops=[0,25,47,69,91,100],labels=["准备输入","第一拍","第二拍","第三拍","第四拍","比较 t₁"];
+  const cx=(id,u,v,s,klass)=>'<text '+(id?'id="'+id+'" ':'')+'x="'+u+'" y="'+v+'" class="'+(klass??"pv-cell")+'">'+s+'</text>';
+  const box=(id,u,v,w,h)=>'<g id="pv-'+id+'"><rect x="'+(u-w/2)+'" y="'+(v-h/2)+'" width="'+w+'" height="'+h+'" rx="4"/>'+cx("pv-"+id+"-v",u,v+5,"—")+'</g>';
+  const token=(id,kind,w)=>'<g id="pv-'+id+'" class="pv-token '+kind+'" opacity="0"><rect x="'+(-w/2)+'" y="-11" width="'+w+'" height="22" rx="10"/>'+cx("pv-"+id+"-v",0,4,"")+'</g>';
+  art.innerHTML='<defs><marker id="pv-tip" markerWidth="6" markerHeight="6" refX="4" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="#9d907a"/></marker></defs>'+
+    '<path class="pv-rule" d="M132 113H838M132 199H838"/>'+
+    cx("",15,58,"序列 B / x","pv-label")+cx("",15,94,"正序 batch_sizes","pv-label")+
+    cx("",15,156,"普通 ←","pv-label pv-warm")+cx("",15,240,"按长度 ←","pv-label pv-cool")+
+    x.map((u,j)=>cx("",u,23,"t = "+(j+1),"pv-axis")+box("x"+j,u,53,128,36)+cx("pv-size"+j,u,94,"2","pv-batch")).join("")+
+    links.map(({id,y})=>x.map((u,j)=>{
+      const edge=j===0?"":'<path id="pv-edge-'+id+j+'" class="pv-edge" d="M'+(u-62)+' '+y+'H'+(x[j-1]+64)+'"/>';
+      return edge+box(id+j,u,y,124,38);
+    }).join("")).join("")+
+    '<g class="pv-actors">'+links.map(({id,ink})=>token("x-"+id,ink,64)+token("h-"+id,ink,110)).join("")+'</g>';
+  const F=n=>n.toFixed(4).replace("-","−"),mixed=(a,b,t)=>a+(b-a)*Math.max(0,Math.min(1,t));
+  let position=0,raf=null,start=null,shown=-1;
+  seek.min=0;seek.max=100;seek.step=1;
+  function cell(id,value,klass=""){
+    E("pv-"+id).setAttribute("class",klass);
+    const n=E("pv-"+id+"-v");if(n.textContent!==value)n.textContent=value;
+  }
+  function fly(id,value,x,y,visible){
+    const node=E("pv-"+id);node.setAttribute("opacity",visible?"1":"0");
+    if(visible){node.setAttribute("transform","translate("+x.toFixed(2)+" "+y.toFixed(2)+")");E("pv-"+id+"-v").textContent=value}
+  }
+  function set(id,s){const n=E(id);if(n.textContent!==s)n.textContent=s}
+  function render(p){
+    position=Math.min(100,Math.max(0,p));
+    const {t,length}=read(),reverse=[3,2,1,0],pack=Array.from({length},(_,j)=>length-1-j);
+    const beat=Math.min(3,Math.max(0,Math.floor((p-3)/22)));
+    const elapsed=p-3-beat*22,traversing=p>=3&&p<91,q=Math.max(0,Math.min(1,elapsed/22));
+    const done=p>=91?4:p<3?0:beat;
+    for(let j=0;j<4;j++){
+      cell("x"+j,(j>=length?"PAD ":"")+t.b[j].toFixed(2),j>=length?"pv-pad":"pv-input");
+      set("pv-size"+j,String(t.batchSizes[j]));
+    }
+    links.forEach(({id,y},lane)=>{
+      const order=lane?pack:reverse,S=(lane?t.pack:t.dense)[1].output;
+      const current=order[beat],from=beat===0?0:S[order[beat-1]];
+      for(let j=0;j<4;j++){
+        const k=order.indexOf(j),visited=k>=0&&(k<done||k===done&&position>=91);
+        const cls=k<0?"pv-off":visited?lane?"pv-complete-p":"pv-complete-d":"";
+        cell(id+j,k<0?"跳过":visited?F(S[j]):"·",cls);
+        if(j>0)E("pv-edge-"+id+j).setAttribute("class",lane&&j>=length?"pv-edge pv-skip":"pv-edge");
+      }
+      const alive=traversing&&current!==undefined;
+      if(!alive){fly("h-"+id,"",0,0,false);fly("x-"+id,"",0,0,false);return}
+      const anchor=x[current];
+      // Start the two chains at their own last valid position, not at the
+      // last column of the padded rectangle. The previous h never jumps
+      // columns on the same beat; its destination is one position left.
+      const prev=beat===0?Math.min(827,anchor+80):x[order[beat-1]];
+      fly("h-"+id,"前态 "+F(from),mixed(prev,anchor,q/.80),y-23,q<.92);
+      const enter=Math.max(0,(q-.20)/.62);
+      // Bend the packed input over the gap between columns so it never
+      // appears to enter a dense-state box while crossing the upper lane.
+      const u=lane?(enter<.20?mixed(anchor+15,anchor+91,enter/.20):
+        enter<.72?anchor+91:mixed(anchor+91,anchor+15,(enter-.72)/.28)):anchor+15;
+      const v=lane?(enter<.20?mixed(75,103,enter/.20):
+        enter<.72?mixed(103,y-48,(enter-.20)/.52):mixed(y-48,y-7,(enter-.72)/.28)):mixed(75,y-7,enter);
+      fly("x-"+id,(current>=length?"PAD ":"x ")+t.b[current].toFixed(2),u,v,q>=.20&&q<.89);
+    });
+    const phase=p>=96?5:p>=91?4:p<3?0:beat+1;
+    const nD=t.dense[1].output[0],nP=t.pack[1].output[0];
+    const getD=reverse[beat],getP=pack[beat];
+    let caption=p<3?"同一条短序列 B，普通版读四格，打包版只读真实长度。两条反向链都从前态 0 开始。":
+      p>=91?"在真实位置 t₁，普通 ← 是 "+F(nD)+"，按长度 ← 是 "+F(nP)+"。只在算损失时忽略 PAD，无法撤销它已经造成的状态变化。右侧补位不改普通 → 的真实位置，但可能改它的最终状态。":
+      "普通 ← 读 t"+(getD+1)+(getD>=length?" 的补位，仍计算 tanh(−0.45x + 0.32g + 0.18)。":" 的真实输入。")+
+      (getP===undefined?" 打包版已读完，不更新。":" 打包版读真实位置 t"+(getP+1)+(beat===0?"，从它自己的末尾开始。":"。"));
+    if(p>=91&&Math.abs(nD-nP)<1e-9)caption+=" 本组数值在 t₁ 恰好相等，并不代表两条计算路径一样。";
+    set("packed-note",caption);set("packed-phase",labels[phase]);
+    const available=p>=96?5:done;
+    if(available!==shown){shown=available;staticStep(available);}
+    const show=p>=100?100:Math.min(99,Math.round(p));if(+seek.value!==show)seek.value=show;
+    set(counter.id,show+"%");seek.setAttribute("aria-valuetext",show+"%，"+labels[phase]);
+    E("packed-prev").disabled=p<=0;E("packed-next").disabled=p>=100;
+    set("packed-play",raf!==null?"暂停":p>=100?"重播":"连续播放");
+  }
+  if(!counter.id)counter.id="packed-morph-progress";
+  function pause(){if(raf!==null)cancelAnimationFrame(raf);raf=null;start=null;if(activeTimeline===pause)activeTimeline=null;render(position);}
+  function jump(p){pause();render(p)}
+  function frame(t){
+    if(!art.isConnected||art.closest("[hidden],details:not([open])")){pause();return}
+    if(start===null)start=t-position*54;
+    const p=(t-start)/54;
+    if(p>=100){position=100;pause();return}
+    render(p);raf=requestAnimationFrame(frame);
+  }
+  button.onclick=()=>{
+    if(raf!==null){pause();return;}
+    activeTimeline?.();
+    if(matchMedia("(prefers-reduced-motion: reduce)").matches){jump(100);return;}
+    if(position>=100)position=0;
+    framePlayback(E("packed-morph-controls"));activeTimeline=pause;raf=requestAnimationFrame(frame);render(position);
+  };
+  seek.onpointerdown=pause;seek.oninput=()=>jump(+seek.value);
+  E("packed-prev").onclick=()=>jump(stops.filter(n=>n<position-.01).at(-1)??0);
+  E("packed-next").onclick=()=>jump(stops.find(n=>n>position+.01)??100);
+  render(0);
+  return {seek:jump,position:()=>position,refresh(p){shown=-1;jump(p)}};
+}
+
 function setupRnnLength(){
   const el=E("rnn-length");
-  let at=0,length=2,pad=0;
-  const labels=["补齐批次","扫描第 1 格","扫描第 2 格","扫描第 3 格","扫描第 4 格","比较真实位置"];
+  let at=0,length=2,pad=0,t=rnnPackedTrace(2,0);
   el.innerHTML='<div class="epoch-title"><div><span class="micro">BiRNN / VARIABLE LENGTH</span><h3>补的 0 也会改动状态</h3></div><span class="phase-tag" id="packed-phase"></span></div>'+
+    '<details class="stack-code" id="packed-morph-stage" open><summary>两条反向链：补位改变了什么？</summary>'+
     '<div class="packed-controls"><label>序列 B 真实长度 <select id="packed-length"><option value="1">1</option><option value="2" selected>2</option><option value="3">3</option></select></label>'+
     '<label>补位输入值 <select id="packed-pad"><option value="0">0</option><option value="1">1（对照）</option></select></label></div>'+
-    '<div id="packed-board"></div><p id="packed-note"></p>'+
-    '<div class="epoch-control"><button id="packed-prev">上一步</button><button id="packed-play" class="primary">播放</button><button id="packed-next">下一步</button>'+timelineMarkup("packed")+'</div>'+
+    '<div class="epoch-control" id="packed-morph-controls"><button id="packed-prev">上一步</button><button id="packed-play" class="primary">连续播放</button><button id="packed-next">下一步</button>'+timelineMarkup("packed")+'</div>'+
+    '<div id="packed-morph-plate"><svg id="packed-morph-art" viewBox="0 0 860 278" role="img" aria-label="右向左递推对照：普通版从补位开始，打包版从真实末尾开始"></svg><p id="packed-note"></p></div>'+
+    '<details class="stack-code"><summary>展开正反两路全部状态</summary><div id="packed-board"></div></details></details>'+
     '<p class="epoch-note">固定权重的前向实验，不更新参数。两种方法都从零初态开始。每行都是同一个 RNN 的一条方向链。<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.utils.rnn.pack_padded_sequence.html">PyTorch：pack_padded_sequence →</a></p>'+
     '<details id="packed-code" class="packed-code"><summary>看 PyTorch 代码：打包 → 递推 → 解包</summary>'+
     '<div class="examples-nav" role="group" aria-label="变长序列示例步骤"><button type="button" data-pack-code="0">1. 打包</button><button type="button" data-pack-code="1">2. 递推</button><button type="button" data-pack-code="2">3. 解包</button></div>'+
@@ -3430,18 +3557,11 @@ print(out[valid].shape)                             # 有效位置数 × 2 个�
       '<div class="packed-divider">同一序列 B · 同一组权重</div>'+
       run("普通 →",t.dense[0],"dense-forward",order1)+run("按长度 →",t.pack[0],"pack-forward",valid1)+
       run("普通 ←",t.dense[1],"dense-back",order2)+run("按长度 ←",t.pack[1],"pack-back",valid2);
-    E("packed-phase").textContent=(i+1)+" / 6";
-    E("packed-note").textContent=i===0?"A、B 一起补到 4 格；若只打包有效位置，各时间位参与计算的样本数是 ["+t.batchSizes.join(", ")+"]。":
-      i===5?"B 的 t₁：普通 ← "+fmt(t.dense[1].output[0])+"，按长度 ← "+fmt(t.pack[1].output[0])+"。普通 ← 已让补位影响真实位置；只在损失里忽略 PAD，无法撤销这段递推。普通 → 的有效位置未被右侧补位改动，但最后状态仍可能不同。":
-      i===1?"第一拍：普通 ← 从右端的补位开始，按长度 ← 从 B 最后一个真实位置开始。":
-      "亮格是这一拍读入的位置。按长度扫描到头后，后面的拍子不更新该方向；“—”表示没有计算，不是状态等于 0。";
   }
-  const t=connectTimeline({prefix:"packed",playId:"packed-play",prevId:"packed-prev",nextId:"packed-next",
-    position:()=>at,end:()=>5,render:paint,interval:820,label:i=>labels[i]});
-  E("packed-length").onchange=e=>{length=+e.target.value;t.seek(0);paintCode(rnnPackedTrace(length,pad))};
-  E("packed-pad").onchange=e=>{pad=+e.target.value;t.seek(at);paintCode(rnnPackedTrace(length,pad))};
-  paintCode(rnnPackedTrace(length,pad));
-  paint(0);setupPackedOrder();
+  const motion=setupPackedMorph(()=>({t,length}),paint);
+  E("packed-length").onchange=e=>{length=+e.target.value;t=rnnPackedTrace(length,pad);motion.refresh(0);paintCode(t)};
+  E("packed-pad").onchange=e=>{pad=+e.target.value;t=rnnPackedTrace(length,pad);motion.refresh(motion.position());paintCode(t)};
+  paintCode(t);setupPackedOrder();
 }
 
 // Mapping indices are zero-based as in PyTorch; row names remain stable.
@@ -23016,6 +23136,7 @@ const nnExperiments=[
  {key:"coordconv",route:"cnn/padding",root:"cnn-padding",id:"cc-detail",seek:"cc-seek",opts:{sample:"cc-sample",p:"cc-pick"},kind:"5 轮训练",title:"坐标卷积为什么能知道位置",tags:"CoordConv coordinate coordinates 坐标 图片 位置 通道共享"},
  {key:"partial-convolution",route:"cnn/padding",root:"cnn-padding",id:"pm-detail",seek:"pm-seek",opts:{fill:"pm-fill",pixel:"pm-pick"},kind:"三层动画",title:"部分卷积与动态掩码",tags:"图像修复 inpainting mask partial conv 填洞 归一化"},
  {key:"dense-recompute",route:"densenet/lab",root:"densenet-lab",id:"dc-detail",seek:"dc-seek",open:"dense-lens-epochs",opts:{layer:"dc-layer"},kind:"五轮训练",title:"DenseNet 保存与重算拼接",tags:"checkpoint 激活 显存 内存 反向 重算"},
+ {key:"packed-reverse",route:"rnn/length",root:"rnn-length",id:"packed-morph-stage",seek:"packed-seek",opts:{length:"packed-length",pad:"packed-pad"},kind:"序列实验",title:"变长双向 RNN：PAD 会改变真实状态",tags:"变长 打包 PackedSequence padding 补位 batch_sizes 双向 RNN"},
  {key:"future-flow",route:"rnn/start",root:"rnn-demo",id:"future-stage",seek:"future-seek",open:"rnn-lens-future",opts:{d:"future-depth",x:"future-x",f:"future-freeze"},kind:"序列实验",title:"未来输入如何进入第二层 →",tags:"双向 RNN 未来 泄漏 时间方向 冻结 深层 信息路径"},
  {key:"ctc-beam",route:"rnn/start",root:"rnn-demo",id:"beam-detail",seek:"beam-seek",open:"rnn-lens-epochs",opts:{mode:"beam-mode",width:"beam-width"},kind:"序列实验",title:"CTC 贪心为何输给束搜索",tags:"CTC beam search 贪心 束搜索 前缀 剪枝 空白 重复 解码"},
  {key:"weight-tying",route:"rnn/start",root:"rnn-demo",id:"tied-detail",seek:"tied-seek",open:"rnn-lens-epochs",opts:{mode:"tied-mode",row:"tied-row"},kind:"序列实验",title:"输入与输出共享权重",tags:"weight tying embedding softmax 词嵌入 权重绑定 梯度"},
