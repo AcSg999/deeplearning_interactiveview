@@ -15644,6 +15644,135 @@ for gamma in (0., 1.):
  paint();
 }
 
+const fxData=[[.35,.55],[.8,1.05],[1.1,1.40],[1.45,1.90]],fxRate=.10;
+function fxTrace(L=8,scaled=true,data=fxData,eta=fxRate){
+ const avg=(v)=>v.reduce((a,b)=>a+b,0)/v.length;
+ const branch=Array.from({length:L},(_,i)=>[([.77,.91,1.04,1.19][i%4])*(scaled?1/Math.sqrt(L):1),0,1]);
+ let state={head:0,bias:0,branch};
+ function pass(p){
+  const grad={head:0,bias:0,branch:p.branch.map(()=>[0,0,0])};
+  const pred=data.map(([x,y])=>{
+   const tape=[];let h=x;
+   for(const [w1,w2,g] of p.branch){
+    const z=w1*h,a=Math.max(0,z),r=g*w2*a;
+    tape.push({h,z,a,r});h+=r;
+   }
+   const logit=p.head*h+p.bias,d=(logit-y)/data.length;
+   grad.head+=d*h;grad.bias+=d;
+   let dh=p.head*d;
+   for(let i=L-1;i>=0;i--){
+    const [w1,w2,g]=p.branch[i],v=tape[i],q=dh*g*w2*(v.z>0?1:0);
+    grad.branch[i][0]+=q*v.h;grad.branch[i][1]+=dh*g*v.a;grad.branch[i][2]+=dh*w2*v.a;
+    v.gradIn=dh;v.gradW1=q*v.h;v.gradW2=dh*g*v.a;
+    dh+=q*w1;
+   }
+   return {x,y,h,logit,tape};
+  });
+  return {p,grad,loss:avg(pred.map(q=>.5*(q.logit-q.y)**2)),pred};
+ }
+ const rows=[];
+ for(let i=0;i<=5;i++){
+  const entry=pass(state);rows.push(entry);
+  const {grad}=entry;
+  state={head:state.head-eta*grad.head,bias:state.bias-eta*grad.bias,
+   branch:state.branch.map((b,j)=>b.map((w,k)=>w-eta*grad.branch[j][k]))};
+ }
+ return rows;
+}
+globalThis.NNlabFixup=fxTrace;
+function setupFixup(){
+ const host=E("fx-player");if(!host)return;
+ host.innerHTML=`<style>#fx-player{padding:11px 13px;scroll-margin-top:62px}#fx-player h3{margin:2px 0}#fx-player .epoch-note,#fx-player .epoch-control{margin:6px 0}#fx-board{display:block;width:100%;max-width:865px;margin:5px auto;border:1px solid var(--line);border-radius:6px;font-variant-numeric:tabular-nums}#fx-player .epoch-note{min-height:36px}</style>
+ <header class="epoch-title"><div><span class="micro">NNLAB / RESNET / FIXUP INITIALIZATION</span><h3>残差支路从零开始，梯度按什么顺序进来？</h3></div><strong id="fx-phase"></strong></header>
+ <div class="epoch-control"><button class="primary" type="button" id="fx-play">播放 5 轮训练</button><button type="button" id="fx-prev">上一步</button><button type="button" id="fx-next">下一步</button>
+ <label>残差块 <select id="fx-depth"><option value="8">8 块</option><option value="2">2 块</option><option value="16">16 块</option></select></label>
+ <label>进度 <input id="fx-seek" type="range" min="0" max="300" value="0"></label></div>
+ <svg id="fx-board" viewBox="0 0 865 322" role="img" aria-label="上、下两条训练轨道逐轮展示缩放与不缩放的第一残差块，第三带显示五轮损失"></svg>
+ <p class="epoch-note" id="fx-note"></p>
+ <details><summary>实验边界与 PyTorch 核对代码</summary><p>两路共享 4 个回归样本和 0.10 学习率，每个 epoch 完整遍历这 4 个样本、聚合梯度后更新一次; 无归一化。这里只隔离两层残差支路的缩放规则：两路都把支路最后一层与读出头置零，并各有可学支路系数 g。为了保持可读，省略原论文给各层额外加入的标量偏置，不是复刻完整 Fixup 分类训练。</p>
+ <pre><code id="fx-code"></code></pre><a href="https://openreview.net/forum?id=H1gsz30cKX">Zhang 等 · Fixup Initialization</a></details>`;
+ const e=id=>E('fx-'+id),ink='var(--ink)',line='var(--line)',muted='var(--muted)',paper='var(--surface)',fcol='var(--forward)',bcol='var(--backward)';
+ const T=(x,y,s,color=ink,n=13,anchor='middle')=>`<text x="${x}" y="${y}" fill="${color}" text-anchor="${anchor}" font-size="${n}">${s}</text>`;
+ const R=(x,y,w,h,c=line)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${paper}" stroke="${c}" rx="4"/>`;
+ const P=(x,y,u,v,c=line,op=1)=>`<path d="M${x} ${y}L${u} ${v}" stroke="${c}" fill="none" opacity="${op}"/>`;
+ const cap=v=>Math.max(0,Math.min(1,v)),ease=u=>u*u*(3-2*u),fmt=x=>Math.abs(x)>=100?x.toExponential(1):Math.abs(x)>0&&Math.abs(x)<.001?x.toExponential(1):x.toFixed(3);
+ const x=[166,311,453,580,720];
+ let pos=0,running=false,ticket=0,origin=0,L=8,d=[];
+ function paint(){
+  const end=pos===300,j=Math.min(4,Math.floor(pos/60)),u=end?1:pos%60/60;
+  const stage=u<.38?0:u<.76?1:2;
+  let h=T(22,21,'同一完整批次 / 4 样本',muted,12,'start')+T(414,21,'第一残差块局部 · 图中跟踪样本 x = 1.45',muted,12)+T(825,21,'其余 '+(L-1)+' 块仍参与计算',muted,12,'end');
+  const samples=[...fxData].map(([x,y])=>x.toFixed(2)+' → '+y.toFixed(2)).join('　·　'); h+=T(434,44,samples,muted,12);
+  d.forEach((rows,k)=>{
+   const y=85+k*94,s=rows[end?5:j],z=rows[j+1],p=s.pred.at(-1),g=s.grad,v=p.tape[0],a=s.p.branch[0],after=z.p.branch[0],col=k?bcol:fcol;
+   const ept=ease(cap((u-.76)/.24));
+   const moving=u<.38?ease(u/.38):ease(cap((u-.38)/.38));
+   h+=T(20,y-7,k?'不缩放':'Fixup 缩放',col,14,'start')+T(20,y+14,k?'倍率 1':'倍率 '+fmt(1/Math.sqrt(L)),muted,12,'start');
+   h+=P(x[0],y,x[4],y,col,.48);
+   [`h₀ ${fmt(v.h)}`,`ReLU ${fmt(v.a)}`,`残差 ${fmt(v.r)}`,`h₁ ${fmt(v.h+v.r)}`,`读出 ${fmt(p.logit)}`].forEach((t,i)=>{h+=R(x[i]-46,y-13,92,26)+T(x[i],y+4,t,ink,12)});
+   h+=P(x[0],y-15,x[0],y-25,col,.50)+P(x[0],y-25,x[3],y-25,col,.50)+P(x[3],y-25,x[3],y-14,col,.50);
+   const ys=y+34;
+   h+=T(19,ys,'参数',muted,11,'start')+T(x[0],ys,`w₁ ${fmt(a[0]+(after[0]-a[0])*ept)}`,ink,12)+T(x[1],ys,`w₂ ${fmt(a[1]+(after[1]-a[1])*ept)}`,ink,12)+T(x[2],ys,`头 ${fmt(s.p.head+(z.p.head-s.p.head)*ept)}`,ink,12)
+    +T(x[3],ys,`∂w₁ ${stage?fmt(g.branch[0][0]):'·'}`,bcol,12)+T(x[4],ys,`∂w₂ ${stage?fmt(g.branch[0][1]):'·'}`,bcol,12);
+   if(!end&&stage===0){
+    const q=moving*(x.length-1),i=Math.min(x.length-2,Math.floor(q)),t=q-i;
+    const val=[p.x,v.a,v.r,v.h+v.r,p.logit][i+1],xx=x[i]+(x[i+1]-x[i])*t;
+    h+=`<circle data-fx-forward="${k}" cx="${xx}" cy="${y-19}" r="4" fill="${fcol}"/>`+T(xx,y-26,fmt(val),fcol,11);
+   }
+   if(!end&&stage===1){
+    const xx=x[4]+(x[0]-x[4])*moving,stopped=s.p.head===0,stop=x[3];
+    const tx=stopped?Math.max(xx,stop):xx;
+    h+=`<circle data-fx-back="${k}" cx="${tx}" cy="${y-19}" r="4" fill="${bcol}" opacity="${stopped&&xx<stop?.35:1}"/>`;
+   }
+  });
+  h+=P(14,228,851,228)+T(20,251,'整批半 MSE',muted,12,'start');
+  const xs=k=>188+126*k,max=Math.max(...d.flatMap(q=>q.map(v=>v.loss)),.01);
+  d.forEach((rows,k)=>{
+   const c=k?bcol:fcol;let px=0,py=0;
+   rows.forEach((r,i)=>{
+    const a=xs(i),b=286-40*r.loss/max;if(i)h+=P(px,py,a,b,c,i>j+(stage===2?1:0)?.27:.85);
+    h+=`<circle cx="${a}" cy="${b}" r="${i===j+(stage===2?1:0)?4.5:2.4}" fill="${c}"/>`;
+    if(!k)h+=T(a,303,i?'第 '+i+' 轮后':'初始化',muted,11);
+    px=a;py=b;
+   });
+   h+=T(838,260+k*18,fmt(rows[j+(stage===2?1:0)].loss),c,13,'end');
+  });
+  e('board').innerHTML=h;
+  e('phase').textContent=end?'5 轮完成':`第 ${j+1} / 5 轮 · ${['前向','反传','更新'][stage]}`;
+  e('note').textContent=end?'比较两条真实损失曲线。这个标量回归例说明缩放怎样改变更新，不说明 Fixup 总会更快。':j===0?'零读出头会截断第一轮对主干的梯度；第一轮先更新读出头。':j===1?'读出头已经非零，梯度能到 w₂；w₂ 当轮仍是零，暂时挡住 w₁ 的梯度。':'w₂ 已经打开，w₁ 开始收到梯度。看两路更新和整批损失如何随深度变化。';
+  e('seek').value=pos;e('seek').setAttribute('aria-valuetext',e('phase').textContent+' · '+pos+'/300');
+  e('play').textContent=running?'暂停':end?'重播':pos?'继续播放':'播放 5 轮训练';
+ }
+ const cuts=Array.from({length:5},(_,i)=>[i*60,i*60+23,i*60+46]).flat().concat(300);
+ function pause(){if(!running)return;running=false;cancelAnimationFrame(ticket);if(activeTimeline===pause)activeTimeline=null;paint()}
+ function seek(v){pause();pos=v;paint()}
+ function tick(now){if(!running)return;pos=Math.min(300,Math.floor((now-origin)/24));paint();if(pos===300)pause();else ticket=requestAnimationFrame(tick)}
+ e('play').onclick=()=>{if(running)return pause();if(matchMedia('(prefers-reduced-motion: reduce)').matches)return seek(pos===300?0:300);activeTimeline?.();if(pos===300)pos=0;activeTimeline=pause;framePlayback(host);origin=performance.now()-pos*24;running=true;paint();ticket=requestAnimationFrame(tick)};
+ e('prev').onclick=()=>seek([...cuts].reverse().find(x=>x<pos)??0);e('next').onclick=()=>seek(cuts.find(x=>x>pos)??300);e('seek').oninput=()=>seek(+e('seek').value);
+ e('depth').onchange=()=>{pause();L=+e('depth').value;d=[fxTrace(L,true),fxTrace(L,false)];paint()};
+ E('fx-detail').addEventListener('toggle',()=>{if(!E('fx-detail').open)pause()});
+ e('code').textContent=`import torch
+x = torch.tensor([.35,.8,1.1,1.45], dtype=torch.float64)
+y = torch.tensor([.55,1.05,1.4,1.9], dtype=x.dtype)
+L = 8
+w1 = (torch.tensor([.77,.91,1.04,1.19], dtype=x.dtype)
+      .repeat((L + 3)//4)[:L] / L**.5).requires_grad_()
+w2 = torch.zeros_like(w1, requires_grad=True)
+g = torch.ones_like(w1, requires_grad=True)
+head = torch.tensor(0., dtype=x.dtype, requires_grad=True)
+bias = torch.zeros_like(head, requires_grad=True)
+opt = torch.optim.SGD([w1,w2,g,head,bias], lr=.10)
+for epoch in range(5):
+    h = x
+    for i in range(L):
+        h = h + g[i] * w2[i] * (w1[i] * h).relu()
+    loss = ((head * h + bias - y)**2).mean() / 2
+    opt.zero_grad()
+    loss.backward()
+    print(epoch + 1, loss.item(), w1.grad[0].item(), w2.grad[0].item())
+    opt.step()`;
+ e('depth').onchange();return {pause};
+}
 function setupResidualLab(){
   const el=E("resnet-lab");
   const stages=["输入","两条支路","相加","激活与损失","拆开梯度","梯度汇总","参数更新"];
@@ -15703,6 +15832,8 @@ function setupResidualLab(){
   setupResOrder(el);
   setupResidualNorm(el);
   setupZeroGamma();
+  E("zg-detail").insertAdjacentHTML("afterend",'<details class="stack-code" id="fx-detail"><summary>五轮对照 · Fixup 不用归一化时怎样缩放残差？</summary><section id="fx-player" class="epoch-panel"></section></details>');
+  setupFixup();
   setupResBottleneck(el);
   setupResStack(el);
   setupResSE(el);
@@ -20942,6 +21073,7 @@ const nnExperiments=[
  {key:"teacher-feedback",route:"rnn/start",root:"rnn-demo",id:"tf-detail",seek:"tf-seek",open:"rnn-lens-epochs",opts:{mode:"tf-mode",sample:"tf-sample"},kind:"五轮训练",title:"RNN 喂真值或自己预测",tags:"teacher forcing 自回归 GRU 解码 预测反馈"},
  {key:"repvgg-fuse",route:"resnet/merge",root:"resnet-merge",id:"rp-detail",seek:"rp-seek",opts:{stride:"rp-stride",input:"rp-in",output:"rp-out",site:"rp-site"},kind:"卷积实验",title:"RepVGG：三路卷积重参数化",tags:"RepVGG 结构重参数化 卷积合并 identity BN 部署 推理 1x1 3x3"},
  {key:"resnet-stack-real",route:"resnet/lab",root:"resnet-lab",id:"rv-detail",seek:"rv-seek",open:"res-lens-epochs",opts:{lane:"rv-lane",block:"rv-block"},kind:"五轮训练",title:"真实卷积栈有无恒等捷径",tags:"resnet 反传 深层 梯度 六块 shortcut PyTorch"},
+ {key:"resnet-fixup",route:"resnet/lab",root:"resnet-lab",id:"fx-detail",seek:"fx-seek",open:"res-lens-norm",opts:{depth:"fx-depth"},kind:"五轮训练",title:"Fixup 残差缩放与梯度按层打开",tags:"Fixup ResNet 零初始化 非归一化 学习率 梯度 深度 缩放"},
  {key:"resnet-zero-gamma",route:"resnet/lab",root:"resnet-lab",id:"zg-detail",seek:"zg-seek",open:"res-lens-norm",opts:{init:"zg-init",target:"zg-target"},kind:"五轮训练",title:"零 γ 残差支路怎样启动",tags:"resnet zero gamma 缩放 零初始化 残差 恒等"},
  {key:"dead-relu",route:"mlp/lab",root:"lab",id:"dr-detail",seek:"dr-seek",open:"show-epochs",opts:{sample:"dr-sample"},kind:"5 轮训练",title:"损失在降，为什么还有神经元学不动",tags:"Dying ReLU LeakyReLU 梯度 激活 SGD 死亡神经元"},
  {key:"clip-geometry",route:"mlp/lab",root:"lab",id:"gc-detail",seek:"gc-seek",open:"show-epochs",kind:"五轮训练",title:"梯度裁剪的长度与方向",tags:"范数 逐元素 clip_grad_norm clip_grad_value SGD"},
