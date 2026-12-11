@@ -11723,6 +11723,76 @@ print("Detach weight:", detached)`;
  b.onclick=()=>{if(raf){stop();return;}if(matchMedia('(prefers-reduced-motion: reduce)').matches){u=100;draw();stop();return;}if(u>=100)u=0;b.textContent='暂停';b.setAttribute('aria-pressed','true');raf=requestAnimationFrame(tick);};
  s.oninput=()=>{stop();u=+s.value;draw();};$('gamma').onchange=$('hard').onchange=$('detach').onchange=draw;draw();
 }
+function nnGeMPool(x,p){
+ // Inputs in the lesson are strictly positive. Normalize by their max to
+ // keep the finite-p power calculation well-conditioned even at large p.
+ const top=Math.max(...x),n=x.length,mask=x.map(a=>a===top),ties=mask.filter(Boolean).length;
+ if(!Number.isFinite(p))return {y:top,powers:x.slice(),aggregate:top,grad:mask.map(v=>v?1/ties:0),share:mask.map(v=>v?1/ties:0)};
+ const v=x.map(a=>Math.pow(a/top,p)),mean=v.reduce((a,b)=>a+b,0)/n,y=top*Math.pow(mean,1/p);
+ const grad=x.map(a=>Math.pow(a/y,p-1)/n),sum=grad.reduce((a,b)=>a+b,0);
+ return {y,powers:x.map(a=>a**p),aggregate:Math.pow(top,p)*mean,grad,share:grad.map(a=>a/sum)};
+}
+globalThis.NNlabGeMPool=nnGeMPool;
+function setupNNGeMPool(){
+ const host=E('gmp-player'),fold=E('gmp-detail');if(!host||!fold)return;
+ host.innerHTML=`<style>
+ #gmp-player{padding:13px 16px;scroll-margin-top:64px}#gmp-player h3{margin:5px 0}
+ #gmp-board{display:block;width:100%;max-width:920px;margin:9px auto;border:1px solid var(--line);border-radius:4px}
+ #gmp-seek{width:min(63%,485px);accent-color:#537c67;vertical-align:middle}
+ </style><h3>平均池化和最大池化之间，能连续调吗？</h3>
+ <p class="epoch-note">同一个 2×2 正特征块，只改指数 p。上半图把四格合成一个输出；下半图看上游梯度 1 最后怎样分回四格。</p>
+ <div class="epoch-control"><button type="button" class="btn" id="gmp-play" aria-pressed="false">播放汇聚与反传</button>
+ <label>指数 p <select id="gmp-p"><option value="1">1 · 平均</option><option value="2">2</option><option value="4" selected>4</option><option value="8">8</option><option value="16">16</option><option value="Infinity">∞ · 最大</option></select></label>
+ <label>特征块 <select id="gmp-tie"><option value="0">唯一最大</option><option value="1">两格并列最大</option></select></label></div>
+ <svg id="gmp-board" viewBox="0 0 900 317" role="img" aria-label="四个特征格的幂次值移动到聚合面，梯度再各自返回原位置"></svg>
+ <label for="gmp-seek">过程 </label><input type="range" id="gmp-seek" min="0" max="100" value="0"><p id="gmp-note" class="epoch-note"></p>
+ <details><summary>用 PyTorch 复现</summary><pre><code id="gmp-code"></code></pre></details>
+ <p class="epoch-note">用严格正数便于读图，不代表 GeM 可直接用于任意负激活。∞ 档用 <code>amax</code> 表示最大值与并列平分；返回单一 argmax 的 <code>MaxPool2d</code> 并列时不一定平分。见 <a href="https://arxiv.org/abs/1711.02512" target="_blank" rel="noopener">Radenović 等 · GeM 图像检索</a>。</p>`;
+ const $=k=>host.querySelector('#gmp-'+k),seek=$('seek'),play=$('play'),svg=$('board');
+ const paper='#f8f1e5',ink='#3d3025',rule='#cabda9',green='#46735d',rust='#9b5734';
+ const T=(x,y,s,c=ink,n=13,a='start')=>`<text x="${x}" y="${y}" fill="${c}" font-size="${n}" text-anchor="${a}">${s}</text>`;
+ const R=(x,y,w,h,c,l='none',rr=4)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rr}" fill="${c}" stroke="${l}"/>`;
+ const fmt=x=>x>0&&x<.0001?x.toExponential(1):x.toFixed(4),mix=(a,b,t)=>a+(b-a)*t;
+ const ease=(u,a,b)=>{const t=Math.max(0,Math.min(1,(u-a)/(b-a)));return t*t*(3-2*t);};
+ let frame=0,raf=0,last=0;
+ function draw(){
+  const p=+$('p').value,tied=+$('tie').value,x=[.25,.5,tied?1:.75,1],q=nnGeMPool(x,p),isMax=!Number.isFinite(p),t=frame/100,back=ease(t,.61,.95);
+  seek.value=Math.round(frame);seek.setAttribute('aria-valuetext',Math.round(frame)+'% · '+(t<.55?'汇聚':'反传'));
+  let html=R(0,0,900,317,paper)+'<path d="M20 151 H880 M552 16 V139" stroke="'+rule+'"/>';
+  html+=T(20,27,'01 · 原输入 / 2×2',green,16)+T(376,27,'02 · 汇入聚合槽',green,16)+T(592,27,'03 · 一个池化输出',green,16)+T(20,175,'04 · 回传到每格',rust,16)+T(873,175,'条形：本格占四格梯度总量的比例',ink,12,'end');
+  for(let j=0;j<4;j++){
+   const px=23+78*(j%2),y0=39+49*Math.floor(j/2),mid=383+38*j, yy=68+42*Math.floor(j/2),fwd=ease(t,.045+.035*Math.floor(j/2),.44+.035*Math.floor(j/2)),gx=26+j*218,I=q.share[j];
+   html+=R(px,y0,63,43,j===3?'#d6e6dc':'#fcf7ee',rule)+T(px+31,y0+16,'x'+['₀','₁','₂','₃'][j],green,11,'middle')+T(px+31,y0+34,x[j].toFixed(2),ink,15,'middle');
+   html+=`<path d="M${px+64} ${y0+22} Q${mid-100} ${yy+39} ${mid+19} ${yy}" stroke="${rule}" fill="none"/>`;
+   if(fwd>.015&&fwd<1){
+    const X=mix(px+34,mid,fwd),Y=mix(y0+21,yy,fwd);
+    html+=`<g data-gmp-flow="${j}" transform="translate(${X} ${Y})">${R(0,-8,31,22,'#d8e6dd',rule)}${T(15.5,8,fwd>.22?(q.powers[j]<.01?q.powers[j].toExponential(0):q.powers[j].toFixed(2)):x[j].toFixed(2),green,10,'middle')}</g>`;
+   }else if(fwd>=1)html+=R(mid,yy-8,31,22,'#d8e6dd',rule)+T(mid+15,yy+8,(q.powers[j]<.01?q.powers[j].toExponential(0):q.powers[j].toFixed(2)),green,10,'middle');
+   html+=R(gx,227,195,62,'#fcf7ee',rule)+T(gx+10,246,'x'+['₀','₁','₂','₃'][j],rust,14)+T(gx+181,246,t>=.95?'∂y/∂x = '+fmt(q.grad[j]):'等待反传',ink,12,'end')
+    +R(gx+10,260,175,8,'#eae1d3');
+   if(t>=.95)html+=R(gx+10,260,I*175,8,rust)+T(gx+181,282,(I*100).toFixed(1)+'%',rust,11,'end');
+   if(t>=.59&&t<.95){
+    const a=mix(748+j*19,gx+34,back),b=mix(192,246,back);
+    html+=`<g data-gmp-back="${j}" transform="translate(${a} ${b})">${R(-13,-10,51,20,'#ead0bd',rule)}${T(12,4,fmt(q.grad[j]),rust,10,'middle')}</g>`;
+   }
+  }
+  html+=T(373,139,isMax?'取最大值':'求四个 p 次幂的平均',ink,11)+R(591,52,281,66,'#e0eadf',rule)
+    +T(606,74,isMax?'max(x)':'(mean xᵖ)^(1/p)',green,15)+T(850,103,t>=.54?fmt(q.y):'…',green,29,'end');
+  if(t>=.56)html+=T(755,207,'从输出回来的 1',rust,12,'middle');
+  if(t>=.95)html+=T(26,306,'上面是实际导数；百分比是导数除以四格导数之和。',ink,11);
+  svg.innerHTML=html;
+  $('note').textContent=(p===1?'p=1 时，每格都是 1/4。':isMax?(tied?'两格并列最大，各分 1/2；其它格为零。':'唯一最大格收全量梯度，其余为零。'):'p 越大，输出越接近最大值。当前平均值为 '+fmt(x.reduce((a,b)=>a+b,0)/x.length)+'，最大值 1，右下格梯度份额 '+(q.share[3]*100).toFixed(1)+'%。');
+  $('code').textContent=`import torch
+x = torch.tensor(${JSON.stringify(x)}, dtype=torch.float64, requires_grad=True)
+y = ${isMax?'x.amax()':`x.pow(${p}).mean().pow(1/${p})`}
+g, = torch.autograd.grad(y, x)
+print(y.item(), g, g/g.sum())`;
+ }
+ function stop(){cancelAnimationFrame(raf);raf=0;last=0;play.setAttribute('aria-pressed','false');play.textContent=frame>=100?'重播':'播放汇聚与反传';}
+ function tick(now){if(!host.isConnected||!fold.open){stop();return;}frame=Math.min(100,frame+(last?Math.min(65,now-last):0)/53);last=now;draw();if(frame<100)raf=requestAnimationFrame(tick);else stop();}
+ play.onclick=()=>{if(raf){stop();return;}if(matchMedia('(prefers-reduced-motion: reduce)').matches){frame=100;draw();stop();return;}if(frame>=100)frame=0;play.textContent='暂停';play.setAttribute('aria-pressed','true');raf=requestAnimationFrame(tick);};
+ seek.oninput=()=>{stop();frame=+seek.value;draw();};$('p').onchange=$('tie').onchange=draw;draw();
+}
 function setupFusionBoundary(){
  const host=E('fb-player'),fold=E('fb-detail'),G=k=>E('fb-'+k);
  host.innerHTML=`<style>#fb-player{padding:12px;scroll-margin-top:68px}#fb-player h3{margin:0}
@@ -11803,6 +11873,7 @@ function setupCnnStack(){
     '<p class="stack-note">青绿色框是理论感受野：网络结构允许读取的位置。实际影响只可能沿池化选中的位置、激活的 ReLU 和非零权重传播；不是框里的格子都参与同一个输出。</p></section>'+
     '<details class="stack-code" id="wq-detail"><summary>部署实验 · INT8 权重：共享尺度和逐通道尺度</summary><section class="epoch-panel" id="wq-player"></section></details>'+
     '<details class="stack-code" id="wst-detail"><summary>卷积核实验 · 给每个权重加同一个数，结果会变吗？</summary><section class="epoch-panel" id="wst-player"></section></details>'+
+    '<details class="stack-code" id="gmp-detail"><summary>池化实验 · GeM：平均到最大怎样连续过渡？</summary><section class="epoch-panel" id="gmp-player"></section></details>'+
     '<details class="stack-code" id="flg-detail"><summary>分类实验 · Focal Loss 怎样改变易例与难例的梯度？</summary><section class="epoch-panel" id="flg-player"></section></details>'+
     '<details class="stack-code" id="stm-detail"><summary>分类实验 · Softmax 降温时，信心和梯度怎么变？</summary><section class="epoch-panel" id="stm-player"></section></details>'+
     '<details class="stack-code" id="dwr-detail"><summary>卷积结构 · 深度可分少了什么？两个方向能同时学出来吗？</summary><section class="epoch-panel" id="dwr-player"></section></details>'+
@@ -11884,6 +11955,7 @@ function setupCnnStack(){
     render:paint,label:i=>stackLayers[reverse?3-i:i].name,interval:1350,onStart:()=>framePlayback(host.querySelector(".cnn-stack-sheet")),onPause:()=>E("stack-packets").replaceChildren()});
   const dropout=setupDropoutGate(),weightQuant=setupWeightQuant(),activationZero=setupActivationZero(),fusionBoundary=setupFusionBoundary();
   setupNNWS();
+  setupNNGeMPool();
   setupNNFocalGradient();
   setupNNTemp();
   setupNNDepthRank();
@@ -21644,6 +21716,7 @@ const nnExperiments=[
  {key:"weight-int8",route:"cnn/stack",root:"cnn-stack",id:"wq-detail",seek:"wq-seek",opts:{size:"wq-size",pos:"wq-pos"},kind:"部署实验",title:"INT8 权重怎样让小卷积核归零",tags:"量化 权重量化 int8 quantization 逐通道 共享尺度 fake quant"},
  {key:"activation-zero-point",route:"cnn/stack",root:"cnn-stack",id:"az-detail",seek:"az-seek",opts:{range:"az-range",pos:"az-pos"},kind:"部署实验",title:"激活量化的零点与卷积补边",tags:"量化 激活量化 零点 补零 zero point padding uint8 quantization 仿射"},
  {key:"ws-shift",route:"cnn/stack",root:"cnn-stack",id:"wst-detail",seek:"wst-seek",opts:{mode:"wst-mode",input:"wst-input",filter:"wst-filter"},kind:"卷积实验",title:"WS：卷积核整体平移，输出为何不变",tags:"weight standardization 权重标准化 卷积核 梯度 标准差"},
+ {key:"gem-pool",route:"cnn/stack",root:"cnn-stack",id:"gmp-detail",seek:"gmp-seek",opts:{power:"gmp-p",tie:"gmp-tie"},kind:"池化实验",title:"GeM 池化：从四格平分到最大值独占",tags:"GeM pooling pooling generalized mean 平均 最大 并列 反传 指数 池化"},
  {key:"focal-grad",route:"cnn/stack",root:"cnn-stack",id:"flg-detail",seek:"flg-seek",opts:{gamma:"flg-gamma",hard:"flg-hard"},kind:"分类实验",title:"Focal Loss：同一个损失，两条梯度路径",tags:"focal loss 分类 不平衡 难例 梯度 detach 交叉熵"},
  {key:"softmax-temp",route:"cnn/stack",root:"cnn-stack",id:"stm-detail",seek:"stm-seek",opts:{temp:"stm-temp",label:"stm-label"},kind:"分类实验",title:"Softmax 温度：预测没变，信心与梯度变了",tags:"softmax temperature 温度缩放 校准 置信度 交叉熵 梯度"},
  {key:"depth-rank",route:"cnn/stack",root:"cnn-stack",id:"dwr-detail",seek:"dwr-seek",opts:{mult:"dwr-mult",input:"dwr-input"},kind:"卷积实验",title:"深度可分卷积：从一个局部方向到两个",tags:"MobileNet depthwise multiplier 深度可分 秩 卷积核"},
