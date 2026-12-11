@@ -11358,6 +11358,67 @@ function traceFusionBoundary(sample,pos){
  return{x,halo,terms,clipped,full,fused,r,c,a};
 }
 globalThis.NNlabFusionBoundary=traceFusionBoundary;
+function nnWS(kernel=[[1,2,4],[-2,1,1]],x=[0,2,5],mode=1,eps=.01){
+ const n=x.length,mean=a=>a.reduce((u,v)=>u+v,0)/n,dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0);
+ return kernel.map((raw,j)=>{
+  const w=raw.map((q,i)=>q+(j===0?(mode===1?3:mode===2&&i===0?3:0):0)),
+  mu=mean(w),center=w.map(q=>q-mu),sigma=Math.sqrt(mean(center.map(q=>q*q))+eps),z=center.map(q=>q/sigma);
+  const cross=mean(x.map((q,i)=>q*center[i]));
+  const grad=x.map((q,i)=>(q-mean(x))/sigma-center[i]*cross/sigma**3);
+  return {w,mu,center,sigma,z,grad,x:x.slice(),y:dot(x,z),plain:dot(x,w),terms:x.map((p,k)=>p*z[k])};
+ });
+}
+globalThis.NNlabWS=nnWS;
+function setupNNWS(){
+ const h=E("wst-player"),fold=E("wst-detail");if(!h||!fold)return;
+ h.innerHTML=`<style>#wst-player{padding:14px 16px;scroll-margin-top:62px}#wst-player h3{margin:5px 0}#wst-board{display:block;width:100%;max-width:876px;margin:10px auto;border:1px solid var(--line);border-radius:5px;font-variant-numeric:tabular-nums}</style>
+ <h3>卷积核每格都加 3，为什么 WS 的输出不变？</h3>
+ <p class="epoch-note">两个 1×3 卷积核，共用一个输入窗口。WS 分别对每个输出通道的卷积核减均值、除尺度，不对输入图或 batch 做归一化。只调整核 A，核 B 是对照。</p>
+ <div class="epoch-control"><button id="wst-play" class="btn" type="button">播放完整过程</button>
+ <label>修改核 A <select id="wst-mode"><option value="1">每格 +3</option><option value="2">仅第一格 +3</option><option value="0">不改</option></select></label>
+ <label>输入窗口 <select id="wst-input"><option value="0">含零 [0, 2, 5]</option><option value="1">常数 [2, 2, 2]</option></select></label>
+ <label>观察 <select id="wst-filter"><option value="0">核 A</option><option value="1">核 B</option></select></label></div>
+ <svg id="wst-board" viewBox="0 0 860 332" role="img" aria-label="卷积核先中心化、缩放，再乘同一输入窗口"></svg>
+ <label for="wst-seek">过程 </label><input id="wst-seek" type="range" min="0" max="100" value="0"><p class="epoch-note" id="wst-note"></p>
+ <details><summary>用 PyTorch 核对输出和梯度</summary><pre><code id="wst-code"></code></pre></details>
+ <p class="epoch-note"><a href="https://arxiv.org/abs/1903.10520" target="_blank" rel="noopener">Qiao 等：Weight Standardization</a>。本例用总体方差，ε=.01，不加偏置、不补边，不展示训练效果。</p>`;
+ const $=k=>h.querySelector('#wst-'+k),s=$('seek'),b=$('play'),br=$('board');
+ const kernel=[[1,2,4],[-2,1,1]], data=[[0,2,5],[2,2,2]];
+ const tx=(x,y,v,c='#312821',n=15)=>`<text x="${x}" y="${y}" font-size="${n}" fill="${c}">${v}</text>`;
+ const bx=(x,y,w,h,c='#efe7db')=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="5" fill="${c}" stroke="#ad9f8c"/>`;
+ const f=x=>(Math.abs(x)<1e-9?0:x).toFixed(3), vec=x=>x.map(f).join('  /  ');
+ let u=0,raf=0,last=0;
+ const ease=(t,k,j)=>{const x=Math.max(0,Math.min(1,(t-k)/(j-k)));return x*x*(3-2*x);};
+ function draw(){
+  s.value=Math.round(u);
+  const mode=+$('mode').value,inputs=data[+$('input').value],i=+$('filter').value,q=nnWS(kernel,inputs,mode)[i],r=nnWS(kernel,inputs,0)[i];
+  const p=u/100,m=ease(p,.1,.46),n=ease(p,.52,.85),at=p<.26?q.w:p<.54?q.center:q.z;
+  let t=`<rect width="860" height="332" fill="#f6efe4"/>${tx(26,28,'01  /  核 '+(i?'B':'A')+' 的参数')}${tx(368,28,'02  /  对齐同一个输入窗口')}${tx(635,28,'03  /  输出与梯度')}`;
+  t+=bx(25,45,300,185,'#fbf5eb')+bx(362,45,242,185,'#e8e7db')+bx(630,45,207,185,'#e1ebe1');
+  t+=tx(44,78,'原始 w → 减去核内均值')+tx(44,203,'μ '+f(q.mu)+'　　尺度 '+f(q.sigma),'#805038',13);
+  t+=tx(380,78,'输入 x 不做标准化')+tx(649,78,'同一输出位置');
+  const token=(i,x,y,v,col)=>`<g data-wst-token="${i}" transform="translate(${x} ${y})">${bx(0,0,72,28,col)}${tx(6,19,v,'#6a4735',13)}</g>`;
+  for(let j=0;j<3;j++){
+   let a=49+82*j, z=382+74*j;
+   t+=bx(a,96,72,29,'#ece1d3')+tx(a+8,115,'w'+(j+1)+' '+q.w[j],'#73503e',12);
+   t+=bx(z,96,61,29,'#f8f4e9')+tx(z+9,115,inputs[j]);
+   const y=130+40*m;
+   t+=token(j,(a+(z-a)*n),y-(n*28),f(at[j]),p<.55?'#efd0b4':'#d2e6d8');
+   t+=tx(z+2,195,p>=.85?'× = '+f(q.terms[j]):'对齐第 '+(j+1)+' 格','#4a5f54',11);
+  }
+  t+=tx(649,116,p>=.84?'WS '+f(q.y):'等待三项相乘…','#2e5849')+
+    tx(649,153,'原 WS '+f(r.y),'#2e5849',14)+tx(649,184,'普通卷积 '+f(q.plain),'#805038',14);
+  t+=bx(25,252,812,56,'#eee8dd')+tx(43,275,p<.87?'下一步：梯度沿中心化和尺度两条路回到每个原始权重':'∂输出 / ∂原始 w = ['+vec(q.grad)+']　　梯度和 = '+f(q.grad.reduce((a,b)=>a+b,0)),'#704335',15)
+      +tx(43,296,'同一个核内，改一格会改变共享的均值和尺度；另一个核不受影响。','#594c42',12);
+  br.innerHTML=t;
+  $('note').textContent=inputs[0]===2?'常数窗口：标准化后的权重和为 0，因此这个无偏置输出是 0。':i?'只修改核 A。核 B 的均值、尺度、输出都不变。':mode===1?'每格都加 3，均值也加 3；减掉均值后，三个有效权重和输出完全不变。':'改一个权重，核内统计跟着变。第一格输入为 0，原始权重的梯度仍可能非零。';
+  $('code').textContent='import torch\nimport torch.nn.functional as F\nw = torch.tensor('+JSON.stringify(nnWS(kernel,inputs,mode).map(q=>q.w))+', dtype=torch.float64)[:,None,:].requires_grad_()\nx = torch.tensor('+JSON.stringify(inputs)+', dtype=torch.float64)[None,None,:]\nc = w - w.mean((1,2), keepdim=True)\ny = F.conv1d(x, c / (c.square().mean((1,2), keepdim=True) + .01).sqrt())\ny[0,'+i+',0].backward()\nprint(y, w.grad)';
+ }
+ function stop(){cancelAnimationFrame(raf);raf=0;last=0;b.setAttribute('aria-pressed','false');b.textContent=u>=100?'重播':'播放完整过程';}
+ function tick(now){if(!h.isConnected||!fold.open){stop();return}const dt=last?Math.min(64,now-last):0;last=now;u=Math.min(100,u+dt/40);draw();if(u<100)raf=requestAnimationFrame(tick);else stop();}
+ b.onclick=()=>{if(raf){stop();return}if(matchMedia('(prefers-reduced-motion: reduce)').matches){u=100;draw();stop();return}if(u>=100)u=0;b.textContent='暂停';b.setAttribute('aria-pressed','true');raf=requestAnimationFrame(tick);};
+ s.oninput=()=>{stop();u=+s.value;draw();};for(const k of ['mode','input','filter'])$(k).onchange=draw;draw();
+}
 function setupFusionBoundary(){
  const host=E('fb-player'),fold=E('fb-detail'),G=k=>E('fb-'+k);
  host.innerHTML=`<style>#fb-player{padding:12px;scroll-margin-top:68px}#fb-player h3{margin:0}
@@ -11437,6 +11498,7 @@ function setupCnnStack(){
     '<div class="stack-transport"><button id="stack-prev">上一步</button><button class="primary" id="stack-play">连续播放</button><button id="stack-next">下一步</button>'+timelineMarkup("stack")+'</div>'+
     '<p class="stack-note">青绿色框是理论感受野：网络结构允许读取的位置。实际影响只可能沿池化选中的位置、激活的 ReLU 和非零权重传播；不是框里的格子都参与同一个输出。</p></section>'+
     '<details class="stack-code" id="wq-detail"><summary>部署实验 · INT8 权重：共享尺度和逐通道尺度</summary><section class="epoch-panel" id="wq-player"></section></details>'+
+    '<details class="stack-code" id="wst-detail"><summary>卷积核实验 · 给每个权重加同一个数，结果会变吗？</summary><section class="epoch-panel" id="wst-player"></section></details>'+
     '<details class="stack-code" id="fb-detail"><summary>层叠实验 · 两层卷积合成一个核，边缘为何会变？</summary><section class="epoch-panel" id="fb-player"></section></details>'+
     '<details class="stack-code" id="az-detail"><summary>部署实验 · 激活量化：为什么不能直接用整数 0 补边？</summary><section class="epoch-panel" id="az-player"></section></details>'+
     '<details class="stack-code" id="do-detail"><summary>进阶 · Dropout 和 Dropout2d 的掩码</summary><section id="do-panel" class="cnn-stack-sheet" aria-labelledby="do-title"></section></details>'+
@@ -11513,6 +11575,7 @@ function setupCnnStack(){
   timeline=connectTimeline({prefix:"stack",playId:"stack-play",prevId:"stack-prev",nextId:"stack-next",position:()=>at,end:()=>trace.length-1,
     render:paint,label:i=>stackLayers[reverse?3-i:i].name,interval:1350,onStart:()=>framePlayback(host.querySelector(".cnn-stack-sheet")),onPause:()=>E("stack-packets").replaceChildren()});
   const dropout=setupDropoutGate(),weightQuant=setupWeightQuant(),activationZero=setupActivationZero(),fusionBoundary=setupFusionBoundary();
+  setupNNWS();
   setupReceptiveWeights(host);
   E("lens-head").onclick=()=>{timeline.pause();dropout.pause();weightQuant.pause();activationZero.pause();fusionBoundary.pause();setupCnnHead();E("lens-head").focus()};
   E("lens-pool").onclick=()=>{timeline.pause();dropout.pause();weightQuant.pause();activationZero.pause();fusionBoundary.pause();setupPoolGrad();E("lens-pool").focus()};
@@ -21268,6 +21331,7 @@ const nnExperiments=[
  {key:"lenet-prototypes",route:"cnn/lenet",root:"cnn-lenet",id:"lre-detail",seek:"lre-seek",kind:"五轮训练",title:"固定原型怎样学出特征",tags:"rbf 原型距离 固定 分类 特征"},
  {key:"weight-int8",route:"cnn/stack",root:"cnn-stack",id:"wq-detail",seek:"wq-seek",opts:{size:"wq-size",pos:"wq-pos"},kind:"部署实验",title:"INT8 权重怎样让小卷积核归零",tags:"量化 权重量化 int8 quantization 逐通道 共享尺度 fake quant"},
  {key:"activation-zero-point",route:"cnn/stack",root:"cnn-stack",id:"az-detail",seek:"az-seek",opts:{range:"az-range",pos:"az-pos"},kind:"部署实验",title:"激活量化的零点与卷积补边",tags:"量化 激活量化 零点 补零 zero point padding uint8 quantization 仿射"},
+ {key:"ws-shift",route:"cnn/stack",root:"cnn-stack",id:"wst-detail",seek:"wst-seek",opts:{mode:"wst-mode",input:"wst-input",filter:"wst-filter"},kind:"卷积实验",title:"WS：卷积核整体平移，输出为何不变",tags:"weight standardization 权重标准化 卷积核 梯度 标准差"},
  {key:"conv-fusion-boundary",route:"cnn/stack",root:"cnn-stack",id:"fb-detail",seek:"fb-seek",opts:{sample:"fb-sample",pos:"fb-pos"},kind:"部署实验",title:"两层卷积核合并时的边界误差",tags:"卷积核合并 等效核 层间裁切 padding kernel fusion boundary"},
  {key:"lrn-competition",route:"cnn/stack",root:"cnn-stack",id:"lrn-detail",seek:"lrn-seek",open:"lens-pool",opts:{size:"lrn-size",site:"lrn-site",gain:"lrn-gain"},kind:"归一化实验",title:"LRN：相邻通道怎样影响输出？",tags:"LRN local response norm 跨通道 AlexNet 归一化 邻域 平方和"},
  {key:"max-tie-gradient",route:"cnn/stack",root:"cnn-stack",id:"mt-detail",seek:"mt-seek",open:"lens-pool",opts:{mode:"mt-mode",up:"mt-up"},kind:"池化实验",title:"并列最大值：MaxPool2d 与 amax 的反向",tags:"并列 梯度 最大值 最大池化 amax maxpool backward tie"},
