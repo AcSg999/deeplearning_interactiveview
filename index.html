@@ -6154,6 +6154,75 @@ function setupPadAdjoint(){
  e("seek").oninput=()=>seek(+e("seek").value);e("side").onchange=()=>seek(t);
  fold?.addEventListener("toggle",()=>{if(!fold.open)pause()});draw(true);return {pause};
 }
+const spatialRankX=[[1,2,4,2,1],[3,0,2,5,1],[1,4,3,0,2],[2,5,1,4,3],[0,3,2,3,1]];
+const spatialRankPairs=[{h:[1,0,-1],v:[.5,1,.5]},{h:[1,2,1],v:[.25,0,-.25]}];
+function traceSpatialRank(r=0,c=0,mode=1){
+ const x=spatialRankX.slice(r,r+3).map(row=>row.slice(c,c+3));
+ const pairs=spatialRankPairs.slice(0,mode?2:1);
+ const ks=x.map((row,i)=>row.map((_,j)=>pairs.reduce((a,p)=>a+p.v[i]*p.h[j],0)));
+ const branches=pairs.map(p=>{const h=x.map(row=>row.reduce((a,v,i)=>a+v*p.h[i],0));return {...p,z:h,y:h.reduce((a,v,i)=>a+v*p.v[i],0)};});
+ const dense=ks.reduce((a,row,i)=>a+row.reduce((b,n,j)=>b+n*x[i][j],0),0);
+ return {x,ks,branches,dense,one:branches[0].y,combined:branches.reduce((a,b)=>a+b.y,0)};
+}
+globalThis.NNlabSpatialRank=traceSpatialRank;
+function setupSpatialRank(){
+ const host=E("srk-player");if(!host)return {pause(){}};
+ host.innerHTML=`<style>#srk-player{padding:12px;scroll-margin-top:72px}#srk-player h3{margin:2px 0}#srk-player .epoch-control,#srk-player .epoch-note{margin:6px 0}</style>
+ <header class="epoch-title"><div><span class="micro">NNLAB / CNN / SPATIAL RANK</span><h3>一个 3 × 3 卷积，什么时候能拆成横向再纵向？</h3></div><strong id="srk-phase"></strong></header>
+ <div class="epoch-control"><button id="srk-play" class="primary" type="button">播放拆解</button><button id="srk-prev" type="button">上一步</button><button id="srk-next" type="button">下一步</button>
+  <label>卷积核 <select id="srk-mode"><option value="1">秩二 · 两组方向</option><option value="0">秩一 · 一组方向</option></select></label>
+  <label>输出格 <select id="srk-cell">${Array.from({length:9},(_,i)=>`<option value="${i}">(${Math.floor(i/3)}, ${i%3})</option>`).join("")}</select></label>
+  <label>进度 <input id="srk-seek" type="range" min="0" max="150" value="0"></label></div>
+ <svg id="srk-board" viewBox="0 0 900 339" role="img" aria-label="展示真实输入窗分成两路横向行积，再经纵向加权与求和" style="display:block;width:100%;max-width:900px;margin:6px auto;border:1px solid var(--line);border-radius:5px"></svg>
+ <p id="srk-note" class="epoch-note"></p>
+ <details><summary>用 PyTorch 验证 · 二维核与逐行、逐列运算</summary><p>单通道、步幅 1、无填充、无偏置，中间没有 ReLU。这两个外积方向相互正交且第一项奇异值更大；只保留第一项是这里的最佳秩一核，不保证对每个输入的输出误差都最小。不是逐通道卷积的通道分组。</p><pre><code id="srk-code"></code></pre><a href="https://arxiv.org/abs/1405.3866">Jaderberg et al. · 低秩卷积近似</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Conv2d.html">PyTorch Conv2d</a></details>`;
+ const e=k=>E("srk-"+k),ink="var(--ink)",line="var(--line)",muted="var(--muted)",colors=["var(--forward)","var(--backward)"];
+ const T=(x,y,s,size=13,col=ink)=>`<text x="${x}" y="${y}" text-anchor="middle" fill="${col}" font-size="${size}">${s}</text>`;
+ const box=(x,y,w,col=line)=>`<rect x="${x-w/2}" y="${y-12}" width="${w}" height="24" rx="4" fill="${col}" fill-opacity=".08" stroke="${col}"/>`;
+ const f=x=>+x.toFixed(3),cap=x=>Math.max(0,Math.min(1,x)),ease=x=>x*x*(3-2*x);
+ let t=0,run=false,raf=0,start=0;
+ function draw(code=false){
+  const k=+e("cell").value,r=Math.floor(k/3),c=k%3,m=+e("mode").value,s=traceSpatialRank(r,c,m),horiz=ease(cap(t/53)),vert=ease(cap((t-53)/59)),merge=ease(cap((t-112)/38));
+  let h=T(110,23,"参与当前输出的窗口",16)+T(110,164,"原始 3 × 3 核",15)+T(437,23,"逐行点积，再纵向加权",16)+T(764,23,"同一输出格的对照",16)+`<path d="M220 12V319M662 12V319" stroke="${line}"/>`;
+  for(const [i,q] of s.x.entries())for(const [j,v] of q.entries()){
+   const xx=68+j*42,yy=56+i*32;h+=box(xx,yy,38)+T(xx,yy+5,v)+box(xx,200+i*32,38)+T(xx,205+i*32,f(s.ks[i][j]),12);
+  }
+  h+=T(110,311,"取自输入左上角 ("+r+","+c+")",12,muted);
+  for(const [a,p] of s.branches.entries()){
+   const y=82+138*a,C=colors[a],Y=i=>y+27*i;
+   h+=T(335,y-27,"横核 ["+p.h+"]",13,C)+T(477,y-27,"纵核 ["+p.v.join(", ")+"]",13,C);
+   for(let i=0;i<3;i++){
+    h+=box(413,Y(i),50,C)+T(413,Y(i)+4,t<53?"·":f(p.z[i]),11,C)+T(475,Y(i)+4,"× "+p.v[i],11,muted);
+    if(t<53){
+     const xx=245+(413-245)*horiz;
+     h+=`<path d="M251 ${Y(i)} H384" stroke="${C}" opacity=".22"/><g data-srk-row="${a}-${i}" transform="translate(${xx} ${Y(i)})">${box(0,0,t<26?64:42,C)}${T(0,4,t<26?s.x[i].join(" · "):f(p.z[i]),11,C)}</g>`;
+    }
+    if(t>=53&&t<112){
+     const xx=515+75*vert,yy=Y(i)+(y+27-Y(i))*vert;
+     h+=`<path d="M504 ${Y(i)}L581 ${y+27}" stroke="${C}" opacity=".25"/><g data-srk-product="${a}-${i}" transform="translate(${xx} ${yy})"><circle r="11" fill="var(--surface)" stroke="${C}"/>${T(0,4,f(p.z[i]*p.v[i]),10,C)}</g>`;
+    }
+   }
+   h+=box(610,y+27,65,C)+T(610,y+32,t<112?"·":f(p.y),13,C);
+   if(t>=112&&t<150)h+=`<g transform="translate(${622+147*merge} ${y+27+(205-y-27)*merge})"><circle r="12" fill="var(--surface)" stroke="${C}"/>${T(0,4,f(p.y),10,C)}</g>`;
+  }
+  if(!m)h+=T(427,242,"此核第二项为零，不需要第二路。",13,muted);
+  const results=[["直接 3 × 3",s.dense,ink],["只保留第一路",s.one,colors[0]],["相加所有分支",s.combined,colors[1]],["秩一近似误差",s.one-s.dense,muted]];
+  for(const [i,[label,z,col]] of results.entries()){const y=73+i*56;h+=T(769,y-10,label,12,col)+T(769,y+14,t===150?f(z):"·",18,col);}
+  e("board").innerHTML=h;e("seek").value=t;
+  const phase=t<53?"01 / 横向":t<112?"02 / 纵向":"03 / 合流";
+  e("phase").textContent=phase;e("seek").setAttribute("aria-valuetext",phase+" · "+t+" / 150");
+  e("note").textContent=m?"第一路只保留一个外积，少算的第二路是误差来源。两路横→纵之后相加，严格等于直接 3×3。":"此核本身只有一个外积，横→纵恰好等于直接 3×3。切到秩二核，看缺一条分支时误差从哪里来。";
+  e("play").textContent=run?"暂停":t===150?"重播":t?"继续播放":"播放拆解";
+  if(code)e("code").textContent="import torch\nimport torch.nn.functional as F\nx = torch.tensor([["+JSON.stringify(spatialRankX)+"]], dtype=torch.float64)\npairs = "+JSON.stringify(spatialRankPairs.slice(0,m?2:1).map(p=>[p.h,p.v]))+"\nparts, kernels = [], []\nfor h, v in pairs:\n    h = x.new_tensor(h).view(1,1,1,3)\n    v = x.new_tensor(v).view(1,1,3,1)\n    parts.append(F.conv2d(F.conv2d(x, h), v))\n    kernels.append(h * v)\ny = F.conv2d(x, sum(kernels))\ntorch.testing.assert_close(y, sum(parts))\nprint(y[0,0,"+r+","+c+"].item(), parts[0][0,0,"+r+","+c+"].item())";
+ }
+ const cuts=[0,53,112,150];
+ function pause(){if(!run)return;run=false;cancelAnimationFrame(raf);if(activeTimeline===pause)activeTimeline=null;draw(true)}
+ function seek(p){pause();t=p;draw(true)}
+ function frame(now){if(!run)return;t=Math.min(150,Math.floor((now-start)/35));draw();if(t>=150)pause();else raf=requestAnimationFrame(frame)}
+ e("play").onclick=()=>{if(run)return pause();if(matchMedia("(prefers-reduced-motion: reduce)").matches)return seek(t===150?0:150);activeTimeline?.();if(t===150)t=0;activeTimeline=pause;framePlayback(host);start=performance.now()-35*t;run=true;draw();raf=requestAnimationFrame(frame)};
+ e("prev").onclick=()=>seek([...cuts].reverse().find(x=>x<t)??0);e("next").onclick=()=>seek(cuts.find(x=>x>t)??150);e("seek").oninput=()=>seek(+e("seek").value);
+ e("cell").onchange=()=>seek(t);e("mode").onchange=()=>seek(t);E("srk-detail")?.addEventListener("toggle",()=>{if(!E("srk-detail").open)pause()});draw(true);return {pause};
+}
 const pullPixels=[[0,0,3,0,0],[0,3,9,3,0],[0,0,6,0,0]];
 const pullOptions=[[1,0],[-1,0],[.5,.5],[0,-1]];
 function traceAffinePull(demo=0){
@@ -6611,6 +6680,7 @@ function setupPaddingLab(){
     '<details class="stack-code" id="sa-detail"><summary>进阶 · SAME 残差：尺寸相同，位置还对吗？</summary><section id="sa-panel" class="epoch-panel"></section></details>'+
     '<details class="stack-code" id="pb-detail"><summary>进阶 · PixelCNN 感受野盲区：没有路径的过去像素</summary><section id="pb-player" class="epoch-panel"></section></details>'+
     '<details class="stack-code" id="rc-detail"><summary>进阶 · 二维因果卷积：目标像素会不会被偷看？</summary><section id="rc-player" class="epoch-panel"></section></details>'+
+    '<details class="stack-code" id="srk-detail"><summary>进阶 · 一个 3×3 核可以拆出几条空间路径？</summary><section id="srk-player" class="epoch-panel"></section></details>'+
     '<details class="stack-code" id="padj-detail"><summary>进阶 · 边界填充：梯度回到了哪个输入？</summary><section id="padj-player" class="epoch-panel"></section></details>'+
     '<details class="stack-code" id="roi-detail"><summary>进阶 · RoIAlign：亚像素候选框怎么取特征？</summary><section id="roi-player" class="epoch-panel"></section></details>'+
     '<details class="stack-code" id="afp-detail"><summary>进阶 · affine_grid：变换是推像素，还是拉取样本？</summary><section id="afp-player" class="epoch-panel"></section></details>'+
@@ -6680,14 +6750,14 @@ function setupPaddingLab(){
   setupPartialMaskConv();
   setupCoordConv();
   setupShiftStudy();
-  const deform=setupDeformOffset(),raster=setupRasterCausal(),blind=setupPixelBlind(),gridCorners=setupGridCorners(),affinePull=setupAffinePull(),roiAlign=setupRoiAlign(),padAdjoint=setupPadAdjoint();
+  const deform=setupDeformOffset(),raster=setupRasterCausal(),blind=setupPixelBlind(),gridCorners=setupGridCorners(),affinePull=setupAffinePull(),roiAlign=setupRoiAlign(),padAdjoint=setupPadAdjoint(),spatialRank=setupSpatialRank();
   const copies=setupPaddingCopies(),windowFold=setupWindowFold(),convMatmul=setupConvMatmul(),convInputGrad=setupConvInputGrad(),sameResidual=setupSameResidual();
   const positionLab=mountPaddingPosition(E("pdc-detail"));
   E("pad-edge").onclick=()=>t.seek(data.frames.length-1);
-  E("lens-sampling").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();sameResidual.pause();positionLab.pause();deform.pause();raster.pause();blind.pause();padAdjoint.pause();roiAlign.pause();affinePull.pause();gridCorners.pause();setupSamplingLab();E("lens-sampling").focus()};
-  E("lens-coverage").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();sameResidual.pause();positionLab.pause();deform.pause();raster.pause();blind.pause();padAdjoint.pause();roiAlign.pause();affinePull.pause();gridCorners.pause();setupCoverageLab();E("lens-coverage").focus()};
-  E("lens-transpose").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();sameResidual.pause();positionLab.pause();deform.pause();raster.pause();blind.pause();padAdjoint.pause();roiAlign.pause();affinePull.pause();gridCorners.pause();setupTransposeConv();E("lens-transpose").focus()};
-  E("lens-fit").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();sameResidual.pause();positionLab.pause();deform.pause();raster.pause();blind.pause();padAdjoint.pause();roiAlign.pause();affinePull.pause();gridCorners.pause();setupFirstFit();E("lens-fit").focus()};
+  E("lens-sampling").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();sameResidual.pause();positionLab.pause();deform.pause();raster.pause();blind.pause();spatialRank.pause();padAdjoint.pause();roiAlign.pause();affinePull.pause();gridCorners.pause();setupSamplingLab();E("lens-sampling").focus()};
+  E("lens-coverage").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();sameResidual.pause();positionLab.pause();deform.pause();raster.pause();blind.pause();spatialRank.pause();padAdjoint.pause();roiAlign.pause();affinePull.pause();gridCorners.pause();setupCoverageLab();E("lens-coverage").focus()};
+  E("lens-transpose").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();sameResidual.pause();positionLab.pause();deform.pause();raster.pause();blind.pause();spatialRank.pause();padAdjoint.pause();roiAlign.pause();affinePull.pause();gridCorners.pause();setupTransposeConv();E("lens-transpose").focus()};
+  E("lens-fit").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();sameResidual.pause();positionLab.pause();deform.pause();raster.pause();blind.pause();spatialRank.pause();padAdjoint.pause();roiAlign.pause();affinePull.pause();gridCorners.pause();setupFirstFit();E("lens-fit").focus()};
   render(0);writeSnippet();
 }
 // With no padding: stride advances the anchor; dilation spaces taps relative to it.
@@ -20351,6 +20421,7 @@ const nnExperiments=[
  {key:"inception-aux",route:"cnn/inception",root:"cnn-inception",id:"in-aux-epochs-detail",seek:"aep-seek",kind:"五轮训练",title:"辅助头怎样改变主头的学习",tags:"googlenet inception 辅助头 辅助损失 4a 4d"},
  {key:"pixel-blind",route:"cnn/padding",root:"cnn-padding",id:"pb-detail",seek:"pb-seek",opts:{src:"pb-source"},kind:"算子实验",title:"PixelCNN 盲区与垂直／水平双流",tags:"pixelcnn blind spot receptive field 盲区 因果 卷积 感受野"},
  {key:"pixel-causal",route:"cnn/padding",root:"cnn-padding",id:"rc-detail",seek:"rc-seek",opts:{mode:"rc-mode",site:"rc-site"},kind:"算子实验",title:"二维因果卷积：首层读到答案了吗？",tags:"PixelCNN 掩码 mask 因果 卷积 泄漏 raster"},
+ {key:"spatial-rank",route:"cnn/padding",root:"cnn-padding",id:"srk-detail",seek:"srk-seek",opts:{mode:"srk-mode",cell:"srk-cell"},kind:"卷积实验",title:"空间可分离卷积：秩一与秩二",tags:"秩一 秩二 空间可分离 奇异值 低秩 svd 横纵卷积"},
  {key:"pad-adjoint",route:"cnn/padding",root:"cnn-padding",id:"padj-detail",seek:"padj-seek",opts:{side:"padj-side"},kind:"边界实验",title:"补零、镜像与边缘复制：边界反传",tags:"padding reflect replicate constant 反射 镜像 复制 填充 边界 梯度"},
  {key:"roi-align",route:"cnn/padding",root:"cnn-padding",id:"roi-detail",seek:"roi-seek",opts:{row:"roi-row",cell:"roi-cell"},kind:"采样实验",title:"RoIPool 与 RoIAlign：候选框的量化跳变",tags:"RoIAlign RoIPool 候选框 目标检测 实例分割 双线性 Mask R-CNN"},
  {key:"affine-pull",route:"cnn/padding",root:"cnn-padding",id:"afp-detail",seek:"afp-seek",opts:{mode:"afp-mode"},kind:"采样实验",title:"affine_grid：反向查询与图案平移",tags:"affine_grid 仿射 空间变换 平移 反查 空间采样 双线性"},
