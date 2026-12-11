@@ -15917,6 +15917,99 @@ function traceAdaptiveSparse(schedule=0){
  });
 }
 globalThis.NNlabAdaptiveSparse=traceAdaptiveSparse;
+const hubTrainX=[-2,-1,0,1,2],hubEvalX=[-1.7,-.7,.35,1.35],hubTrue=x=>.8*x+.4;
+function hubTrace(delta=1,dirty=true){
+ const y=hubTrainX.map(hubTrue);if(dirty)y[4]=7;
+ const evalLine=(p,x)=>p[0]*x+p[1],rate=.18,lossNames=["½ MSE","Huber"];
+ const runs=lossNames.map((_,m)=>{
+  let p=[0,0];const frames=[];
+  for(let e=0;e<=5;e++){
+   const errors=hubTrainX.map((x,i)=>evalLine(p,x)-y[i]);
+   const psi=errors.map(r=>m?Math.max(-delta,Math.min(delta,r)):r);
+   const losses=errors.map(r=>m&&Math.abs(r)>delta?delta*(Math.abs(r)-delta/2):.5*r*r);
+   const grads=psi.map((r,i)=>[r*hubTrainX[i]/5,r/5]);
+   const g=[0,1].map(j=>grads.reduce((a,r)=>a+r[j],0));
+   const loss=losses.reduce((a,r)=>a+r,0)/5;
+   const mae=hubEvalX.reduce((a,x)=>a+Math.abs(evalLine(p,x)-hubTrue(x)),0)/hubEvalX.length;
+   const next=e<5?p.map((r,i)=>r-rate*g[i]):p;
+   frames.push({p,errors,psi,losses,grads,g,loss,mae,next});p=next;
+  }
+  return frames;
+ });
+ return {y,rate,runs};
+}
+globalThis.NNlabHuber=hubTrace;
+function setupHuberLab(host){
+ host.innerHTML=`<style>#hub-player{padding:10px 12px;scroll-margin-top:66px}#hub-player h3{margin:1px 0}#hub-player .epoch-control,#hub-player .epoch-note{margin:5px 0}</style>
+ <header class="epoch-title"><div><span class="micro">NNLAB / REGRESSION / ROBUST LOSS</span><h3>同一个离群点，为什么两条回归线越走越远？</h3></div><strong id="hub-phase"></strong></header>
+ <div class="epoch-control"><button type="button" class="primary" id="hub-play">播放五轮</button><button type="button" id="hub-prev">上一轮</button><button type="button" id="hub-next">下一轮</button>
+ <label>数据 <select id="hub-data"><option value="1">含一个离群点</option><option value="0">全是干净点</option></select></label>
+ <label>Huber δ <select id="hub-delta"><option>1</option><option>0.5</option><option>2</option></select></label><label>进度 <input type="range" id="hub-seek" min="0" max="250" value="0"></label></div>
+ <svg id="hub-board" viewBox="0 0 875 331" role="img" aria-label="两条回归线、离群点残差流向梯度并驱动更新、同一干净集的误差曲线" style="display:block;width:100%;max-width:875px;margin:4px auto;border:1px solid var(--line);border-radius:5px"></svg>
+ <p class="epoch-note" id="hub-note"></p>
+ <details><summary>用 PyTorch 跑五轮 · 参数、训练损失与干净 MAE</summary><p>每轮遍历 5 个样本后做一次全批 SGD；两个模型看相同数据，从 w=b=0 出发。Huber 截住的是单点残差对预测值的梯度，不是整个模型的梯度，乘上大的输入后仍可能较大。</p><pre><code id="hub-code"></code></pre><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.HuberLoss.html">PyTorch HuberLoss</a></details>`;
+ const e=k=>E("hub-"+k),line="var(--line)",muted="var(--muted)",ink="var(--ink)",paper="var(--surface)",C=["var(--backward)","var(--forward)"];
+ const T=(x,y,t,n=13,c=ink,a="middle")=>`<text x="${x}" y="${y}" text-anchor="${a}" font-size="${n}" fill="${c}">${t}</text>`;
+ const P=(x,y,a,b,c=line,w=1,o=1)=>`<path d="M${x} ${y}L${a} ${b}" stroke="${c}" stroke-width="${w}" opacity="${o}"/>`;
+ const circle=(x,y,r,c)=>`<circle cx="${x}" cy="${y}" r="${r}" fill="${c}" />`;
+ const R=(x,y,w,c)=>`<rect x="${x-w/2}" y="${y-11}" width="${w}" height="22" rx="4" fill="${paper}" stroke="${c}"/>`;
+ const cap=x=>Math.max(0,Math.min(1,x)),ease=x=>x*x*(3-2*x),N=x=>x.toFixed(3),X=x=>172+x*58,Y=y=>246-(y+3)*18.4,xx=i=>652+35*i;
+ let at=0,run=false,raf=0,start=0,delta=1,dirty=true,z=hubTrace();
+ function paint(){
+  const end=at===250,k=Math.min(5,Math.floor(at/50)),f=(at-k*50)/50,step=ease(cap((f-.66)/.34));
+  const pick=z.runs.map(q=>q[k]),maemax=Math.max(...z.runs.flat().map(r=>r.mae))*.11+Math.max(...z.runs.flat().map(r=>r.mae));
+  const chartY=m=>235-148*m/maemax;
+  let h=T(164,25,"同一批五点",15)+T(455,25,dirty?"离群点把多大的梯度送进去？":"最右样本的梯度如何传回去？",15)+T(743,25,"同一干净集 · MAE ↓",15)+P(322,12,322,281)+P(614,12,614,281);
+  for(const y of [-3,-2,0,2,4,6,8])h+=P(X(-2.22),Y(y),X(2.22),Y(y))+T(30,Y(y)+4,y,11,muted,"end");
+  for(let i=-2;i<=2;i++)h+=T(X(i),261,i,11,muted);
+  h+=`<path d="M${X(-2.16)} ${Y(hubTrue(-2.16))}L${X(2.16)} ${Y(hubTrue(2.16))}" stroke="${muted}" stroke-dasharray="4 5"/>`;
+  z.y.forEach((y,i)=>{h+=circle(X(hubTrainX[i]),Y(y),i===4&&dirty?6:4,i===4&&dirty?C[0]:ink)});
+  pick.forEach((q,i)=>{
+   const p=q.p.map((r,j)=>r+(q.next[j]-r)*step),c=C[i],y=p[0]*2+p[1];
+   const row=106+i*87;
+   h+=P(X(-2.1),Y(p[0]*-2.1+p[1]),X(2.1),Y(p[0]*2.1+p[1]),c,2.3)+
+      P(X(2)+i*4-2,Y(z.y[4]),X(2)+i*4-2,Y(y),c,1.4,.67);
+   h+=T(348,row-18,i?"Huber":"½ MSE",12,c,"start");
+   h+=T(346,row+33,"w "+N(p[0])+" · b "+N(p[1])+(end?" · 训练损失 ":" · 轮初损失 ")+N(q.loss),11,c,"start");
+   h+=R(377,row,79,c)+T(377,row+4,"r "+N(q.errors[4]),11,c);
+   h+=R(473,row,86,c)+T(473,row+4,"ψ "+N(q.psi[4]),11,c);
+   h+=R(564,row,80,c)+T(564,row+4,"g_w "+N(q.grads[4][0]),11,c);
+   h+=P(418,row,429,row,c,1,.5)+P(517,row,524,row,c,1,.5);
+   if(!end&&f>0&&f<.66){
+    const u=ease(cap(f/.66)),x=397+u*158;
+    h+=`<g data-hub-flow="${i}" transform="translate(${x} ${row-12})">${circle(0,0,3.6,c)}</g>`;
+   }
+   for(let j=0;j<=k;j++){
+    const prev=z.runs[i][j-1],a=z.runs[i][j];
+    if(j)h+=P(xx(j-1),chartY(prev.mae),xx(j),chartY(a.mae),c,2.2);
+    h+=circle(xx(j),chartY(a.mae),j===k?4.5:2.8,c);
+   }
+   h+=T(659+i*106,268,(i?"Huber ":"½ MSE ")+N(q.mae),12,c,"start");
+  });
+  h+=T(168,283,"虚线参照：未受污染的真实关系",11,muted)+T(457,269,"g_w 是这一点的 ψ × x / 5；用五点和更新",12,muted);
+  for(let j=0;j<6;j++)h+=T(xx(j),252,String(j),10,muted);
+  for(const b of [0,.5,1])h+=T(638,chartY(b*maemax)+3,(b*maemax).toFixed(2),10,muted);
+  h+=P(648,235,835,235)+T(752,290,"横轴：已经完成的 epoch",11,muted);
+  h+=P(18,299,857,299)+T(438,321,end?"5 轮完成 · 右边用同一把尺比较，没有把两种目标函数的值硬比。":f<.66?"本轮先求残差和每点的梯度贡献。":"将五点梯度相加后，用 η = 0.18 写回 w 和 b；线跟着真实参数移动。",13);
+  e("board").innerHTML=h;e("seek").value=at;
+  e("phase").textContent=end?"完成 5 / 5":"训练 "+(k+1)+" / 5";
+  e("seek").setAttribute("aria-valuetext",e("phase").textContent+" · "+at+" / 250");
+  e("note").textContent="δ = "+delta+"。超过阈值时，Huber 对预测值的梯度 ψ 不再随残差变大。右图用另外 4 个干净点算 MAE，虚线不是模型。";
+  e("play").textContent=run?"暂停":end?"重播":at?"继续播放":"播放五轮";
+ }
+ function choose(){
+  dirty=+e("data").value===1;delta=+e("delta").value;z=hubTrace(delta,dirty);
+  e("code").textContent="import torch\nimport torch.nn.functional as F\nx = torch.tensor("+JSON.stringify(hubTrainX)+", dtype=torch.float64)\ny = torch.tensor("+JSON.stringify(z.y)+", dtype=x.dtype)\nq = x.new_tensor("+JSON.stringify(hubEvalX)+")\nfor robust in (False, True):\n    p = x.new_zeros(2).requires_grad_()\n    opt = torch.optim.SGD([p], lr=0.18)\n    for epoch in range(6):\n        pred = x * p[0] + p[1]\n        loss = F.huber_loss(pred, y, delta="+delta.toFixed(2)+") if robust else 0.5 * F.mse_loss(pred, y)\n        mae = (q * p[0] + p[1] - (0.8 * q + 0.4)).abs().mean()\n        print(robust, epoch, p.detach().tolist(), loss.item(), mae.item())\n        if epoch < 5:\n            opt.zero_grad()\n            loss.backward()\n            opt.step()";
+ }
+ function pause(){if(!run)return;run=false;cancelAnimationFrame(raf);if(activeTimeline===pause)activeTimeline=null;if(host.isConnected)paint()}
+ function seek(v){pause();at=Math.max(0,Math.min(250,v));paint()}
+ function frame(n){if(!run||!host.isConnected)return pause();at=Math.min(250,Math.floor((n-start)/32));paint();if(at===250)pause();else raf=requestAnimationFrame(frame)}
+ e("play").onclick=()=>{if(run)return pause();if(matchMedia("(prefers-reduced-motion: reduce)").matches)return seek(at===250?0:250);activeTimeline?.();if(at===250)at=0;activeTimeline=pause;framePlayback(host);start=performance.now()-at*32;run=true;paint();raf=requestAnimationFrame(frame)};
+ e("prev").onclick=()=>seek((Math.ceil(at/50)-1)*50);e("next").onclick=()=>seek((Math.floor(at/50)+1)*50);
+ e("seek").oninput=()=>seek(+e("seek").value);e("delta").onchange=e("data").onchange=()=>{pause();choose();seek(at)};
+ E("hub-detail").addEventListener("toggle",()=>{if(!E("hub-detail").open)pause()});
+ choose();paint();return {pause};
+}
 function setupAdaptiveSparse(host){
  if(!host)return;
  host.innerHTML=`<style>#asp-player{padding:12px;scroll-margin-top:72px}#asp-player h3{margin:2px 0}#asp-player .epoch-control,#asp-player .epoch-note{margin:6px 0}</style>
@@ -16065,6 +16158,8 @@ function setupMlpAdam(host){
   paint(0);
   host.insertAdjacentHTML('beforeend','<details class="stack-code" id="asp-detail"><summary>进阶 · AdaGrad 与 RMSprop 怎么记住很少出现的特征？</summary><section id="asp-player" class="epoch-panel"></section></details>');
   setupAdaptiveSparse(E("asp-player"));
+  host.insertAdjacentHTML('beforeend','<details class="stack-code" id="hub-detail"><summary>五轮训练 · Huber 和平方损失怎么处理离群点？</summary><section id="hub-player" class="epoch-panel"></section></details>');
+  setupHuberLab(E("hub-player"));
 
 }
 function reluGateTrace(alpha){
@@ -20535,6 +20630,7 @@ const nnExperiments=[
  {key:"dead-relu",route:"mlp/lab",root:"lab",id:"dr-detail",seek:"dr-seek",open:"show-epochs",opts:{sample:"dr-sample"},kind:"5 轮训练",title:"损失在降，为什么还有神经元学不动",tags:"Dying ReLU LeakyReLU 梯度 激活 SGD 死亡神经元"},
  {key:"clip-geometry",route:"mlp/lab",root:"lab",id:"gc-detail",seek:"gc-seek",open:"show-epochs",kind:"五轮训练",title:"梯度裁剪的长度与方向",tags:"范数 逐元素 clip_grad_norm clip_grad_value SGD"},
  {key:"nesterov-sgd",route:"mlp/lab",root:"lab",id:"nv-detail",seek:"nv-seek",open:"show-momentum",opts:{rate:"nv-rate"},kind:"五轮训练",title:"普通动量与 Nesterov：五轮优化轨迹",tags:"nesterov sgd 动量 缓冲 更新 梯度 凸 等高线"},
+ {key:"huber-outlier",route:"mlp/lab",root:"lab",id:"hub-detail",seek:"hub-seek",open:"show-adam",opts:{delta:"hub-delta",data:"hub-data"},kind:"五轮训练",title:"离群点：Huber 与平方损失",tags:"Huber 离群点 异常值 梯度 鲁棒 回归 MSE MAE"},
  {key:"adaptive-sparse",route:"mlp/lab",root:"lab",id:"asp-detail",seek:"asp-seek",open:"show-adam",opts:{mode:"asp-mode"},kind:"五轮训练",title:"AdaGrad 与 RMSprop：稀疏特征的平方梯度缓存",tags:"adagrad rmsprop 稀疏 特征 平方梯度 零梯度 自适应学习率"},
  {key:"adam-resume",route:"mlp/lab",root:"lab",id:"ar-detail",seek:"ar-seek",open:"show-adam",opts:{cut:"ar-cut",field:"ar-field"},kind:"五轮训练",title:"Adam 续训：权重和优化器状态",tags:"续训 adam checkpoint 检查点 断点 动量 状态 保存点"},
 ];
