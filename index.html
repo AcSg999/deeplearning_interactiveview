@@ -12387,6 +12387,115 @@ function nnDiceTrace(z,y,eps){
   bg:p.map((v,i)=>(v-y[i])/p.length), dg:p.map((v,i)=>(n-2*y[i]*d)/(d*d)*v*(1-v))};
 }
 globalThis.NNlabDice=nnDiceTrace;
+const asppKernel=[.08,.10,.08,.12,.24,.12,.08,.10,.08],
+      asppMix=[.25,.2,-.15,.4,.3];
+function nnASPP(x,h,w,row,col,stretch){
+ const rates=[1,2,3].map(i=>i*stretch), i=row*w+col;
+ const taps=[[[row,col,1]],...rates.map(rate=>asppKernel.map((weight,k)=>[
+   row+(Math.floor(k/3)-1)*rate,col+(k%3-1)*rate,weight]))];
+ taps.push(x.map((_,j)=>[Math.floor(j/w),j%w,1/(h*w)]));
+ const inside=(r,c)=>0<=r&&r<h&&0<=c&&c<w;
+ const branch=taps.map(s=>s.reduce((sum,[r,c,v])=>sum+(inside(r,c)?x[r*w+c]*v:0),0));
+ const g=Array(x.length).fill(0);
+ taps.forEach((s,j)=>s.forEach(([r,c,v])=>{if(inside(r,c))g[r*w+c]+=v*asppMix[j]}));
+ return {taps,branch,g,y:branch.reduce((s,v,j)=>s+v*asppMix[j],0),
+  valid:taps.map(s=>s.filter(([r,c])=>inside(r,c)).length),center:i};
+}
+globalThis.NNlabASPP=nnASPP;
+function setupNNASPP(){
+ const E=id=>document.getElementById(id),host=E("aspp-player");if(!host)return;
+ host.innerHTML=`<section class="tc-board" aria-labelledby="aspp-title"><header><div><span class="micro">CNN / DEEPLABV3 · ASPP</span><h3 id="aspp-title">并行看三种距离，都在算同一个位置</h3></div><span id="aspp-phase" class="phase-tag"></span></header>
+ <div class="tc-options"><label>输出位置 <select id="aspp-site"><option value="center">中央 (4,4)</option><option value="edge">左上 (1,1)</option></select></label>
+ <label>空洞率 <select id="aspp-scale"><option value="1">1 / 2 / 3</option><option value="2">2 / 4 / 6</option></select></label>
+ <label>观察分支 <select id="aspp-branch"><option value="0">1×1 局部</option><option value="1">第 1 档空洞</option><option value="2">第 2 档空洞</option><option value="3" selected>第 3 档空洞</option><option value="4">全图均值</option></select></label>
+ <label>右下角 (7,7) 扰动 <select id="aspp-delta"><option value="0">0</option><option value="6">+6</option></select></label></div>
+ <svg id="aspp-map" viewBox="0 0 860 320" style="display:block;width:100%;height:auto;max-height:326px;border:1px solid var(--line);border-radius:8px;background:#f7f5ee" role="img" aria-label="同一输入图的实际采样位置、五条并行分支、通道拼接和融合"><g id="aspp-drawing"></g></svg>
+ <p class="tc-calc" id="aspp-note" style="min-height:3.4em"></p>
+ <div class="tc-controls"><button id="aspp-prev" type="button">上一拍</button><button id="aspp-play" class="primary" type="button">连续播放</button><button id="aspp-next" type="button">下一拍</button><label>进度 <input id="aspp-seek" type="range" min="0" max="100" step="1" value="0" aria-label="ASPP 动画进度"></label></div>
+ </section><details class="sim-card"><summary>PyTorch：手写五路并行、拼接和投影</summary><pre><code id="aspp-code"></code></pre><p>示例为单输入通道、每支一通道，手设权重；简化掉 BN、ReLU 和完整分割头。不是训练结果。<a href="https://arxiv.org/abs/1706.05587">DeepLabv3 原论文</a> · <a href="https://github.com/pytorch/vision/blob/main/torchvision/models/segmentation/deeplabv3.py">TorchVision 实现</a></p></details>`;
+ const seek=E("aspp-seek"),clamp=x=>Math.min(1,Math.max(0,x)),mix=(a,b,t)=>a+(b-a)*t,ease=x=>{x=clamp(x);return x*x*(3-2*x)};
+ const g="#355f4b",r="#a55436",ink="#252820",sub="#686c60",line="#ddd6c9",paper="#fcfaf4";
+ const text=(x,y,v,size=13,c=ink,w=400,anchor="start")=>`<text x="${x}" y="${y}" fill="${c}" font-size="${size}" font-weight="${w}" text-anchor="${anchor}">${v}</text>`;
+ const rect=(x,y,w,h,fill=paper,stroke=line,sw=1)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>`;
+ const path=(d,c)=>`<path d="${d}" fill="none" stroke="${c}" stroke-width="1.2" stroke-dasharray="4 4" opacity=".7"/>`;
+ const token=(id,x,y,v,c)=>`<g id="${id}" transform="translate(${x},${y})">${rect(-20,-9,40,18,c,c)}${text(0,4.5,v,11,"#fff",700,"middle")}</g>`;
+ const fmt=(v,n=2)=>v.toFixed(n);const marks=[0,24,52,78,100];
+ let raf=0,running=false,now=0;
+ function paint(){
+  const row=E("aspp-site").value==="center"?3:0,col=row,stretch=+E("aspp-scale").value,
+   view=+E("aspp-branch").value,delta=+E("aspp-delta").value;
+  const x=Array.from({length:49},(_,j)=>((Math.floor(j/7)*11+(j%7)*7)%17-6)/10+(j===48?delta:0));
+  const a=nnASPP(x,7,7,row,col,stretch), sample=a.taps[view],lookup=new Set(sample.map(([rr,cc])=>rr+","+cc)),
+   labels=["1×1 卷积",...([1,2,3].map(i=>"3×3 · d="+i*stretch)),"全图均值"];
+  const q=clamp((now-12)/35),u=ease((now-53)/28),f=ease((now-83)/17), lensY=61+view*50;
+  let svg=rect(8,9,246,298)+rect(271,9,312,298)+rect(610,9,241,298);
+  svg+=text(23,33,"01 / 输入 · 1 × 7 × 7",13,g,700)+text(287,33,"02 / 五条并行分支 · 7 × 7 不变",13,g,700)
+     +text(626,33,"03 / 通道拼接 → 1×1 融合",13,r,700);
+  for(let n=0;n<49;n++){
+   const rr=Math.floor(n/7),cc=n%7,xx=23+cc*31,yy=51+rr*31,active=lookup.has(rr+","+cc),focus=n===a.center;
+   svg+=rect(xx,yy,28,28,active?"#e5eee2":paper,focus?r:active?g:line,focus||active?1.5:1);
+   svg+=text(xx+14,yy+18,fmt(x[n],1),10,active?g:sub,active?700:400,"middle");
+  }
+  svg+=text(23,286,"框：该分支真正读取的输入",12,sub);
+  for(let j=0;j<5;j++){
+   const y=61+j*50, focus=j===view, v=a.branch[j];
+   svg+=rect(290,y-12,270,42,focus?"#edf2e9":paper,focus?g:line);
+   svg+=text(300,y+5,labels[j],12,focus?g:ink,700);
+   svg+=text(300,y+22,j===4?"1×1 均值再广播":`实际采样 ${a.valid[j]}/${a.taps[j].length}`,11,sub);
+   svg+=text(547,y+14,now>=46?fmt(v,3):"·",15,focus?g:ink,700,"end");
+   const yy=64+j*30;
+   svg+=path(`M560 ${y+7} C594 ${y+7} 583 ${yy} 625 ${yy}`,focus?g:line);
+   svg+=rect(625,yy-11,120,22,j===view?"#edf2e9":paper)+text(637,yy+4,`c${j+1}　${now>=79?fmt(v,3):"·"}`,12,j===view?g:ink,700);
+   if(now>=53&&now<80)svg+=token("aspp-branch-token-"+j,mix(543,682,u),mix(y+7,yy,u),fmt(v),j===view?g:r);
+  }
+  svg+=path("M747 124 H789 V228",r);
+  svg+=rect(625,224,210,63,"#f8ebe3")+text(641,246,"投影后 · 1 个通道",12,r,700)+text(641,273,now>=97?fmt(a.y,5):"·",20,r,700);
+  if(now>=12&&now<47){
+   const bits=view===4?[[row,col,1]]:sample.filter(([rr,cc])=>rr>=0&&rr<7&&cc>=0&&cc<7);
+   bits.forEach(([rr,cc],j)=>{
+    const duration=bits.length===1?.95:.20,start=j*.80/Math.max(1,bits.length-1);
+    if(q<start||q>start+duration)return;const tt=ease((q-start)/duration);
+    svg+=token("aspp-sample-"+j,mix(37+31*cc,514,tt),mix(65+31*rr,lensY+6,tt),view===4?"均值":fmt(x[rr*7+cc],1),g);
+   });
+  }
+  if(now>=83&&now<97)svg+=token("aspp-mix-token",mix(753,791,f),mix(125,247,f),"加权",r);
+  E("aspp-drawing").innerHTML=svg;
+  const stage=now<12?0:now<46?1:now<79?2:now<96?3:4;
+  E("aspp-phase").textContent=["01 / 定位","02 / 采样","03 / 并行拼接","04 / 融合","05 / 核对"][stage];
+  E("aspp-note").textContent=[
+    "三条 3×3 分支各有九个权重，空洞率只改变它们在原输入图上的间距。改变率或位置，数数有几个落在图内。",
+    view===4?"全图分支先把 49 格取均值，再把同一个值广播回 7×7；图中的移动块代表这份聚合值。":`移动的数值来自高亮输入；图外的 ${sample.length-a.valid[view]} 项按零补齐，不改输出尺寸。`,
+    "把五个分支在同一坐标的数值分别放到 c1～c5。拼接没有把它们相加，空间维度仍是 7×7。",
+    "1×1 投影用同一组五个权重读取每个位置的五路数值；它不再读取邻近位置。",
+    `同一坐标的输出 = ${fmt(a.y,5)}。右下角输入对它的梯度 = ${fmt(a.g[48],5)}；${a.taps.slice(0,4).some(v=>v.some(([r,c])=>r===6&&c===6))?"有局部分支和全图分支读到这里。":"四条局部路径全没读到右下角，只有全图分支传回梯度。"}`
+   ][stage];
+  E("aspp-code").textContent=`import torch
+import torch.nn.functional as F
+x = torch.tensor(${JSON.stringify(x)}, dtype=torch.float64).reshape(1, 1, 7, 7)
+x.requires_grad_()
+k = x.new_tensor(${JSON.stringify(asppKernel)}).reshape(1, 1, 3, 3)
+rates = ${JSON.stringify([1,2,3].map(i=>i*stretch))}
+branches = [x] + [F.conv2d(x, k, padding=d, dilation=d) for d in rates]
+g = F.adaptive_avg_pool2d(x, 1)
+branches.append(F.interpolate(g, size=x.shape[-2:], mode="bilinear", align_corners=False))
+packed = torch.cat(branches, dim=1)
+mix = x.new_tensor(${JSON.stringify(asppMix)}).reshape(1, 5, 1, 1)
+y = F.conv2d(packed, mix)
+probe = y[0, 0, ${row}, ${col}]
+print(packed.shape, y.shape, probe.item())
+print(torch.autograd.grad(probe, x)[0][0, 0, -1, -1].item())`;
+ }
+ function go(v){now=Math.round(Math.min(100,Math.max(0,v)));seek.value=String(now);paint()}
+ function stop(){cancelAnimationFrame(raf);running=false;E("aspp-play").textContent=now===100?"重播":"连续播放"}
+ E("aspp-play").onclick=()=>{if(running){stop();return}if(now===100)go(0);if(matchMedia("(prefers-reduced-motion: reduce)").matches){go(100);stop();return}
+  const t0=performance.now(),from=now;running=true;E("aspp-play").textContent="暂停";
+  const tick=t=>{if(!running)return;go(from+(t-t0)/72);if(now===100)stop();else raf=requestAnimationFrame(tick)};raf=requestAnimationFrame(tick)};
+ seek.oninput=()=>{stop();go(+seek.value)};
+ E("aspp-prev").onclick=()=>{stop();go(marks.filter(x=>x<now).pop()??0)};
+ E("aspp-next").onclick=()=>{stop();go(marks.find(x=>x>now)??100)};
+ ["aspp-site","aspp-scale","aspp-branch","aspp-delta"].forEach(id=>E(id).addEventListener("change",()=>{stop();paint()}));
+ go(0);
+}
 function setupNNDice(){
  const E=id=>document.getElementById(id), host=E("dice-player");if(!host)return;
  host.innerHTML=`<section class="tc-board" aria-labelledby="dice-title">
@@ -12652,6 +12761,7 @@ function setupCnnStack(){
     '<details class="stack-code" id="cxb-detail"><summary>结构进阶 · ConvNeXt：从逐通道卷积到残差相加</summary><section class="epoch-panel" id="cxb-player"></section></details>'+
     '<details class="stack-code" id="mv3-detail"><summary>结构进阶 · MobileNetV3：远角像素如何改变通道门控</summary><section class="epoch-panel" id="mv3-player"></section></details>'+
     '<details class="stack-code" id="usg-detail"><summary>训练实验 · U-Net 式跳接：分割为什么需要原位置</summary><section class="epoch-panel" id="usg-player"></section></details>'+
+    '<details class="stack-code" id="aspp-detail"><summary>整网进阶 · DeepLabv3：并行空洞金字塔怎么聚合上下文</summary><section id="aspp-player"></section></details>'+
     '<details class="stack-code" id="dice-detail"><summary>分割进阶 · BCE 与 Soft Dice：一个像素如何改变另一格的梯度</summary><section id="dice-player"></section></details>'+
     '<details class="stack-code" id="fpn-detail"><summary>结构进阶 · FPN：从粗到细传递的特征金字塔</summary><section class="epoch-panel" id="fpn-player"></section></details>'+
     '<details class="stack-code" id="wnd-detail"><summary>权重实验 · Weight Norm：长度和方向如何分开更新？</summary><section class="epoch-panel" id="wnd-player"></section></details>'+
@@ -12741,6 +12851,7 @@ function setupCnnStack(){
   setupNNConvNeXtBlock();
   setupNNMobileV3();
   setupNNUNetSkip();
+  setupNNASPP();
   setupNNDice();
   setupNNFPN();
   setupNNWeightDirection();
@@ -22509,6 +22620,7 @@ const nnExperiments=[
  {key:"convnext-block",route:"cnn/stack",root:"cnn-stack",id:"cxb-detail",seek:"cxb-seek",opts:{scale:"cxb-scale",cell:"cxb-cell"},kind:"整网结构",title:"ConvNeXt 残差块：空间卷积与通道混合",tags:"ConvNeXt depthwise LayerNorm GELU LayerScale 空间 通道 残差"},
  {key:"mobilenet-v3",route:"cnn/stack",root:"cnn-stack",id:"mv3-detail",seek:"mv3-seek",opts:{stride:"mv3-stride",se:"mv3-se",far:"mv3-far"},kind:"整网结构",title:"MobileNetV3 倒残差与全图门控",tags:"MobileNetV3 SE hardswish depthwise stride 逐通道 门控 倒残差"},
  {key:"unet-skip-training",route:"cnn/stack",root:"cnn-stack",id:"usg-detail",seek:"usg-seek",opts:{sample:"usg-sample",view:"usg-view"},kind:"整网结构",title:"U-Net 式分割：高分辨率跳接的六轮训练",tags:"UNet U-Net segmentation 语义分割 跳接 concat 池化 上采样 六轮"},
+ {key:"aspp-scales",route:"cnn/stack",root:"cnn-stack",id:"aspp-detail",seek:"aspp-seek",opts:{site:"aspp-site",scale:"aspp-scale",branch:"aspp-branch",delta:"aspp-delta"},kind:"整网结构",title:"DeepLabv3：并行空洞金字塔与全图分支",tags:"ASPP 空洞 卷积 DeepLab 分割 拼接"} ,
  {key:"dice-coupling",route:"cnn/stack",root:"cnn-stack",id:"dice-detail",seek:"dice-seek",opts:{mask:"dice-mask",probe:"dice-probe",delta:"dice-delta",eps:"dice-eps"},kind:"前向 / 反传",title:"BCE 与 Soft Dice：谁会受另一个像素影响？",tags:"segmentation 分割 二值 BCE Dice loss 梯度 空掩码"},
  {key:"fpn-topdown",route:"cnn/stack",root:"cnn-stack",id:"fpn-detail",seek:"fpn-seek",opts:{size:"fpn-size",cell:"fpn-cell",delta:"fpn-delta"},kind:"整网结构",title:"FPN：粗图如何和侧路细图相加",tags:"FPN feature pyramid 检测 特征金字塔 横向相加 奇数尺寸 上采样"},
  {key:"weight-direction",route:"cnn/stack",root:"cnn-stack",id:"wnd-detail",seek:"wnd-seek",opts:{scale:"wnd-scale",source:"wnd-source"},kind:"权重实验",title:"Weight Norm：长度支路与切向梯度",tags:"weight normalization weight_norm 重参数化 长度 方向 径向 切向 投影"},
