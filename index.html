@@ -12387,6 +12387,130 @@ function nnDiceTrace(z,y,eps){
   bg:p.map((v,i)=>(v-y[i])/p.length), dg:p.map((v,i)=>(n-2*y[i]*d)/(d*d)*v*(1-v))};
 }
 globalThis.NNlabDice=nnDiceTrace;
+const cbamW1=[[.63,.19,-.31],[-.35,.42,.74]],cbamW2=[[.75,-.4],[-.38,.47],[-.26,.92]];
+const cbamK=Array.from({length:98},(_,i)=>((i<49?.04:.09)+(i%49===24?(i<49?.56:1.1):0))/(1+Math.abs((i%49)%7-3)+Math.abs(Math.floor((i%49)/7)-3)));
+function nnCBAM(x,h,w){
+ const n=h*w,mul=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0),sig=v=>1/(1+Math.exp(-v));
+ const avg=x.map(a=>a.reduce((s,v)=>s+v,0)/n),peak=x.map(a=>Math.max(...a));
+ const mlp=v=>{const z=cbamW1.map(a=>Math.max(0,mul(a,v)));return cbamW2.map(a=>mul(a,z))};
+ const U=mlp(avg),V=mlp(peak),mc=U.map((v,c)=>sig(v+V[c]));
+ const f=x.map((a,c)=>a.map(v=>v*mc[c]));
+ const mean=Array.from({length:n},(_,i)=>(f[0][i]+f[1][i]+f[2][i])/3);
+ const max=Array.from({length:n},(_,i)=>Math.max(...f.map(a=>a[i])));
+ const ms=mean.map((_,i)=>{
+  const r=Math.floor(i/w),c=i%w;let sum=-.35;
+  for(let k=0;k<98;k++){const rr=r+Math.floor((k%49)/7)-3,cc=c+k%7-3;
+   if(rr>=0&&rr<h&&cc>=0&&cc<w)sum+=cbamK[k]*(k<49?mean:max)[rr*w+cc];
+  }
+  return sig(sum);
+ });
+ return {avg,peak,U,V,mc,f,mean,max,ms,y:f.map(a=>a.map((v,i)=>v*ms[i]))};
+}
+globalThis.NNlabCBAM=nnCBAM;
+function setupNNCBAM(){
+ const E=id=>document.getElementById(id),host=E("cbam-player");if(!host)return;
+ host.innerHTML=`<section class="tc-board" aria-labelledby="cbam-title"><header><div><span class="micro">CNN / CBAM · SEQUENTIAL ATTENTION</span><h3 id="cbam-title">先决定看哪些通道，再决定看哪些位置</h3></div><span class="phase-tag" id="cbam-phase"></span></header>
+ <div class="tc-options"><label>c3 左上角尖峰 <select id="cbam-spike"><option value="0">不加</option><option value="4">+4</option></select></label><label>追踪坐标 <select id="cbam-site"><option value="12">中央 (3,3)</option><option value="0">左上 (1,1)</option><option value="24">右下 (5,5)</option></select></label></div>
+ <svg id="cbam-map" viewBox="0 0 856 354" style="display:block;width:100%;height:auto;max-height:350px;background:#f7f5ee;border:1px solid var(--line);border-radius:8px" role="img" aria-label="通道统计和门控后，沿通道合并为两张图卷积得空间门控"><g id="cbam-art"></g><g id="cbam-movers"></g></svg>
+ <p class="tc-calc" id="cbam-note" style="min-height:3.3em"></p><div class="tc-controls"><button id="cbam-prev" type="button">上一拍</button><button id="cbam-play" class="primary" type="button">连续播放</button><button id="cbam-next" type="button">下一拍</button><label>进度 <input id="cbam-seek" aria-label="CBAM 动画进度" type="range" min="0" max="100" value="0"></label></div></section>
+ <details class="sim-card"><summary>PyTorch：两次池化沿的是不同的轴</summary><pre><code id="cbam-code"></code></pre><p>手设权重；按论文公式保留共享 MLP、7×7 空间卷积与两次 sigmoid；省略原作者代码中的空间 BN。不是训练效果。<a href="https://arxiv.org/abs/1807.06521">原论文</a> · <a href="https://github.com/Jongchan/attention-module/blob/master/MODELS/cbam.py">作者实现</a></p></details>`;
+ const svgNS="http://www.w3.org/2000/svg",g="#355f4b",r="#a55436",ink="#252820",muted="#686a5d",line="#e4dacb",paper="#fcfaf4";
+ const fmt=(v,k=2)=>v.toFixed(k),clamp=v=>Math.min(1,Math.max(0,v)),ease=v=>{v=clamp(v);return v*v*(3-2*v)},mix=(a,b,t)=>a+(b-a)*t;
+ const text=(x,y,v,size=13,c=ink,w=400,a="start")=>`<text x="${x}" y="${y}" fill="${c}" font-size="${size}" font-weight="${w}" text-anchor="${a}">${v}</text>`;
+ const rect=(x,y,w,h,f=paper,c=line,sw=1)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" fill="${f}" stroke="${c}" stroke-width="${sw}"/>`;
+ const dash=(x,y,u,v,c)=>`<path d="M${x},${y} L${u},${v}" stroke="${c}" stroke-width="1.3" stroke-dasharray="3 3" fill="none" opacity=".56"/>`;
+ const card=(x,y,t,c)=>rect(x,y,65,23,c,c)+text(x+32.5,y+15.5,t,11,"white",700,"middle");
+ const mid=(x,y,k)=>[x+7+(k%5)*14,y+7+Math.floor(k/5)*14];
+ function tile(x,y,a,k,hue,name){
+  let out=text(x,y-6,name,11,muted,700);
+  for(let i=0;i<25;i++){const [cx,cy]=mid(x,y,i),z=clamp(a[i]/(hue===r?1:1.65));
+   out+=rect(cx-6.5,cy-6.5,13,13,`color-mix(in srgb,${hue} ${9+z*69}%, #fbf8ef)`,i===k?hue:"none",i===k?2:0);
+  }
+  return out;
+ }
+ const movers=E("cbam-movers"),seek=E("cbam-seek"),marks=[0,17,36,53,68,85,100];let now=0,raf=0,running=false;
+ function token(id,value,from,to,t,c,visible){
+  let a=E(id);
+  if(!a){a=document.createElementNS(svgNS,"g");a.id=id;movers.append(a)}
+  if(a.dataset.v!==value){a.dataset.v=value;a.innerHTML=card(-31,-11,value,c)}
+  a.style.display=visible?"":"none";a.setAttribute("transform",`translate(${mix(from[0],to[0],t)} ${mix(from[1],to[1],t)})`);
+ }
+ function paint(){
+  const k=+E("cbam-site").value,bump=+E("cbam-spike").value,
+   x=Array.from({length:3},(_,c)=>Array.from({length:25},(_,i)=>+(.15+c*.22+((i*(7+c*2)+i%5*2+c*2)%17)/16+(i===0&&c===2?bump:0)).toFixed(4)));
+  const z=nnCBAM(x,5,5),probes=z.f.map(a=>a[k]),pcol=[35,130,225],fcol=[550,645,740];
+  const gateReady=now>=45,spReady=now>=71,end=now>=93;
+  let a=rect(7,5,842,165)+rect(7,183,842,165);
+  a+=text(24,29,"01  /  沿 H × W 池化",14,g,750)+text(328,29,"均值 / 最大值 → 共享 MLP → σ",13,g,650)
+   +text(550,29,"通道门控后 · 3 × 5 × 5",14,g,750);
+  a+=text(24,208,"02  /  沿 C 池化",14,r,750)+text(335,208,"双图叠成 2 × 5 × 5 → 7×7 → σ",13,r,650)+text(658,208,"原坐标逐通道乘同一空间权重",13,r,650);
+  for(let c=0;c<3;c++){
+   const v=pcol[c],j=fcol[c];
+   a+=tile(v,60,x[c],k,g,"输入 c"+(c+1))+tile(j,60,gateReady?z.f[c]:x[c],k,g,"c"+(c+1)+(gateReady?" 已乘权重":" 待门控"));
+   a+=text(v+35,150,`${fmt(z.avg[c])} / ${fmt(z.peak[c])}`,11,g,700,"middle");
+   a+=text(j+35,150,gateReady?`× ${fmt(z.mc[c],3)}`:"·",12,g,750,"middle");
+  }
+  a+=rect(321,48,200,80,"#edf0e5","#d4dfd0")
+   +text(421,69,"两路用同一组权重",12,g,700,"middle")+text(421,91,"MLP(avg) + MLP(max)",13,ink,650,"middle")
+   +text(421,111,now>=33?"σ → 3 × 1 × 1":"每个通道汇成两个数",11,muted,500,"middle");
+  a+=text(430,178,"F′  ↓  3 × 5 × 5",10,muted,650,"middle");
+  a+=tile(28,244,gateReady?z.mean:Array(25).fill(0),k,g,"跨通道均值")+tile(121,244,gateReady?z.max:Array(25).fill(0),k,g,"跨通道最大");
+  a+=rect(216,245,109,69,"#f3e7dc","#dfc6b2")+text(270,265,"同坐标两值",11,r,700,"middle")+text(270,286,now>=66?`${fmt(z.mean[k])} / ${fmt(z.max[k])}`:"合成两张图",12,ink,650,"middle")+text(270,304,"不是相加",10,muted,500,"middle");
+  a+=dash(325,280,422,280,r)+tile(429,244,spReady?z.ms:Array(25).fill(0),k,r,"空间门 1 × 5 × 5");
+  a+=text(374,272,"卷积",12,r,750,"middle")+text(374,301,"padding 3",10,muted,500,"middle");
+  a+=dash(502,280,635,280,r);
+  for(let c=0;c<3;c++){
+   const xx=[540,642,744][c],value=end?z.y[c][k]:probes[c];
+   a+=rect(xx,247,89,67,end?"#edf0e5":"#f5f0e6",line)
+    +text(xx+44.5,270,`c${c+1}${end?" / 输出":""}`,11,g,750,"middle")
+    +text(xx+44.5,297,gateReady?fmt(value,4):"·",16,ink,750,"middle");
+  }
+  a+=text(532,335,spReady?`位置 (${Math.floor(k/5)+1},${k%5+1})：各通道都 × ${fmt(z.ms[k],4)}`:"门控改变数值，不改变 H、W 或 C。",12,r,700);
+  E("cbam-art").innerHTML=a;
+  for(let c=0;c<3;c++){
+   token("cbam-stat-"+c,`${fmt(z.avg[c])} / ${fmt(z.peak[c])}`,[pcol[c]+35,145],[350+c*71,105],ease((now-2)/23),g,now>=2&&now<34);
+   token("cbam-chan-"+c,"×"+fmt(z.mc[c],3),[350+c*71,106],[fcol[c]+35,92],ease((now-28)/21),g,now>=28&&now<54);
+   token("cbam-fold-"+c,fmt(probes[c]),mid(fcol[c],60,k),[184+c*66,226],ease((now-48-c*2)/22),g,now>=48+c*2&&now<72);
+   token("cbam-space-"+c,"×"+fmt(z.ms[k],3),mid(429,244,k),[584+c*102,280],ease((now-73-c*2)/22),r,now>=73+c*2&&now<97);
+  }
+  const j=now<17?0:now<36?1:now<53?2:now<68?3:now<85?4:5;
+  E("cbam-phase").textContent=["压缩空间","共享权重","整张通道缩放","压缩通道","形成空间权重","逐格乘回"][j];
+  E("cbam-note").textContent=[
+   "每张 5×5 先汇成一个均值和一个最大值；把 c3 左上加一个尖峰，比较两种统计各变了多少。两路向量都含三个通道。",
+   "两条路不是两套 MLP。同一个 MLP 各跑一次，输出逐通道相加后过 sigmoid。接下来三枚绿块会把三个权重分别送到对应通道。",
+   `c3 的权重为 ${fmt(z.mc[2],4)}。同一张通道的 25 格都乘它；哪怕只改变一个输入角落，远处的值也可能随通道权重变。`,
+   "现在才把三张已经门控的图沿通道做均值、最大值。每个坐标恰好留下两个数，空间位置没有被压缩。",
+   "将两张图拼入 7×7 卷积，它用邻近坐标生成一张空间门。padding 3 保持 5×5；空间门不是对原输入计算的。",
+   `c3 在所选坐标：${fmt(x[2][k],4)} × ${fmt(z.mc[2],4)} × ${fmt(z.ms[k],4)} = ${fmt(z.y[2][k],4)}。每个位置的空间权重共享于所有输出通道，通道权重则是整张共享。`
+  ][j];
+  E("cbam-code").textContent=`import torch
+import torch.nn.functional as F
+x = torch.tensor(${JSON.stringify(x)}, dtype=torch.float64).reshape(1, 3, 5, 5)
+w1, w2 = x.new_tensor(${JSON.stringify(cbamW1)}), x.new_tensor(${JSON.stringify(cbamW2)})
+def shared_mlp(q):
+    return F.linear(F.relu(F.linear(q, w1)), w2)
+avg, peak = x.mean((2, 3)), x.amax((2, 3))
+mc = (shared_mlp(avg) + shared_mlp(peak)).sigmoid()[:, :, None, None]
+first = x * mc
+packed = torch.cat((first.mean(1, keepdim=True), first.amax(1, keepdim=True)), dim=1)
+kernel = x.new_tensor(${JSON.stringify(cbamK.map(v=>+v.toFixed(12)))}).reshape(1, 2, 7, 7)
+ms = F.conv2d(packed, kernel, x.new_tensor([-0.35]), padding=3).sigmoid()
+y = first * ms
+print(tuple(mc.shape), tuple(ms.shape), tuple(y.shape))
+print(y[0, 2, ${Math.floor(k/5)}, ${k%5}].item())`;
+ }
+ function go(v){now=Math.round(Math.min(100,Math.max(0,v)));seek.value=String(now);paint()}
+ function stop(){cancelAnimationFrame(raf);running=false;E("cbam-play").textContent=now===100?"重播":"连续播放"}
+ E("cbam-play").onclick=()=>{if(running){stop();return}if(now===100)go(0);if(matchMedia("(prefers-reduced-motion: reduce)").matches){go(100);stop();return}
+  const t0=performance.now(),from=now;running=true;E("cbam-play").textContent="暂停";
+  const tick=t=>{if(!running)return;go(from+(t-t0)/78);if(now===100)stop();else raf=requestAnimationFrame(tick)};raf=requestAnimationFrame(tick)};
+ seek.oninput=()=>{stop();go(+seek.value)};
+ E("cbam-prev").onclick=()=>{stop();go(marks.filter(x=>x<now).pop()??0)};
+ E("cbam-next").onclick=()=>{stop();go(marks.find(x=>x>now)??100)};
+ ["cbam-spike","cbam-site"].forEach(id=>E(id).onchange=()=>{stop();paint()});
+ go(0);
+}
+
 const asppKernel=[.08,.10,.08,.12,.24,.12,.08,.10,.08],
       asppMix=[.25,.2,-.15,.4,.3];
 function nnASPP(x,h,w,row,col,stretch){
@@ -12761,6 +12885,7 @@ function setupCnnStack(){
     '<details class="stack-code" id="cxb-detail"><summary>结构进阶 · ConvNeXt：从逐通道卷积到残差相加</summary><section class="epoch-panel" id="cxb-player"></section></details>'+
     '<details class="stack-code" id="mv3-detail"><summary>结构进阶 · MobileNetV3：远角像素如何改变通道门控</summary><section class="epoch-panel" id="mv3-player"></section></details>'+
     '<details class="stack-code" id="usg-detail"><summary>训练实验 · U-Net 式跳接：分割为什么需要原位置</summary><section class="epoch-panel" id="usg-player"></section></details>'+
+    '<details class="stack-code" id="cbam-detail"><summary>整网进阶 · CBAM：通道和空间为何分开加权？</summary><section id="cbam-player"></section></details>'+
     '<details class="stack-code" id="aspp-detail"><summary>整网进阶 · DeepLabv3：并行空洞金字塔怎么聚合上下文</summary><section id="aspp-player"></section></details>'+
     '<details class="stack-code" id="dice-detail"><summary>分割进阶 · BCE 与 Soft Dice：一个像素如何改变另一格的梯度</summary><section id="dice-player"></section></details>'+
     '<details class="stack-code" id="fpn-detail"><summary>结构进阶 · FPN：从粗到细传递的特征金字塔</summary><section class="epoch-panel" id="fpn-player"></section></details>'+
@@ -12851,6 +12976,7 @@ function setupCnnStack(){
   setupNNConvNeXtBlock();
   setupNNMobileV3();
   setupNNUNetSkip();
+  setupNNCBAM();
   setupNNASPP();
   setupNNDice();
   setupNNFPN();
@@ -22620,6 +22746,7 @@ const nnExperiments=[
  {key:"convnext-block",route:"cnn/stack",root:"cnn-stack",id:"cxb-detail",seek:"cxb-seek",opts:{scale:"cxb-scale",cell:"cxb-cell"},kind:"整网结构",title:"ConvNeXt 残差块：空间卷积与通道混合",tags:"ConvNeXt depthwise LayerNorm GELU LayerScale 空间 通道 残差"},
  {key:"mobilenet-v3",route:"cnn/stack",root:"cnn-stack",id:"mv3-detail",seek:"mv3-seek",opts:{stride:"mv3-stride",se:"mv3-se",far:"mv3-far"},kind:"整网结构",title:"MobileNetV3 倒残差与全图门控",tags:"MobileNetV3 SE hardswish depthwise stride 逐通道 门控 倒残差"},
  {key:"unet-skip-training",route:"cnn/stack",root:"cnn-stack",id:"usg-detail",seek:"usg-seek",opts:{sample:"usg-sample",view:"usg-view"},kind:"整网结构",title:"U-Net 式分割：高分辨率跳接的六轮训练",tags:"UNet U-Net segmentation 语义分割 跳接 concat 池化 上采样 六轮"},
+ {key:"cbam-two-gates",route:"cnn/stack",root:"cnn-stack",id:"cbam-detail",seek:"cbam-seek",opts:{spike:"cbam-spike",site:"cbam-site"},kind:"整网结构",title:"CBAM：沿空间和沿通道的两次门控",tags:"CBAM attention 通道注意力 空间注意力 mean max 池化 门控 共享 MLP"},
  {key:"aspp-scales",route:"cnn/stack",root:"cnn-stack",id:"aspp-detail",seek:"aspp-seek",opts:{site:"aspp-site",scale:"aspp-scale",branch:"aspp-branch",delta:"aspp-delta"},kind:"整网结构",title:"DeepLabv3：并行空洞金字塔与全图分支",tags:"ASPP 空洞 卷积 DeepLab 分割 拼接"} ,
  {key:"dice-coupling",route:"cnn/stack",root:"cnn-stack",id:"dice-detail",seek:"dice-seek",opts:{mask:"dice-mask",probe:"dice-probe",delta:"dice-delta",eps:"dice-eps"},kind:"前向 / 反传",title:"BCE 与 Soft Dice：谁会受另一个像素影响？",tags:"segmentation 分割 二值 BCE Dice loss 梯度 空掩码"},
  {key:"fpn-topdown",route:"cnn/stack",root:"cnn-stack",id:"fpn-detail",seek:"fpn-seek",opts:{size:"fpn-size",cell:"fpn-cell",delta:"fpn-delta"},kind:"整网结构",title:"FPN：粗图如何和侧路细图相加",tags:"FPN feature pyramid 检测 特征金字塔 横向相加 奇数尺寸 上采样"},
