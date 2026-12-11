@@ -12374,6 +12374,99 @@ function nnFPN(X,n,site){
  return {D,lat,copy:copies,M,P,innerGrad,inputGrad,mid,coarse,pieces};
 }
 globalThis.NNlabFPN=nnFPN;
+function nnDiceInput(mask){
+ const a=[.12,.23,.14,.09,.32,.76,.24,.17,.07,.21,.64,.19,.13,.08,.16,.10];
+ const picked=mask==="empty"?[]:mask==="dense"?[1,4,5,6,9,10]:[5,10];
+ return {z:a.map(p=>Math.log(p/(1-p))),y:a.map((_,i)=>+(picked.includes(i)))};
+}
+function nnDiceTrace(z,y,eps){
+ const p=z.map(x=>1/(1+Math.exp(-x)));
+ const ov=p.reduce((s,v,i)=>s+v*y[i],0), mass=p.reduce((s,v)=>s+v,0), truth=y.reduce((s,v)=>s+v,0);
+ const n=2*ov+eps,d=mass+truth+eps,b=z.map((x,i)=>Math.max(x,0)-x*y[i]+Math.log1p(Math.exp(-Math.abs(x))));
+ return {p,ov,mass,truth,n,d,b,bce:b.reduce((s,v)=>s+v,0)/p.length,dice:1-n/d,
+  bg:p.map((v,i)=>(v-y[i])/p.length), dg:p.map((v,i)=>(n-2*y[i]*d)/(d*d)*v*(1-v))};
+}
+globalThis.NNlabDice=nnDiceTrace;
+function setupNNDice(){
+ const E=id=>document.getElementById(id), host=E("dice-player");if(!host)return;
+ host.innerHTML=`<section class="tc-board" aria-labelledby="dice-title">
+ <header><div><span class="micro">CNN / SEGMENTATION LOSSES</span><h3 id="dice-title">只改右下角，另一格的梯度为什么会变？</h3></div><span id="dice-phase" class="phase-tag"></span></header>
+ <div class="tc-options"><label>掩码 <select id="dice-mask"><option value="sparse">2 个前景格</option><option value="dense">6 个前景格</option><option value="empty">全背景</option></select></label>
+ <label>观察格 <select id="dice-probe"><option value="fg">第 2 行 2 列</option><option value="bg">第 1 行 1 列</option></select></label>
+ <label>右下角 logit 增量 <select id="dice-delta"><option value="3">+3</option><option value="1">+1</option><option value="0">0 · 对照</option></select></label>
+ <label>平滑 ε <select id="dice-eps"><option value="0">0</option><option value="1">1 · 放大观察</option></select></label></div>
+ <svg id="dice-map" viewBox="0 0 860 315" style="display:block;width:100%;height:auto;max-height:315px;border:1px solid var(--line);border-radius:8px;background:#f7f5ee" role="img" aria-label="同一张概率图中，右下格只输送给 Dice 的全图分母；BCE 的观察格梯度保持不变">
+ <title>分割像素的两种梯度路径</title><g id="dice-drawing"></g></svg>
+ <p class="tc-calc" id="dice-note" style="min-height:3.4em"></p>
+ <div class="tc-controls"><button id="dice-prev" type="button">上一拍</button><button id="dice-play" class="primary" type="button">连续播放</button><button id="dice-next" type="button">下一拍</button><label>进度 <input id="dice-seek" type="range" min="0" max="100" step="1" value="0" aria-label="分割损失演示进度"></label></div>
+ </section><details class="sim-card"><summary>PyTorch 对照：梯度对 logit 求，不对阈值后的掩码求</summary><pre><code id="dice-code"></code></pre><p>本例逐张图、单前景类；Dice 分母不平方；BCE 是 16 个格子的均值。不训练模型；不把这个小图当作哪种损失更准确的证据。<a href="https://monai.readthedocs.io/en/stable/losses.html#diceloss">MONAI DiceLoss</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.BCEWithLogitsLoss.html">PyTorch BCEWithLogitsLoss</a></p></details>`;
+ const draws=E("dice-drawing"),seek=E("dice-seek"), reduced=matchMedia("(prefers-reduced-motion: reduce)"), clamp=x=>Math.max(0,Math.min(1,x)), interp=(a,b,t)=>a+(b-a)*t, ease=x=>{x=clamp(x);return x*x*(3-2*x)};
+ const fmt=(v,n=3)=>v.toFixed(n),moss="#355f4b",rust="#a55436",ink="#252820",soft="#686c60",line="#ddd6c9",paper="#fcfaf4";
+ const s=(tag,attr,body="")=>"<"+tag+" "+attr+">"+body+"</"+tag+">";
+ const t=(x,y,v,size=14,c=ink,w=400,anchor="start")=>s("text",`x="${x}" y="${y}" fill="${c}" font-size="${size}" font-weight="${w}" text-anchor="${anchor}"`,v);
+ const r=(x,y,w,h,fill=paper,stroke=line,sw=1,rad=4)=>s("rect",`x="${x}" y="${y}" width="${w}" height="${h}" rx="${rad}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"`);
+ const path=(d,c)=>s("path",`d="${d}" fill="none" stroke="${c}" stroke-width="1.4" stroke-dasharray="4 4" marker-end="url(#dc-${c===rust?"r":"g"})"`);
+ const bead=(id,x,y,label,c)=>s("g",`id="${id}" transform="translate(${x},${y})"`,r(-27,-10,54,20,c,c)+t(0,4,label,12,"#fff",700,"middle"));
+ let handle=0,playing=false,now=0;const marks=[0,27,58,82,100];
+ const stage=["01 / 原始预测","02 / 改一个角落","03 / 汇总全图","04 / 传回观察格","05 / 对照结果"];
+ function render(){
+  const mask=E("dice-mask").value, probe=E("dice-probe").value==="bg"?0:5,
+   delta=+E("dice-delta").value, eps=+E("dice-eps").value, {z,y}=nnDiceInput(mask),
+   a=nnDiceTrace(z,y,eps), zz=z.map((v,i)=>v+(i===15?delta:0)), b=nnDiceTrace(zz,y,eps);
+  const change=ease((now-6)/21), f=nnDiceTrace(z.map((v,i)=>i===15?interp(v,zz[i],change):v),y,eps),
+   mass=ease((now-28)/30),back=ease((now-61)/26),late=now>=86,
+   den=interp(a.d,b.d,mass), observe=interp(a.dg[probe],b.dg[probe],back);
+  let out='<defs><marker id="dc-g" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7Z" fill="#355f4b"/></marker><marker id="dc-r" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7Z" fill="#a55436"/></marker></defs>';
+  out+=r(6,8,287,296)+r(319,8,532,131)+r(319,151,532,153);
+  out+=t(26,34,"01  /  4 × 4 概率图",13,moss,700)+t(26,54,"绿色底 = 真值为 1；框 = 本轮观察",12,soft);
+  out+=t(346,34,"02  /  BCE · 逐像素",13,moss,700)+t(346,176,"03  /  SOFT DICE · 全图汇合",13,rust,700);
+  for(let i=0;i<16;i++){
+   let x=27+i%4*60, yy=72+Math.floor(i/4)*49, c=i===15?rust:i===probe?moss:line;
+   out+=r(x,yy,53,41,y[i]?"#e2ece1":paper,c,i===15||i===probe?2:1);
+   out+=t(x+26.5,yy+25,fmt(f.p[i],2),14,i===15?rust:ink,700,"middle");
+  }
+  const px=53.5+probe%4*60,py=92.5+Math.floor(probe/4)*49;
+  out+=path(`M${px+25} ${py+12} V${py+24} H309 V80 H352`,moss);
+  out+=path("M260 239.5 H356",rust)+path("M565 239.5 H646",rust);
+  out+=r(354,55,206,51,"#edf2e9")+t(366,74,"只读取观察格 (p − y) / 16",12,moss)+t(366,94,`p = ${fmt(a.p[probe])}   ·   y = ${y[probe]}`,13,moss,700);
+  out+=r(648,54,170,53)+t(663,74,"观察格梯度",12,soft)+t(663,95,fmt(a.bg[probe],6),16,moss,700);
+  out+=t(350,124,`全图 BCE：${fmt(a.bce)} → ${fmt(f.bce)}；局部梯度不变`,12,soft);
+  out+=t(353,199,`分子 2∑(p·y)+ε = ${fmt(b.n)}（不变）`,13,rust);
+  out+=r(356,219,209,46,"#f8ebe3")+t(367,238,"分母 ∑p + ∑y + ε",12,rust)+t(367,256,`${fmt(a.d)} → ${fmt(den)}`,15,rust,700);
+  out+=r(648,216,170,53)+t(663,236,"观察格梯度",12,soft)+t(663,258,`${fmt(observe,6)}`,16,rust,700);
+  out+=t(350,289,`全图 Dice loss：${fmt(a.dice)} → ${fmt(f.dice)}`,12,soft);
+  if(now>=28&&now<58)out+=bead("dice-mass-token",interp(250,440,mass),interp(239,211,mass),fmt(b.p[15]-a.p[15]),rust);
+  if(now>=61&&!late)out+=bead("dice-return-token",interp(545,725,back),interp(212,199,back),fmt(b.d),rust);
+  draws.innerHTML=out;
+  E("dice-phase").textContent=stage[now<8?0:now<28?1:now<61?2:now<87?3:4];
+  E("dice-note").textContent=now<8?"改变右下角的背景预测，观察另一格的损失梯度。":now<28?"只改右下角 logit。观察格自己的概率和标签始终不变。":now<61?"右下角真值为 0，因此不增加重叠分子；它的概率增量进入全图分母。":now<87?"Dice 的分子 N 和分母 D 共用于各像素。观察格的 logit 梯度是 (N − 2yD) / D² × p(1−p)。":mask==="empty"&&!eps?"全背景且 ε=0：分子恒为 0，Dice loss 为 1、梯度全为 0；BCE 仍可压低假阳性。":"改前 → 改后：BCE "+fmt(a.bg[probe],6)+" → "+fmt(b.bg[probe],6)+"；Dice "+fmt(a.dg[probe],6)+" → "+fmt(b.dg[probe],6)+"。";
+  E("dice-code").textContent=`import torch
+import torch.nn.functional as F
+p0 = torch.tensor([.12,.23,.14,.09,.32,.76,.24,.17,
+                   .07,.21,.64,.19,.13,.08,.16,.10], dtype=torch.float64)
+z0 = torch.logit(p0)
+target = torch.tensor(${JSON.stringify(y)}, dtype=torch.float64)
+for delta in (0, ${delta}):
+    z = z0.clone()
+    z[-1] += delta
+    z.requires_grad_()
+    p = z.sigmoid()
+    bce = F.binary_cross_entropy_with_logits(z, target)
+    dice = 1 - (2 * (p * target).sum() + ${eps}) / (p.sum() + target.sum() + ${eps})
+    print(delta, bce.item(), dice.item())
+    print(*(torch.autograd.grad(loss, z)[0][${probe}].item()
+            for loss in (bce, dice)))`;
+ }
+ function go(v){now=Math.round(Math.min(100,Math.max(0,v)));seek.value=String(now);render()}
+ function stop(){cancelAnimationFrame(handle);handle=0;playing=false;E("dice-play").textContent=now>=100?"重播":"连续播放"}
+ E("dice-play").onclick=()=>{if(playing){stop();return}if(now>=100)go(0);if(reduced.matches){go(100);stop();return}playing=true;E("dice-play").textContent="暂停";const start=performance.now(),from=now;
+  const tick=ms=>{if(!playing)return;go(from+(ms-start)/73);if(now===100)stop();else handle=requestAnimationFrame(tick)};handle=requestAnimationFrame(tick)};
+ seek.oninput=()=>{stop();go(+seek.value)};
+ E("dice-prev").onclick=()=>{stop();go(marks.filter(v=>v<now).pop()||0)};
+ E("dice-next").onclick=()=>{stop();go(marks.find(v=>v>now)??100)};
+ ["dice-mask","dice-probe","dice-delta","dice-eps"].forEach(id=>E(id).addEventListener("change",()=>{stop();render()}));
+ go(0);
+}
 function setupNNFPN(){
  const host=E('fpn-player'),fold=E('fpn-detail');if(!host||!fold)return;
  host.innerHTML=`<style>
@@ -12559,6 +12652,7 @@ function setupCnnStack(){
     '<details class="stack-code" id="cxb-detail"><summary>结构进阶 · ConvNeXt：从逐通道卷积到残差相加</summary><section class="epoch-panel" id="cxb-player"></section></details>'+
     '<details class="stack-code" id="mv3-detail"><summary>结构进阶 · MobileNetV3：远角像素如何改变通道门控</summary><section class="epoch-panel" id="mv3-player"></section></details>'+
     '<details class="stack-code" id="usg-detail"><summary>训练实验 · U-Net 式跳接：分割为什么需要原位置</summary><section class="epoch-panel" id="usg-player"></section></details>'+
+    '<details class="stack-code" id="dice-detail"><summary>分割进阶 · BCE 与 Soft Dice：一个像素如何改变另一格的梯度</summary><section id="dice-player"></section></details>'+
     '<details class="stack-code" id="fpn-detail"><summary>结构进阶 · FPN：从粗到细传递的特征金字塔</summary><section class="epoch-panel" id="fpn-player"></section></details>'+
     '<details class="stack-code" id="wnd-detail"><summary>权重实验 · Weight Norm：长度和方向如何分开更新？</summary><section class="epoch-panel" id="wnd-player"></section></details>'+
     '<details class="stack-code" id="glu-detail"><summary>门控实验 · GLU：四通道如何拆成内容与门？</summary><section class="epoch-panel" id="glu-player"></section></details>'+
@@ -12647,6 +12741,7 @@ function setupCnnStack(){
   setupNNConvNeXtBlock();
   setupNNMobileV3();
   setupNNUNetSkip();
+  setupNNDice();
   setupNNFPN();
   setupNNWeightDirection();
   setupNNGatedSplit();
@@ -22414,6 +22509,7 @@ const nnExperiments=[
  {key:"convnext-block",route:"cnn/stack",root:"cnn-stack",id:"cxb-detail",seek:"cxb-seek",opts:{scale:"cxb-scale",cell:"cxb-cell"},kind:"整网结构",title:"ConvNeXt 残差块：空间卷积与通道混合",tags:"ConvNeXt depthwise LayerNorm GELU LayerScale 空间 通道 残差"},
  {key:"mobilenet-v3",route:"cnn/stack",root:"cnn-stack",id:"mv3-detail",seek:"mv3-seek",opts:{stride:"mv3-stride",se:"mv3-se",far:"mv3-far"},kind:"整网结构",title:"MobileNetV3 倒残差与全图门控",tags:"MobileNetV3 SE hardswish depthwise stride 逐通道 门控 倒残差"},
  {key:"unet-skip-training",route:"cnn/stack",root:"cnn-stack",id:"usg-detail",seek:"usg-seek",opts:{sample:"usg-sample",view:"usg-view"},kind:"整网结构",title:"U-Net 式分割：高分辨率跳接的六轮训练",tags:"UNet U-Net segmentation 语义分割 跳接 concat 池化 上采样 六轮"},
+ {key:"dice-coupling",route:"cnn/stack",root:"cnn-stack",id:"dice-detail",seek:"dice-seek",opts:{mask:"dice-mask",probe:"dice-probe",delta:"dice-delta",eps:"dice-eps"},kind:"前向 / 反传",title:"BCE 与 Soft Dice：谁会受另一个像素影响？",tags:"segmentation 分割 二值 BCE Dice loss 梯度 空掩码"},
  {key:"fpn-topdown",route:"cnn/stack",root:"cnn-stack",id:"fpn-detail",seek:"fpn-seek",opts:{size:"fpn-size",cell:"fpn-cell",delta:"fpn-delta"},kind:"整网结构",title:"FPN：粗图如何和侧路细图相加",tags:"FPN feature pyramid 检测 特征金字塔 横向相加 奇数尺寸 上采样"},
  {key:"weight-direction",route:"cnn/stack",root:"cnn-stack",id:"wnd-detail",seek:"wnd-seek",opts:{scale:"wnd-scale",source:"wnd-source"},kind:"权重实验",title:"Weight Norm：长度支路与切向梯度",tags:"weight normalization weight_norm 重参数化 长度 方向 径向 切向 投影"},
  {key:"gated-split",route:"cnn/stack",root:"cnn-stack",id:"glu-detail",seek:"glu-seek",opts:{kind:"glu-kind",gate:"glu-gate"},kind:"门控实验",title:"GLU 与 SwiGLU：拆分、配对和两条梯度",tags:"GLU SwiGLU gated linear SiLU sigmoid 门控 通道 切分 饱和"},
