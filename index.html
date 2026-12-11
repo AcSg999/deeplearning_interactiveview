@@ -6024,33 +6024,35 @@ function setupDeformOffset(){
   t=v;seek.value=Math.floor(v);
   const id=+G("map").value,j=+G("offset").value,near=+G("mode").value;
   const image=images[id],d=offsets[j],ans=out[id].runs[j][near],base=out[id].base;
-  const p=[2+d[0],2+d[1]],r=[Math.floor(p[0]),Math.floor(p[1])],a=p[0]-r[0],b=p[1]-r[1];
+  const progress=cap(t/23),p=d.map(delta=>2+delta*progress);
+  const r=p.map(Math.floor),a=p[0]-r[0],b=p[1]-r[1];
   const stableRound=f=>Math.floor(f)+((f-Math.floor(f)>.5||f%2===1.5)?1:0);
   const q=near?p.map(stableRound):p,crt=[[0,0],[1,0],[0,1],[1,1]];
   const g=[(1-a)*(1-b),a*(1-b),(1-a)*b,a*b];
   const cells=near?[[...q,1]]:crt.map(([x,y],i)=>[r[0]+x,r[1]+y,g[i]]);
   const part=(x,y)=>image[y][x],x=22,y=83,D=36,mid=(x,y)=>[22+D*(x+.5),83+D*(y+.5)];
+  const live=cells.reduce((sum,[u,v,m])=>sum+part(u,v)*m,0),centerWeight=weights[1][1];
+  const draft=base.value+(live-base.sample[4])*centerWeight;
   const P=Math.min(4,t<23?0:t<47?1:t<72?2:t<100?3:4);
   G("stage").textContent=["01 / 移动采样点","02 / 汇合邻格","03 / 加权到输出","04 / 梯度回到坐标","05 / 静态复核"][P];
   let s=T(22,30,"01 / 5×5 输入与采样位置",16)+T(287,30,"02 / 中心采样点如何取值",16)+T(647,30,"03 / 卷积输出与反传",16);
   s+=L(255,13,255,265)+L(620,13,620,265);
-  s+=T(x,62,`原位置 (2,2) · Δx ${fmt(d[0])} / Δy ${fmt(d[1])}`,11,gray);
-  const picked=new Set(cells.map(([x,y])=>x+','+y));
+  s+=T(x,62,`当前坐标 (${fmt(p[0])}, ${fmt(p[1])})`,11,gray);
   image.forEach((row,i)=>row.forEach((z,j)=>{
-   const x1=x+D*j,y1=y+D*i,focus=picked.has(j+','+i)&&t>=23,form=focus?teal:line;
+   const x1=x+D*j,y1=y+D*i,focus=cells.some(([u,v,m])=>u===j&&v===i&&m>0),form=focus?teal:line;
    s+=R(x1,y1,D-1,D-1,focus?"#d4e3d7":pale,`stroke="${form}" stroke-width="${focus?1.2:.5}"`);
    s+=T(x1+D/2,y1+20,z,13,ink,midd+' '+mono);
    if(i>=1&&i<=3&&j>=1&&j<=3&&(i!==2||j!==2))s+=C(x1+5,y1+5,2,gold);
   }));
-  const orig=mid(2,2),request=mid(mix(2,p[0],t/23),mix(2,p[1],t/23)),sample=mid(...q);
+  const orig=mid(2,2),request=mid(...p),sample=mid(...q);
   s+=L(...orig,...request,gold,'stroke-width="2"')+C(...orig,4,'none',`stroke="${gold}"`);
   s+=`<g data-df-site="center" transform="translate(${request[0]} ${request[1]})">${C(0,0,4,teal,'stroke="#f6f6ec" stroke-width="1.5"')}</g>`;
-  if(near&&t>=23)s+=L(...request,...sample,teal,'stroke-dasharray="3 3"')+C(...sample,4,gold);
+  if(near)s+=L(...request,...sample,teal,'stroke-dasharray="3 3"')+C(...sample,7,'none',`stroke="${gold}" stroke-width="1.8"`);
   const kx=506,ky=169;
   s+=T(287,63,near?"最近邻：只取落入的那一格":"双线性：四个邻格按距离分配权重",12,gray);
   cells.forEach(([u,v,m],k)=>{
    const Y=96+k*32,V=part(u,v);
-   s+=T(287,Y,`(${u},${v}) ${V} × ${fmt(m)} = ${fmt(V*m)}`,11,ink,mono);
+   s+=T(287,Y,`(${u},${v}) ${V} × ${fmt(m)} = ${fmt(V*m)}`,11,m>0?ink:gray,mono+` data-df-cell="${u},${v}" data-weight="${m}"`);
    s+=L(438,Y-4,kx-15,ky,teal,'stroke-opacity=".29"');
    if(t>23&&t<47){
     const [a,b]=mid(u,v),f=(t-23)/24;
@@ -6058,11 +6060,11 @@ function setupDeformOffset(){
     s+=`<g data-df-token="${k}" transform="translate(${xx} ${yy})">${R(-15,-10,30,19,teal,'rx="3"')}${T(0,4,fmt(V*m),9,white,midd+' '+mono)}</g>`;
    }
   });
-  s+=R(469,156,76,27,t>=47?teal:pale,'rx="4"')+T(507,174,t>=47?fmt(ans.sample[4]):"等待取样",12,t>=47?white:gray,midd);
+  s+=R(469,156,76,27,t>=47?teal:pale,'rx="4"')+T(507,174,fmt(live),12,t>=47?white:ink,midd+' '+mono+` data-df-sample="${live}"`);
   s+=T(287,220,"8 个普通点不动；中心采样值再乘 W[1,1] = 1.25。",11,gray);
-  s+=T(287,241,`中心贡献：${t>=47?fmt(ans.sample[4])+' × 1.25 = '+fmt(ans.sample[4]*weights[1][1]):'—'}`,12,teal);
+  s+=T(287,241,`中心贡献：${fmt(live)} × 1.25 = ${fmt(live*centerWeight)}`,12,teal);
   s+=T(647,64,`固定规则采样：y = ${fmt(base.value)}`,12,gray);
-  s+=R(647,77,233,43,t>=72?"#d6e5d8":pale,'rx="4"')+T(659,104,`移动后的输出：${t>=72?fmt(ans.value):'—'}`,15,teal);
+  s+=R(647,77,233,43,t>=72?"#d6e5d8":pale,'rx="4"')+T(659,104,`${t>=72?'确认输出':'跟随采样点预览'}：${fmt(t>=72?ans.value:draft)}`,15,teal,`data-df-live-output="${t>=72?ans.value:draft}"`);
   s+=T(647,155,"反传种子 ∂L/∂y = 1",11,gray);
   s+=T(647,179,`∂L/∂Δx = ${t>=89?fmt(ans.offsetGrad[0]):'—'}`,13)+T(647,202,`∂L/∂Δy = ${t>=89?fmt(ans.offsetGrad[1]):'—'}`,13);
   if(t>=47&&t<72){
@@ -6076,7 +6078,7 @@ function setupDeformOffset(){
   s+=R(22,269,858,31,'#e5dfd3','rx="3"');
   s+=T(34,289,t>=91?`该中心采样值对像素的梯度增量：${cells.map(([x,y,m])=>`(${x},${y}) → ${fmt(m*weights[1][1])}`).join('  ·  ')}（其余 8 个核格的梯度另加）`:"本例只偏移第 5 个核格。其余 8 个点及卷积权重完全不动。",11,gray);
   svg.innerHTML=s;
-  G("note").textContent=t<23?"固定卷积的 3×3 核格是整数坐标。这里橙点不动，只有中心一个点换了采样位置。":
+  G("note").textContent=t<23?(near?"绿点移动时，金圈标出实际读到的格子。跨过舍入分界才会换格。":"绿点位置、邻格权重和输出预览同步更新。只有中心采样点移动，其他 8 个点不动。"):
    t<47?(near?"最近邻把坐标舍入，微小移动不改变读到的值。":"坐标在格子之间，四格的贡献随距离变化；数值沿线汇成一个采样值。"):
    t<72?"中心读到的是一项，还要乘原有核权重，然后跟另八项相加。移动采样和换权重是两回事。":
    near?"PyTorch 最近邻反传给坐标的是 0；数学上，选格跳变的分界不可微。切回双线性比较。":
