@@ -11494,6 +11494,89 @@ print(layer.weight, torch.linalg.svdvals(T)[0])`;
  b.onclick=()=>{if(raf){stop();return}if(matchMedia('(prefers-reduced-motion: reduce)').matches){u=100;draw();stop();return}if(u>=100)u=0;b.textContent='暂停';b.setAttribute('aria-pressed','true');raf=requestAnimationFrame(tick);};
  s.oninput=()=>{stop();u=+s.value;draw();};for(const k of ['kernel','size'])$(k).onchange=draw;draw();
 }
+function nnDepthRank(x=[1,-1],mult=1,W=[[1,0],[0,1]],g=[1,-1]){
+ const root=Math.SQRT1_2,D=[[root,root],[root,-root]].slice(0,mult);
+ const dot=(a,b)=>a.reduce((s,v,j)=>s+v*b[j],0),P=W.map(w=>D.map(d=>dot(w,d)));
+ const E=P.map(p=>[0,1].map(j=>p.reduce((s,v,k)=>s+v*D[k][j],0)));
+ const h=D.map(d=>dot(d,x)),y=P.map(p=>dot(p,h)),ref=W.map(w=>dot(w,x));
+ const hgrad=D.map((_,j)=>dot(g,P.map(p=>p[j]))),xgrad=[0,1].map(j=>dot(hgrad,D.map(d=>d[j])));
+ return {D,P,E,h,y,ref,hgrad,xgrad,refgrad:[0,1].map(j=>dot(g,W.map(w=>w[j]))),
+   det:E[0][0]*E[1][1]-E[0][1]*E[1][0],
+   err:Math.hypot(...W.flatMap((row,i)=>row.map((v,j)=>v-E[i][j])))};
+}
+globalThis.NNlabDepthRank=nnDepthRank;
+function setupNNDepthRank(){
+ const h=E('dwr-player'),fold=E('dwr-detail');if(!h||!fold)return;
+ h.innerHTML=`<style>#dwr-player{padding:13px 16px;scroll-margin-top:63px}#dwr-player h3{margin:4px 0}#dwr-board{display:block;width:100%;max-width:920px;margin:9px auto;border:1px solid var(--line);border-radius:6px;font-variant-numeric:tabular-nums}#dwr-seek{width:min(66%,490px);accent-color:#557d69;vertical-align:middle}</style>
+ <h3>门一窄，两种局部变化就分不开了</h3>
+ <p class="epoch-note">一个输入通道的两格窗口，普通卷积的输出 A 读左格、B 读右格。下面用固定的空间核比较深度倍数 1 与 2；没有偏置或激活，专看线性结构的限制。</p>
+ <div class="epoch-control"><button id="dwr-play" class="btn" type="button">播放前向与反传</button>
+ <label>每个输入通道的空间核 <select id="dwr-mult"><option value="1">1 个：和方向</option><option value="2">2 个：和、差方向</option></select></label>
+ <label>窗口 <select id="dwr-input"><option value="0">[1, −1] · 一正一负</option><option value="1">[1, 0] · 左侧脉冲</option><option value="2">[0, 1] · 右侧脉冲</option><option value="3">[1, 1] · 同方向</option></select></label></div>
+ <svg id="dwr-board" viewBox="0 0 876 319" role="img" aria-label="输入两格经一或两个空间方向，中间量再混合到两个输出；随后显示反向梯度"></svg>
+ <label for="dwr-seek">过程 </label><input id="dwr-seek" type="range" min="0" max="100" value="0"><p class="epoch-note" id="dwr-note"></p>
+ <details><summary>PyTorch：Conv1d 拆分与梯度复现</summary><pre><code id="dwr-code"></code></pre></details>
+ <p class="epoch-note"><a href="https://arxiv.org/abs/1704.04861" target="_blank" rel="noopener">MobileNets 原论文</a>的深度可分结构先做各通道空间滤波，再用 1×1 混通道。每个输入通道独立看，等效空间权重矩阵的秩 ≤ 深度倍数；不代表加了非线性或堆了多层的整个网络都有相同限制。</p>`;
+ const $=k=>h.querySelector('#dwr-'+k),seek=$('seek'),b=$('play'),svg=$('board'),inputs=[[1,-1],[1,0],[0,1],[1,1]];
+ const tt=(x,y,t,col='#332d23',n=14,a='start')=>`<text x="${x}" y="${y}" fill="${col}" font-size="${n}" text-anchor="${a}">${t}</text>`;
+ const bb=(x,y,w,h,c,edge='#b9ad9b')=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="5" fill="${c}" stroke="${edge}"/>`;
+ const ff=v=>(Math.abs(v)<1e-10?0:v).toFixed(3),vect=x=>'['+x.map(ff).join(', ')+']';
+ const ease=(t,lo,hi)=>(t=Math.max(0,Math.min(1,(t-lo)/(hi-lo))),t*t*(3-2*t));
+ let u=0,raf=0,last=0;
+ function draw(){
+  seek.value=Math.round(u);
+  const mult=+$('mult').value,x=inputs[+$('input').value],T=u/100,q=nnDepthRank(x,mult),Y=[108,180];
+  const colors=['#9a593c','#447867'],pale=['#eed6c1','#d7e9db'];
+  const node=(xx,yy,title,val,fill)=>bb(xx-53,yy-30,106,58,fill)+tt(xx,yy-9,title,'#564735',12,'middle')+tt(xx,yy+14,val,'#302617',16,'middle');
+  const line=(ax,ay,bx,by,c)=>`<path d="M${ax} ${ay} C${ax+47} ${ay},${bx-48} ${by},${bx} ${by}" fill="none" stroke="${c}" stroke-opacity=".42"/>`;
+  const moving=(id,ax,ay,bx,by,k,val,f)=>{
+   const m=1-f,xx=ax*m+bx*f,yy=ay*m+by*f;
+   return `<g data-dwr-token="${id}" transform="translate(${xx} ${yy})">${bb(-23,-9,46,22,pale[k],colors[k])}${tt(0,6,ff(val),colors[k],11,'middle')}</g>`;
+  };
+  let t='<rect width="876" height="319" fill="#f6efe4"/>'+
+    tt(25,27,'01  /  空间窗口')+tt(250,27,'02  /  各空间方向')+tt(512,27,'03  /  1×1 混合')+tt(727,27,'普通卷积','#5b6355')+
+    '<path d="M24 43 H851 M687 55 V216 M24 229 H851" fill="none" stroke="#bfb4a3"/>';
+  for(let k=0;k<mult;k++)for(let j=0;j<2;j++)t+=line(132,Y[j],286,Y[k],colors[j]);
+  for(let j=0;j<2;j++)for(let k=0;k<mult;k++)t+=line(394,Y[k],541,Y[j],colors[k]);
+  for(let j=0;j<2;j++){
+   t+=node(78,Y[j],j?'右格':'左格',ff(x[j]),'#fcf6ec');
+   t+=node(594,Y[j],j?'输出 B':'输出 A',T>=.68?ff(q.y[j]):'·','#dbe8de');
+   t+=node(783,Y[j],j?'目标 B':'目标 A',ff(q.ref[j]),'#eeebdc');
+  }
+  for(let k=0;k<2;k++)t+=node(340,Y[k],k?'差方向':'和方向',k>=mult?'未保留':T>=.37?ff(q.h[k]):'·',k>=mult?'#eee8de':pale[k]);
+  if(T<.38){
+   for(let k=0;k<mult;k++)for(let j=0;j<2;j++)t+=moving('in'+j+k,140,Y[j],283,Y[k]+(j?9:-9),j,q.D[k][j]*x[j],ease(T,.05+.036*j,.36));
+  }else if(T<.70){
+   for(let j=0;j<2;j++)for(let k=0;k<mult;k++)t+=moving('mix'+k+j,405,Y[k],538,Y[j]+(k?9:-9),k,q.P[j][k]*q.h[k],ease(T,.40+.023*j,.68));
+  }else if(T<.96){
+   for(let k=0;k<mult;k++){
+    if(T<.89){
+     for(let j=0;j<2;j++)t+=moving('back'+j+k,535,Y[j],400,Y[k]+(j?10:-10),j,(j?-1:1)*q.P[j][k],ease(T,.72,.882));
+    }else t+=moving('merged'+k,400,Y[k],390,Y[k],k,q.hgrad[k],ease(T,.89,.96));
+   }
+  }
+  t+=tt(25,254,'等效 A '+vect(q.E[0])+'　B '+vect(q.E[1]),'#72503a')+
+     tt(842,254,'核矩阵秩 '+mult+' / 2','#447867',15,'end')+
+     tt(25,287,T>=.96?'若损失 L = A − B，回到输入的梯度：'+vect(q.xgrad)+'　｜　普通卷积：'+vect(q.refgrad):
+     T>=.70?'反传：上游 A 给 +1，B 给 −1；先在中间方向合并':'把每一笔乘积移动到它实际汇入的位置。','#447867',14);
+  svg.innerHTML=t;
+  $('note').textContent=mult===1?'只有一个中间值，两组等效核必定成比例。这里 A、B 同取平均，L = A − B 的两股梯度在唯一的中间值上抵消。':'保留和与差两个独立方向，1×1 可以重新拼回左右格。这里完整复现普通卷积和它传回的输入梯度。';
+  $('code').textContent=`import torch
+import torch.nn.functional as F
+
+dtype = torch.float64
+x = torch.tensor([[[${x.join(', ')}]]], dtype=dtype, requires_grad=True)
+D = torch.tensor(${JSON.stringify(q.D)}, dtype=dtype).unsqueeze(1)
+P = torch.tensor(${JSON.stringify(q.P)}, dtype=dtype).unsqueeze(-1)
+y = F.conv1d(F.conv1d(x, D), P)
+(y[0, 0, 0] - y[0, 1, 0]).backward()
+print(y.flatten(), x.grad.flatten())`;
+ }
+ function stop(){cancelAnimationFrame(raf);raf=0;last=0;b.setAttribute('aria-pressed','false');b.textContent=u>=100?'重播':'播放前向与反传';}
+ function tick(t){if(!h.isConnected||!fold.open){stop();return}const dt=last?Math.min(65,t-last):0;last=t;u=Math.min(100,u+dt/48);draw();if(u<100)raf=requestAnimationFrame(tick);else stop();}
+ b.onclick=()=>{if(raf){stop();return}if(matchMedia('(prefers-reduced-motion: reduce)').matches){u=100;draw();stop();return}if(u>=100)u=0;b.textContent='暂停';b.setAttribute('aria-pressed','true');raf=requestAnimationFrame(tick);};
+ seek.oninput=()=>{stop();u=+seek.value;draw();};$('input').onchange=$('mult').onchange=draw;draw();
+}
 function setupFusionBoundary(){
  const host=E('fb-player'),fold=E('fb-detail'),G=k=>E('fb-'+k);
  host.innerHTML=`<style>#fb-player{padding:12px;scroll-margin-top:68px}#fb-player h3{margin:0}
@@ -11574,6 +11657,7 @@ function setupCnnStack(){
     '<p class="stack-note">青绿色框是理论感受野：网络结构允许读取的位置。实际影响只可能沿池化选中的位置、激活的 ReLU 和非零权重传播；不是框里的格子都参与同一个输出。</p></section>'+
     '<details class="stack-code" id="wq-detail"><summary>部署实验 · INT8 权重：共享尺度和逐通道尺度</summary><section class="epoch-panel" id="wq-player"></section></details>'+
     '<details class="stack-code" id="wst-detail"><summary>卷积核实验 · 给每个权重加同一个数，结果会变吗？</summary><section class="epoch-panel" id="wst-player"></section></details>'+
+    '<details class="stack-code" id="dwr-detail"><summary>卷积结构 · 深度可分少了什么？两个方向能同时学出来吗？</summary><section class="epoch-panel" id="dwr-player"></section></details>'+
     '<details class="stack-code" id="sns-detail"><summary>谱归一化 · 每个窗口增益 ≤1，整层也 ≤1 吗？</summary><section class="epoch-panel" id="sns-player"></section></details>'+
     '<details class="stack-code" id="fb-detail"><summary>层叠实验 · 两层卷积合成一个核，边缘为何会变？</summary><section class="epoch-panel" id="fb-player"></section></details>'+
     '<details class="stack-code" id="az-detail"><summary>部署实验 · 激活量化：为什么不能直接用整数 0 补边？</summary><section class="epoch-panel" id="az-player"></section></details>'+
@@ -11652,6 +11736,7 @@ function setupCnnStack(){
     render:paint,label:i=>stackLayers[reverse?3-i:i].name,interval:1350,onStart:()=>framePlayback(host.querySelector(".cnn-stack-sheet")),onPause:()=>E("stack-packets").replaceChildren()});
   const dropout=setupDropoutGate(),weightQuant=setupWeightQuant(),activationZero=setupActivationZero(),fusionBoundary=setupFusionBoundary();
   setupNNWS();
+  setupNNDepthRank();
   setupNNSpectral();
   setupReceptiveWeights(host);
   E("lens-head").onclick=()=>{timeline.pause();dropout.pause();weightQuant.pause();activationZero.pause();fusionBoundary.pause();setupCnnHead();E("lens-head").focus()};
@@ -21409,6 +21494,7 @@ const nnExperiments=[
  {key:"weight-int8",route:"cnn/stack",root:"cnn-stack",id:"wq-detail",seek:"wq-seek",opts:{size:"wq-size",pos:"wq-pos"},kind:"部署实验",title:"INT8 权重怎样让小卷积核归零",tags:"量化 权重量化 int8 quantization 逐通道 共享尺度 fake quant"},
  {key:"activation-zero-point",route:"cnn/stack",root:"cnn-stack",id:"az-detail",seek:"az-seek",opts:{range:"az-range",pos:"az-pos"},kind:"部署实验",title:"激活量化的零点与卷积补边",tags:"量化 激活量化 零点 补零 zero point padding uint8 quantization 仿射"},
  {key:"ws-shift",route:"cnn/stack",root:"cnn-stack",id:"wst-detail",seek:"wst-seek",opts:{mode:"wst-mode",input:"wst-input",filter:"wst-filter"},kind:"卷积实验",title:"WS：卷积核整体平移，输出为何不变",tags:"weight standardization 权重标准化 卷积核 梯度 标准差"},
+ {key:"depth-rank",route:"cnn/stack",root:"cnn-stack",id:"dwr-detail",seek:"dwr-seek",opts:{mult:"dwr-mult",input:"dwr-input"},kind:"卷积实验",title:"深度可分卷积：从一个局部方向到两个",tags:"MobileNet depthwise multiplier 深度可分 秩 卷积核"},
  {key:"spectral-conv",route:"cnn/stack",root:"cnn-stack",id:"sns-detail",seek:"sns-seek",opts:{kernel:"sns-kernel",size:"sns-size"},kind:"卷积实验",title:"卷积谱归一化：单个滑窗不等于整层",tags:"spectral normalization 谱归一化 滑窗 重叠 奇异值"},
  {key:"conv-fusion-boundary",route:"cnn/stack",root:"cnn-stack",id:"fb-detail",seek:"fb-seek",opts:{sample:"fb-sample",pos:"fb-pos"},kind:"部署实验",title:"两层卷积核合并时的边界误差",tags:"卷积核合并 等效核 层间裁切 padding kernel fusion boundary"},
  {key:"lrn-competition",route:"cnn/stack",root:"cnn-stack",id:"lrn-detail",seek:"lrn-seek",open:"lens-pool",opts:{size:"lrn-size",site:"lrn-site",gain:"lrn-gain"},kind:"归一化实验",title:"LRN：相邻通道怎样影响输出？",tags:"LRN local response norm 跨通道 AlexNet 归一化 邻域 平方和"},
