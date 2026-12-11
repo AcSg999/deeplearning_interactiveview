@@ -9743,6 +9743,77 @@ function setupMaxTie(){
  for(const k of ['mode','up'])G(k).onchange=()=>go(t);fold.addEventListener('toggle',()=>{if(!fold.open)stop()});paint(0);
  return {pause:stop};
 }
+const lrnSample=[[1,3],[3,2],[-2,2],[.4,4],[2,1]];
+function lrnMechanism(input=lrnSample, size=3,site=0,channel=1,delta=0,alpha=.45,beta=.75,k=1){
+ const x=input.map(r=>r.slice());x[2][0]+=delta;
+ const valid=i=>i>=0&&i<x.length;
+ const R=(c,p)=>{
+  const indices=Array.from({length:size},(_,i)=>c+i-Math.floor(size/2));
+  const terms=indices.map(i=>valid(i)?x[i][p]**2:0),den=k+alpha*terms.reduce((a,b)=>a+b,0)/size, z=x[c][p]*den**(-beta);
+  return {c,p,indices,terms,den,z};
+ };
+ const output=x.map((v,c)=>v.map((_,p)=>R(c,p).z)),r=R(channel,site);
+ const grad=x.map((r0,c)=>r0.map((_,p)=>p===site?(c===channel?r.den**(-beta):0)-
+  (r.indices.includes(c)?2*alpha*beta*x[channel][p]*x[c][p]*r.den**(-beta-1)/size:0):0));
+ return {x,output,r,grad};
+}
+globalThis.NNlabLocalResponse=lrnMechanism;
+function setupNNLocalNorm(){
+ const h=E('lrn-player');if(!h)return;
+ h.innerHTML=`<style>#lrn-player{padding:13px 15px;scroll-margin-top:54px}#lrn-player h3{margin:4px 0}#lrn-board{display:block;width:100%;max-width:874px;margin:10px auto;border:1px solid var(--line);border-radius:6px;font-variant-numeric:tabular-nums}#lrn-player details{margin-top:8px}</style>
+ <h3>只动 A 点的 C₂，为什么另一个通道变了？</h3>
+ <p class="epoch-note">LRN 在同一空间位置读相邻通道的平方和，生成当前值的分母。A、B 是两个不同位置，不会互相参与；这里不缩小特征图，也不是靠 batch 统计。</p>
+ <div class="epoch-control"><button id="lrn-play" type="button" class="btn">播放完整过程</button>
+ <label>窗口 <select id="lrn-size"><option>3</option><option>5</option></select></label>
+ <label>观察 <select id="lrn-site"><option value="0">A · C₁</option><option value="1">B · C₁</option><option value="2">A · 边缘 C₀</option></select></label>
+ <label>A 点的 C₂ <select id="lrn-gain"><option value="-3">−5</option><option value="0" selected>−2</option><option value="2">0</option></select></label></div>
+ <svg id="lrn-board" viewBox="0 0 840 346" role="img" aria-label="通道激活进入同一位置的归一化窗口"></svg>
+ <label for="lrn-seek">进度 </label><input id="lrn-seek" type="range" min="0" max="100" value="0"><p id="lrn-caption" class="epoch-note"></p>
+ <details><summary>用 PyTorch 核对当前输出和梯度</summary><pre><code id="lrn-code"></code></pre></details>
+ <p class="epoch-note"><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.LocalResponseNorm.html" target="_blank" rel="noopener">PyTorch LocalResponseNorm</a> · α=.45，β=.75，k=1；这是一个前向与反向实验，不训练。</p>`;
+ const $=id=>h.querySelector('#lrn-'+id),v=$('seek'),b=$('play'),board=$('board'),fold=E('lrn-detail');
+ const text=(x,y,s,o='#2c2621',n=15)=>`<text x="${x}" y="${y}" font-size="${n}" fill="${o}">${s}</text>`;
+ const box=(x,y,w,z,c='#ece2d4',s='#afa597')=>`<rect x="${x}" y="${y}" width="${w}" height="${z}" rx="5" fill="${c}" stroke="${s}"/>`;
+ const f=x=>(Math.abs(x)<1e-9?0:x).toFixed(3),sec=[0,1,0],ch=[1,1,0];let frame=0,run=0,last=0;
+ function draw(){
+  const k=+$('site').value,site=sec[k],c=ch[k],n=+$('size').value,g=+$('gain').value;
+  const d=lrnMechanism(lrnSample,n,site,c,g),before=lrnMechanism(lrnSample,n,site,c,0),r=d.r,t=frame/100;
+  const ease=(p,a,z)=>{const u=Math.max(0,Math.min(1,(p-a)/(z-a)));return u*u*(3-2*u);};
+  const flow=ease(t,.12,.56),finish=ease(t,.64,.92);
+  const lerp=(a,b,p)=>a+(b-a)*p;
+  const x1=p=>110+82*p,y1=j=>68+39*j,x2=i=>338+76*i;
+  let s=`<rect width="840" height="346" fill="#f5eee3"/>`;
+  s+=text(26,29,'01 / 输入：两个空间位置')+text(330,29,'02 / 窗口平方和（只选一个位置）');
+  ['A','B'].forEach((letter,j)=>{s+=text(x1(j)+22,53,letter);});
+  for(let j=0;j<5;j++){
+   s+=text(40,y1(j)+19,'C'+j);
+   for(let p=0;p<2;p++){
+    const h0=p===site&&r.indices.includes(j),x=x1(p),y=y1(j);
+    s+=box(x,y,62,27,h0?'#f0cdad':'#f9f4ed')+text(x+14,y+19,d.x[j][p]);
+   }
+  }
+  s+=box(318,56,403,68,'#f9f5eb')+box(318,146,403,55,'#ebe0d1')+text(335,172,'分母 = (1 + .45 × 平方和 ÷ '+n+') ^ .75');
+  s+=text(337,192,t>.55?'数值 '+f(r.den**.75):'等平方项进入窗口…','#8a3f2b',13);
+  s+=box(318,221,403,85,'#dfede5','#9aada4')+text(335,248,'03 / '+(site?'B':'A')+' · C'+c+' 的输出');
+  s+=text(335,280,t<.65?'分子保持 '+d.x[c][site]+'，下一拍除以分母':'新输出 '+f(r.z)+'　原输出 '+f(before.r.z),'#315448',17);
+  s+=text(26,286,'当前 ∂输出 / ∂A·C₂：','#473b2c',14)+text(26,316,t<.79?'回看邻居有没有进窗':f(d.grad[2][0]),'#8a3f2b',17);
+  for(let i=0;i<r.indices.length;i++){
+   const j=r.indices[i],src=j>=0&&j<5,pos=x2(i);
+   s+=box(pos,80,54,28,'#eee6d8');
+   if(!src){s+=text(pos+7,99,'补 0','#817261',13);continue;}
+   const yy=lerp(y1(j),80,flow),xx=lerp(x1(site)+4,pos,flow);
+   if(t>=.08)s+=`<g data-lrn-channel="${j}" transform="translate(${xx} ${yy})">${box(0,0,54,28,'#edcdae','#ad6e52')}${text(6,19,flow<.7?'C'+j+' '+d.x[j][site]:'C'+j+'²='+r.terms[i],'#734632',13)}</g>`;
+  }
+  if(t>=.66)s+=`<g transform="translate(${lerp(742,610,finish)} ${lerp(169,255,finish)})">${box(0,0,72,23,'#f1d5b9')}${text(6,16,'÷ '+f(r.den**.75),'#795036',12)}</g>`;
+  board.innerHTML=s;v.value=Math.round(frame);
+  $('caption').textContent=site?'A 点的变化到不了 B 点。':!r.indices.includes(2)?'C₂ 在窗口外，所以改变它不影响这个输出。':'C₂ 的绝对值越大，平方项越大；这个窗口内固定为正的 C'+c+' 会被更强地压低。';
+  $('code').textContent='import torch\nimport torch.nn.functional as F\nx = torch.tensor('+JSON.stringify(d.x)+', dtype=torch.float64)[None,:,None,:].requires_grad_()\ny = F.local_response_norm(x, '+n+', alpha=.45, beta=.75, k=1.)\ny[0,'+c+',0,'+site+'].backward()\nprint(y[0,'+c+',0,'+site+'], x.grad[0,2,0,0])';
+ }
+ function stop(){cancelAnimationFrame(run);run=0;last=0;b.textContent=frame>=100?'重播':'播放完整过程';b.setAttribute('aria-pressed','false');}
+ function step(now){if(!fold.open||!h.isConnected){stop();return;}const dt=last?Math.min(60,now-last):0;last=now;frame=Math.min(100,frame+dt/42);draw();if(frame<100)run=requestAnimationFrame(step);else stop();}
+ b.onclick=()=>{if(run){stop();return}if(matchMedia('(prefers-reduced-motion: reduce)').matches){frame=100;draw();stop();return}if(frame>=100)frame=0;b.textContent='暂停';b.setAttribute('aria-pressed','true');run=requestAnimationFrame(step);};
+ v.oninput=()=>{stop();frame=+v.value;draw();};for(const id of ['size','site','gain'])$(id).onchange=draw;draw();
+}
 function setupPoolGrad(){
   E("cnn-stack").innerHTML=stackLenses("pool")+
     '<section class="cnn-stack-sheet" id="cnn-pool-player" aria-labelledby="pool-title">'+
@@ -9758,6 +9829,7 @@ function setupPoolGrad(){
     '<div class="stack-transport"><button id="pool-prev">上一步</button><button class="primary" id="pool-play">连续播放</button><button id="pool-next">下一步</button>'+timelineMarkup("pool")+'</div>'+
     '<p class="stack-note"><span id="pool-kind-note"></span></p></section>'+
     '<details class="stack-code" id="mt-detail"><summary>进阶 · 最大值并列：相同前向，不同反向</summary><section id="mt-player" class="epoch-panel"></section></details>'+
+    '<details class="stack-code" id="lrn-detail"><summary>进阶 · 跨通道局部响应归一化（LRN）</summary><section id="lrn-player" class="epoch-panel"></section></details>'+
     '<details class="stack-code" id="ceilp-detail"><summary>进阶 · 奇数边缘怎么池化？</summary><section id="ceilp-player" class="epoch-panel" aria-labelledby="ceilp-title"></section></details>'+
     '<details class="stack-code" id="maxu-detail"><summary>进阶 · 反池化能不能恢复原图？</summary><section id="maxu-player" class="epoch-panel"></section></details>'+
     '<details class="stack-code" id="avp-detail"><summary>进阶 · 补零算不算平均池化的分母？</summary><section id="avp-panel" class="epoch-panel"></section></details>'+
@@ -9876,6 +9948,7 @@ function setupPoolGrad(){
   E("pool-kind").onchange=()=>{
     kind=E("pool-kind").value; data=tracePoolGrad(stride,tie,kind);t.seek(frame);snippet();
   };
+  setupNNLocalNorm();
   const adaptive=setupAdaptivePool(),unpool=setupMaxUnpool(),ceilPool=setupCeilPool(),avgPad=setupAvgPad(),avgTail=setupAvgTail(),adaptMax=setupAdaptiveMax(),maxTie=setupMaxTie();
   const stridePhase=mountStridePhase();
   const pause=()=>{t.pause();adaptive.pause();unpool.pause();ceilPool.pause();avgPad.pause();avgTail.pause();adaptMax.pause();stridePhase.pause();maxTie.pause()};
@@ -21196,6 +21269,7 @@ const nnExperiments=[
  {key:"weight-int8",route:"cnn/stack",root:"cnn-stack",id:"wq-detail",seek:"wq-seek",opts:{size:"wq-size",pos:"wq-pos"},kind:"部署实验",title:"INT8 权重怎样让小卷积核归零",tags:"量化 权重量化 int8 quantization 逐通道 共享尺度 fake quant"},
  {key:"activation-zero-point",route:"cnn/stack",root:"cnn-stack",id:"az-detail",seek:"az-seek",opts:{range:"az-range",pos:"az-pos"},kind:"部署实验",title:"激活量化的零点与卷积补边",tags:"量化 激活量化 零点 补零 zero point padding uint8 quantization 仿射"},
  {key:"conv-fusion-boundary",route:"cnn/stack",root:"cnn-stack",id:"fb-detail",seek:"fb-seek",opts:{sample:"fb-sample",pos:"fb-pos"},kind:"部署实验",title:"两层卷积核合并时的边界误差",tags:"卷积核合并 等效核 层间裁切 padding kernel fusion boundary"},
+ {key:"lrn-competition",route:"cnn/stack",root:"cnn-stack",id:"lrn-detail",seek:"lrn-seek",open:"lens-pool",opts:{size:"lrn-size",site:"lrn-site",gain:"lrn-gain"},kind:"归一化实验",title:"LRN：相邻通道怎样影响输出？",tags:"LRN local response norm 跨通道 AlexNet 归一化 邻域 平方和"},
  {key:"max-tie-gradient",route:"cnn/stack",root:"cnn-stack",id:"mt-detail",seek:"mt-seek",open:"lens-pool",opts:{mode:"mt-mode",up:"mt-up"},kind:"池化实验",title:"并列最大值：MaxPool2d 与 amax 的反向",tags:"并列 梯度 最大值 最大池化 amax maxpool backward tie"},
  {key:"gap-transfer",route:"cnn/stack",root:"cnn-stack",id:"gt-detail",seek:"gt-seek",open:"lens-head",opts:{size:"gt-size",sample:"gt-sample"},kind:"5 轮训练",title:"只用一种尺寸训练，换尺寸还能分类吗",tags:"全局平均池化 分辨率 可变尺寸 GAP flatten Linear transfer 分类头"},
  {key:"stride-phase",route:"cnn/stack",root:"cnn-stack",id:"sp-detail",seek:"sp-seek",open:"lens-pool",opts:{pattern:"sp-pattern",shift:"sp-shift"},kind:"采样实验",title:"步幅取样与平移混叠",tags:"抗混叠 步幅 stride blurpool 条纹 平移 取样"},
