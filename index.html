@@ -12335,6 +12335,147 @@ function setupNNUNetSkip(){
  play.onclick=()=>{if(raf){stop();return;}if(matchMedia('(prefers-reduced-motion: reduce)').matches){now=100;draw();stop();return;}if(now>=100)now=0;play.textContent='暂停';play.setAttribute('aria-pressed','true');raf=requestAnimationFrame(tick);};
  seek.oninput=()=>{stop();now=+seek.value;draw();};['sample','view'].forEach(k=>$(k).onchange=draw);draw();
 }
+const fpnW=[[.7,-.4],[.5,.25,-.2],[.8,-.3]];
+const fpnK=[[.02,.09,.03,.13,.64,.03,.02,.10,.02],
+ [.02,.09,.05,.10,.54,.11,.03,.09,.02],
+ [.01,.07,.04,.06,.68,.06,.03,.06,.03]];
+const fpnDims=n=>[n,4,2];
+function nnFPNInputs(n,delta){
+ const dims=fpnDims(n);
+ const X=dims.map((d,l)=>fpnW[l].map((_,c)=>Array.from({length:d*d},(_,p)=>(((p*17+(c+1)*13+l*19+(p%d)*11)%29)-9)/19)));
+ X[2][0][3]+=delta;return X;
+}
+const fpnIdx=(i,to,from)=>Math.floor(Math.floor(i/to)*from/to)*from+Math.floor((i%to)*from/to);
+const fpnSmooth=(x,d,K)=>x.map((_,p)=>{
+ const Y=Math.floor(p/d),X=p%d;let s=0;
+ for(let j=0;j<9;j++){
+  const y=Y+Math.floor(j/3)-1,x1=X+j%3-1;
+  if(y>=0&&y<d&&x1>=0&&x1<d)s+=K[j]*x[y*d+x1];
+ }return s;
+});
+function nnFPN(X,n,site){
+ const D=fpnDims(n);
+ const lat=D.map((d,l)=>Array.from({length:d*d},(_,i)=>fpnW[l].reduce((s,w,c)=>s+w*X[l][c][i],0)));
+ const M=[],P=[],copies=[];
+ for(let l=2;l>=0;l--){
+  copies[l]=lat[l].map((_,i)=>l===2?0:M[l+1][fpnIdx(i,D[l],D[l+1])]);
+  M[l]=lat[l].map((v,i)=>v+copies[l][i]);
+  P[l]=fpnSmooth(M[l],D[l],fpnK[l]);
+ }
+ const innerGrad=M.map(m=>m.map(()=>0)),y=Math.floor(site/n),x=site%n;
+ for(let j=0;j<9;j++){
+  const Y=y+Math.floor(j/3)-1,X=x+j%3-1;
+  if(Y>=0&&Y<n&&X>=0&&X<n)innerGrad[0][Y*n+X]+=fpnK[0][j];
+ }
+ for(let l=0;l<2;l++)innerGrad[l].forEach((v,i)=>innerGrad[l+1][fpnIdx(i,D[l],D[l+1])]+=v);
+ const inputGrad=innerGrad.map((d,l)=>fpnW[l].map(w=>d.map(v=>v*w)));
+ const mid=fpnIdx(site,n,4),coarse=fpnIdx(mid,4,2);
+ const pieces=[lat[0][site],lat[1][mid],lat[2][coarse]];
+ return {D,lat,copy:copies,M,P,innerGrad,inputGrad,mid,coarse,pieces};
+}
+globalThis.NNlabFPN=nnFPN;
+function setupNNFPN(){
+ const host=E('fpn-player'),fold=E('fpn-detail');if(!host||!fold)return;
+ host.innerHTML=`<style>
+ #fpn-player{padding:12px 16px;scroll-margin-top:68px}#fpn-player h3{margin:2px 0 4px}
+ #fpn-board{display:block;width:100%;max-width:965px;margin:8px auto;border:1px solid var(--line);border-radius:4px}
+ #fpn-seek{width:min(67%,500px);accent-color:#527661;vertical-align:middle}
+ #fpn-note{margin:5px 0;min-height:2.65em}
+ </style><h3>FPN：粗图能传下去，但不能凭空补回细节</h3>
+ <p class="epoch-note">每层侧路用 1×1 对齐通道；从粗到细按目标尺寸复制中间特征，再逐格相加。输出支路用 3×3 卷积，传到下一层的却是卷积前的中间图。</p>
+ <div class="epoch-control"><button class="btn" id="fpn-play" type="button" aria-pressed="false">播放整个金字塔</button>
+ <label>细图 <select id="fpn-size"><option value="7">7×7 · 奇数尺寸</option><option value="8">8×8 · 偶数尺寸</option></select></label>
+ <label>追踪位置 <select id="fpn-cell"><option value="edge">右下</option><option value="mid">中央</option><option value="top">左上</option></select></label>
+ <label>粗图右下 <select id="fpn-delta"><option value="0">原值</option><option value="2" selected>C5 通道 0 加 2</option></select></label></div>
+ <svg id="fpn-board" viewBox="0 0 960 379" role="img" aria-label="三层侧路和自顶向下的特征图，包含逐格来源、输出和反传。"></svg>
+ <label for="fpn-seek">过程 </label><input type="range" id="fpn-seek" min="0" max="100" value="0"><p class="epoch-note" id="fpn-note"></p>
+ <details><summary>用 TorchVision 逐层复现，再检查 C5 的梯度</summary><pre><code id="fpn-code"></code></pre></details>
+ <p class="epoch-note">教学缩小版：已给定 C3/C4/C5，不含主干或检测头；输出统一 1 通道，手设权重。只展示前向与反传，不是训练。参考 <a href="https://arxiv.org/abs/1612.03144" target="_blank" rel="noopener">FPN 原论文</a>、<a href="https://github.com/pytorch/vision/blob/main/torchvision/ops/feature_pyramid_network.py" target="_blank" rel="noopener">TorchVision 实现</a>。</p>`;
+ const $=k=>host.querySelector('#fpn-'+k),svg=$('board'),seek=$('seek'),play=$('play');
+ const ink='#382e24',sub='#6a5848',green='#416a55',rust='#995638',line='#c7b69d',paper='#f8f2e7',cold='#e3ebdf',warm='#f0e0d3';
+ const S=(x,y,s,c=ink,n=13,a='start')=>`<text x="${x}" y="${y}" fill="${c}" font-size="${n}" text-anchor="${a}">${s}</text>`;
+ const R=(x,y,w,h,c,stroke='none',r=3)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${c}" stroke="${stroke}"/>`;
+ const L=(x,y,u,v,c=line,o='')=>`<path d="M${x},${y} L${u},${v}" stroke="${c}" fill="none" ${o}/>`;
+ const f=x=>x.toFixed(3),cut=x=>Math.max(0,Math.min(1,x)),mix=(a,b,p)=>a+(b-a)*p;
+ const heat=x=>{const t=cut(Math.abs(x)/2.1);return `rgb(${Math.round(mix(242,x<0?176:71,t))},${Math.round(mix(236,x<0?114:114,t))},${Math.round(mix(221,x<0?87:86,t))})`;};
+ const point=(x,y,d,i,w=66)=>[x+(i%d+.5)*w/d,y+(Math.floor(i/d)+.5)*w/d];
+ const grid=(x,y,w,d,a,j,visible,mark=true)=>{
+  const q=w/d;let h=R(x-2,y-2,w+4,w+4,'#fbf5e9',line,0);
+  for(let i=0;i<a.length;i++){
+   const X=x+i%d*q,Y=y+Math.floor(i/d)*q;
+   h+=R(X,Y,q-.85,q-.85,visible?heat(a[i]):'#eee9df',mark&&i===j?rust:'none',0);
+  }return h;
+ };
+ let now=0,raf=0,last=0;
+ function draw(){
+  const n=+$('size').value,t=now/100,sel=$('cell').value,d=+$('delta').value,i=sel==='edge'?n*n-1:sel==='mid'?n*Math.floor(n/2)+Math.floor(n/2):0;
+  const X=nnFPNInputs(n,d),m=nnFPN(X,n,i),base=nnFPN(nnFPNInputs(n,0),n,i);
+  const ids=[i,m.mid,m.coarse],flips=[.65,.41,.19],levelY=[254,151,48];
+  seek.value=Math.round(now);seek.setAttribute('aria-valuetext',Math.round(now)+'% · '+(t<.43?'粗图路径':t<.76?'细图融合':'反向追踪'));
+  let h=R(0,0,960,379,paper)+L(650,13,650,363)+S(20,23,'01 / 侧路 1×1',green,15)
+     +S(242,23,'02 / M：中间图向下传',green,15)+S(468,23,'03 / P：独立输出',green,15);
+  const motion=[];
+  function fly(id,a,b,start,end,val,c=green,bend=0,wa=28,wb=28){
+   const p=cut((t-start)/(end-start));if(!p||p===1)return;const q=p*p*(3-2*p);
+   const x=mix(a[0],b[0],q)+bend*Math.sin(Math.PI*q),y=mix(a[1],b[1],q),w=mix(wa,wb,q);
+   motion.push(`<g data-fpn-token="${id}" transform="translate(${x} ${y})">${R(-w*.5,-8,w,16,c===rust?warm:cold,c)}${S(0,3.5,val,c,9,'middle')}</g>`);
+  }
+  for(let l=2;l>=0;l--){
+   const y=levelY[l],s=m.D[l],j=ids[l],pos=x=>point(x,y,s,j);
+   h+=S(20,y+18,'C'+(l+3),green,15)+S(20,y+35,fpnW[l].length+'×'+s+'×'+s,sub,10);
+   h+=grid(85,y,66,s,m.lat[l],j,t>=.08)+L(153,y+35,250,y+35)+S(166,y+24,'横投影 → L'+(l+3),sub,11);
+   h+=grid(256,y,66,s,m.M[l],j,t>=flips[l])+S(337,y+34,l===2?'M5 = L5':'＋ 逐格相加',green,11)
+      +L(431,y+35,468,y+35)+S(414,y+24,'3×3',sub,10)+grid(474,y,66,s,m.P[l],j,t>=flips[l]+.13)
+      +S(552,y+24,'P'+(l+3),green,14)+S(552,y+43,'1×'+s+'×'+s,sub,10);
+   fly('lateral-'+l,pos(85),pos(256),flips[l]-.12,flips[l],f(m.lat[l][j]));
+   fly('output-'+l,pos(256),pos(474),flips[l]+.02,flips[l]+.13,f(m.P[l][j]));
+   if(l>0){
+    h+=L(290,y+71,290,levelY[l-1]-5,rust)+S(306,y+86,l===2?'复制到 4×4':'复制到 '+n+'×'+n,rust,10);
+    const cs=m.D[l-1],ti=Array.from({length:cs*cs},(_,k)=>k).filter(k=>fpnIdx(k,cs,s)===j);
+    ti.forEach((k,o)=>fly('copy-'+l+'-'+k,pos(256),point(256,levelY[l-1],cs,k),flips[l]+.038+o*.009,flips[l-1]-.01+o*.004,f(m.M[l][j]),rust,(o-1)*18,28,22));
+   }
+  }
+  h+=S(20,350,'标框是同一个细图位置在三层的最近邻来源；热图用相同色阶。',sub,12)
+   +S(666,24,'04 / 追踪 P3 的一个格',green,15);
+  const card=(y,ttl,val,lit,col=green)=>R(664,y,274,43,col===rust?warm:cold,line)+S(675,y+16,ttl,col,11)+S(675,y+33,lit?val:'…',ink,14);
+  h+=card(42,'最近邻来源 C5 → C4 → C3',
+   '('+Math.floor(m.coarse/2)+','+(m.coarse%2)+') → ('+Math.floor(m.mid/4)+','+(m.mid%4)+') → ('+Math.floor(i/n)+','+(i%n)+')',true)
+   +card(94,'M3 = L3 + L4↑ + L5↑↑',m.pieces.map(f).join(' + ')+' = '+f(m.M[0][i]),t>=.65)
+   +card(146,'P3 · 邻域再做 3×3 卷积',f(m.P[0][i])+'　 Δ '+f(m.P[0][i]-base.P[0][i]),t>=.78)
+   +card(205,'只反传这个 P3 格 · C5 右下通道 0',f(m.inputGrad[2][0][3])+'　(梯度)',t>=.96,rust)
+   +S(670,283,n===7?'4×4 直接乘 2 会得到 8×8，不能加到 7×7。':'4×4 扩成 8×8 时恰好是 2 倍。',sub,11)
+   +S(670,302,'按侧路的 H×W 指定目标，不按固定倍率。',sub,11)
+   +S(670,326,'只有 M 继续向下；P 的 3×3 支路不回流。',rust,11)
+   +S(670,351,'Δ 是改动 C5 右下输入后 P3 的实际差。',sub,11);
+  if(m.inputGrad[2][0][3]!==0)fly('gradient',point(474,levelY[0],n,i),point(256,levelY[2],2,3),.82,.96,f(m.inputGrad[2][0][3]),rust,48);
+  svg.innerHTML=h+motion.join('');
+  $('note').textContent=t<.44?'粗特征从 M5 进入 M4。P5 同时输出，但不参与下一次相加。':t<.8?'逐格复制再与细图相加。切换奇／偶尺寸，可以看到映射边界不一定正好二倍。':'比较修改 C5 前后：粗图变化只会影响可追踪到它的位置；3×3 输出会把影响带到相邻格。';
+  $('code').textContent=`import torch
+from collections import OrderedDict
+from torchvision.ops import FeaturePyramidNetwork
+net = FeaturePyramidNetwork([2,3,2], 1).double()
+dims = ${JSON.stringify(m.D)}
+maps = ${JSON.stringify(X)}
+A = ${JSON.stringify(fpnW)}
+K = ${JSON.stringify(fpnK)}
+features = OrderedDict((str(i+3), torch.tensor(a, dtype=torch.float64).reshape(1,len(a),s,s).requires_grad_())
+                       for i,(a,s) in enumerate(zip(maps,dims)))
+with torch.no_grad():
+    for i in range(3):
+        net.inner_blocks[i][0].weight.copy_(torch.tensor(A[i], dtype=torch.float64).reshape(1,-1,1,1))
+        net.inner_blocks[i][0].bias.zero_()
+        net.layer_blocks[i][0].weight.copy_(torch.tensor(K[i], dtype=torch.float64).reshape(1,1,3,3))
+        net.layer_blocks[i][0].bias.zero_()
+p = net(features)
+y = p['3'][0,0,${Math.floor(i/n)},${i%n}]
+y.backward()
+print(y.item(), features['5'].grad[0,0,-1,-1].item())`;
+ }
+ function stop(){cancelAnimationFrame(raf);raf=0;last=0;play.setAttribute('aria-pressed','false');play.textContent=now>=100?'重播':'播放整个金字塔';}
+ function tick(t){if(!host.isConnected||!fold.open){stop();return;}now=Math.min(100,now+(last?Math.min(65,t-last):0)/63);last=t;draw();if(now<100)raf=requestAnimationFrame(tick);else stop();}
+ play.onclick=()=>{if(raf){stop();return;}if(matchMedia('(prefers-reduced-motion: reduce)').matches){now=100;draw();stop();return;}if(now>=100)now=0;play.textContent='暂停';play.setAttribute('aria-pressed','true');raf=requestAnimationFrame(tick);};
+ seek.oninput=()=>{stop();now=+seek.value;draw();};['size','cell','delta'].forEach(k=>$(k).onchange=draw);draw();
+}
 function setupFusionBoundary(){
  const host=E('fb-player'),fold=E('fb-detail'),G=k=>E('fb-'+k);
  host.innerHTML=`<style>#fb-player{padding:12px;scroll-margin-top:68px}#fb-player h3{margin:0}
@@ -12418,6 +12559,7 @@ function setupCnnStack(){
     '<details class="stack-code" id="cxb-detail"><summary>结构进阶 · ConvNeXt：从逐通道卷积到残差相加</summary><section class="epoch-panel" id="cxb-player"></section></details>'+
     '<details class="stack-code" id="mv3-detail"><summary>结构进阶 · MobileNetV3：远角像素如何改变通道门控</summary><section class="epoch-panel" id="mv3-player"></section></details>'+
     '<details class="stack-code" id="usg-detail"><summary>训练实验 · U-Net 式跳接：分割为什么需要原位置</summary><section class="epoch-panel" id="usg-player"></section></details>'+
+    '<details class="stack-code" id="fpn-detail"><summary>结构进阶 · FPN：从粗到细传递的特征金字塔</summary><section class="epoch-panel" id="fpn-player"></section></details>'+
     '<details class="stack-code" id="wnd-detail"><summary>权重实验 · Weight Norm：长度和方向如何分开更新？</summary><section class="epoch-panel" id="wnd-player"></section></details>'+
     '<details class="stack-code" id="glu-detail"><summary>门控实验 · GLU：四通道如何拆成内容与门？</summary><section class="epoch-panel" id="glu-player"></section></details>'+
     '<details class="stack-code" id="gmp-detail"><summary>池化实验 · GeM：平均到最大怎样连续过渡？</summary><section class="epoch-panel" id="gmp-player"></section></details>'+
@@ -12505,6 +12647,7 @@ function setupCnnStack(){
   setupNNConvNeXtBlock();
   setupNNMobileV3();
   setupNNUNetSkip();
+  setupNNFPN();
   setupNNWeightDirection();
   setupNNGatedSplit();
   setupNNGeMPool();
@@ -22271,6 +22414,7 @@ const nnExperiments=[
  {key:"convnext-block",route:"cnn/stack",root:"cnn-stack",id:"cxb-detail",seek:"cxb-seek",opts:{scale:"cxb-scale",cell:"cxb-cell"},kind:"整网结构",title:"ConvNeXt 残差块：空间卷积与通道混合",tags:"ConvNeXt depthwise LayerNorm GELU LayerScale 空间 通道 残差"},
  {key:"mobilenet-v3",route:"cnn/stack",root:"cnn-stack",id:"mv3-detail",seek:"mv3-seek",opts:{stride:"mv3-stride",se:"mv3-se",far:"mv3-far"},kind:"整网结构",title:"MobileNetV3 倒残差与全图门控",tags:"MobileNetV3 SE hardswish depthwise stride 逐通道 门控 倒残差"},
  {key:"unet-skip-training",route:"cnn/stack",root:"cnn-stack",id:"usg-detail",seek:"usg-seek",opts:{sample:"usg-sample",view:"usg-view"},kind:"整网结构",title:"U-Net 式分割：高分辨率跳接的六轮训练",tags:"UNet U-Net segmentation 语义分割 跳接 concat 池化 上采样 六轮"},
+ {key:"fpn-topdown",route:"cnn/stack",root:"cnn-stack",id:"fpn-detail",seek:"fpn-seek",opts:{size:"fpn-size",cell:"fpn-cell",delta:"fpn-delta"},kind:"整网结构",title:"FPN：粗图如何和侧路细图相加",tags:"FPN feature pyramid 检测 特征金字塔 横向相加 奇数尺寸 上采样"},
  {key:"weight-direction",route:"cnn/stack",root:"cnn-stack",id:"wnd-detail",seek:"wnd-seek",opts:{scale:"wnd-scale",source:"wnd-source"},kind:"权重实验",title:"Weight Norm：长度支路与切向梯度",tags:"weight normalization weight_norm 重参数化 长度 方向 径向 切向 投影"},
  {key:"gated-split",route:"cnn/stack",root:"cnn-stack",id:"glu-detail",seek:"glu-seek",opts:{kind:"glu-kind",gate:"glu-gate"},kind:"门控实验",title:"GLU 与 SwiGLU：拆分、配对和两条梯度",tags:"GLU SwiGLU gated linear SiLU sigmoid 门控 通道 切分 饱和"},
  {key:"gem-pool",route:"cnn/stack",root:"cnn-stack",id:"gmp-detail",seek:"gmp-seek",opts:{power:"gmp-p",tie:"gmp-tie"},kind:"池化实验",title:"GeM 池化：从四格平分到最大值独占",tags:"GeM pooling pooling generalized mean 平均 最大 并列 反传 指数 池化"},
