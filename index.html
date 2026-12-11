@@ -1380,6 +1380,53 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 #aux-copy{min-height:32px;margin:8px 0 5px;font-size:12px}
 .db-lab{grid-template-columns:minmax(0,1.6fr) minmax(245px,1fr);gap:12px}
 .db-board,.db-side{padding:15px}
+.dbm-detail{margin-bottom:10px}
+.dbm-board{padding:13px;background:#fcfcfb;color:#28362e}
+.dbm-toolbar{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 22px;padding:2px 0 9px}
+.dbm-toolbar label{display:flex;align-items:center;gap:8px;font-size:12px}
+.dbm-toolbar input{width:110px}.dbm-toolbar output{min-width:5.5em}
+.dbm-toolbar select{font:inherit;min-height:28px;padding:2px 5px}
+.dbm-clock{margin:0 0 11px;grid-template-columns:auto auto auto minmax(110px,1fr);display:grid;align-items:center;gap:7px}
+.dbm-clock button{padding:4px 8px;min-height:34px;white-space:nowrap}
+.dbm-clock .timeline{margin:0}
+.dbm-layout{display:grid;grid-template-columns:minmax(0,3.48fr) minmax(180px,1fr);gap:12px;align-items:start}
+.dbm-figure{background:#f5f3ec;border:1px solid #e2dfd3;border-radius:8px;min-width:0;padding:4px 6px}
+#dbm-art{display:block;width:100%;height:auto;overflow:visible;font-family:var(--mono),sans-serif}
+.dbm-cap{font-size:13px;fill:#515b53;font-weight:650;letter-spacing:.03em}
+.dbm-kind{font-size:14px;fill:#27372d;font-weight:750}
+.dbm-shape{font-size:12px;fill:#556158;font-weight:650}
+.dbm-lane{fill:#fcfbf6;stroke:#dedacc}
+.dbm-rail{fill:none;stroke:#9faca0;stroke-width:1.5}
+.dbm-branch{stroke:#879aa8;stroke-dasharray:4 3}
+.dbm-slot{fill:#eff0e9;stroke:#98a698;stroke-dasharray:3 2}
+.dbm-fresh{fill:#f7eee2;stroke:#b28a67}
+#dbm-art [data-token] rect{fill:#e4eef4;stroke:#759ab0}
+#dbm-art [data-token] text{font-size:14px;fill:#1d4258;font-weight:700}
+#dbm-art [data-token=old] rect{fill:#e3e8e0;stroke:#899d8a}
+#dbm-art [data-token=old] text{fill:#354a36}
+#dbm-art [data-token=new] rect{fill:#f3e6d3;stroke:#ae7950}
+#dbm-art [data-token=new] text{fill:#704326}
+.dbm-key{margin:1px 4px 5px;font:11px/1.5 var(--sans),sans-serif;color:#596259}
+.dbm-caption h3{margin:2px 0 5px;font-size:17px;line-height:1.25}
+.dbm-side p{margin:3px 0;font-size:12px;line-height:1.42}
+.dbm-caption{min-height:102px}
+.dbm-cost{border-top:1px solid #e2dfd3;padding-top:6px;margin-top:6px}
+.dbm-cost dl{margin:5px 0}
+.dbm-cost dl div{display:flex;justify-content:space-between;gap:5px;font-size:13px}
+.dbm-cost dd{margin:0;color:#284c40;font-family:var(--mono);font-weight:700}
+.dbm-reading{display:grid;grid-template-columns:repeat(3,minmax(0,1fr) minmax(54px,auto));align-items:center;gap:8px;font-size:11px;border-top:1px solid #e2dfd3;padding-top:7px;margin-top:7px}
+.dbm-reading b{font:700 12px var(--mono);white-space:nowrap;color:#274f52}
+@media(max-width:760px){.dbm-layout{grid-template-columns:minmax(0,1fr)}.dbm-caption{min-height:0}.dbm-reading{grid-template-columns:1fr 1fr}.dbm-clock{grid-template-columns:auto auto auto}.dbm-clock .timeline{grid-column:1/-1}}
+:root[data-theme=dark] .dbm-board{background:#242824;color:#e7e8de}
+:root[data-theme=dark] .dbm-figure{background:#202622;border-color:#425044}
+:root[data-theme=dark] .dbm-lane{fill:#2b332c;stroke:#455248}
+:root[data-theme=dark] :is(.dbm-cap,.dbm-kind,.dbm-shape){fill:#dce3d5}
+:root[data-theme=dark] .dbm-slot{fill:#343f36}
+:root[data-theme=dark] .dbm-fresh{fill:#47382b}
+:root[data-theme=dark] .dbm-key{color:#d4dcd0}
+:root[data-theme=dark] :is(.dbm-cost,.dbm-reading){border-color:#4c5447}
+:root[data-theme=dark] :is(.dbm-cost dd,.dbm-reading b){color:#bddbd1}
+
 .db-width{margin:0 0 10px}.db-width output{white-space:nowrap;font:12px var(--mono)}
 .db-lane{padding:9px 0 11px;border-top:1px solid var(--line)}.db-lane h3{margin:0 0 5px;font-size:.88rem}
 .db-flow{display:block;width:100%;height:auto;background:var(--wash);border:1px solid var(--line);border-radius:5px}
@@ -2536,72 +2583,155 @@ function denseBottleneckCost(layer){
   const k=12, c=24+(layer-1)*k, b=4*k, spatial=16, direct=9*c*k, project=c*b, local=9*b*k;
   return {layer,k,c,b,spatial,direct,project,local,via:project+local,next:c+k};
 }
+// Matched sparse filters let the example isolate data flow. They do not
+// imply that two independently learned DenseNet layers are equivalent.
+function denseBottleneckPixel(layer,delta=0){
+  const {c}=denseBottleneckCost(layer),coeff=[.5,-.25,.75];
+  const at=(k,j)=>(((k+1)*3+46-j)%13-6)/2;
+  const center=[at(0,8)+delta,at(1,8),at(c-1,8)];
+  const right=[at(0,9),at(1,9),at(c-1,9)];
+  const P=dot(coeff,center),R=dot(coeff,right);
+  const direct=dot(center,coeff.map(w=>.8*w))+dot(right,coeff.map(w=>.4*w));
+  return {center,right,P,R,direct,via:.8*P+.4*R,old:center[0]};
+}
+globalThis.NNlabDenseBottleneck={cost:denseBottleneckCost,pixel:denseBottleneckPixel};
 function setupDenseBottleneck(){
-  const host=E("densenet-bottleneck"),steps=["读已有通道","只在支路投影","两路各生成新特征","拼接回旧通道"];
-  let at=0,layer=9;
-  const diagram=isB=>`<svg class="db-flow" id="db-${isB?"via":"basic"}" viewBox="0 0 510 142" role="img">
-    <path class="db-rail" d="M25 44H475 M25 44 Q48 83 65 83 H330 Q350 83 365 44"/>
-    <text x="25" y="20">读入</text><text x="150" y="20">${isB?"1×1 混合":"直接送入"}</text>
-    <text x="260" y="20">3×3 提取</text><text x="365" y="20">沿 C 拼接</text>
-    <text x="25" y="130">灰：原有通道，条宽表示通道数</text><text x="260" y="130">彩：计算支路</text>
-    <g data-band="old" class="db-band db-keep"><rect x="0" y="0"/><text class="db-count-label" x="0" y="30"></text></g>
-    <g data-band="branch" class="db-band db-path"><rect x="0" y="0"/><text class="db-count-label" x="0" y="30"></text></g>
-    <text class="db-count-label" data-together="true" x="365" y="69" opacity="0"></text>
-  </svg>`;
-
-  host.innerHTML=`<div class="lab db-lab"><section class="sim-card epoch-panel db-board" aria-label="基本层与 DenseNet-B 的宽度对照">
-    <label class="timeline db-width" for="db-layer"><span>块内层号</span><input id="db-layer" type="range" min="1" max="12" value="9" step="1"><output id="db-layer-val"></output></label>
-    <div class="db-lane"><h3>基本层</h3>${diagram(false)}</div>
-    <div class="db-lane"><h3>DenseNet-B</h3>${diagram(true)}</div>
-    <div class="sim-controls db-controls"><button id="db-prev">上一步</button><button class="primary" id="db-play">连续播放</button><button id="db-next">下一步</button>${timelineMarkup("db")}</div>
-    </section><aside class="sim-card db-side"><span class="micro" id="db-beat"></span><h3 id="db-title"></h3><p id="db-copy"></p>
-    <div class="db-count" id="db-count"><span>基本层</span><output id="db-direct"></output><i id="db-direct-bar"></i>
-    <span>DenseNet-B</span><output id="db-cost"></output><i id="db-via-bar"></i></div>
-    <output id="db-result" aria-live="polite"></output><p id="db-scope">只比无 bias 卷积权重与名义乘加数。H = W = 16，stride = 1；未计 BN、激活、拼接和硬件耗时。</p>
-    </aside></div><p class="sim-note">结构依据：<a href="https://openaccess.thecvf.com/content_cvpr_2017/papers/Huang_Densely_Connected_Convolutional_CVPR_2017_paper.pdf#page=4">DenseNet 论文 §3 · Bottleneck layers</a>。这是固定几何比较，不是训练或测速。</p>`;
-  const n=v=>v.toLocaleString("en-US");
-  function paint(){
-    const q=denseBottleneckCost(layer),{c,k,b,next,direct,project,local,via,spatial}=q;
-    // Geometry encodes channel count; these are tensors, not individual sample values.
-    const bandWidth=channels=>channels*.65;
-    for(const isB of [false,true]){
-      const board=E(isB?"db-via":"db-basic");
-      const same=board.querySelector('[data-band="old"]'),fresh=board.querySelector('[data-band="branch"]');
-      const shape=(g,x,y,channels,visible,label)=>{
-        g.style.transform="translate("+x+"px,"+y+"px)";
-        g.style.opacity=visible?"1":"0";
-        g.querySelector("rect").style.width=bandWidth(channels)+"px";
-        g.dataset.channels=channels;
-        g.querySelector("text").textContent=label?channels+" 通道":"";
-      };
-      const branchCount=at>=2?k:at===1&&isB?b:c;
-      shape(same,[25,147,260,365][at],39,c,true,at<3);
-      shape(fresh,[25,150,260,365+bandWidth(c)][at],at===0||at===3?39:78,branchCount,at>0,at>0&&at<3);
-      const total=board.querySelector('[data-together]');
-      total.textContent=c+" + "+k+" = "+next;
-      total.setAttribute("opacity",at===3?"1":"0");
-      board.setAttribute("aria-label",(isB?"DenseNet-B":"基本层")+"，旧通道 "+c+
-        "，支路 "+branchCount+"，输出 "+next+"，高宽保持 16×16");
-    }
+  const host=E("densenet-bottleneck");
+  const beats=[0,34,67,100],titles=["同一输入，两条路线","1×1 只混合支路","3×3 读取邻格","拼接，不覆盖旧通道"];
+  const rows=["普通层","DenseNet-B"];
+  const token=(id)=>`<g data-token="${id}"><rect width="61" height="27" x="-30.5" y="-13.5" rx="6"/><text text-anchor="middle" y="4"></text></g>`;
+  const lane=(i,y)=>`<g data-lane="${i}" transform="translate(0,${y})">
+    <rect class="dbm-lane" x="5" y="3" width="826" height="125" rx="9"/>
+    <text class="dbm-kind" x="18" y="23">${rows[i]}</text>
+    <path class="dbm-rail dbm-origin" d="M90 47H747"/>
+    <path class="dbm-rail dbm-branch" d="M90 47 Q126 47 147 83 H450 Q510 83 577 47 H732"/>
+    <rect class="dbm-slot" x="664" y="34" width="65" height="27" rx="6"/>
+    <rect class="dbm-slot dbm-fresh" x="733" y="34" width="65" height="27" rx="6"/>
+    <text class="dbm-shape" data-note="origin" x="224" y="23"></text>
+    <text class="dbm-shape" data-note="operator" x="159" y="116"></text>
+    <text class="dbm-shape" data-note="local" x="385" y="116"></text>
+    <text class="dbm-shape" data-note="out" x="730" y="88" text-anchor="middle"></text>
+    ${["old","center","right","mixed","neighbor","new"].map(token).join("")}
+  </g>`;
+  host.innerHTML=`<details class="stack-code dbm-detail" id="dbm-detail" open><summary>4k 瓶颈：变窄的是计算支路，不是旧通道</summary>
+  <section id="dbm-board" class="sim-card dbm-board" aria-label="DenseNet 普通层和瓶颈层对照">
+    <div class="dbm-toolbar"><label for="db-layer">层号 <input id="db-layer" type="range" min="1" max="12" value="9" step="1"><output id="db-layer-val"></output></label>
+      <label for="dbm-pert">扰动旧通道 C1 的中心格 <select id="dbm-pert"><option value="0">不扰动</option><option value="1">加 1</option></select></label></div>
+    <div class="epoch-control dbm-clock"><button id="db-prev">上一步</button><button class="primary" id="db-play">连续播放</button><button id="db-next">下一步</button>${timelineMarkup("db")}</div>
+    <div class="dbm-layout">
+      <div class="dbm-figure"><svg id="dbm-art" viewBox="0 0 840 289" role="img" aria-label="普通层与 DenseNet-B 的旁路和数值移动">
+        <text class="dbm-cap" x="69" y="17">01  源像素</text><text class="dbm-cap" x="222" y="17">02  支路</text>
+        <text class="dbm-cap" x="422" y="17">03  3×3</text><text class="dbm-cap" x="664" y="17">04  通道拼接</text>
+        ${lane(0,24)}${lane(1,153)}</svg>
+        <p class="dbm-key">灰色 = 旧通道原值　蓝色 = 参与计算的值　棕色 = 第一个新通道</p></div>
+      <aside class="dbm-side"><div class="dbm-caption"><span class="micro" id="db-beat"></span><h3 id="db-title"></h3><p id="db-copy"></p></div>
+        <div class="dbm-cost"><span class="micro">无偏置卷积权重 · H = W = 16</span><dl><div><dt>普通层</dt><dd id="db-direct"></dd></div><div><dt>DenseNet-B</dt><dd id="db-cost"></dd></div></dl><p id="dbm-mac"></p><p id="db-result"></p></div>
+      </aside>
+    </div>
+    <div class="dbm-reading" id="dbm-reading"><span>中心格三条输入</span><b id="dbm-input"></b><span>1×1 投影 · 中心 / 右邻</span><b id="dbm-mid"></b><span>拼接后的两条值 · 旧 / 新</span><b id="dbm-output"></b></div>
+  </section></details>
+  <p class="sim-note">旧通道不经过支路，也不被支路结果覆盖。示例只追踪 C1 和首个新通道的中心像素；其它通道仍计入参数量。为隔离数据流，省略 BN/ReLU，选用配对的稀疏核；实际训练的两条路线不必等价。结构依据：<a href="https://openaccess.thecvf.com/content_cvpr_2017/papers/Huang_Densely_Connected_Convolutional_CVPR_2017_paper.pdf#page=4">DenseNet 论文 §3</a>。</p>
+  <details class="stack-code"><summary>PyTorch 对照 · 手算的像素如何从实际卷积读出</summary><pre><code id="dbm-code"></code></pre></details>`;
+  const slider=E("db-seek");slider.max=100;slider.nextElementSibling.id="db-timeline-label";
+  let pos=0,running=false,start=0,raf=0,prior=-1,layer=9,delta=0;
+  let q,pixel;
+  const groups=[...E("dbm-art").querySelectorAll("[data-lane]")].map(g=>({
+    token:Object.fromEntries([...g.querySelectorAll("[data-token]")].map(t=>[t.dataset.token,t])),
+    note:Object.fromEntries([...g.querySelectorAll("[data-note]")].map(t=>[t.dataset.note,t]))
+  }));
+  const tween=(a,b,t)=>a+(b-a)*t;
+  function ramp(from,to){const s=Math.max(0,Math.min(1,(pos-from)/(to-from)));return s*s*(3-2*s);}
+  const num=v=>String(+v.toFixed(4)), count=v=>v.toLocaleString("en-US");
+  function staticReadout(){
+    q=denseBottleneckCost(layer);pixel=denseBottleneckPixel(layer,delta);
     E("db-layer-val").textContent="第 "+layer+" 层";
-    E("db-layer").setAttribute("aria-valuetext","第 "+layer+" 层，输入 "+c+" 通道");
-    E("db-beat").textContent="0"+(at+1)+" / 04";
-    E("db-title").textContent=steps[at];
-    E("db-copy").textContent=[
-      "两条路线都从同一份 "+c+" 通道开始。初始 24 个通道；之前每层追加 "+k+" 个。两条路线是对照，不是一前一后。",
-      "基本层直接让 3×3 读 "+c+" 个通道；B 先用 1×1 把支路输入映射到 "+b+" 个通道（4k）。高度和宽度都不变。",
-      "两者的 3×3 都只生成 "+k+" 个新通道。基本层用 9×"+c+"×"+k+"；B 用 "+c+"×"+b+" + 9×"+b+"×"+k+"。",
-      "把新 "+k+" 个通道接在旧 "+c+" 个后面，两者都输出 "+next+" 个。投影不取代旧通道，也不是块与块之间的过渡层。"
-    ][at];
-    E("db-direct").textContent=n(direct);E("db-cost").textContent=n(via);
-    E("db-direct-bar").style.width=100*direct/Math.max(direct,via)+"%";
-    E("db-via-bar").style.width=100*via/Math.max(direct,via)+"%";
-    E("db-result").textContent=(via<direct?"B 少 "+n(direct-via)+" 个权重":via>direct?"B 反而多 "+n(via-direct)+" 个权重":"两者权重数相同")+" · 每张图 "+n(direct*spatial*spatial)+" / "+n(via*spatial*spatial)+" MAC";
+    E("db-layer").setAttribute("aria-valuetext","第 "+layer+" 层，输入 "+q.c+" 通道");
+    E("db-direct").textContent=count(q.direct);E("db-cost").textContent=count(q.via);
+    const d=q.direct-q.via;
+    E("db-result").textContent=(d>0?"B 少 "+count(d):d<0?"B 反而多 "+count(-d):"同样多")+" 个权重；第 7 层起才省。此处不计 BN、拼接或耗时。";
+    E("dbm-input").textContent=pixel.center.map(num).join(" / ");
+    E("dbm-mac").textContent=(q.direct*256/1e6).toFixed(2)+" / "+(q.via*256/1e6).toFixed(2)+" M MAC / 张";
+    E("dbm-code").textContent=`import torch
+from torch.nn import functional as F
+
+C, k, B = ${q.c}, 12, 48
+ch = torch.arange(C)[:, None, None]
+row = torch.arange(16)[None, :, None]
+col = torch.arange(16)[None, None, :]
+x = ((((ch + 1) * 3 + 2 * row + 30 - col) % 13 - 6) / 2)[None]
+x[0, 0, 8, 8] += ${delta}
+W1 = torch.zeros(B, C, 1, 1)
+W3 = torch.zeros(k, B, 3, 3)
+W1[0, [0, 1, C - 1], 0, 0] = torch.tensor([.5, -.25, .75])
+W3[0, 0, 1, 1:3] = torch.tensor([.8, .4])
+projection = F.conv2d(x, W1)
+fresh = F.conv2d(projection, W3, padding=1)
+out = torch.cat([x, fresh], dim=1)
+D = torch.einsum("obuv,bc->ocuv", W3, W1[:, :, 0, 0])
+assert torch.allclose(F.conv2d(x, D, padding=1), fresh, atol=1e-6)
+assert torch.equal(out[:, :C], x)
+print(projection[0, 0, 8, 8:10], out[0, [0, C], 8, 8], out.shape)
+`;
+    prior=-1;
   }
-  const clock=connectTimeline({prefix:"db",playId:"db-play",prevId:"db-prev",nextId:"db-next",
-    position:()=>at,end:()=>3,render:i=>{at=i;paint()},interval:1050,label:i=>steps[i],onStart:()=>{if(host.getBoundingClientRect().bottom>innerHeight)framePlayback(host)}});
-  E("db-layer").oninput=e=>{layer=Number(e.target.value);clock.seek(at)};
-  paint();
+  function paint(){
+    const phase=pos<19?0:pos<52?1:pos<82?2:3;
+    const f=ramp(5,36),g=ramp(37,66),j=ramp(68,99),old=tween(100,696,ramp(4,99));
+    function move(el,x,y,opacity,value){
+      el.setAttribute("transform",`translate(${x.toFixed(3)},${y.toFixed(3)})`);
+      el.setAttribute("opacity",opacity.toFixed(3));
+      el.querySelector("text").textContent=value;
+    }
+    groups.forEach(({token:t,note},i)=>{
+      move(t.old,old,47,1,num(pixel.old));
+      const center=i?pixel.P:dot(pixel.center,[.4,-.2,.6]),neighbor=i?pixel.R:dot(pixel.right,[.2,-.1,.3]);
+      move(t.center,tween(100,241,f),79,ramp(6,13)*(1-ramp(28,36)),num(pixel.center[0]));
+      move(t.right,tween(100,285,f),92,ramp(9,16)*(1-ramp(28,36)),num(pixel.right[0]));
+      move(t.mixed,tween(241,421,g),74,ramp(29,40)*(1-ramp(55,65)),num(center));
+      move(t.neighbor,tween(285,475,g),93,ramp(29,40)*(1-ramp(55,65)),num(neighbor));
+      move(t.new,tween(453,765,j),tween(84,47,j),ramp(62,70),num(i?pixel.via:pixel.direct));
+      note.origin.textContent=q.c+" 个旧通道，原样绕行";
+      note.operator.textContent=i?q.c+" → "+q.b+"（1×1）":q.c+" 个输入通道，不做投影";
+      note.local.textContent=(i?q.b:q.c)+" → "+q.k+"（3×3）";
+      note.out.textContent=q.c+" + "+q.k+" = "+q.next+" 通道";
+    });
+    if(phase!==prior){
+      prior=phase;
+      E("db-beat").textContent="0"+(phase+1)+" / 04";
+      E("db-title").textContent=titles[phase];
+      E("db-copy").textContent=[
+        "两路都读 "+q.c+" 个旧通道。拖层号看规模；把中心格的 C1 加 1，看旁路和新特征分别怎么变。",
+        "上路蓝色是普通层的分位置加权和。B 路的 1×1 在每个位置各自混合：中心为 "+num(pixel.P)+"，右邻为 "+num(pixel.R)+"。此时高宽不变。",
+        "蓝色两项流向同一个 3×3 输出。B 路此处计算 0.8 × "+num(pixel.P)+" + 0.4 × "+num(pixel.R)+" = "+num(pixel.via)+"。",
+        "拼接后的 C1 仍是 "+num(pixel.old)+"；第 "+(q.c+1)+" 通道才是 "+num(pixel.via)+"。改变计算支路，不会把旧通道改写成它的结果。"
+      ][phase];
+    }
+    E("dbm-mid").textContent=pos>=34?num(pixel.P)+" / "+num(pixel.R):"待计算";
+    E("dbm-output").textContent=pos>=99?num(pixel.old)+" / "+num(pixel.via):"待拼接";
+    E("db-seek").value=Math.round(pos);
+    E("db-timeline-label").textContent=Math.round(pos)+"%";
+    E("db-seek").setAttribute("aria-valuetext",titles[phase]+"，"+Math.round(pos)+"%");
+    E("db-play").textContent=running?"暂停":"连续播放";
+    E("db-prev").disabled=pos<=0;E("db-next").disabled=pos>=100;
+    E("dbm-art").dataset.progress=pos.toFixed(3);
+  }
+  function stop(){running=false;cancelAnimationFrame(raf);if(activeTimeline===stop)activeTimeline=null;if(host.isConnected)paint();}
+  function seek(v){pos=Math.max(0,Math.min(100,v));stop();}
+  function tick(now){if(host.hidden||!E("dbm-detail")?.open)return stop();pos=Math.min(100,(now-start)/49);if(pos>=100)return stop();paint();raf=requestAnimationFrame(tick);}
+  E("db-prev").onclick=()=>seek(beats.findLast(x=>x<pos-.05)??0);
+  E("db-next").onclick=()=>seek(beats.find(x=>x>pos+.05)??100);
+  E("db-seek").oninput=e=>seek(Number(e.target.value));
+  E("db-play").onclick=()=>{
+    if(running)return stop();
+    if(reducedMotion.matches)return seek(100);
+    activeTimeline?.();if(pos>=100)pos=0;
+    if(E("dbm-board").getBoundingClientRect().bottom>innerHeight)framePlayback(E("dbm-board"));
+    running=true;activeTimeline=stop;start=performance.now()-pos*49;paint();raf=requestAnimationFrame(tick);
+  };
+  E("db-layer").oninput=e=>{layer=Number(e.target.value);staticReadout();stop();};
+  E("dbm-pert").onchange=e=>{delta=Number(e.target.value);staticReadout();stop();};
+  E("dbm-detail").ontoggle=()=>{if(!E("dbm-detail").open&&running)stop();};
+  staticReadout();paint();
 }
 function denseLossTrace(axis="channels",all=false){
   const A=[[3,4,2,5],[6,3,5,2],[2,5,4,3],[4,2,6,3]];
@@ -23135,6 +23265,7 @@ const nnExperiments=[
  {key:"shift-training",route:"cnn/padding",root:"cnn-padding",id:"st-detail",seek:"st-seek",opts:{site:"st-site",shape:"st-shape",lane:"st-lane"},kind:"5 轮训练",title:"只在中央训练，位移后还认得吗",tags:"translation augmentation 数据增强 平移 CNN 训练 泛化"},
  {key:"coordconv",route:"cnn/padding",root:"cnn-padding",id:"cc-detail",seek:"cc-seek",opts:{sample:"cc-sample",p:"cc-pick"},kind:"5 轮训练",title:"坐标卷积为什么能知道位置",tags:"CoordConv coordinate coordinates 坐标 图片 位置 通道共享"},
  {key:"partial-convolution",route:"cnn/padding",root:"cnn-padding",id:"pm-detail",seek:"pm-seek",opts:{fill:"pm-fill",pixel:"pm-pick"},kind:"三层动画",title:"部分卷积与动态掩码",tags:"图像修复 inpainting mask partial conv 填洞 归一化"},
+ {key:"bottleneck-morph",route:"densenet/bottleneck",root:"densenet-bottleneck",id:"dbm-detail",seek:"db-seek",opts:{layer:"db-layer",add:"dbm-pert"},kind:"机制演示",title:"DenseNet-B：4k 瓶颈只改变计算支路",tags:"DenseNet 1×1 3×3 4k concat 瓶颈 拼接 卷积权重"},
  {key:"dense-recompute",route:"densenet/lab",root:"densenet-lab",id:"dc-detail",seek:"dc-seek",open:"dense-lens-epochs",opts:{layer:"dc-layer"},kind:"五轮训练",title:"DenseNet 保存与重算拼接",tags:"checkpoint 激活 显存 内存 反向 重算"},
  {key:"packed-reverse",route:"rnn/length",root:"rnn-length",id:"packed-morph-stage",seek:"packed-seek",opts:{length:"packed-length",pad:"packed-pad"},kind:"序列实验",title:"变长双向 RNN：PAD 会改变真实状态",tags:"变长 打包 PackedSequence padding 补位 batch_sizes 双向 RNN"},
  {key:"future-flow",route:"rnn/start",root:"rnn-demo",id:"future-stage",seek:"future-seek",open:"rnn-lens-future",opts:{d:"future-depth",x:"future-x",f:"future-freeze"},kind:"序列实验",title:"未来输入如何进入第二层 →",tags:"双向 RNN 未来 泄漏 时间方向 冻结 深层 信息路径"},
@@ -23290,7 +23421,7 @@ function openNNLab(address){
     const el=card.querySelector("#"+id),value=params.get(key);
     if(el?.tagName==="SELECT"&&Array.from(el.options).some(o=>o.value===value)){
       el.value=value;el.dispatchEvent(new Event("change",{bubbles:true}));
-    }else if(q.key==="future-flow"&&key==="x"&&el?.type==="range"&&value!==null&&
+    }else if(((q.key==="future-flow"&&key==="x")||(q.key==="bottleneck-morph"&&key==="layer"&&/^\d{1,2}$/.test(value??"")))&&el?.type==="range"&&value!==null&&
        /^-?\d{1,2}(\.\d{1,2})?$/.test(value)&&+value>=+el.min&&+value<=+el.max){
       el.value=value;el.dispatchEvent(new Event("input",{bubbles:true}));
     }else if(q.key==="future-flow"&&key==="f"&&el?.type==="checkbox"&&!el.disabled&&(value==="0"||value==="1")){
