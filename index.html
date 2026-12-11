@@ -12387,6 +12387,112 @@ function nnDiceTrace(z,y,eps){
   bg:p.map((v,i)=>(v-y[i])/p.length), dg:p.map((v,i)=>(n-2*y[i]*d)/(d*d)*v*(1-v))};
 }
 globalThis.NNlabDice=nnDiceTrace;
+const ghostA=[Array.from({length:16},(_,i)=>i===0?.5:i===1?.25:((i*5)%13-6)/32),
+ Array.from({length:16},(_,i)=>i===0?.25:i===1?-.5:((i*7)%17-8)/32)];
+const ghostK=[[0,.125,0,.375,.5,-.25,0,.125,0],[-.125,0,.125,0,.5,0,.125,0,-.125]];
+function nnGhost(x,h,w,n=4){
+ const idx=Array.from({length:h*w},(_,i)=>i);
+ const f=ghostA.map(a=>idx.map(i=>a.reduce((s,t,c)=>s+t*x[c][i],0)));
+ const dw=ghostK.map((a,c)=>idx.map(i=>{
+  const r=Math.floor(i/w),col=i%w;
+  return a.reduce((s,t,k)=>{const rr=r+Math.floor(k/3)-1,cc=col+k%3-1;
+    return s+(rr>=0&&rr<h&&cc>=0&&cc<w?t*f[c][rr*w+cc]:0)},0)
+ }));
+ return {f,dw,y:[...f,...dw].slice(0,n),params:50,macs:50*h*w};
+}
+globalThis.NNlabGhost=nnGhost;
+function setupNNGhost(){
+ const E=id=>document.getElementById(id),host=E("ghost-player");if(!host)return;
+ host.innerHTML=`<section class="tc-board" aria-labelledby="ghost-title"><header><div><span class="micro">CNN / GHOSTNET · FEATURE GENERATION</span><h3 id="ghost-title">只混合出两张图，怎样得到四个输出通道？</h3></div><span class="phase-tag" id="ghost-phase"></span></header>
+ <div class="tc-options"><label>扰动中央左邻 <select id="ghost-edit"><option value="0">基准</option><option value="1">输入 c1 +2，c2 +1</option></select></label><label>保留输出 <select id="ghost-n"><option value="4">4 通道</option><option value="3">3 通道（末尾裁剪）</option></select></label></div>
+ <svg id="ghost-map" viewBox="0 0 886 345" style="display:block;width:100%;height:auto;max-height:336px;background:#f7f5ee;border:1px solid var(--line);border-radius:8px" role="img" aria-label="点卷积生成两张本征图；逐通道卷积生成两张同源图，与原图依次拼接"><g id="ghost-art"></g><g id="ghost-actors"></g></svg>
+ <p class="tc-calc" id="ghost-note" style="min-height:3.3em"></p><div class="tc-controls"><button id="ghost-prev" type="button">上一拍</button><button id="ghost-play" class="primary" type="button">连续播放</button><button id="ghost-next" type="button">下一拍</button><label>进度 <input aria-label="Ghost 模块进度" type="range" min="0" max="100" value="0" id="ghost-seek"></label></div></section>
+ <details class="sim-card"><summary>PyTorch：点卷积、分组数和输出裁剪</summary><pre><code id="ghost-code"></code></pre><p>教学示例使用确定性手设权重，不含偏置、BN 或 ReLU。对比的是此结构的参数和理论乘累加，不是同等表达能力或实际延迟。<a href="https://arxiv.org/abs/1911.11907">GhostNet 原论文</a> · <a href="https://github.com/huawei-noah/Efficient-AI-Backbones/tree/master/ghostnet_pytorch">作者代码</a></p></details>`;
+ const ink="#292820",sub="#6d6c5f",m="#3c634e",r="#a55436",border="#dfd7ca",paper="#fcfaf4",NS="http://www.w3.org/2000/svg";
+ const fmt=(v,n=3)=>Math.abs(v)<.000005?(0).toFixed(n):v.toFixed(n),lim=v=>Math.min(1,Math.max(0,v));
+ const ease=v=>{v=lim(v);return v*v*(3-2*v)},mix=(x,y,t)=>x+(y-x)*t;
+ const txt=(x,y,s,fs=12,c=ink,w=400,a="start")=>`<text x="${x}" y="${y}" fill="${c}" font-size="${fs}" font-weight="${w}" text-anchor="${a}">${s}</text>`;
+ const rect=(x,y,w,h,f=paper,c=border,sw=1)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" fill="${f}" stroke="${c}" stroke-width="${sw}"/>`;
+ const ribbon=(x,y,X,Y,c)=>`<path d="M${x},${y} C${(x+X)/2},${y} ${(x+X)/2},${Y} ${X},${Y}" stroke="${c}" stroke-width="1.35" stroke-dasharray="4 4" fill="none" opacity=".53"/>`;
+ function tile(x,y,vals,mode,focus,step=13){
+  let t="";for(let i=0;i<25;i++){
+   const xx=x+(i%5)*step,yy=y+Math.floor(i/5)*step,v=vals[i],hue=v<0?r:m,p=mode?Math.min(78,10+Math.abs(v)*45):6;
+   t+=rect(xx,yy,step-1,step-1,`color-mix(in srgb,${hue} ${p}%, #fcfaf2)`,i===focus?(focus===11?r:m):"none",i===focus?1.7:0);
+  }return t;
+ }
+ const seek=E("ghost-seek"),marks=[0,21,42,65,82,100];let now=0,raf=0,running=false;
+ function move(id,s,a,b,q,show,c){
+  let g=E(id);if(!g){g=document.createElementNS(NS,"g");g.id=id;E("ghost-actors").append(g)}
+  if(g.dataset.value!==s){g.dataset.value=s;g.innerHTML=rect(-34,-10,68,20,c,c)+txt(0,4.3,s,11,"#fff",700,"middle")}
+  g.style.display=show?"":"none";g.setAttribute("transform",`translate(${mix(a[0],b[0],q)} ${mix(a[1],b[1],q)})`);
+ }
+ function paint(){
+  const n=+E("ghost-n").value,delta=+E("ghost-edit").value;
+  const x=Array.from({length:16},(_,c)=>Array.from({length:25},(_,i)=>(((3+c*11+i*7+(i%5)*c)%29)-14)/16));
+  const original=nnGhost(x,5,5,n);x[0][11]+=delta*2;x[1][11]+=delta;
+  const ex=nnGhost(x,5,5,n),update=(a,b)=>a.map((z,i)=>z[12]-b[i][12]),diff=update(ex.y,original.y);
+  const row=[48,155],features=now>=34,derived=now>=65,crop=now>=91,site=12,probe=11;
+  let s=rect(8,7,206,330)+rect(224,7,381,330)+rect(615,7,263,330);
+  s+=txt(22,31,"01 / 输入与混合",14,m,750)+txt(241,31,"02 / 两条互不串线的特征家族",14,m,750)+txt(632,31,"03 / 拼接，不做求和",14,r,750);
+  s+=txt(22,62,"16 × 5 × 5",13,m,750);
+  s+=tile(23,79,x[0],true,probe,14)+tile(125,79,x[1],true,probe,14);
+  s+=txt(23,171,"c1 局部切片",11,sub,650)+txt(125,171,"c2 局部切片",11,sub,650)+txt(23,194,"另有 c3～c16 参与混合",12,sub,500);
+  s+=rect(22,211,174,72,"#edf0e6","#d3ddcf")+txt(34,232,"1×1 点卷积：16 → 2",13,m,750)+txt(34,253,"每一格各自混合 16 通道",11,ink,600)+txt(34,271,"一次只读同一坐标",11,sub);
+  for(let c=0;c<2;c++){
+   const y=row[c],tag=c?"B":"A",v=c?r:m;
+   s+=txt(244,y+12,`本征 ${tag}`,12,v,700)+tile(245,y+21,ex.f[c],features,probe)+txt(245,y+103,features?`左邻 ${fmt(ex.f[c][11])}`:"待混合",11,v,750);
+   s+=ribbon(316,y+53,474,y+53,v)+txt(389,y+45,"3×3 逐通道",12,v,700,"middle")+txt(389,y+72,`核 ${tag} 只读 ${tag}`,11,sub,500,"middle");
+   s+=txt(486,y+12,`派生 ${tag}′`,12,v,700)+tile(487,y+21,ex.dw[c],derived,site)+txt(487,y+103,derived?`中央 ${fmt(ex.dw[c][12])}`:"待派生",11,v,750);
+  }
+  s+=rect(241,277,338,44,"#f1eadf",border)+txt(254,296,"上路改动不会漏到下路",12,m,750)+txt(254,312,"groups=2，每组只接一张本征特征图。",11,sub,500);
+  const tags=["A","B","A′","B′"],vals=[...ex.f,...ex.dw];
+  for(let c=0;c<4;c++){
+   const aX=636+(c%2)*118,aY=62+Math.floor(c/2)*111,show=now>=75+c*4,omitted=c>=n&&crop;
+   s+=txt(aX,aY-6,`${c+1} / ${tags[c]}${omitted?" · 裁去":""}`,12,omitted?sub:c%2?r:m,700)
+     +tile(aX,aY,vals[c],show&&!omitted,site,12)+txt(aX,aY+78,show&&!omitted?`中央 ${fmt(vals[c][12])}`:"·",11,ink,650);
+   if(omitted)s+=`<path d="M${aX},${aY+59} l58,-59" stroke="${sub}" stroke-width="1.3"/>`;
+  }
+  s+=txt(630,296,`实际卷积：32 + 18 = ${ex.params} 权重`,12,r,750)+txt(630,316,`5×5 共 ${ex.macs} MAC；保留 ${crop?n:4} 张图`,11,ink,600);
+  E("ghost-art").innerHTML=s;
+  for(let c=0;c<2;c++){
+   const v=c?r:m,tag=tags[c],y=row[c];
+   move("ghost-mix-"+c,tag+" "+fmt(ex.f[c][11]),[108,227+c*26],[277,y+60],ease((now-5)/26),now>=5&&now<34,v);
+   move("ghost-dw-"+c,fmt(ex.f[c][11]),[270,y+53],[515,y+53],ease((now-40)/20),now>=40&&now<64,v);
+  }
+  for(let c=0;c<4;c++){
+   const y=row[c%2],a=636+c%2*118,b=62+Math.floor(c/2)*111;
+   move("ghost-pack-"+c,tags[c]+" "+fmt(vals[c][12]),[c>=2?518:276,y+55],[a+31,b+33],ease((now-67-c*4)/15),now>=67+c*4&&now<88+c*3,c%2?r:m);
+  }
+  const stage=now<21?0:now<42?1:now<65?2:now<82?3:4;
+  E("ghost-phase").textContent=["输入","点混合","独立派生","保留与拼接","验证来源"][stage];
+  E("ghost-note").textContent=[
+    "观察标出的左邻格：16 路输入各乘一个权重，得 A 的一个数；另一套权重算出 B。此处展示前两张输入图。",
+    delta?"左邻 c1 +2、c2 +1：对 A 的影响是 .50×2+.25×1=1.25；对 B 是 .25×2−.50×1=0。":"试着给左邻 c1 加 2、c2 加 1。先猜 A、B 的哪张会变，再观察卷积后发生了什么。",
+    "A′ 的中央会读到 A 的左邻，左邻系数 .375；B′ 的卷积只读 B，所以同一扰动不能从 A 串到 B′。",
+    "点卷积 16×2，逐通道 3×3 共 2×9。这里先保留 A、B，再接 A′、B′；若只要 3 张，最后裁掉 B′，这个实现仍会先算它。",
+    `中央改变量 ${diff.map((q,i)=>tags[i]+" "+fmt(q,4)).join(" / ")}。普通 1×1 输出 ${n} 路需 ${16*n} 权重，但不会看邻格；同空间覆盖的稠密 3×3 需 ${16*n*9} 权重，表达不等价。`
+  ][stage];
+  E("ghost-code").textContent=`import torch
+import torch.nn.functional as F
+x = torch.tensor(${JSON.stringify(x.flat())}, dtype=torch.float64).reshape(1,16,5,5)
+wa = x.new_tensor(${JSON.stringify(ghostA.flat())}).reshape(2,16,1,1)
+wd = x.new_tensor(${JSON.stringify(ghostK.flat())}).reshape(2,1,3,3)
+intrinsic = F.conv2d(x, wa)
+ghost = F.conv2d(intrinsic, wd, padding=1, groups=2)
+y = torch.cat((intrinsic, ghost), dim=1)[:, :${n}]
+print(tuple(y.shape), y[0, :, 2, 2].tolist())`;
+ }
+ function go(v){now=Math.round(Math.max(0,Math.min(100,v)));seek.value=String(now);paint()}
+ function stop(){cancelAnimationFrame(raf);running=false;E("ghost-play").textContent=now===100?"重播":"连续播放"}
+ E("ghost-play").onclick=()=>{if(running){stop();return}if(now===100)go(0);if(matchMedia("(prefers-reduced-motion: reduce)").matches){go(100);stop();return}
+  const a=performance.now(),b=now;running=true;E("ghost-play").textContent="暂停";
+  const frame=t=>{if(!running)return;go(b+(t-a)/76);if(now===100)stop();else raf=requestAnimationFrame(frame)};raf=requestAnimationFrame(frame)};
+ seek.oninput=()=>{stop();go(+seek.value)};
+ E("ghost-prev").onclick=()=>{stop();go(marks.filter(x=>x<now).pop()??0)};
+ E("ghost-next").onclick=()=>{stop();go(marks.find(x=>x>now)??100)};
+ ["ghost-edit","ghost-n"].forEach(id=>E(id).onchange=()=>{stop();paint()});go(0);
+}
+
 const cbamW1=[[.63,.19,-.31],[-.35,.42,.74]],cbamW2=[[.75,-.4],[-.38,.47],[-.26,.92]];
 const cbamK=Array.from({length:98},(_,i)=>((i<49?.04:.09)+(i%49===24?(i<49?.56:1.1):0))/(1+Math.abs((i%49)%7-3)+Math.abs(Math.floor((i%49)/7)-3)));
 function nnCBAM(x,h,w){
@@ -12885,6 +12991,7 @@ function setupCnnStack(){
     '<details class="stack-code" id="cxb-detail"><summary>结构进阶 · ConvNeXt：从逐通道卷积到残差相加</summary><section class="epoch-panel" id="cxb-player"></section></details>'+
     '<details class="stack-code" id="mv3-detail"><summary>结构进阶 · MobileNetV3：远角像素如何改变通道门控</summary><section class="epoch-panel" id="mv3-player"></section></details>'+
     '<details class="stack-code" id="usg-detail"><summary>训练实验 · U-Net 式跳接：分割为什么需要原位置</summary><section class="epoch-panel" id="usg-player"></section></details>'+
+    '<details class="stack-code" id="ghost-detail"><summary>整网进阶 · GhostNet：廉价卷积如何生成同源特征</summary><section id="ghost-player"></section></details>'+
     '<details class="stack-code" id="cbam-detail"><summary>整网进阶 · CBAM：通道和空间为何分开加权？</summary><section id="cbam-player"></section></details>'+
     '<details class="stack-code" id="aspp-detail"><summary>整网进阶 · DeepLabv3：并行空洞金字塔怎么聚合上下文</summary><section id="aspp-player"></section></details>'+
     '<details class="stack-code" id="dice-detail"><summary>分割进阶 · BCE 与 Soft Dice：一个像素如何改变另一格的梯度</summary><section id="dice-player"></section></details>'+
@@ -12976,6 +13083,7 @@ function setupCnnStack(){
   setupNNConvNeXtBlock();
   setupNNMobileV3();
   setupNNUNetSkip();
+  setupNNGhost();
   setupNNCBAM();
   setupNNASPP();
   setupNNDice();
@@ -22746,6 +22854,7 @@ const nnExperiments=[
  {key:"convnext-block",route:"cnn/stack",root:"cnn-stack",id:"cxb-detail",seek:"cxb-seek",opts:{scale:"cxb-scale",cell:"cxb-cell"},kind:"整网结构",title:"ConvNeXt 残差块：空间卷积与通道混合",tags:"ConvNeXt depthwise LayerNorm GELU LayerScale 空间 通道 残差"},
  {key:"mobilenet-v3",route:"cnn/stack",root:"cnn-stack",id:"mv3-detail",seek:"mv3-seek",opts:{stride:"mv3-stride",se:"mv3-se",far:"mv3-far"},kind:"整网结构",title:"MobileNetV3 倒残差与全图门控",tags:"MobileNetV3 SE hardswish depthwise stride 逐通道 门控 倒残差"},
  {key:"unet-skip-training",route:"cnn/stack",root:"cnn-stack",id:"usg-detail",seek:"usg-seek",opts:{sample:"usg-sample",view:"usg-view"},kind:"整网结构",title:"U-Net 式分割：高分辨率跳接的六轮训练",tags:"UNet U-Net segmentation 语义分割 跳接 concat 池化 上采样 六轮"},
+ {key:"ghost-siblings",route:"cnn/stack",root:"cnn-stack",id:"ghost-detail",seek:"ghost-seek",opts:{edit:"ghost-edit",n:"ghost-n"},kind:"整网结构",title:"GhostNet：两张本征图生成四个输出通道",tags:"ghostnet ghost depthwise 逐通道 卷积 轻量 降成本 本征"},
  {key:"cbam-two-gates",route:"cnn/stack",root:"cnn-stack",id:"cbam-detail",seek:"cbam-seek",opts:{spike:"cbam-spike",site:"cbam-site"},kind:"整网结构",title:"CBAM：沿空间和沿通道的两次门控",tags:"CBAM attention 通道注意力 空间注意力 mean max 池化 门控 共享 MLP"},
  {key:"aspp-scales",route:"cnn/stack",root:"cnn-stack",id:"aspp-detail",seek:"aspp-seek",opts:{site:"aspp-site",scale:"aspp-scale",branch:"aspp-branch",delta:"aspp-delta"},kind:"整网结构",title:"DeepLabv3：并行空洞金字塔与全图分支",tags:"ASPP 空洞 卷积 DeepLab 分割 拼接"} ,
  {key:"dice-coupling",route:"cnn/stack",root:"cnn-stack",id:"dice-detail",seek:"dice-seek",opts:{mask:"dice-mask",probe:"dice-probe",delta:"dice-delta",eps:"dice-eps"},kind:"前向 / 反传",title:"BCE 与 Soft Dice：谁会受另一个像素影响？",tags:"segmentation 分割 二值 BCE Dice loss 梯度 空掩码"},
