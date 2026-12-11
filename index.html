@@ -1714,12 +1714,24 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .lab-frame-tools button{min-height:28px;font-size:.76rem;padding:3px 8px;margin-left:auto}
 .lab-frame-tools label{width:100%;display:flex;align-items:center;gap:8px;font-size:.76rem;color:var(--ink-2)}
 .lab-frame-tools label input{flex:1;min-width:0;font:inherit}
+#nnlab-frame-shelf{max-width:1080px;margin:12px auto}
+#nnlab-frame-shelf>summary:focus-visible{outline-offset:-3px}
+.frame-shelf p{margin:0 13px 9px;color:var(--ink-2);font-size:.77rem}
+#nnlab-frame-list{display:flex;flex-wrap:wrap;gap:8px;list-style:none;margin:0;padding:0 12px 12px}
+#nnlab-frame-list li{display:flex;align-items:center;gap:10px;min-width:240px;border:1px solid var(--line);border-radius:5px;padding:6px 8px}
+#nnlab-frame-list a{display:grid;color:var(--ink);text-decoration:none;gap:1px;flex:1;font-size:.8rem}
+#nnlab-frame-list a:hover{text-decoration:underline}
+#nnlab-frame-list small{color:var(--ink-2);font-size:.69rem;letter-spacing:.04em}
+#nnlab-frame-list button{padding:3px 7px;font-size:.72rem}
+.lab-frame-tools .frame-save{margin-left:auto}
+.lab-frame-tools .frame-copy{margin-left:0}
 .lab-frame-target>summary{scroll-margin-top:66px}
 </style>
 </head>
 <body>
 <header class="top"><div class="wrap"><a class="brand" href="#map"><svg class="brand-mark" viewBox="0 0 25 23" aria-hidden="true"><path d="M4 5L13 11L21 4M4 18L13 11L21 19" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="4" cy="5" r="2.6"/><circle cx="4" cy="18" r="2.6"/><circle cx="13" cy="11" r="3.2"/><circle cx="21" cy="4" r="2.6"/><circle cx="21" cy="19" r="2.6"/></svg><span>NNlab</span></a><nav class="crumbs" id="crumbs" aria-label="当前位置"></nav><div class="top-actions"><button id="search-open" class="search-trigger" type="button" aria-label="搜索章节" aria-haspopup="dialog"><b aria-hidden="true">⌕</b><span>搜索</span><kbd>Ctrl K</kbd></button><a class="button symbols-link" href="#symbols">图例</a><button id="theme" type="button" aria-label="切换明暗主题">☾</button></div></div></header>
 <main class="wrap" id="workspace">
+<details id="nnlab-frame-shelf" class="lab-index frame-shelf" hidden><summary>我的实验书签 <small id="nnlab-frame-count"></small></summary><p>保存的进度和选项只存在当前浏览器；点开后停在原画面，不自动播放。</p><ul id="nnlab-frame-list"></ul></details>
 <section id="map"><header class="map-title"><div><div class="micro">深度学习 · 线路总览</div><h1>NNlab</h1><p>交互式神经网络实验室。先看结构，再动手算，最后用 PyTorch 写出来。可以顺着线路走，也可以直接进实验。</p></div><a class="button primary" href="#pytorch/start">从 PyTorch 开始 ▸</a></header>
 <a class="torch-onramp" href="#pytorch/start"><span class="torch-start-num">00</span><span><b>PyTorch</b><small>先会用张量、模型和训练循环，再进 MLP</small></span><span class="torch-start-cta">入门卡片 <span aria-hidden="true">→</span></span></a>
 <div class="micro map-caption">学习主线 / PyTorch → MLP → CNN → RESNET → DENSENET → RNN</div>
@@ -19068,6 +19080,51 @@ function nnLabBookmark(q,card,seek){
   }
   return nnLabPath(q)+"?"+params.toString();
 }
+const nnShelfKey="nnlab-experiment-frames-v1",nnShelfLimit=8;
+function loadNNFrames(){
+ try{
+  const a=JSON.parse(localStorage.getItem(nnShelfKey)||"[]");
+  if(!Array.isArray(a))return [];
+  const found=new Set();
+  return a.filter(x=>{
+   if(typeof x!=="string"||x.length>240||!x.startsWith("#")||found.has(x))return false;
+   const here=nnLabEntry(x);
+   if(!here||!/^[0-9]{1,7}(\.[0-9]{1,4})?$/.test(here.params.get("at")??""))return false;
+   for(const [k,v] of here.params){
+    if(k!=="at"&&(!Object.hasOwn(here.entry.opts??{},k)||!/^[a-z0-9_.-]{1,24}$/i.test(v)))return false;
+   }
+   found.add(x);return true;
+  }).slice(0,nnShelfLimit);
+ }catch{return []}
+}
+function setNNFrames(list){
+ try{localStorage.setItem(nnShelfKey,JSON.stringify(list));return true}catch{return false}
+}
+function paintNNFrames(open=false){
+ const shelf=E("nnlab-frame-shelf");
+ const frames=loadNNFrames(),list=E("nnlab-frame-list"),count=E("nnlab-frame-count");
+ count.textContent=frames.length+" / "+nnShelfLimit;
+ shelf.hidden=!frames.length; if(open&&frames.length)shelf.open=true;
+ list.replaceChildren();
+ const chapter={cnn:"CNN",rnn:"RNN",mlp:"MLP",densenet:"DenseNet",resnet:"ResNet"};
+ frames.forEach((hash,i)=>{
+  const {entry,params}=nnLabEntry(hash),li=document.createElement("li");
+  const link=document.createElement("a");link.href=hash;
+  const area=document.createElement("small");area.textContent=(chapter[entry.route.split("/")[0]]??"实验")+" · 进度 "+params.get("at");
+  const title=document.createElement("strong");title.textContent=entry.title;
+  const remove=document.createElement("button");remove.type="button";remove.textContent="移除";remove.setAttribute("aria-label","移除 "+entry.title+" 的第 "+params.get("at")+" 帧");
+  link.append(area,title);li.append(link,remove);list.append(li);
+  link.onclick=ev=>{if(location.hash===hash&&!ev.ctrlKey&&!ev.altKey&&!ev.shiftKey&&!ev.metaKey){ev.preventDefault();openNNLab(nnLabEntry(hash))}};
+  remove.onclick=()=>{
+   if(!setNNFrames(loadNNFrames().filter(x=>x!==hash)))return;
+   paintNNFrames(true);
+   (list.children[Math.min(i,list.children.length-1)]?.querySelector("button")??document.querySelector(".top a[href='#map']")??document.querySelector("#nnlab-frame-shelf>summary")).focus({preventScroll:true});
+  };
+ });
+}
+function installNNFrameShelf(){paintNNFrames()}
+addEventListener("storage",e=>{if(e.key===nnShelfKey||e.key===null)paintNNFrames()});
+
 function markNNLabIndex(){
   for(const link of E("nnlab-lab-index").querySelectorAll("a")){
     if(link.hash===nnLabPath(nnExperimentLocation?.entry??{}))link.setAttribute("aria-current","location");
@@ -19083,7 +19140,15 @@ function bindNNLabTools(items){
     const desc=document.createElement("small");desc.textContent="保存进度和本实验选项";
     const button=document.createElement("button");button.type="button";button.textContent="复制当前帧链接";
     const status=document.createElement("small");status.setAttribute("role","status");
-    row.append(desc,status,button);card.querySelector("summary").after(row);
+    const saveLocal=document.createElement("button");saveLocal.type="button";saveLocal.className="frame-save";saveLocal.textContent="收藏当前帧";button.className="frame-copy";
+    saveLocal.onclick=()=>{
+      const hash=nnLabBookmark(q,card,seek),marks=loadNNFrames();
+      if(!setNNFrames([hash,...marks.filter(x=>x!==hash)].slice(0,nnShelfLimit))){
+        status.textContent="此浏览器不允许保存；可复制链接";return;
+      }
+      status.textContent="已收藏在本机";paintNNFrames(false);
+    };
+    row.append(desc,status,saveLocal,button);card.querySelector("summary").after(row);
     const fallback=document.createElement("label");fallback.textContent="手动复制";
     const field=document.createElement("input");field.readOnly=true;field.setAttribute("aria-label","当前实验帧的链接");fallback.append(field);fallback.hidden=true;row.append(fallback);
     button.onclick=async()=>{
@@ -19353,7 +19418,7 @@ function installChapterSearch(){
     }
   });
 }
-setupLab();installChapterSearch();watchNNLabLenses();
+setupLab();installChapterSearch();watchNNLabLenses();installNNFrameShelf();
 addEventListener("hashchange",()=>{route();scrollTo(0,0)});
 route();
 </script>
