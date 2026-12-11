@@ -6194,6 +6194,83 @@ function setupRasterCausal(){
  draw(0);return{pause:stop};
 }
 
+function setupPixelBlind(){
+ const pane=E('pb-player'),fold=E('pb-detail'),G=x=>E('pb-'+x);
+ pane.innerHTML=`<style>#pb-player{padding:12px;scroll-margin-top:70px}#pb-player h3{margin:0}#pb-player .epoch-control,#pb-player .epoch-note{margin:6px 0}#pb-board{display:block;width:100%;max-width:950px;margin:auto;background:#f4efe5;border:1px solid #b9ad97}#pb-seek{flex:1;min-width:100px;accent-color:#386c60}</style>
+ <header class="epoch-title"><div><span class="micro">NNLAB / CNN / CAUSAL RECEPTIVE FIELD</span><h3>没有偷看未来，为什么还有看不到的过去？</h3></div><strong id="pb-stage"></strong></header>
+ <div class="epoch-control"><button id="pb-prev" type="button">上一层</button><button id="pb-play" class="primary" type="button">播放三层</button><button id="pb-next" type="button">下一层</button><label>把这个像素加 9 <select id="pb-source"><option value="0">上一行 · 右三格</option><option value="1">当前像素（必须不可见）</option><option value="2">同一行 · 左一格</option></select></label><input id="pb-seek" type="range" min="0" max="100" value="0" aria-label="卷积感受野层级进度"></div>
+ <svg id="pb-board" viewBox="0 0 900 332" role="img" aria-label="普通掩码栈与垂直水平双流的感受野和输入扰动路径"></svg>
+ <p id="pb-note" class="epoch-note"></p><details><summary>用 PyTorch 复现三层输出与感受野</summary><pre><code id="pb-code"></code></pre><p>这里只保留单通道线性双流，权重为 1，不含门控、RGB 掩码或训练。垂直流开始前下移一行，之后才允许左右读；水平流同一行只从左边开始，再接收垂直流。<a href="https://arxiv.org/abs/1606.05328">Gated PixelCNN 原论文（图 2）</a></p></details>`;
+ G('code').textContent="import torch\nimport torch.nn.functional as F\n\n# Single-channel linear illustration, not a full gated PixelCNN.\nMASK_A = [[1,1,1],[1,0,0],[0,0,0]]\nMASK_B = [[1,1,1],[1,1,0],[0,0,0]]\nVERT = [[1,1,1],[1,1,1],[0,0,0]]\nLEFT = [[0,0,0],[1,0,0],[0,0,0]]\nHORIZ = [[0,0,0],[1,1,0],[0,0,0]]\n\ndef experiment(source, delta=9):\n    x = torch.ones((1,1,7,9), dtype=torch.float64)\n    x[0,0,source[0],source[1]] += delta\n    x.requires_grad_()\n    def f(z, w):\n        return F.conv2d(z,z.new_tensor(w)[None,None],padding=1)\n    stack = x\n    v = F.pad(x, (0,0,1,0))[:,:,:-1,:]\n    h = f(x,LEFT)\n    out = []\n    for i in range(3):\n        stack = f(stack,MASK_A if i==0 else MASK_B)\n        v = f(v,VERT)\n        h = f(h,HORIZ)+v\n        a,b=stack[0,0,4,4], h[0,0,4,4]\n        dr1,=torch.autograd.grad(a,x,retain_graph=True)\n        dr2,=torch.autograd.grad(b,x,retain_graph=True)\n        out.append((a.item(),b.item(),dr1[0,0].flatten().tolist(),dr2[0,0].flatten().tolist(),v[0,0].detach().flatten().tolist()))\n    return out\n\nif __name__ == '__main__':\n    for source in [(3,7),(4,4),(4,3)]:\n        print(source, [tuple(z[:2]) for z in experiment(source)])\n";
+ const src=[[3,7],[4,4],[4,3]],K=63,J=40,offA=[[-1,-1],[-1,0],[-1,1],[0,-1]],offB=[...offA,[0,0]],vert=[[-1,-1],[-1,0],[-1,1],[0,-1],[0,0],[0,1]],horiz=[[0,-1],[0,0]];
+ function conv(x,k){return Array.from({length:K},(_,i)=>{const r=Math.floor(i/9),c=i%9;return k.reduce((s,[a,b])=>r+a>=0&&r+a<7&&c+b>=0&&c+b<9?s+x[9*(r+a)+c+b]:s,0);})}
+ function trace(x){
+  let a=x,v=conv(x,[[-1,0]]),h=conv(x,[[0,-1]]),out=[];
+  for(let j=0;j<3;j++){
+   a=conv(a,j?offB:offA);v=conv(v,vert);h=conv(h,horiz).map((z,i)=>z+v[i]);out.push({a:a[J],b:h[J],v:v[J]});
+  }return out;
+ }
+ const base=trace(new Array(K).fill(1));
+ const paths=Array.from({length:K},(_,i)=>trace(Array.from({length:K},(_,j)=>+(i===j))));
+ const cuts=[0,33,66,100],ink='#292c24',gray='#726b5b',teal='#386f61',rust='#a55439',line='#cabda8',paper='#eee8db',green='#d6e6d9';
+ const R=(x,y,w,h,f,e='')=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="2" fill="${f}" ${e}/>`;
+ const T=(x,y,z,s=12,f=ink,e='')=>`<text x="${x}" y="${y}" font-size="${s}" fill="${f}" ${e}>${z}</text>`;
+ const L=(x,y,X,Y,c=line,e='')=>`<path d="M${x} ${y} L${X} ${Y}" fill="none" stroke="${c}" ${e}/>`;
+ const mid='text-anchor="middle" font-family="monospace"';
+ let t=0,running=false,raf=0;
+ const svg=G('board'),seek=G('seek'),play=G('play');
+ const cap=x=>Math.max(0,Math.min(1,x));
+ function draw(p){
+  t=p;seek.value=Math.floor(t);
+  const stage=p<33?0:p<66?1:2,step=stage+1,end=cuts[step],f=cap((p-cuts[stage])/(end-cuts[stage]));
+  const ix=+G('source').value,[r,c]=src[ix],S=r*9+c,x=new Array(K).fill(1);x[S]+=9;
+  const runs=trace(x),a=runs[stage],ref=base[stage],der=paths[S][stage];
+  G('stage').textContent=`第 ${step} 层 / 3`;
+  let s=T(21,26,'01 / 普通掩码栈',16)+T(327,26,'02 / 垂直流 → 水平流',16)+T(637,26,'03 / 扰动确实传到了哪？',16);
+  s+=T(21,48,'每一格是该输入到当前预测的路径数',11,gray)+T(327,48,'浅色未连通；深灰是当前及未来',11,gray);
+  s+=L(299,14,299,278)+L(610,14,610,278);
+  const D=27;
+  function chart(x0,key){
+   for(let j=0;j<K;j++){
+    const order=j<J,u=x0+j%9*D,v=68+Math.floor(j/9)*D,k=paths[j][stage][key],pick=j===S,focus=j===J,fill=k?green:order?paper:'#e1dbcf';
+    s+=R(u,v,D-2,D-2,pick&&k===0?'#f0cfbe':fill,`stroke="${pick||focus?rust:k?teal:line}" stroke-width="${pick?2:focus?1.4:.55}" data-pb-${key}="${k}"`);
+    s+=T(u+12.5,v+16,focus?'◎':k||'·',10,pick?rust:k?teal:gray,mid);
+   }
+  }
+  chart(21,'a');chart(327,'b');
+  s+=T(21,274,'边界以后（含自身）都不可见。',11,gray)+T(327,274,'右上过去像素能沿垂直流横传。',11,gray);
+  s+=T(637,54,`输入 (${r+1},${c+1}) +9 → 预测 (5,5)`,12,gray);
+  const delta=[a.a-ref.a,a.v-ref.v,a.b-ref.b];
+  const visible=p>=end-1||p===0;
+  for(const [j,[label,key]] of [['普通栈 Δ 输出','a'],['垂直支路 Δ 中间量','v'],['双流 Δ 输出','b']].entries()){
+   const yy=72+65*j;s+=R(637,yy,242,48,delta[j]?green:paper)+T(647,yy+17,label,11,gray)+T(647,yy+37,visible?`${delta[j]}  （${der[key]} 条路径）`:'计算中',15,delta[j]?teal:ink,`data-pb-delta-${key}="${delta[j]}"`);
+  }
+  if(delta[1]&&f>.06&&f<.92){
+   const X=327+c*D+12,Y=68+r*D+12,xm=637+202*Math.max(0,2*f-1),ym=154+65*Math.max(0,2*f-1);
+   const xx=f<.5?X+(xm-X)*2*f:xm,yy=f<.5?Y+(ym-Y)*2*f:ym;
+   s+=L(X,Y,637,154,teal,'stroke-dasharray="4 4" opacity=".45"')+L(662,154,839,219,teal,'stroke-dasharray="4 4" opacity=".45"');
+   s+=`<g data-pb-token="true" transform="translate(${xx} ${yy})">${R(-15,-11,30,22,teal)}${T(0,4,delta[1],10,'#fff9ef',mid)}</g>`;
+  }
+  s+=R(21,291,858,26,'#e8dfce')+T(29,308,'因果性：两边都不能读目标和未来。覆盖性：过去某格可能仍然没有路可达。',12,gray);
+  svg.innerHTML=s;
+  G('note').textContent=ix===0?'上一行右三格是合法过去。在串联掩码里，回到上一行最多只能向右一格；双流先下移一行，再横传三层。':ix===1?'目标值加 9，两边输出都不变。垂直支路先下移，因此不会把当前像素送回来。':'同一行的左邻属于过去，两种结构都能读到。结果只说明这两种路径，不表示双流在所有位置都看得更多。';
+ }
+ function stop(){cancelAnimationFrame(raf);running=false;play.setAttribute('aria-pressed','false');play.textContent=t>=100?'重播':'播放三层'}
+ const go=x=>{stop();draw(x);stop()};
+ play.onclick=()=>{
+  if(running){stop();return}
+  if(matchMedia('(prefers-reduced-motion: reduce)').matches){go(t>=100?0:100);return}
+  if(t>=100)draw(0);running=true;play.textContent='暂停';play.setAttribute('aria-pressed','true');framePlayback(pane);
+  const start=performance.now()-t*49;
+  const step=now=>{if(!running||!fold.open||!pane.isConnected){stop();return}draw(Math.min(100,(now-start)/49));if(t<100)raf=requestAnimationFrame(step);else stop()};
+  raf=requestAnimationFrame(step);
+ };
+ seek.oninput=()=>go(+seek.value);G('source').onchange=()=>go(t);
+ G('prev').onclick=()=>go(cuts.filter(x=>x<t).pop()??0);
+ G('next').onclick=()=>go(cuts.find(x=>x>t)??100);
+ fold.addEventListener('toggle',()=>{if(!fold.open)stop()});draw(0);return{pause:stop};
+}
+
 function setupPaddingLab(){
   const host=E("cnn-padding");
   host.innerHTML=samplingTabs("padding")+'<section class="pad-sheet" id="pad-player" aria-labelledby="pad-title">'+
@@ -6213,6 +6290,7 @@ function setupPaddingLab(){
     '<details class="stack-code" id="cm-detail"><summary>进阶 · Unfold 为什么能把卷积变成矩阵乘法？</summary><section id="cm-panel" class="cnn-stack-sheet" aria-labelledby="cm-title"></section></details>'+
     '<details class="stack-code" id="cg-detail"><summary>进阶 · 卷积反传：不同窗口怎样把梯度叠回同一格？</summary><section id="cg-panel" class="cnn-stack-sheet" aria-labelledby="cg-title"></section></details>'+
     '<details class="stack-code" id="sa-detail"><summary>进阶 · SAME 残差：尺寸相同，位置还对吗？</summary><section id="sa-panel" class="epoch-panel"></section></details>'+
+    '<details class="stack-code" id="pb-detail"><summary>进阶 · PixelCNN 感受野盲区：没有路径的过去像素</summary><section id="pb-player" class="epoch-panel"></section></details>'+
     '<details class="stack-code" id="rc-detail"><summary>进阶 · 二维因果卷积：目标像素会不会被偷看？</summary><section id="rc-player" class="epoch-panel"></section></details>'+
     '<details class="stack-code" id="df-detail"><summary>进阶 · 可变形卷积：偏移怎样得到梯度？</summary><section id="df-player" class="epoch-panel"></section></details>'+
     '<details class="stack-code" id="st-detail"><summary>进阶 · 位移增强怎样改变 CNN 实际学到的东西？</summary><section id="st-player" class="epoch-panel"></section></details>'+
@@ -6279,14 +6357,14 @@ function setupPaddingLab(){
   setupPartialMaskConv();
   setupCoordConv();
   setupShiftStudy();
-  const deform=setupDeformOffset(),raster=setupRasterCausal();
+  const deform=setupDeformOffset(),raster=setupRasterCausal(),blind=setupPixelBlind();
   const copies=setupPaddingCopies(),windowFold=setupWindowFold(),convMatmul=setupConvMatmul(),convInputGrad=setupConvInputGrad(),sameResidual=setupSameResidual();
   const positionLab=mountPaddingPosition(E("pdc-detail"));
   E("pad-edge").onclick=()=>t.seek(data.frames.length-1);
-  E("lens-sampling").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();sameResidual.pause();positionLab.pause();deform.pause();raster.pause();setupSamplingLab();E("lens-sampling").focus()};
-  E("lens-coverage").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();sameResidual.pause();positionLab.pause();deform.pause();raster.pause();setupCoverageLab();E("lens-coverage").focus()};
-  E("lens-transpose").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();sameResidual.pause();positionLab.pause();deform.pause();raster.pause();setupTransposeConv();E("lens-transpose").focus()};
-  E("lens-fit").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();sameResidual.pause();positionLab.pause();deform.pause();raster.pause();setupFirstFit();E("lens-fit").focus()};
+  E("lens-sampling").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();sameResidual.pause();positionLab.pause();deform.pause();raster.pause();blind.pause();setupSamplingLab();E("lens-sampling").focus()};
+  E("lens-coverage").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();sameResidual.pause();positionLab.pause();deform.pause();raster.pause();blind.pause();setupCoverageLab();E("lens-coverage").focus()};
+  E("lens-transpose").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();sameResidual.pause();positionLab.pause();deform.pause();raster.pause();blind.pause();setupTransposeConv();E("lens-transpose").focus()};
+  E("lens-fit").onclick=()=>{t.pause();copies.pause();windowFold.pause();convMatmul.pause();convInputGrad.pause();sameResidual.pause();positionLab.pause();deform.pause();raster.pause();blind.pause();setupFirstFit();E("lens-fit").focus()};
   render(0);writeSnippet();
 }
 // With no padding: stride advances the anchor; dilation spaces taps relative to it.
@@ -19419,6 +19497,7 @@ const nnExperiments=[
  {key:"inception-direction",route:"cnn/inception",root:"cnn-inception",id:"ipd-detail",seek:"ipd-seek",opts:{direction:"ipd-direction",pixel:"ipd-site"},kind:"结构实验",title:"1×1 投影保留了哪种变化",tags:"inception googlenet 方向 瓶颈 通道 投影 降维"},
  {key:"inception-train",route:"cnn/inception",root:"cnn-inception",id:"ia-detail",seek:"ia-seek",kind:"五轮训练",title:"Inception 四分支与辅助梯度",tags:"googlenet 拼接 PyTorch 梯度"},
  {key:"inception-aux",route:"cnn/inception",root:"cnn-inception",id:"in-aux-epochs-detail",seek:"aep-seek",kind:"五轮训练",title:"辅助头怎样改变主头的学习",tags:"googlenet inception 辅助头 辅助损失 4a 4d"},
+ {key:"pixel-blind",route:"cnn/padding",root:"cnn-padding",id:"pb-detail",seek:"pb-seek",opts:{src:"pb-source"},kind:"算子实验",title:"PixelCNN 盲区与垂直／水平双流",tags:"pixelcnn blind spot receptive field 盲区 因果 卷积 感受野"},
  {key:"pixel-causal",route:"cnn/padding",root:"cnn-padding",id:"rc-detail",seek:"rc-seek",opts:{mode:"rc-mode",site:"rc-site"},kind:"算子实验",title:"二维因果卷积：首层读到答案了吗？",tags:"PixelCNN 掩码 mask 因果 卷积 泄漏 raster"},
  {key:"deform-offset",route:"cnn/padding",root:"cnn-padding",id:"df-detail",seek:"df-seek",opts:{mode:"df-mode",map:"df-map",offset:"df-offset"},kind:"算子实验",title:"可变形卷积：采样点怎样得到梯度",tags:"deformable DCN grid_sample CNN 双线性 最近邻 偏移 可变形卷积"},
  {key:"shift-training",route:"cnn/padding",root:"cnn-padding",id:"st-detail",seek:"st-seek",opts:{site:"st-site",shape:"st-shape",lane:"st-lane"},kind:"5 轮训练",title:"只在中央训练，位移后还认得吗",tags:"translation augmentation 数据增强 平移 CNN 训练 泛化"},
