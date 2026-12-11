@@ -11793,6 +11793,85 @@ print(y.item(), g, g/g.sum())`;
  play.onclick=()=>{if(raf){stop();return;}if(matchMedia('(prefers-reduced-motion: reduce)').matches){frame=100;draw();stop();return;}if(frame>=100)frame=0;play.textContent='暂停';play.setAttribute('aria-pressed','true');raf=requestAnimationFrame(tick);};
  seek.oninput=()=>{stop();frame=+seek.value;draw();};$('p').onchange=$('tie').onchange=draw;draw();
 }
+function nnGatedSplit(a,b,up,swish=false){
+ const sig=b.map(x=>x>=0?1/(1+Math.exp(-x)):Math.exp(x)/(1+Math.exp(x)));
+ const sp=sig.map((s,i)=>{const e=Math.exp(-Math.abs(b[i]));return e/(1+e)**2;});
+ const gate=sig.map((s,i)=>swish?b[i]*s:s);
+ const db=sp.map((s,i)=>up[i]*a[i]*(swish?sig[i]+b[i]*s:s));
+ return {gate,y:a.map((x,i)=>x*gate[i]),da:gate.map((x,i)=>x*up[i]),db};
+}
+globalThis.NNlabGatedSplit=nnGatedSplit;
+function setupNNGatedSplit(){
+ const host=E('glu-player'),fold=E('glu-detail');if(!host||!fold)return;
+ host.innerHTML=`<style>
+ #glu-player{padding:13px 16px;scroll-margin-top:68px}#glu-player h3{margin:1px 0 3px}
+ #glu-board{display:block;width:100%;max-width:910px;margin:9px auto;border:1px solid var(--line);border-radius:4px}
+ #glu-seek{width:min(68%,500px);accent-color:#537c67;vertical-align:middle}
+ #glu-note{min-height:2.5em;margin:7px 0}
+ </style><h3>四个通道，为什么只出来两个？</h3>
+ <p class="epoch-note">固定同一像素，输入是 [a₀, a₁, b₀, b₁]。前两格是内容，后两格过门函数。只配对乘，不把四格相加。</p>
+ <div class="epoch-control"><button type="button" class="btn" id="glu-play" aria-pressed="false">播放数据流</button>
+ <label>门函数 <select id="glu-kind"><option value="0">GLU · sigmoid</option><option value="1">SwiGLU · SiLU</option></select></label>
+ <label>第一道门 b₀ <select id="glu-gate"><option>-8</option><option>-2</option><option selected>0</option><option>2</option><option>8</option></select></label></div>
+ <svg id="glu-board" viewBox="0 0 900 342" role="img" aria-label="四通道分成内容与门，每一路单独相乘；下半图显示两条支路各收到多少梯度"></svg>
+ <label for="glu-seek">过程 </label><input type="range" id="glu-seek" min="0" max="100" value="0"><p id="glu-note" class="epoch-note"></p>
+ <details><summary>PyTorch · 沿通道切分并验梯度</summary><pre><code id="glu-code"></code></pre></details>
+ <p class="epoch-note">这里只取一个空间位置；对 NCHW 张量沿 C 分半，H/W 不变。SwiGLU 在 Transformer 一般先由两个线性投影得到 a、b，示例从投影后的数值开始。参考 <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.GLU.html" target="_blank" rel="noopener">PyTorch GLU</a> 与 <a href="https://arxiv.org/abs/2002.05202" target="_blank" rel="noopener">Shazeer · GLU variants</a>。</p>`;
+ const $=k=>host.querySelector('#glu-'+k),seek=$('seek'),play=$('play'),svg=$('board');
+ const ink='#3d3025',muted='#775f4d',green='#416e59',rust='#974b32',rule='#c6b59e',paper='#f8f1e5';
+ const T=(x,y,s,c=ink,n=13,a='start')=>`<text x="${x}" y="${y}" fill="${c}" font-size="${n}" text-anchor="${a}">${s}</text>`;
+ const R=(x,y,w,h,c,l='none',rr=4)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rr}" fill="${c}" stroke="${l}"/>`;
+ const L=(a,b,c=rule)=>`<path d="M${a[0]} ${a[1]} L${b[0]} ${b[1]}" fill="none" stroke="${c}"/>`;
+ const fmt=x=>x!==0&&Math.abs(x)<.001?x.toExponential(1):x.toFixed(3);
+ const ease=(t,a,b)=>{const p=Math.max(0,Math.min(1,(t-a)/(b-a)));return p*p*(3-2*p);};
+ const mix=(a,b,t)=>a+(b-a)*t;
+ const travel=(id,a,b,q,value,color,fill,arc=0)=>q>0&&q<1?`<g data-glu-motion="${id}" transform="translate(${mix(a[0],b[0],q)} ${mix(a[1],b[1],q)+Math.sin(Math.PI*q)*arc})">${R(-29,-13,58,26,fill,color)}${T(0,5,value,color,13,'middle')}</g>`:'';
+ const node=(x,y,w,title,val,c,fill)=>R(x-w/2,y-21,w,42,fill,rule)+T(x,y-3,title,c,11,'middle')+T(x,y+13,val,ink,15,'middle');
+ let frame=0,raf=0,last=0;
+ function draw(){
+ const swish=$('kind').value==='1',a=[2,-1],b=[+$('gate').value,2],up=[1,-.5],m=nnGatedSplit(a,b,up,swish),t=frame/100;
+ const fn=swish?'SiLU':'σ';
+ const split=ease(t,.03,.23),transform=ease(t,.23,.39),prod=ease(t,.39,.56),back=ease(t,.67,.95);
+ seek.value=Math.round(frame);seek.setAttribute('aria-valuetext',Math.round(frame)+'% · '+(t<.23?'切分':t<.39?'计算门':t<.60?'配对相乘':'反向传播'));
+ let h=R(0,0,900,342,paper)+L([18,192],[883,192])+L([449,81],[449,179])+L([449,224],[449,330]);
+ h+=T(20,27,'01 · 一处的四通道输入',green,17)+T(880,27,'C4 → 把 a、b 各取 C2 → 输出 C2',green,13,'end');
+ h+=T(20,214,'02 · 同一个输出的梯度，分到两条支路',rust,17);
+ for(let i=0;i<2;i++){
+  const ofs=441*i,k=['₀','₁'][i],cA=106+i*132,cB=593+i*130,X=ofs+67,B=ofs+205,O=ofs+355,YY=132;
+  h+=node(cA,58,103,'a'+k,fmt(a[i]),green,'#edf3e8')+node(cB,58,103,'b'+k,fmt(b[i]),rust,'#f4e5d7');
+  h+=`<path d="M${X+47} ${YY-12} Q${B+22} ${YY-62} ${O-36} ${YY-11}" stroke="${green}" fill="none" opacity=".67"/>`+L([B+55,YY+17],[O-44,YY+17],rust);
+  h+=node(X,YY,101,'内容 a'+k,t>=.23?fmt(a[i]):'…',green,'#e3ecdf')+
+     node(B,YY,114,'门 '+fn+'(b'+k+')',t>=.39?fmt(m.gate[i]):t>=.23?'计算中':'…',rust,'#f1dfcf')+
+     node(O,YY+5,95,'乘积 y'+k,t>=.56?fmt(m.y[i]):'…',green,'#e3ecdf')+
+     T(O,173,'a'+k+' × '+fn+'(b'+k+')',muted,12,'middle');
+  h+=travel('a'+i,[cA,58],[X,YY],split,fmt(a[i]),green,'#e3ecdf',13)+
+     travel('b'+i,[cB,58],[B,YY],split,fmt(b[i]),rust,'#f1dfcf',-14)+
+     travel('gate'+i,[B,106],[B,139],transform,fmt(m.gate[i]),rust,'#f1dfcf')+
+     travel('product-a'+i,[X+18,YY-8],[O,YY+4],prod,fmt(a[i]),green,'#e3ecdf',-25)+
+     travel('product-b'+i,[B+15,YY+20],[O,YY+4],prod,fmt(m.gate[i]),rust,'#f1dfcf',15);
+  const sx=222+ofs,ay=111+ofs,by=326+ofs;
+  h+=L([sx,263],[ay,300])+L([sx,263],[by,300])+node(sx,252,131,'上游 δ'+k,t>=.60?fmt(up[i]):'…',rust,'#f9eee3');
+  h+=node(ay,309,160,'∂L/∂a'+k+' = δ × '+fn,t>=.95?fmt(m.da[i]):'…',green,'#e3ecdf')+
+     node(by,309,174,'∂L/∂b'+k+' = δ × a × '+fn+'′',t>=.95?fmt(m.db[i]):'…',rust,'#f1dfcf');
+  h+=travel('back-a'+i,[sx,265],[ay,309],back,fmt(m.da[i]),green,'#e3ecdf')+
+     travel('back-b'+i,[sx,265],[by,309],back,fmt(m.db[i]),rust,'#f1dfcf');
+ }
+ svg.innerHTML=h;
+ $('note').textContent=swish?'SiLU 门不是 0 到 1 的比例：b₀ 为负时门值可为负，正得足够大时也可大于 1。':'把 b₀ 切到 ±8：门接近关或全开时，门本身都难以更新；但全开的门仍能把梯度传给内容 a₀。';
+ $('code').textContent=`import torch
+import torch.nn.functional as F
+z = torch.tensor([[[[${a[0]}]], [[${a[1]}]], [[${b[0]}]], [[${b[1]}]]]],
+                 dtype=torch.float64, requires_grad=True)  # (1, 4, 1, 1)
+${swish?'a, b = z.chunk(2, dim=1)\ny = a * F.silu(b)':'y = F.glu(z, dim=1)'}  # (1, 2, 1, 1)
+delta = torch.tensor([1., -0.5], dtype=z.dtype).view_as(y)
+g, = torch.autograd.grad(y, z, grad_outputs=delta)
+print(y.flatten().tolist(), g.flatten().tolist())`;
+ }
+ function stop(){cancelAnimationFrame(raf);raf=0;last=0;play.setAttribute('aria-pressed','false');play.textContent=frame>=100?'重播':'播放数据流';}
+ function tick(now){if(!host.isConnected||!fold.open){stop();return;}frame=Math.min(100,frame+(last?Math.min(65,now-last):0)/55);last=now;draw();if(frame<100)raf=requestAnimationFrame(tick);else stop();}
+ play.onclick=()=>{if(raf){stop();return;}if(matchMedia('(prefers-reduced-motion: reduce)').matches){frame=100;draw();stop();return;}if(frame>=100)frame=0;play.textContent='暂停';play.setAttribute('aria-pressed','true');raf=requestAnimationFrame(tick);};
+ seek.oninput=()=>{stop();frame=+seek.value;draw();};$('kind').onchange=$('gate').onchange=draw;draw();
+}
 function setupFusionBoundary(){
  const host=E('fb-player'),fold=E('fb-detail'),G=k=>E('fb-'+k);
  host.innerHTML=`<style>#fb-player{padding:12px;scroll-margin-top:68px}#fb-player h3{margin:0}
@@ -11873,6 +11952,7 @@ function setupCnnStack(){
     '<p class="stack-note">青绿色框是理论感受野：网络结构允许读取的位置。实际影响只可能沿池化选中的位置、激活的 ReLU 和非零权重传播；不是框里的格子都参与同一个输出。</p></section>'+
     '<details class="stack-code" id="wq-detail"><summary>部署实验 · INT8 权重：共享尺度和逐通道尺度</summary><section class="epoch-panel" id="wq-player"></section></details>'+
     '<details class="stack-code" id="wst-detail"><summary>卷积核实验 · 给每个权重加同一个数，结果会变吗？</summary><section class="epoch-panel" id="wst-player"></section></details>'+
+    '<details class="stack-code" id="glu-detail"><summary>门控实验 · GLU：四通道如何拆成内容与门？</summary><section class="epoch-panel" id="glu-player"></section></details>'+
     '<details class="stack-code" id="gmp-detail"><summary>池化实验 · GeM：平均到最大怎样连续过渡？</summary><section class="epoch-panel" id="gmp-player"></section></details>'+
     '<details class="stack-code" id="flg-detail"><summary>分类实验 · Focal Loss 怎样改变易例与难例的梯度？</summary><section class="epoch-panel" id="flg-player"></section></details>'+
     '<details class="stack-code" id="stm-detail"><summary>分类实验 · Softmax 降温时，信心和梯度怎么变？</summary><section class="epoch-panel" id="stm-player"></section></details>'+
@@ -11955,6 +12035,7 @@ function setupCnnStack(){
     render:paint,label:i=>stackLayers[reverse?3-i:i].name,interval:1350,onStart:()=>framePlayback(host.querySelector(".cnn-stack-sheet")),onPause:()=>E("stack-packets").replaceChildren()});
   const dropout=setupDropoutGate(),weightQuant=setupWeightQuant(),activationZero=setupActivationZero(),fusionBoundary=setupFusionBoundary();
   setupNNWS();
+  setupNNGatedSplit();
   setupNNGeMPool();
   setupNNFocalGradient();
   setupNNTemp();
@@ -21716,6 +21797,7 @@ const nnExperiments=[
  {key:"weight-int8",route:"cnn/stack",root:"cnn-stack",id:"wq-detail",seek:"wq-seek",opts:{size:"wq-size",pos:"wq-pos"},kind:"部署实验",title:"INT8 权重怎样让小卷积核归零",tags:"量化 权重量化 int8 quantization 逐通道 共享尺度 fake quant"},
  {key:"activation-zero-point",route:"cnn/stack",root:"cnn-stack",id:"az-detail",seek:"az-seek",opts:{range:"az-range",pos:"az-pos"},kind:"部署实验",title:"激活量化的零点与卷积补边",tags:"量化 激活量化 零点 补零 zero point padding uint8 quantization 仿射"},
  {key:"ws-shift",route:"cnn/stack",root:"cnn-stack",id:"wst-detail",seek:"wst-seek",opts:{mode:"wst-mode",input:"wst-input",filter:"wst-filter"},kind:"卷积实验",title:"WS：卷积核整体平移，输出为何不变",tags:"weight standardization 权重标准化 卷积核 梯度 标准差"},
+ {key:"gated-split",route:"cnn/stack",root:"cnn-stack",id:"glu-detail",seek:"glu-seek",opts:{kind:"glu-kind",gate:"glu-gate"},kind:"门控实验",title:"GLU 与 SwiGLU：拆分、配对和两条梯度",tags:"GLU SwiGLU gated linear SiLU sigmoid 门控 通道 切分 饱和"},
  {key:"gem-pool",route:"cnn/stack",root:"cnn-stack",id:"gmp-detail",seek:"gmp-seek",opts:{power:"gmp-p",tie:"gmp-tie"},kind:"池化实验",title:"GeM 池化：从四格平分到最大值独占",tags:"GeM pooling pooling generalized mean 平均 最大 并列 反传 指数 池化"},
  {key:"focal-grad",route:"cnn/stack",root:"cnn-stack",id:"flg-detail",seek:"flg-seek",opts:{gamma:"flg-gamma",hard:"flg-hard"},kind:"分类实验",title:"Focal Loss：同一个损失，两条梯度路径",tags:"focal loss 分类 不平衡 难例 梯度 detach 交叉熵"},
  {key:"softmax-temp",route:"cnn/stack",root:"cnn-stack",id:"stm-detail",seek:"stm-seek",opts:{temp:"stm-temp",label:"stm-label"},kind:"分类实验",title:"Softmax 温度：预测没变，信心与梯度变了",tags:"softmax temperature 温度缩放 校准 置信度 交叉熵 梯度"},
