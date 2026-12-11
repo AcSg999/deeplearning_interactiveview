@@ -4993,6 +4993,118 @@ function setupCTC(){
  E("ctc-detail").addEventListener("toggle",()=>{if(!E("ctc-detail").open)pause()});
  choose();paint();return {pause};
 }
+const beamInputs=[
+ [[.45,.40,.15],[.47,.40,.13],[.44,.40,.16]],
+ [[.08,.84,.08],[.68,.23,.09],[.08,.84,.08]]
+];
+function ctcBeam(p=beamInputs[0],width=2){
+ const label=['','A','B'],result=[];
+ const sum=v=>v.b+v.n,rank=(a,b)=>sum(b)-sum(a)||(a.key<b.key?-1:a.key>b.key?1:0);
+ let keep=[{key:'',b:1,n:0}],g=1,path=[];
+ for(const row of p){
+  const from=keep,acc=new Map(),flows=[];
+  const put=(a,s,token,end,to,part)=>{
+   const w=a[s]*row[token];if(!w)return;
+   if(!acc.has(to))acc.set(to,{key:to,b:0,n:0});
+   acc.get(to)[part]+=w;flows.push({key:a.key,from:s,token,to,part,w,end});
+  };
+  for(const a of from)for(const part of ['b','n']){
+   put(a,part,0,'blank',a.key,'b');
+   for(const token of [1,2]){
+    const l=label[token],repeat=a.key.endsWith(l);
+    if(repeat&&part==='n')put(a,part,token,'merge',a.key,'n');
+    else put(a,part,token,repeat?'split':'append',a.key+l,'n');
+   }
+  }
+  const sorted=[...acc.values()].sort(rank),best=row.indexOf(Math.max(...row));
+  keep=width?sorted.slice(0,width):sorted;
+  path.push(best);g*=row[best];
+  result.push({from,sorted,keep,flows,greedy:path.filter((v,i)=>v!==0&&v!==path[i-1]).map(v=>label[v]).join(''),
+   path:[...path],pGreedy:g,dropped:sorted.slice(keep.length).reduce((a,v)=>a+sum(v),0)});
+ }
+ return result;
+}
+globalThis.NNlabCTCBeam=ctcBeam;
+function setupCTCBeam(){
+ const host=E("beam-player");if(!host)return;
+ host.innerHTML=`<style>#beam-player{padding:11px 13px;scroll-margin-top:62px}#beam-player h3{margin:2px 0}#beam-player .epoch-note,#beam-player .epoch-control{margin:6px 0}#beam-board{display:block;width:100%;max-width:865px;margin:5px auto;border:1px solid var(--line);border-radius:6px;font-variant-numeric:tabular-nums}#beam-player .epoch-note{min-height:38px}</style>
+ <header class="epoch-title"><div><span class="micro">NNLAB / SEQUENCE / CTC DECODING</span><h3>每帧都选第一，为什么不是最佳转写？</h3></div><strong id="beam-phase"></strong></header>
+ <div class="epoch-control"><button class="primary" type="button" id="beam-play">播放解码</button><button type="button" id="beam-prev">上一步</button><button type="button" id="beam-next">下一步</button>
+ <label>样例 <select id="beam-mode"><option value="0">逐帧第一名是空白</option><option value="1">A 与 AA</option></select></label><label>每帧保留 <select id="beam-width"><option value="2">2 个前缀</option><option value="1">1 个前缀</option><option value="0">全部 · 不剪枝</option></select></label>
+ <label>进度 <input id="beam-seek" type="range" min="0" max="180" value="0"></label></div>
+ <svg id="beam-board" viewBox="0 0 865 320" role="img" aria-label="前缀的空白尾和字母尾分别沿路径流向下一帧，再按前缀汇总排序。"></svg>
+ <p class="epoch-note" id="beam-note"></p>
+ <details><summary>为什么需要分两种结尾？查看 Python 示例</summary>
+ <p>同一前缀的概率来自多条对齐。以 A 为例，上一帧以 A 收尾、这一帧仍读到 A，就并入已有的 A；上一帧以空白收尾、这一帧读到 A，才生成 AA。先合并概率再淘汰前缀，不是逐路径排名。剪枝会丢失概率，分数不重归一化。这里用普通概率便于教学，长序列通常在对数空间做 logaddexp。</p>
+ <pre><code>if token == blank:
+     next[prefix].blank += (p_blank + p_letter) * p[token]
+ elif prefix.endswith(token):
+     next[prefix].letter += p_letter * p[token]
+     next[prefix + token].letter += p_blank * p[token]
+ else:
+     next[prefix + token].letter += (p_blank + p_letter) * p[token]</code></pre>
+ <a href="https://proceedings.mlr.press/v32/graves14.html">Graves &amp; Jaitly · CTC beam search</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.CTCLoss.html">PyTorch CTCLoss 核对全搜索得分</a></details>`;
+ const e=k=>E("beam-"+k),sum=v=>v.b+v.n,pc=x=>x.toFixed(4),show=x=>x||'ε',letter=i=>['∅','A','B'][i],ease=u=>u*u*(3-2*u),cap=u=>Math.max(0,Math.min(1,u));
+ const ink='var(--ink)',quiet='var(--muted)',paper='var(--surface)',line='var(--line)',bcol='var(--backward)',ncol='var(--forward)';
+ const T=(x,y,s,c=ink,n=13,anchor='middle')=>`<text x="${x}" y="${y}" font-size="${n}" text-anchor="${anchor}" fill="${c}">${s}</text>`;
+ const rect=(x,y,w,h,c=line,fill=paper)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4" stroke="${c}" fill="${fill}"/>`;
+ let pos=0,raf=0,running=false,start=0,mode=0,width=2,frames=ctcBeam(),exact=ctcBeam(beamInputs[0],0);
+ const ys=i=>112+i*35;
+ function paint(){
+  const end=pos===180,t=Math.min(2,Math.floor(pos/60)),u=end?1:(pos%60)/60,d=frames[t],all=exact[t];
+  const travel=ease(cap(u/.72)),settle=ease(cap((u-.73)/.25)),shown=d.sorted.slice(0,5),from=d.from.slice(0,4);
+  let h=T(23,32,'帧概率',quiet,13,'start')+T(311,85,'沿边相乘',quiet)+T(583,85,'同前缀相加',quiet);
+  beamInputs[mode].forEach((r,k)=>{
+   const x=121+193*k;h+=rect(x,14,181,36,k===t?ncol:line)+T(x+90,37,`T${k+1}   ${r.map((p,j)=>letter(j)+' '+p.toFixed(2)).join('   ')}`,k===t?ink:quiet,12);
+  });
+  h+=T(27,85,'上一帧保留',ink,14,'start')+T(140,85,'空白尾',bcol,12)+T(216,85,'字母尾',ncol,12)+T(678,85,'候选总分 / 结果',ink,14,'start');
+  const dx=[615,670],sx=[201,230],mid=442;
+  for(const move of d.flows){
+   const i=from.findIndex(x=>x.key===move.key),j=shown.findIndex(x=>x.key===move.to);
+   if(i<0||j<0)continue;
+   const q=move.from==='b'?0:1,c=move.part==='b'?0:1,x1=sx[q],y1=ys(i)+(q?6:-6),x2=dx[c],y2=ys(j)+(c?6:-6);
+   const tint=c?ncol:bcol;
+   h+=`<path d="M ${x1} ${y1} C ${mid-44} ${y1}, ${mid+45} ${y2}, ${x2} ${y2}" fill="none" stroke="${tint}" opacity=".24"/>`;
+   if(travel>0&&travel<1){
+    const r=travel,l=1-r;
+    const x=l*l*l*x1+3*l*l*r*(mid-44)+3*l*r*r*(mid+45)+r*r*r*x2,y=(l*l*l+3*l*l*r)*y1+(r*r*r+3*l*r*r)*y2;
+    h+=`<circle data-beam-flow="${move.key||'e'}-${move.from}-${move.token}" cx="${x}" cy="${y}" r="${2.8+Math.sqrt(move.w)*5}" fill="${tint}"><title>${pc(move.w)} · ${letter(move.token)} → ${show(move.to)}</title></circle>`;
+   }
+  }
+  from.forEach((v,i)=>{const y=ys(i);h+=rect(22,y-14,221,28)+T(46,y+4,show(v.key),ink,14)+T(140,y+4,pc(v.b),bcol,13)+T(211,y+4,pc(v.n),ncol,13)});
+  shown.forEach((v,i)=>{
+   const y=ys(i),keep=i<d.keep.length,arrive=travel===1;
+   h+=rect(610,y-14,231,28,arrive&&keep?ncol:line)+T(636,y+4,show(v.key),ink,14)+T(703,y+4,arrive?pc(sum(v)):'·',arrive&&keep?ink:quiet,13);
+   if(arrive)h+=`<g opacity="${settle}">`+T(798,y+4,keep?'保留':'淘汰',keep?ncol:quiet,12)+'</g>';
+  });
+  if(from.length<d.from.length||shown.length<d.sorted.length)h+=T(426,271,'只画前 4 个来源、前 5 个候选；概率仍按所选束宽完整计算。',quiet,12);
+  if(end){
+   h+=T(433,299,`贪心 ${show(d.greedy)} · 束搜索 ${show(d.keep[0].key)}（${pc(sum(d.keep[0]))}） · 不剪枝 ${show(all.keep[0].key)}（${pc(sum(all.keep[0]))}）`,ink,15);
+  }else{
+   const sample=(mode===1&&t===2?d.flows.find(m=>m.key==='A'&&m.end==='split'):null)
+    ??d.flows.filter(m=>m.to===shown[0].key).sort((a,b)=>b.w-a.w)[0];
+   const src=sample&&d.from.find(v=>v.key===sample.key),q=sample&&beamInputs[mode][t][sample.token];
+   const calc=src?`${show(src.key)} 的${sample.from==='b'?'空白尾':'字母尾'} ${pc(src[sample.from])} × P(${letter(sample.token)}) ${q.toFixed(2)} → ${show(sample.to)} 贡献 ${pc(sample.w)}`:'上一帧概率 × 当前符号概率';
+   h+=T(433,299,travel===1?`逐帧贪心：${d.path.map(letter).join(' ')} → ${show(d.greedy)}　｜　本帧丢弃概率：${pc(d.dropped)}`:calc,ink,13);
+  }
+  e('board').innerHTML=h;e('phase').textContent=end?'03 / 读取结果':`0${t+1} / ${u<.73?'展开路径':'相加、排序'}`;
+  e('note').textContent=mode===0?'ε 表示空转写。三帧的单步第一都是空白，但许多不同时刻出现 A 的路径会合到同一个 A。比较保留 1 个和 2 个前缀。':'从 A 再读到 A 有两个去处：字母尾并回 A，空白尾才扩展成 AA。看最后一帧的两条线。';
+  e('seek').value=pos;e('seek').setAttribute('aria-valuetext',e('phase').textContent+' · '+pos+'/180');
+  e('play').textContent=running?'暂停':end?'重播':pos?'继续播放':'播放解码';
+ }
+ function pause(){if(!running)return;running=false;cancelAnimationFrame(raf);if(activeTimeline===pause)activeTimeline=null;paint()}
+ function seek(v){pause();pos=v;paint()}
+ function tick(now){if(!running)return;pos=Math.min(180,Math.floor((now-start)/35));paint();if(pos===180)pause();else raf=requestAnimationFrame(tick)}
+ e('play').onclick=()=>{if(running)return pause();if(matchMedia('(prefers-reduced-motion: reduce)').matches)return seek(pos===180?0:180);activeTimeline?.();if(pos===180)pos=0;activeTimeline=pause;framePlayback(host);start=performance.now()-pos*35;running=true;paint();raf=requestAnimationFrame(tick)};
+ const cuts=[0,60,120,180];
+ e('prev').onclick=()=>seek([...cuts].reverse().find(x=>x<pos)??0);
+ e('next').onclick=()=>seek(cuts.find(x=>x>pos)??180);
+ e('seek').oninput=()=>seek(+e('seek').value);
+ const choose=()=>{pause();mode=+e('mode').value;width=+e('width').value;frames=ctcBeam(beamInputs[mode],width);exact=ctcBeam(beamInputs[mode],0);paint()};
+ e('mode').onchange=e('width').onchange=choose;
+ E('beam-detail').addEventListener('toggle',()=>{if(!E('beam-detail').open)pause()});
+ choose();return {pause};
+}
 function setupRecurrentEpochs(el){
   const manual=E("rnn-player");
   manual.insertAdjacentHTML("beforebegin",'<div class="mlp-lenses" role="group" aria-label="循环实验模式">'+
@@ -5007,9 +5119,10 @@ function setupRecurrentEpochs(el){
     '<div class="controls res-mode" role="group" aria-label="追踪顶层哪一方向的共享参数"><button id="rnn-epoch-arrow-forward" aria-pressed="true">顶层 →</button><button id="rnn-epoch-arrow-back" aria-pressed="false">顶层 ←</button></div>'+
     '<div class="res-summary" id="rnn-epoch-detail"></div><p id="rnn-epoch-note"></p></div></div>'+
     '<div class="epoch-control"><button id="rnn-epoch-prev">上一步</button><button id="rnn-epoch-play" class="primary">连续播放</button><button id="rnn-epoch-next">下一步</button><button id="rnn-epoch-reset">回到初始</button>'+timelineMarkup("rnn-epoch")+'</div>'+
-    '<p class="epoch-note">固定学习率 0.10，无动量。两次前向扫描都属于前向；反传才沿各自的依赖倒序走。每条序列完整可见，不是实时预测。</p><details class="stack-code" id="tf-detail"><summary>真实五轮训练 · 喂真值与喂预测</summary><section id="tf-player" class="epoch-panel"></section></details><details class="stack-code" id="ctc-detail"><summary>序列读出 · CTC 路径概率与重复字母</summary><section id="ctc-player" class="epoch-panel"></section></details></section>');
+    '<p class="epoch-note">固定学习率 0.10，无动量。两次前向扫描都属于前向；反传才沿各自的依赖倒序走。每条序列完整可见，不是实时预测。</p><details class="stack-code" id="tf-detail"><summary>真实五轮训练 · 喂真值与喂预测</summary><section id="tf-player" class="epoch-panel"></section></details><details class="stack-code" id="ctc-detail"><summary>序列读出 · CTC 路径概率与重复字母</summary><section id="ctc-player" class="epoch-panel"></section></details><details class="stack-code" id="beam-detail"><summary>序列读出 · CTC 贪心与束搜索</summary><section id="beam-player" class="epoch-panel"></section></details></section>');
   setupTeacherFeedback();
   setupCTC();
+  setupCTCBeam();
   E("rnn-epoch-panel").insertAdjacentHTML("afterend",'<section id="rnn-future-panel" class="sim-card epoch-panel" hidden aria-label="未来输入对照"></section>');
   setupRnnFuture(E("rnn-future-panel"));
   E("rnn-future-panel").insertAdjacentHTML("afterend",'<section id="lstm-panel" class="sim-card epoch-panel" hidden aria-label="LSTM 记忆与读出"></section>');
@@ -20824,6 +20937,7 @@ const nnExperiments=[
  {key:"coordconv",route:"cnn/padding",root:"cnn-padding",id:"cc-detail",seek:"cc-seek",opts:{sample:"cc-sample",p:"cc-pick"},kind:"5 轮训练",title:"坐标卷积为什么能知道位置",tags:"CoordConv coordinate coordinates 坐标 图片 位置 通道共享"},
  {key:"partial-convolution",route:"cnn/padding",root:"cnn-padding",id:"pm-detail",seek:"pm-seek",opts:{fill:"pm-fill",pixel:"pm-pick"},kind:"三层动画",title:"部分卷积与动态掩码",tags:"图像修复 inpainting mask partial conv 填洞 归一化"},
  {key:"dense-recompute",route:"densenet/lab",root:"densenet-lab",id:"dc-detail",seek:"dc-seek",open:"dense-lens-epochs",opts:{layer:"dc-layer"},kind:"五轮训练",title:"DenseNet 保存与重算拼接",tags:"checkpoint 激活 显存 内存 反向 重算"},
+ {key:"ctc-beam",route:"rnn/start",root:"rnn-demo",id:"beam-detail",seek:"beam-seek",open:"rnn-lens-epochs",opts:{mode:"beam-mode",width:"beam-width"},kind:"序列实验",title:"CTC 贪心为何输给束搜索",tags:"CTC beam search 贪心 束搜索 前缀 剪枝 空白 重复 解码"},
  {key:"ctc-paths",route:"rnn/start",root:"rnn-demo",id:"ctc-detail",seek:"ctc-seek",open:"rnn-lens-epochs",opts:{target:"ctc-target"},kind:"序列实验",title:"CTC 如何给重复字母对齐",tags:"CTC blank 空白 语音 对齐 转写 logsumexp 路径概率 梯度"},
  {key:"teacher-feedback",route:"rnn/start",root:"rnn-demo",id:"tf-detail",seek:"tf-seek",open:"rnn-lens-epochs",opts:{mode:"tf-mode",sample:"tf-sample"},kind:"五轮训练",title:"RNN 喂真值或自己预测",tags:"teacher forcing 自回归 GRU 解码 预测反馈"},
  {key:"repvgg-fuse",route:"resnet/merge",root:"resnet-merge",id:"rp-detail",seek:"rp-seek",opts:{stride:"rp-stride",input:"rp-in",output:"rp-out",site:"rp-site"},kind:"卷积实验",title:"RepVGG：三路卷积重参数化",tags:"RepVGG 结构重参数化 卷积合并 identity BN 部署 推理 1x1 3x3"},
