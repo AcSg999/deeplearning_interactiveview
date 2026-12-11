@@ -5105,6 +5105,66 @@ function setupCTCBeam(){
  E('beam-detail').addEventListener('toggle',()=>{if(!E('beam-detail').open)pause()});
  choose();return {pause};
 }
+function nnWeightTying(tied=true, seq=[[0,1],[0,2],[1,0],[2,1]], init=[[.48,-.16],[-.25,.42],[.15,.27],[-.31,-.08]],rate=.65){
+ let I=init.map(r=>r.slice()),O=init.map(r=>r.slice());const all=[],V=I.length,D=I[0].length,zero=()=>I.map(r=>r.map(()=>0));
+ for(let epoch=1;epoch<=5;epoch++){
+  const gI=zero(),gO=zero(),P=[];let loss=0;
+  for(const [x,y] of seq){
+   const h=I[x], z=O.map(v=>v.reduce((s,n,k)=>s+n*h[k],0)), exp=z.map(a=>Math.exp(a-Math.max(...z))),p=exp.map(a=>a/exp.reduce((a,b)=>a+b,0));
+   P.push(p);loss-=Math.log(p[y])/seq.length;
+   for(let j=0;j<V;j++){const g=(p[j]-Number(j===y))/seq.length;
+    for(let k=0;k<D;k++){gI[x][k]+=g*O[j][k];gO[j][k]+=g*h[k];}
+   }
+  }
+  const sum=gI.map((r,j)=>r.map((a,k)=>a+gO[j][k]));
+  const step=(W,G)=>W.map((r,j)=>r.map((a,k)=>a-rate*G[j][k]));
+  const nI=step(I,tied?sum:gI),nO=tied?nI:step(O,gO);all.push({I,O,P,gI,gO,sum,nI,nO,loss});I=nI;O=nO;
+ }
+ return all;
+}
+globalThis.NNlabWeightTying=nnWeightTying;
+function setupWeightTying(){
+ const h=E("tied-player");if(!h)return;
+ h.innerHTML=`<style>#tied-player{padding:14px 16px;scroll-margin-top:58px}#tied-player h3{margin:4px 0}#tied-board{display:block;width:100%;max-width:880px;margin:12px auto;border:1px solid var(--line);border-radius:6px;font-variant-numeric:tabular-nums}#tied-player p{margin:7px 0}</style>
+ <h3>一张词表，两路梯度</h3><p class="epoch-note">四词、二维、四组「当前词 → 下一词」。这个最小模型令隐藏状态 = 当前词向量，把注意力集中在共享词表上。每轮遍历整批并更新一次。</p>
+ <div class="epoch-control"><button class="btn" id="tied-play" type="button">播放五轮</button> <label>参数 <select id="tied-mode"><option value="1">共享一张表</option><option value="0">同初值，两张表</option></select></label> <label>观察词行 <select id="tied-row"><option value="3">D · 未输入</option><option value="0">A · 输入两次</option><option value="1">B · 输入一次</option><option value="2">C · 输入一次</option></select></label></div>
+ <svg id="tied-board" viewBox="0 0 880 342" role="img" aria-label="词向量梯度流动图"></svg>
+ <div class="epoch-control"><label for="tied-seek">五轮时间线 </label><input id="tied-seek" type="range" min="0" max="200" value="0" step="1"><output id="tied-state"></output></div>
+ <p class="epoch-note"><code>Embedding.weight = Linear.weight</code> 应理解为同一个参数对象，不能只复制初值。PyTorch 写法：<code>head.weight = emb.weight</code>，再建立优化器。<a href="https://aclanthology.org/E17-2025/" target="_blank" rel="noopener">Press &amp; Wolf, 2017</a></p>`;
+ const $=id=>h.querySelector('#tied-'+id),s=$('seek'),board=$('board'),mode=$('mode'),row=$('row'),b=$('play');
+ const share=[nnWeightTying(false),nnWeightTying(true)];let frame=0,run=0,last=0;
+ const labels='ABCD',f=x=>(Math.abs(x)<1e-10?0:x).toFixed(3),v=r=>'['+r.map(f).join(', ')+']';
+ const escapeCtl=()=>{cancelAnimationFrame(run);run=0;last=0;b.textContent=frame>=200?'从第一轮重播':'播放五轮';b.setAttribute('aria-pressed','false');};
+ function draw(){
+  const e=Math.min(4,Math.floor(frame/40)),u=(frame-e*40)/40,r=Number(row.value),t=Number(mode.value),q=share[t][e];
+  const lead=u<.28;
+  const ease=x=>{const z=Math.max(0,Math.min(x,1));return z*z*(3-2*z);},m=ease((u-.28)/.43),w=ease((u-.76)/.20);
+  s.value=Math.round(frame);$('state').textContent='第 '+(e+1)+' / 5 轮 · '+(u<.28?'前向读表':u<.76?'反传入表':'SGD 更新')+' · loss '+f(q.loss);
+  const box=(x,y,ww,hh,c)=>`<rect x="${x}" y="${y}" width="${ww}" height="${hh}" rx="7" fill="${c}" stroke="#a8a098" stroke-opacity=".6"/>`;
+  const tx=(x,y,st,small=false,c='#2c2522')=>`<text x="${x}" y="${y}" font-size="${small?13:17}" fill="${c}">${st}</text>`;
+  const token=(a,k,arr,col)=>{const x=a+(k-a)*m,y=110+116*m;return `<g transform="translate(${x},${y})">${box(-78,-14,156,28,col)}${tx(-69,5,v(arr),true)}</g>`;};
+  const lerp=(a,z)=>a.map((x,j)=>x+(z[j]-x)*w),ly=225;
+  const point=(rr,j)=>`${653+j*39},${301-42*(rr.loss-.7)}`;
+  board.innerHTML=`<rect width="880" height="342" fill="#f6f0e7"/>${tx(24,26,'反传到词行 '+labels[r]+' · '+(t?'8 个可训练值':'16 个可训练值'))}
+  ${box(24,41,251,55,'#eee9e0')}${tx(39,65,(lead?'输入查表 · I[':'输入梯度 · ∂L/∂I[')+labels[r]+']')}${tx(39,85,'没被输入的词行，这一路为 0。',true)}
+  ${box(317,41,281,55,'#f1dfd6')}${tx(332,65,(lead?'输出打分 · O[':'输出梯度 · ∂L/∂O[')+labels[r]+']')}${tx(332,85,'Softmax 每个词都参与分母。',true)}
+  <path d="M149 113 L${t?303:149} 226 M457 113 L${t?303:457} 226" fill="none" stroke="#6e6056" stroke-width="2" stroke-dasharray="6 5"/>
+  ${box(24,ly-20,573,105,'#e8ded0')}${tx(39,260,t?'同一词行 · 两路梯度先相加':'两个参数互不写入 · 分别更新')}
+  ${tx(39,286,lead?'等待反传 · 本轮参数尚未更新':(t?'总梯度 '+v(q.sum[r]):'输入 '+v(q.gI[r])+'　输出 '+v(q.gO[r])),true)}
+  ${tx(39,308,'更新后 '+(t?v(lerp(q.I[r],q.nI[r])):v(lerp(q.I[r],q.nI[r]))+' / '+v(lerp(q.O[r],q.nO[r]))),true)}
+  ${box(628,41,228,279,'#fbf6ee')}${tx(645,67,'整批交叉熵')}${tx(645,91,'橙：共享　灰：分开',true)}
+  ${tx(645,125,'第 '+(e+1)+' 轮 · '+f(q.loss))}
+  ${tx(645,155,'第 1 轮输出相同，',true)}${tx(645,177,'第一次更新后轨迹才分开。',true)}
+  ${share.map((rr,i)=>'<polyline fill="none" stroke="'+(i?'#a63f26':'#69615a')+'" stroke-width="2" points="'+rr.slice(0,e+1).map(point).join(' ')+'"/>'+rr.slice(0,e+1).map((a,j)=>'<circle cx="'+point(a,j).split(',')[0]+'" cy="'+point(a,j).split(',')[1]+'" r="4" fill="'+(i?'#a63f26':'#69615a')+'"/>').join('')).join('')}
+  ${token(149,t?250:149,lead?q.I[r]:q.gI[r],'#dcd9d1')}${token(457,t?412:457,lead?q.O[r]:q.gO[r],'#ecd0c3')}`;
+ }
+ function animate(now){const dt=last?Math.min(64,now-last):0;last=now;frame=Math.min(200,frame+dt/49);draw();if(frame<200)run=requestAnimationFrame(animate);else escapeCtl();}
+ b.onclick=()=>{if(run){escapeCtl();return;} if(frame>=200)frame=0;
+  if(matchMedia('(prefers-reduced-motion: reduce)').matches){frame=200;draw();escapeCtl();return;}
+  b.textContent='暂停';b.setAttribute('aria-pressed','true');run=requestAnimationFrame(animate);
+ };
+ s.oninput=()=>{escapeCtl();frame=Number(s.value);draw();};mode.onchange=draw;row.onchange=draw;draw();
+}
 function setupRecurrentEpochs(el){
   const manual=E("rnn-player");
   manual.insertAdjacentHTML("beforebegin",'<div class="mlp-lenses" role="group" aria-label="循环实验模式">'+
@@ -5119,10 +5179,11 @@ function setupRecurrentEpochs(el){
     '<div class="controls res-mode" role="group" aria-label="追踪顶层哪一方向的共享参数"><button id="rnn-epoch-arrow-forward" aria-pressed="true">顶层 →</button><button id="rnn-epoch-arrow-back" aria-pressed="false">顶层 ←</button></div>'+
     '<div class="res-summary" id="rnn-epoch-detail"></div><p id="rnn-epoch-note"></p></div></div>'+
     '<div class="epoch-control"><button id="rnn-epoch-prev">上一步</button><button id="rnn-epoch-play" class="primary">连续播放</button><button id="rnn-epoch-next">下一步</button><button id="rnn-epoch-reset">回到初始</button>'+timelineMarkup("rnn-epoch")+'</div>'+
-    '<p class="epoch-note">固定学习率 0.10，无动量。两次前向扫描都属于前向；反传才沿各自的依赖倒序走。每条序列完整可见，不是实时预测。</p><details class="stack-code" id="tf-detail"><summary>真实五轮训练 · 喂真值与喂预测</summary><section id="tf-player" class="epoch-panel"></section></details><details class="stack-code" id="ctc-detail"><summary>序列读出 · CTC 路径概率与重复字母</summary><section id="ctc-player" class="epoch-panel"></section></details><details class="stack-code" id="beam-detail"><summary>序列读出 · CTC 贪心与束搜索</summary><section id="beam-player" class="epoch-panel"></section></details></section>');
+    '<p class="epoch-note">固定学习率 0.10，无动量。两次前向扫描都属于前向；反传才沿各自的依赖倒序走。每条序列完整可见，不是实时预测。</p><details class="stack-code" id="tf-detail"><summary>真实五轮训练 · 喂真值与喂预测</summary><section id="tf-player" class="epoch-panel"></section></details><details class="stack-code" id="ctc-detail"><summary>序列读出 · CTC 路径概率与重复字母</summary><section id="ctc-player" class="epoch-panel"></section></details><details class="stack-code" id="beam-detail"><summary>序列读出 · CTC 贪心与束搜索</summary><section id="beam-player" class="epoch-panel"></section></details><details class="stack-code" id="tied-detail"><summary>语言模型 · 输入输出共享权重</summary><section id="tied-player" class="epoch-panel"></section></details></section>');
   setupTeacherFeedback();
   setupCTC();
   setupCTCBeam();
+  setupWeightTying();
   E("rnn-epoch-panel").insertAdjacentHTML("afterend",'<section id="rnn-future-panel" class="sim-card epoch-panel" hidden aria-label="未来输入对照"></section>');
   setupRnnFuture(E("rnn-future-panel"));
   E("rnn-future-panel").insertAdjacentHTML("afterend",'<section id="lstm-panel" class="sim-card epoch-panel" hidden aria-label="LSTM 记忆与读出"></section>');
@@ -21156,6 +21217,7 @@ const nnExperiments=[
  {key:"partial-convolution",route:"cnn/padding",root:"cnn-padding",id:"pm-detail",seek:"pm-seek",opts:{fill:"pm-fill",pixel:"pm-pick"},kind:"三层动画",title:"部分卷积与动态掩码",tags:"图像修复 inpainting mask partial conv 填洞 归一化"},
  {key:"dense-recompute",route:"densenet/lab",root:"densenet-lab",id:"dc-detail",seek:"dc-seek",open:"dense-lens-epochs",opts:{layer:"dc-layer"},kind:"五轮训练",title:"DenseNet 保存与重算拼接",tags:"checkpoint 激活 显存 内存 反向 重算"},
  {key:"ctc-beam",route:"rnn/start",root:"rnn-demo",id:"beam-detail",seek:"beam-seek",open:"rnn-lens-epochs",opts:{mode:"beam-mode",width:"beam-width"},kind:"序列实验",title:"CTC 贪心为何输给束搜索",tags:"CTC beam search 贪心 束搜索 前缀 剪枝 空白 重复 解码"},
+ {key:"weight-tying",route:"rnn/start",root:"rnn-demo",id:"tied-detail",seek:"tied-seek",open:"rnn-lens-epochs",opts:{mode:"tied-mode",row:"tied-row"},kind:"序列实验",title:"输入与输出共享权重",tags:"weight tying embedding softmax 词嵌入 权重绑定 梯度"},
  {key:"ctc-paths",route:"rnn/start",root:"rnn-demo",id:"ctc-detail",seek:"ctc-seek",open:"rnn-lens-epochs",opts:{target:"ctc-target"},kind:"序列实验",title:"CTC 如何给重复字母对齐",tags:"CTC blank 空白 语音 对齐 转写 logsumexp 路径概率 梯度"},
  {key:"teacher-feedback",route:"rnn/start",root:"rnn-demo",id:"tf-detail",seek:"tf-seek",open:"rnn-lens-epochs",opts:{mode:"tf-mode",sample:"tf-sample"},kind:"五轮训练",title:"RNN 喂真值或自己预测",tags:"teacher forcing 自回归 GRU 解码 预测反馈"},
  {key:"repvgg-fuse",route:"resnet/merge",root:"resnet-merge",id:"rp-detail",seek:"rp-seek",opts:{stride:"rp-stride",input:"rp-in",output:"rp-out",site:"rp-site"},kind:"卷积实验",title:"RepVGG：三路卷积重参数化",tags:"RepVGG 结构重参数化 卷积合并 identity BN 部署 推理 1x1 3x3"},
