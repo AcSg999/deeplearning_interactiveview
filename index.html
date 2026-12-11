@@ -11872,6 +11872,103 @@ print(y.flatten().tolist(), g.flatten().tolist())`;
  play.onclick=()=>{if(raf){stop();return;}if(matchMedia('(prefers-reduced-motion: reduce)').matches){frame=100;draw();stop();return;}if(frame>=100)frame=0;play.textContent='暂停';play.setAttribute('aria-pressed','true');raf=requestAnimationFrame(tick);};
  seek.oninput=()=>{stop();frame=+seek.value;draw();};$('kind').onchange=$('gate').onchange=draw;draw();
 }
+function nnWeightDirection(v,g,D){
+ const r=Math.hypot(...v),u=v.map(x=>x/r),dg=u.reduce((a,x,i)=>a+x*D[i],0);
+ const radial=u.map(x=>x*dg),tangent=D.map((x,i)=>x-radial[i]);
+ return {r,u,w:u.map(x=>g*x),radial,tangent,dg,dv:tangent.map(x=>x*g/r)};
+}
+globalThis.NNlabWeightDirection=nnWeightDirection;
+function setupNNWeightDirection(){
+ const host=E('wnd-player'),fold=E('wnd-detail');if(!host||!fold)return;
+ host.innerHTML=`<style>
+ #wnd-player{padding:13px 16px;scroll-margin-top:68px}#wnd-player h3{margin:1px 0 3px}
+ #wnd-board{display:block;width:100%;max-width:920px;margin:9px auto;border:1px solid var(--line);border-radius:4px}
+ #wnd-seek{width:min(68%,510px);accent-color:#537c67;vertical-align:middle}
+ #wnd-note{min-height:2.5em;margin:7px 0}
+ </style><h3>同一条权重，方向和长度能分开学吗？</h3>
+ <p class="epoch-note">一个输出通道的两个权重。先把 v 除到单位圆，再按 g 拉长成实际权重 w；反传时，把上游梯度 D 拆成沿 v 和垂直 v 的两部分。</p>
+ <div class="epoch-control"><button type="button" class="btn" id="wnd-play" aria-pressed="false">播放归一化与反传</button>
+ <label>长度 g <select id="wnd-scale"><option>0.5</option><option>1</option><option selected>2</option><option>3.5</option></select></label>
+ <label>上游方向 D <select id="wnd-source"><option value="mix">斜向</option><option value="radial">沿权重方向</option><option value="tangent">垂直权重方向</option></select></label></div>
+ <svg id="wnd-board" viewBox="0 0 900 339" role="img" aria-label="方向向量缩到单位圆再伸长，梯度沿该向量和垂直方向分解"></svg>
+ <label for="wnd-seek">过程 </label><input type="range" id="wnd-seek" min="0" max="100" value="0"><p id="wnd-note" class="epoch-note"></p>
+ <details><summary>PyTorch · Inspect parametrizations.weight_norm</summary><pre><code id="wnd-code"></code></pre></details>
+ <p class="epoch-note">这是权重重参数化，不是归一化输入或激活。图中取 g&gt;0、v≠0，所以 ‖w‖=g；PyTorch 并不把 g 限制为正。切向梯度表示局部方向，不表示一次有限步的 SGD 会保持 ‖v‖ 不变。参考 <a href="https://arxiv.org/abs/1602.07868" target="_blank" rel="noopener">Salimans &amp; Kingma · Weight Normalization</a> 和 <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.utils.parametrizations.weight_norm.html" target="_blank" rel="noopener">PyTorch 实现</a>。</p>`;
+ const $=k=>host.querySelector('#wnd-'+k),seek=$('seek'),play=$('play'),svg=$('board');
+ const ink='#3d3025',muted='#756353',green='#426c56',rust='#9c5535',rule='#c6b59e',paper='#f8f1e5';
+ const T=(x,y,s,c=ink,n=13,a='start')=>`<text x="${x}" y="${y}" fill="${c}" font-size="${n}" text-anchor="${a}">${s}</text>`;
+ const R=(x,y,w,h,c,l='none',rr=4)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rr}" fill="${c}" stroke="${l}"/>`;
+ const line=(a,b,c=rule,stroke=1,dash='')=>`<path d="M${a[0]},${a[1]} L${b[0]},${b[1]}" fill="none" stroke="${c}" stroke-width="${stroke}" ${dash?'stroke-dasharray="4 4"':''}/>`;
+ const arrow=(A,B,c,id='')=>{
+  const dx=B[0]-A[0],dy=B[1]-A[1],r=Math.hypot(dx,dy);if(r<1.2)return '';
+  const x=dx/r,y=dy/r;
+  return `<g ${id?'data-wnd-vector="'+id+'"':''} data-tip="${B.map(p=>p.toFixed(3)).join(',')}">${line(A,B,c,2.7)}<path d="M${B[0]},${B[1]} l${-10*x+4*y},${-10*y-4*x} l${-8*y},${8*x}Z" fill="${c}"/></g>`;
+ };
+ const f=x=>(Math.abs(x)<.0005?0:x).toFixed(3), pair=v=>'('+v.map(f).join(', ')+')';
+ const mix=(a,b,t)=>a+(b-a)*t,ease=(t,a,b)=>{const s=Math.min(1,Math.max(0,(t-a)/(b-a)));return s*s*(3-2*s)};
+ const lerp2=(a,b,t)=>a.map((x,i)=>mix(x,b[i],t));
+ let time=0,raf=0,last=0;
+ function draw(){
+  const v=[3,1],r=Math.hypot(...v),u=v.map(x=>x/r),g=+$('scale').value,source=$('source').value;
+  const D=source==='radial'?u.map(x=>x*2.36):source==='tangent'?[-u[1]*2,u[0]*2]:[1,2];
+  const m=nnWeightDirection(v,g,D),a=[120,176],b=[591,178],t=time/100;
+  const px=(o,v,s=36)=>[o[0]+v[0]*s,o[1]-v[1]*s];
+  const n=ease(t,.05,.30),expand=ease(t,.34,.57),back=ease(t,.63,.93);
+  const curr=t<.34?lerp2(v,u,n):lerp2(u,m.w,expand);
+  seek.value=Math.round(time);seek.setAttribute('aria-valuetext',Math.round(time)+'% · '+(t<.34?'提取单位方向':t<.60?'恢复长度':'梯度分解'));
+  let h=R(0,0,900,339,paper)+line([449,12],[449,326])+line([20,233],[880,233]);
+  h+=T(20,29,'01 · 前向：单位方向 × 可学习长度',green,16)+T(468,29,'02 · 反向：把 D 分成两条支路',rust,16);
+  for(const o of [a,b]){
+   h+=line([o[0]-54,o[1]],[o[0]+210,o[1]])+line([o[0],o[1]+27],[o[0],o[1]-112])+T(o[0]+210,o[1]+15,'第 1 维',muted,10,'end');
+  }
+  h+=`<circle cx="${a[0]}" cy="${a[1]}" r="36" fill="none" stroke="${rule}" stroke-dasharray="4 4"/>`+T(20,54,'虚线圆：‖u‖ = 1',muted,12);
+  h+=line(a,px(a,u.map(x=>x*4.2)),rule,1,true)+arrow(a,px(a,curr),green,'weight');
+  h+=T(20,220,t<.30?'从 v 缩到 u':t<.57?'沿 u 放大到 w':'方向不变，只有长度改了',green,13);
+  h+=T(430,219,'当前长度 '+f(Math.hypot(...curr)),green,13,'end');
+  const dest=px(b,D,45),projected=px(b,m.radial,45),foot=lerp2(dest,projected,back);
+  const directionEnd=px(b,u.map(x=>x*4.1),45);
+  h+=line(b,directionEnd,rule,1,true)+T(directionEnd[0]+8,directionEnd[1]+6,'u 方向',muted,11);
+  if(t>=.60){
+   h+=arrow(b,dest,ink,'upstream')+T(dest[0]+8,dest[1]-4,'D',ink,14);
+   if(back>0){
+    h+=arrow(b,foot,green,'radial')+arrow(foot,dest,rust,'tangent');
+    h+=line(projected,dest,rule,1,true);
+   }
+   if(t>=.93){
+    h+=T(868,220,'D = 径向 + 切向',muted,12,'end');
+    const l=Math.hypot(...m.tangent),sg=Math.sign(m.dg);
+    if(l>.05&&Math.abs(m.dg)>.05){
+     const v1=u.map(k=>-k*sg*.22),v2=m.tangent.map(k=>k/l*.22);
+     const q=px(projected,v1,45),k=px(q,v2,45),j=px(projected,v2,45);
+     h+=line(q,k,muted,1.4)+line(k,j,muted,1.4);
+    }
+   }
+  }else h+=T(607,220,'等前向完成，再分解上游梯度',muted,12,'middle');
+  const cell=(x,w,head,val,sub,color,fill)=>R(x,247,w,70,fill,rule)+T(x+12,265,head,color,13)+T(x+12,289,val,ink,19)+T(x+12,307,sub,muted,11);
+  h+=cell(21,191,'单位方向 u',t>=.30?pair(u):'…','v / ‖v‖',green,'#edf2e8')+
+     cell(226,204,'有效权重 w',t>=.57?pair(m.w):'…','g · u',green,'#e3eddf')+
+     cell(469,144,'长度梯度 ∂L/∂g',t>=.93?f(m.dg):'…','D · u',green,'#e3eddf')+
+     cell(627,251,'方向支路 ∂L/∂v',t>=.93?pair(m.dv):'…','(g / ‖v‖) (D − (D · u)u)',rust,'#f1dfcf');
+  svg.innerHTML=h;
+  $('note').textContent=source==='radial'?'D 与 v 平行：长度能学，方向支路梯度为零。':source==='tangent'?'D 和 v 垂直：长度梯度为零，方向支路仍然有梯度。':'绿色投影只影响 g；橙色剩下的切向分量按 g/‖v‖ 缩放后给 v。试试把 D 切成平行或垂直。';
+  $('code').textContent=`import torch
+from torch import nn
+from torch.nn.utils.parametrizations import weight_norm
+layer = weight_norm(nn.Linear(2, 1, bias=False, dtype=torch.float64))
+params = layer.parametrizations.weight
+with torch.no_grad():
+    params.original0.fill_(${g})  # g: shape (1, 1)
+    params.original1.copy_(torch.tensor([[3., 1.]], dtype=torch.float64))
+D = torch.tensor([${JSON.stringify(D)}], dtype=torch.float64)
+loss = (layer.weight * D).sum()  # supplies dL/dw = D
+loss.backward()
+print(layer.weight, params.original0.grad, params.original1.grad)`;
+ }
+ function stop(){cancelAnimationFrame(raf);raf=0;last=0;play.setAttribute('aria-pressed','false');play.textContent=time>=100?'重播':'播放归一化与反传';}
+ function tick(now){if(!host.isConnected||!fold.open){stop();return;}time=Math.min(100,time+(last?Math.min(65,now-last):0)/54);last=now;draw();if(time<100)raf=requestAnimationFrame(tick);else stop();}
+ play.onclick=()=>{if(raf){stop();return;}if(matchMedia('(prefers-reduced-motion: reduce)').matches){time=100;draw();stop();return;}if(time>=100)time=0;play.textContent='暂停';play.setAttribute('aria-pressed','true');raf=requestAnimationFrame(tick);};
+ seek.oninput=()=>{stop();time=+seek.value;draw();};$('source').onchange=$('scale').onchange=draw;draw();
+}
 function setupFusionBoundary(){
  const host=E('fb-player'),fold=E('fb-detail'),G=k=>E('fb-'+k);
  host.innerHTML=`<style>#fb-player{padding:12px;scroll-margin-top:68px}#fb-player h3{margin:0}
@@ -11952,6 +12049,7 @@ function setupCnnStack(){
     '<p class="stack-note">青绿色框是理论感受野：网络结构允许读取的位置。实际影响只可能沿池化选中的位置、激活的 ReLU 和非零权重传播；不是框里的格子都参与同一个输出。</p></section>'+
     '<details class="stack-code" id="wq-detail"><summary>部署实验 · INT8 权重：共享尺度和逐通道尺度</summary><section class="epoch-panel" id="wq-player"></section></details>'+
     '<details class="stack-code" id="wst-detail"><summary>卷积核实验 · 给每个权重加同一个数，结果会变吗？</summary><section class="epoch-panel" id="wst-player"></section></details>'+
+    '<details class="stack-code" id="wnd-detail"><summary>权重实验 · Weight Norm：长度和方向如何分开更新？</summary><section class="epoch-panel" id="wnd-player"></section></details>'+
     '<details class="stack-code" id="glu-detail"><summary>门控实验 · GLU：四通道如何拆成内容与门？</summary><section class="epoch-panel" id="glu-player"></section></details>'+
     '<details class="stack-code" id="gmp-detail"><summary>池化实验 · GeM：平均到最大怎样连续过渡？</summary><section class="epoch-panel" id="gmp-player"></section></details>'+
     '<details class="stack-code" id="flg-detail"><summary>分类实验 · Focal Loss 怎样改变易例与难例的梯度？</summary><section class="epoch-panel" id="flg-player"></section></details>'+
@@ -12035,6 +12133,7 @@ function setupCnnStack(){
     render:paint,label:i=>stackLayers[reverse?3-i:i].name,interval:1350,onStart:()=>framePlayback(host.querySelector(".cnn-stack-sheet")),onPause:()=>E("stack-packets").replaceChildren()});
   const dropout=setupDropoutGate(),weightQuant=setupWeightQuant(),activationZero=setupActivationZero(),fusionBoundary=setupFusionBoundary();
   setupNNWS();
+  setupNNWeightDirection();
   setupNNGatedSplit();
   setupNNGeMPool();
   setupNNFocalGradient();
@@ -21797,6 +21896,7 @@ const nnExperiments=[
  {key:"weight-int8",route:"cnn/stack",root:"cnn-stack",id:"wq-detail",seek:"wq-seek",opts:{size:"wq-size",pos:"wq-pos"},kind:"部署实验",title:"INT8 权重怎样让小卷积核归零",tags:"量化 权重量化 int8 quantization 逐通道 共享尺度 fake quant"},
  {key:"activation-zero-point",route:"cnn/stack",root:"cnn-stack",id:"az-detail",seek:"az-seek",opts:{range:"az-range",pos:"az-pos"},kind:"部署实验",title:"激活量化的零点与卷积补边",tags:"量化 激活量化 零点 补零 zero point padding uint8 quantization 仿射"},
  {key:"ws-shift",route:"cnn/stack",root:"cnn-stack",id:"wst-detail",seek:"wst-seek",opts:{mode:"wst-mode",input:"wst-input",filter:"wst-filter"},kind:"卷积实验",title:"WS：卷积核整体平移，输出为何不变",tags:"weight standardization 权重标准化 卷积核 梯度 标准差"},
+ {key:"weight-direction",route:"cnn/stack",root:"cnn-stack",id:"wnd-detail",seek:"wnd-seek",opts:{scale:"wnd-scale",source:"wnd-source"},kind:"权重实验",title:"Weight Norm：长度支路与切向梯度",tags:"weight normalization weight_norm 重参数化 长度 方向 径向 切向 投影"},
  {key:"gated-split",route:"cnn/stack",root:"cnn-stack",id:"glu-detail",seek:"glu-seek",opts:{kind:"glu-kind",gate:"glu-gate"},kind:"门控实验",title:"GLU 与 SwiGLU：拆分、配对和两条梯度",tags:"GLU SwiGLU gated linear SiLU sigmoid 门控 通道 切分 饱和"},
  {key:"gem-pool",route:"cnn/stack",root:"cnn-stack",id:"gmp-detail",seek:"gmp-seek",opts:{power:"gmp-p",tie:"gmp-tie"},kind:"池化实验",title:"GeM 池化：从四格平分到最大值独占",tags:"GeM pooling pooling generalized mean 平均 最大 并列 反传 指数 池化"},
  {key:"focal-grad",route:"cnn/stack",root:"cnn-stack",id:"flg-detail",seek:"flg-seek",opts:{gamma:"flg-gamma",hard:"flg-hard"},kind:"分类实验",title:"Focal Loss：同一个损失，两条梯度路径",tags:"focal loss 分类 不平衡 难例 梯度 detach 交叉熵"},
