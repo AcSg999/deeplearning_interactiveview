@@ -10315,6 +10315,116 @@ function setupWeightQuant(){
  fold.addEventListener('toggle',()=>{if(!fold.open)stop()});draw(0);return{pause:stop};
 }
 
+function setupActivationZero(){
+ const e=E('az-player'),fold=E('az-detail'),G=k=>E('az-'+k);
+ e.innerHTML=`<style>
+ #az-player{padding:12px;scroll-margin-top:70px}#az-player h3{margin:0}
+ #az-player .epoch-control,#az-player .epoch-note{margin:6px 0}
+ #az-board{display:block;margin:auto;width:100%;max-width:952px;background:#f6f0e4;border:1px solid #bbae98}
+ #az-seek{flex:1;min-width:95px;accent-color:#397366}
+ </style>
+ <header class="epoch-title"><div><span class="micro">NNLAB / CNN / UINT8 ACTIVATIONS</span><h3>浮点 0 在整数里，未必是 0</h3></div><strong id="az-stage"></strong></header>
+ <div class="epoch-control"><button id="az-prev" type="button">上一拍</button><button id="az-play" class="primary" type="button">播放完整过程</button><button id="az-next" type="button">下一拍</button>
+ <label>校准范围 <select id="az-range"><option value="0">−1 到 2</option><option value="1">−2 到 3</option><option value="2">ReLU 后 · 0 到 2</option></select></label>
+ <label>输出位置 <select id="az-pos"><option value="0">左上</option><option value="1">上边中间</option><option value="2">右上</option><option value="3">左边中间</option><option value="4">中心</option><option value="5">右边中间</option><option value="6">左下</option><option value="7">下边中间</option><option value="8">右下</option></select></label>
+ <input type="range" min="0" max="100" id="az-seek" aria-label="激活量化补边动画进度"></div>
+ <svg id="az-board" viewBox="0 0 900 327" role="img" aria-label="同一个卷积窗口比较正确零点与整数零补边"></svg>
+ <p class="epoch-note" id="az-note"></p><details><summary>用 PyTorch 复算并断言：正确整数补边等价于反量化后补浮点 0</summary>
+ <pre><code id="az-example"></code></pre><p>演示只量化输入，保留浮点滤波器；量化网格和卷积已用 <a href="https://docs.pytorch.org/docs/stable/generated/torch.fake_quantize_per_tensor_affine.html">PyTorch 的仿射假量化</a> 核对，不是整数推理性能测试。</p></details>`;
+ G("example").textContent="import torch\nimport torch.nn.functional as F\n\ndef experiment(mode=0, row=0, col=0):\n    x = torch.tensor([[-1., .35, 1.7], [.23, 1.39, 2.],\n                      [-.2, .61, 1.1]], dtype=torch.float64)[None,None]\n    kernel = torch.tensor([[1,2,1], [0,0,0], [-1,-2,-1]],\n                          dtype=x.dtype)[None,None]\n    low, high = [(-1,2), (-2,3), (0,2)][mode]\n    if mode == 2:\n        x = x.relu()\n    scale = (high-low) / 255\n    zero = round(-low/scale)\n    codes = (torch.round(x/scale)+zero).clamp(0,255)\n    correct = F.pad(codes, (1,1,1,1), value=zero)\n    wrong = F.pad(codes, (1,1,1,1), value=0)\n    dequantize = lambda q: scale*(q-zero)\n    f = torch.fake_quantize_per_tensor_affine(x, scale, zero, 0, 255)\n    y = F.conv2d(x, kernel, padding=1)\n    good = F.conv2d(dequantize(correct), kernel)\n    bad = F.conv2d(dequantize(wrong), kernel)\n    torch.testing.assert_close(good, F.conv2d(f, kernel, padding=1),\n                               atol=1e-6, rtol=1e-6)\n    window = lambda a: a[0,0,row:row+3,col:col+3].reshape(-1).tolist()\n    vals = lambda a: a[0,0,row,col].item()\n    return dict(scale=scale, zero=zero, codes=codes.flatten().tolist(),\n                correct=window(correct), wrong=window(wrong),\n                good=vals(good), bad=vals(bad), original=vals(y))\n\nif __name__ == '__main__':\n    for m in range(3):\n        print(m, experiment(m))\n";
+ const input=[[-1,.35,1.7],[.23,1.39,2],[-.2,.61,1.1]],weights=[1,2,1,0,0,0,-1,-2,-1];
+ const paper='#eee7d8',blank='#faf4e9',ink='#262a23',muted='#716a5f',line='#c8bda9',good='#356b5e',gTint='#d8e7d9',bad='#a5553d',bTint='#efdbc9';
+ const mono='text-anchor="middle" font-family="monospace"',center='text-anchor="middle"';
+ const rect=(x,y,w,h,f,ex='')=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="2" fill="${f}" ${ex}/>`;
+ const text=(x,y,t,sz=11,f=ink,ex='')=>`<text x="${x}" y="${y}" fill="${f}" font-size="${sz}" ${ex}>${t}</text>`;
+ const path=(s,c=line,ex='')=>`<path d="${s}" stroke="${c}" fill="none" ${ex}/>`;
+ const cap=x=>Math.min(1,Math.max(0,x)),ease=x=>{const q=cap(x);return q*q*(3-2*q)};
+ const between=(a,b,u)=>a+(b-a)*u,round=x=>{const k=Math.floor(x);return x-k===.5?k+(Math.abs(k)%2):Math.round(x)};
+ const fmt=x=>(Math.abs(x)<1e-9?'0':Number(x.toFixed(4)).toString()).replace('-','−');
+ const trace=(k,pos)=>{
+  const [lo,hi]=[[-1,2],[-2,3],[0,2]][k],scale=(hi-lo)/255,zero=round(-lo/scale);
+  const r=Math.floor(pos/3),c=pos%3,X=input.map(row=>row.map(v=>k===2?Math.max(v,0):v));
+  const code=v=>Math.max(0,Math.min(255,round(v/scale)+zero)),decode=q=>scale*(q-zero);
+  const cells=weights.map((w,i)=>{
+   const a=r+Math.floor(i/3),b=c+i%3,pad=a===0||a===4||b===0||b===4,x=pad?0:X[a-1][b-1];
+   return {w,a,b,pad,x,q:code(x)};
+  });
+  const paths=[cells.map(x=>x.q),cells.map(x=>x.pad?0:x.q)];
+  const output=paths.map(q=>q.reduce((acc,v,i)=>acc+decode(v)*weights[i],0)),original=cells.reduce((a,n)=>a+n.x*n.w,0);
+  return {r,c,X,scale,zero,cells,paths,output,original,decode,code,kr:cells.filter(x=>x.pad).reduce((a,x)=>a+x.w,0)};
+ };
+ const seek=G('seek'),play=G('play'),stops=[0,25,52,78,100];let now=0,raf=0,running=false;
+ function draw(t){
+  now=t;seek.value=Math.floor(t);const d=trace(+G('range').value,+G('pos').value);
+  const border=d.cells.filter(x=>x.pad).length;
+  G('stage').textContent=t<25?'01 / 找边界':t<52?'02 / 编码':t<78?'03 / 填入补边':t<100?'04 / 反量化乘加':'04 / 比较结果';
+  let svg=text(20,25,'01 / 输入与原卷积窗口',15)+text(268,25,'02 / 同一个窗口，两个补边规则',15);
+  svg+=path('M249 14V299')+text(20,48,'3×3 输入，周围各补一格',11,muted);
+  const cs=31,lx=20,ly=59;
+  for(let r=0;r<5;r++)for(let c=0;c<5;c++){
+   const pad=r===0||r===4||c===0||c===4,active=r>=d.r&&r<=d.r+2&&c>=d.c&&c<=d.c+2,
+         value=pad?0:d.X[r-1][c-1],x=lx+c*cs,y=ly+r*cs;
+   svg+=rect(x,y,cs-2,cs-2,pad?blank:active?gTint:paper,`stroke="${active?good:line}"${pad?' stroke-dasharray="2 2"':''}`);
+   svg+=text(x+14.5,y+18,t>=25?fmt(d.code(value)):fmt(value),11,active?good:muted,mono+` data-az-source="${r}-${c}"`);
+  }
+  svg+=text(20,225,t<25?'格内：浮点值（边框是 0）':'格内：UINT8 整数码',10,muted);
+  svg+=text(20,249,`s = ${fmt(d.scale)}  ·  z = ${d.zero}`,13,ink,`data-az-scale="${d.scale}" data-az-zero="${d.zero}"`);
+  svg+=text(20,272,`当前窗有 ${border} 个补边格`,11,muted);
+  svg+=text(20,293,`原浮点输出  ${fmt(d.original)}`,12,ink,`data-az-original="${d.original}"`);
+  for(const [b,q] of d.paths.entries()){
+   const x0=273+312*b,w=296,cy=82,pace=31,rx=x0+115,color=b?bad:good,tint=b?bTint:gTint;
+   svg+=rect(x0,43,w,255,blank,`stroke="${line}"`)+rect(x0+9,52,w-18,22,tint);
+   svg+=text(x0+18,67,b?'误填 · 补整型 0':'正确 · 补零点 z',12,color);
+   svg+=text(x0+17,94,'整数码',9,muted)+text(x0+15,118,'3×3 窗',9,muted);
+   const mac=t>=78?Math.min(9,Math.floor((t-78)/2.1)+1):0;
+   const sum=q.slice(0,mac).reduce((acc,v,i)=>acc+d.decode(v)*weights[i],0);
+   for(const [i,n] of d.cells.entries()){
+    const x=x0+18+i%3*pace,y=cy+49+Math.floor(i/3)*pace;
+    svg+=rect(x,y,pace-2,pace-2,n.pad?tint:paper)+text(x+14,y+18,t>=52?q[i]:'·',11,n.pad?color:ink,mono+` data-az-q="${q[i]}"`);
+    const bx=rx+6+i%3*42,by=cy+49+Math.floor(i/3)*pace;
+    svg+=rect(bx,by,39,pace-2,n.pad?tint:paper,mac===i+1&&t<97?`stroke="${color}" stroke-width="2"`:'')+text(bx+19.5,by+18,t>=78?fmt(d.decode(q[i])):'·',9,n.pad?color:ink,mono);
+    const u=ease((t-27-(i%3)*1.6)/23),ax=lx+n.b*cs+14,ay=ly+n.a*cs+14;
+    if(t>=27&&t<52&&n.pad){
+     const mx=between(ax,x+14,u),my=between(ay,y+14,u)-Math.sin(Math.PI*u)*(b?23:10);
+     svg+=`<g data-az-border="${b}-${i}" transform="translate(${mx} ${my})">${rect(-13,-8,26,16,color)}${text(0,3,q[i],9,'#fff7e7',mono)}</g>`;
+    }
+    if(t>=53&&t<78){
+     const v=ease((t-53-(i%3))/23);
+     const mx=between(x+14,bx+19.5,v),my=between(y+14,by+14,v)-Math.sin(Math.PI*v)*8;
+     svg+=`<g data-az-decode="${b}-${i}" transform="translate(${mx} ${my})">${rect(-14,-8,28,16,n.pad?color:'#777569')}${text(0,3,v<.56?q[i]:fmt(d.decode(q[i])),8,'#fff7e7',mono)}</g>`;
+    }
+   }
+   svg+=text(rx+6,94,'反量化后 (q − z) × s',10,muted);
+   svg+=path(`M${x0+17} 228H${x0+279}`,line);
+   const cell=mac-1;
+   const arithmetic=mac&&t<97?`第 ${mac} 项：${fmt(d.decode(q[cell]))} × ${fmt(weights[cell])} = ${fmt(d.decode(q[cell])*weights[cell])}`:'× 滤波器 [1, 2, 1 ; 0, 0, 0 ; −1, −2, −1]';
+   svg+=text(x0+18,246,arithmetic,10,muted);
+   svg+=rect(x0+13,256,w-26,32,t>=93?tint:paper);
+   svg+=text(x0+22,276,`${t>=97?'乘加结果':'部分和'}   ${mac?fmt(sum):'—'}`,13,color,`data-az-out="${d.output[b]}"`);
+  }
+  svg+=rect(20,306,861,15,'#e5dcc9')+text(29,317,`补边规则只改边框：整数 0 会被还原成 ${fmt(d.decode(0))}；两个结果之差 = 补边格权重和 ${d.kr} × ${fmt(d.decode(0))} = ${fmt(d.output[1]-d.output[0])}。`,9.7,muted);
+  G('board').innerHTML=svg;
+  const why=border===0?'中心窗口不碰补边；两个入口收到相同的整数码。':
+    d.zero===0?'这次零点刚好是 0，两种补法等价。切回含负值范围看差异。':
+    `边缘窗口含 ${border} 个补边格。只有整数 ${d.zero} 反量化后才是浮点 0；结果偏移取决于这些格子对应的权重。`;
+  G('note').textContent=t<25?'固定同一个输出位置：左边高亮实际参与计算的 3×3 窗口，虚线格在图像外。':t<52?'网格改用 UINT8 编码：q = clamp(round(x/s) + z)。跟着边框的数字看两条路径。':why;
+ }
+ function stop(){cancelAnimationFrame(raf);running=false;play.setAttribute('aria-pressed','false');play.textContent=now>=100?'重播':'播放完整过程';}
+ function go(t){stop();draw(t);stop();}
+ play.onclick=()=>{
+  if(running){stop();return}
+  if(matchMedia('(prefers-reduced-motion: reduce)').matches){go(now>=100?0:100);return}
+  if(now>=100)draw(0);
+  running=true;play.textContent='暂停';play.setAttribute('aria-pressed','true');framePlayback(e);
+  const start=performance.now()-now*52;
+  const run=t=>{if(!running||!fold.open||!e.isConnected){stop();return}draw(Math.min(100,(t-start)/52));if(now<100)raf=requestAnimationFrame(run);else stop()};
+  raf=requestAnimationFrame(run);
+ };
+ seek.oninput=()=>go(+seek.value);G('prev').onclick=()=>go(stops.filter(p=>p<now).pop()??0);G('next').onclick=()=>go(stops.find(p=>p>now)??100);
+ for(const q of ['range','pos'])G(q).onchange=()=>go(now);
+ fold.addEventListener('toggle',()=>{if(!fold.open)stop()});
+ draw(0);return{pause:stop};
+}
 function setupCnnStack(){
   const host=E("cnn-stack");
   host.innerHTML=stackLenses("stack")+'<section class="cnn-stack-sheet" aria-labelledby="stack-title"><header class="stack-head">'+
@@ -10328,6 +10438,7 @@ function setupCnnStack(){
     '<div class="stack-transport"><button id="stack-prev">上一步</button><button class="primary" id="stack-play">连续播放</button><button id="stack-next">下一步</button>'+timelineMarkup("stack")+'</div>'+
     '<p class="stack-note">青绿色框是理论感受野：网络结构允许读取的位置。实际影响只可能沿池化选中的位置、激活的 ReLU 和非零权重传播；不是框里的格子都参与同一个输出。</p></section>'+
     '<details class="stack-code" id="wq-detail"><summary>部署实验 · INT8 权重：共享尺度和逐通道尺度</summary><section class="epoch-panel" id="wq-player"></section></details>'+
+    '<details class="stack-code" id="az-detail"><summary>部署实验 · 激活量化：为什么不能直接用整数 0 补边？</summary><section class="epoch-panel" id="az-player"></section></details>'+
     '<details class="stack-code" id="do-detail"><summary>进阶 · Dropout 和 Dropout2d 的掩码</summary><section id="do-panel" class="cnn-stack-sheet" aria-labelledby="do-title"></section></details>'+
     '<details class="stack-code"><summary>PyTorch 对照：保留批次与通道轴</summary><pre><code>import torch\nfrom torch import nn\n\nnet = nn.Sequential(\n    nn.Conv2d(1, 2, 3), nn.ReLU(),\n    nn.MaxPool2d(2, stride=2),\n    nn.Conv2d(2, 3, 3), nn.ReLU(),\n)\nx = torch.ones(1, 1, 12, 12)\nwith torch.no_grad():\n    for layer in net:\n        x = layer(x)\n        print(tuple(x.shape))</code></pre>'+
     '<p>此片段复现张量形状，不复现图中的固定权重。<a href="#cnn/coding">去手写 CNN →</a> · <a href="https://arxiv.org/abs/1603.07285">卷积尺寸参考：Dumoulin &amp; Visin</a></p></details>';
@@ -10401,12 +10512,12 @@ function setupCnnStack(){
   grids.onclick=e=>{const b=e.target.closest("[data-stack-stage]");if(b)timeline.seek(reverse?3-(+b.dataset.stackStage):+b.dataset.stackStage)};
   timeline=connectTimeline({prefix:"stack",playId:"stack-play",prevId:"stack-prev",nextId:"stack-next",position:()=>at,end:()=>trace.length-1,
     render:paint,label:i=>stackLayers[reverse?3-i:i].name,interval:1350,onStart:()=>framePlayback(host.querySelector(".cnn-stack-sheet")),onPause:()=>E("stack-packets").replaceChildren()});
-  const dropout=setupDropoutGate(),weightQuant=setupWeightQuant();
+  const dropout=setupDropoutGate(),weightQuant=setupWeightQuant(),activationZero=setupActivationZero();
   setupReceptiveWeights(host);
-  E("lens-head").onclick=()=>{timeline.pause();dropout.pause();weightQuant.pause();setupCnnHead();E("lens-head").focus()};
-  E("lens-pool").onclick=()=>{timeline.pause();dropout.pause();weightQuant.pause();setupPoolGrad();E("lens-pool").focus()};
-  E("lens-mean").onclick=()=>{timeline.pause();dropout.pause();weightQuant.pause();setupLossMean();E("lens-mean").focus()};
-  E("lens-stable").onclick=()=>{timeline.pause();dropout.pause();weightQuant.pause();setupCnnStable();E("lens-stable").focus()};
+  E("lens-head").onclick=()=>{timeline.pause();dropout.pause();weightQuant.pause();activationZero.pause();setupCnnHead();E("lens-head").focus()};
+  E("lens-pool").onclick=()=>{timeline.pause();dropout.pause();weightQuant.pause();activationZero.pause();setupPoolGrad();E("lens-pool").focus()};
+  E("lens-mean").onclick=()=>{timeline.pause();dropout.pause();weightQuant.pause();activationZero.pause();setupLossMean();E("lens-mean").focus()};
+  E("lens-stable").onclick=()=>{timeline.pause();dropout.pause();weightQuant.pause();activationZero.pause();setupCnnStable();E("lens-stable").focus()};
   function setDirection(mode){
     reverse=mode;E("stack-fwd").setAttribute("aria-pressed",String(!mode));E("stack-rev").setAttribute("aria-pressed",String(mode));
     E("stack-middle-label").hidden=!mode;
@@ -19582,6 +19693,7 @@ const nnExperiments=[
  {key:"lenet-c5",route:"cnn/lenet",root:"cnn-lenet",id:"lc5-detail",seek:"lc5-seek",opts:{size:"lc5-size",channel:"lc5-channel"},kind:"结构实验",title:"C5 单窗口线性层与滑窗",tags:"c5 全连接 滑窗 参数共享"},
  {key:"lenet-prototypes",route:"cnn/lenet",root:"cnn-lenet",id:"lre-detail",seek:"lre-seek",kind:"五轮训练",title:"固定原型怎样学出特征",tags:"rbf 原型距离 固定 分类 特征"},
  {key:"weight-int8",route:"cnn/stack",root:"cnn-stack",id:"wq-detail",seek:"wq-seek",opts:{size:"wq-size",pos:"wq-pos"},kind:"部署实验",title:"INT8 权重怎样让小卷积核归零",tags:"量化 权重量化 int8 quantization 逐通道 共享尺度 fake quant"},
+ {key:"activation-zero-point",route:"cnn/stack",root:"cnn-stack",id:"az-detail",seek:"az-seek",opts:{range:"az-range",pos:"az-pos"},kind:"部署实验",title:"激活量化的零点与卷积补边",tags:"量化 激活量化 零点 补零 zero point padding uint8 quantization 仿射"},
  {key:"gap-transfer",route:"cnn/stack",root:"cnn-stack",id:"gt-detail",seek:"gt-seek",open:"lens-head",opts:{size:"gt-size",sample:"gt-sample"},kind:"5 轮训练",title:"只用一种尺寸训练，换尺寸还能分类吗",tags:"全局平均池化 分辨率 可变尺寸 GAP flatten Linear transfer 分类头"},
  {key:"stride-phase",route:"cnn/stack",root:"cnn-stack",id:"sp-detail",seek:"sp-seek",open:"lens-pool",opts:{pattern:"sp-pattern",shift:"sp-shift"},kind:"采样实验",title:"步幅取样与平移混叠",tags:"抗混叠 步幅 stride blurpool 条纹 平移 取样"},
  {key:"padding-position",route:"cnn/padding",root:"cnn-padding",id:"pz-detail",seek:"pz-seek",opts:{kernel:"pz-k",pixel:"pz-pick"},kind:"采样实验",title:"边界补零怎样传到第五层",tags:"位置 泄露 padding 边界 补零 卷积 层叠 循环"},
