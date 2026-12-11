@@ -14917,6 +14917,115 @@ function residualMergeTrace(raise=0){
   const f=x.map((v,i)=>.5*v+(i%3<2?.75*x[i+1]:0)-1);
   return {x,f,add:[f.map((v,i)=>v+x[i])],cat:[x.slice(),f.slice()]};
 }
+const rpX=[[[1,2,0,1],[2,1,3,0],[0,4,1,2]],[[0,1,3,2],[2,3,0,1],[1,0,2,3]]];
+const rpW=[[[[0,1,0],[1,2,-1],[0,.5,0]],[[0,0,0],[1,-1,0],[0,1,0]]],
+ [[[0,-1,0],[0,1,.5],[0,0,0]],[[0,.5,0],[-1,1,1],[0,0,0]]]];
+const rpQ=[[.5,-1],[1,.25]];
+const rpBN=[
+ {mu:[.5,-.25],v:[.999,3.999],gamma:[1,1],beta:[.25,-.5]},
+ {mu:[-.25,.5],v:[3.999,.999],gamma:[1,-1],beta:[0,.25]},
+ {mu:[.25,.75],v:[.999,.999],gamma:[.75,1.25],beta:[-.5,.5]}
+];
+function repTrace(s=1,X=rpX){
+ const k=rpBN.map(({gamma,v})=>gamma.map((g,i)=>g/Math.sqrt(v[i]+.001)));
+ const bias=rpBN.map(({beta,mu},j)=>beta.map((b,i)=>j===2&&s>1?0:b-k[j][i]*mu[i]));
+ const base=[rpW,rpQ.map(a=>a.map(w=>[[0,0,0],[0,w,0],[0,0,0]])),rpQ.map((a,j)=>a.map((_,i)=>[[0,0,0],[0,j===i&&s===1?1:0,0],[0,0,0]]))];
+ const Ws=base.map((w,j)=>w.map((a,i)=>a.map(b=>b.map(r=>r.map(v=>v*k[j][i])))));
+ const K=Ws[0].map((a,o)=>a.map((b,i)=>b.map((l,r)=>l.map((_,c)=>Ws.reduce((n,h)=>n+h[o][i][r][c],0)))));
+ const B=bias[0].map((_,i)=>bias.reduce((n,v)=>n+v[i],0)),H=Math.ceil(X[0].length/s),W=Math.ceil(X[0][0].length/s);
+ const y=Array.from({length:2},(_,o)=>Array.from({length:H},(_,r)=>Array.from({length:W},(_,c)=>{
+  const patch=X.map(a=>Array.from({length:3},(_,j)=>Array.from({length:3},(_,u)=>a[s*r+j-1]?.[s*c+u-1]??0)));
+  const dot=w=>w.reduce((a,h,i)=>a+h.reduce((b,v,j)=>b+v.reduce((c,n,u)=>c+n*patch[i][j][u],0),0),0);
+  const branches=Ws.map((w,j)=>dot(w[o])+bias[j][o]);
+  return {patch,branches,fused:dot(K[o])+B[o]};
+ })));
+ return {Ws,bias,K,B,y,H,W};
+}
+globalThis.NNlabRepVGG=repTrace;
+function setupRepVGG(host){
+ host.innerHTML=`<style>#rp-player{padding:10px 12px;scroll-margin-top:66px}#rp-player h3{margin:1px 0}#rp-player .epoch-control,#rp-player .epoch-note{margin:5px 0}</style>
+ <header class="epoch-title"><div><span class="micro">NNLAB / REPVGG / STRUCTURAL RE-PARAMETERIZATION</span><h3>三条支路怎样折进一个 3 × 3 卷积？</h3></div><strong id="rp-phase"></strong></header>
+ <div class="epoch-control"><button class="primary" id="rp-play" type="button">播放合并</button><button id="rp-prev" type="button">上一步</button><button id="rp-next" type="button">下一步</button>
+ <label>步幅 <select id="rp-stride"><option>1</option><option>2</option></select></label>
+ <label>输入通道 <select id="rp-in"><option value="0">C₀</option><option value="1">C₁</option></select></label>
+ <label>输出通道 <select id="rp-out"><option value="0">C₀</option><option value="1">C₁</option></select></label>
+ <label>核对位置 <select id="rp-site"><option value="0">左上角</option><option value="1">末行末列</option></select></label><label>进度 <input id="rp-seek" type="range" min="0" max="150" value="0"></label></div>
+ <svg id="rp-board" viewBox="0 0 900 333" role="img" aria-label="三个已折叠归一化的卷积核，逐位置合并权重和偏置，保留同一输出" style="display:block;width:100%;max-width:900px;margin:4px auto;border:1px solid var(--line);border-radius:5px"></svg>
+ <p class="epoch-note" id="rp-note"></p>
+ <details><summary>用 PyTorch 比对整张输出，不只对一个格</summary><p>分支先用冻结的 BN 仿射，合并完再走共同的 ReLU。若各分支各有 ReLU，或 BN 正用当前批统计，就不是这里这条固定等式。这里只拆解推理时的结构，不模拟训练。</p>
+ <pre><code id="rp-code"></code></pre><a href="https://openaccess.thecvf.com/content/CVPR2021/html/Ding_RepVGG_Making_VGG-Style_ConvNets_Great_Again_CVPR_2021_paper.html">RepVGG 原文 · 图 4</a></details>`;
+ const e=k=>E("rp-"+k),C=["var(--forward)","var(--backward)","var(--muted)"],ink="var(--ink)",line="var(--line)",paper="var(--surface)";
+ const T=(x,y,s,n=13,c=ink)=>`<text x="${x}" y="${y}" font-size="${n}" text-anchor="middle" fill="${c}">${s}</text>`;
+ const R=(x,y,w,h,c=line)=>`<rect x="${x-w/2}" y="${y-h/2}" width="${w}" height="${h}" rx="3" stroke="${c}" fill="${paper}"/>`;
+ const L=(a,b,c,d,k=line)=>`<path d="M${a} ${b}L${c} ${d}" stroke="${k}" fill="none" opacity=".60"/>`;
+ const N=x=>String(+x.toFixed(4)),Easing=x=>x*x*(3-2*x),cap=x=>Math.max(0,Math.min(1,x));
+ const tx=[124,345,566],bx=324;
+ let at=0,run=false,raf=0,start=0,Z,S,I,O,site;
+ function paint(){
+  const p=Easing(cap((at-57)/68)),done=at>=125,next=at===150,r=site?Z.H-1:0,c=site?Z.W-1:0,point=Z.y[O][r][c];
+  const tnames=["3 × 3 + BN","1 × 1 + BN",S===1?"恒等 + BN":"步幅 2 · 无恒等支路"];
+  let h=L(14,160,666,160)+L(682,13,682,319)+T(320,180,"合并后的 3 × 3 核",14)+T(788,28,"同一输出位置",14)+T(788,50,"("+r+", "+c+") · 通道 "+O,11);
+  for(let j=0;j<3;j++){
+   const x=tx[j],col=C[j],off=S===2&&j===2;
+   h+=T(x,25,tnames[j],15,col);
+   for(let u=0;u<3;u++)for(let v=0;v<3;v++){
+    const a=x+(v-1)*36,b=56+u*28,val=Z.Ws[j][O][I][u][v];const q=at<57&&j>0&&(u!==1||v!==1);
+    h+=R(a,b,33,24,col)+T(a,b+4,q?"·":N(val),11,col);
+    if(p>0&&p<1&&(j===0||u===1&&v===1)&&!off){
+     const k=bx+(v-1)*36+(j-1)*22*(1-p),xx=a+(k-a)*p,yy=b+(211+u*28-b)*p;
+     h+=`<g data-rp-kernel="${j}-${u}-${v}" transform="translate(${xx} ${yy})">${R(0,0,31,21,col)}${T(0,4,N(val),10,col)}</g>`;
+    }
+   }
+   h+=T(x,149,off?"不同网格，不能直接相加":"该支路偏置 "+N(Z.bias[j][O]),12,col);
+  }
+  for(let u=0;u<3;u++)for(let v=0;v<3;v++){
+   const a=bx+(v-1)*36,b=211+u*28;
+   h+=R(a,b,33,24,u===1&&v===1?C[0]:line)+T(a,b+4,done?N(Z.K[O][I][u][v]):"·",11,ink);
+  }
+  h+=T(330,305,"合并偏置 "+(done?N(Z.B[O]):"·")+"；另一输入通道同样合并",12);
+  const labels=[S===1?"三路分别算，再相加":"两路分别算，再相加","一个卷积直接算","差值"];
+  const v=[point.branches.reduce((a,b)=>a+b,0),point.fused,point.fused-point.branches.reduce((a,b)=>a+b,0)];
+  for(let i=0;i<3;i++){
+   const y=89+i*72;
+   h+=T(787,y,labels[i],12,ink)+R(788,y+26,95,27,i===2?C[0]:line)+T(788,y+31,next?N(v[i]):"·",14);
+  }
+  h+=T(788,312,"两条路径在 ReLU 前就相同",11,C[2]);
+  e("board").innerHTML=h;e("seek").value=at;
+  const msg=at<57?"01 / 对齐中心":at<125?"02 / 逐格相加":"03 / 同一输出";
+  e("phase").textContent=msg;e("seek").setAttribute("aria-valuetext",msg+" · "+at+"/150");
+  e("play").textContent=run?"暂停":next?"重播":at?"继续播放":"播放合并";
+  e("note").textContent="各支路先折叠固定 BN。"+(S===2?"两条卷积分支都用步幅 2；恒等支路去掉。1×1 的权重只填在 3×3 的中心。":I===O?"恒等支路只有同一输入／输出通道的中心有权重。切换输入通道，就能看到非对角中心为零。":"此通道对的恒等权重处处为零；偏置仍按输出通道求和，不随输入通道改变。");
+ }
+ function choose(){
+  S=+e("stride").value;I=+e("in").value;O=+e("out").value;site=+e("site").value;Z=repTrace(S);
+  e("code").textContent=`import torch
+import torch.nn.functional as F
+X, W3, W1 = ${JSON.stringify(rpX)}, ${JSON.stringify(rpW)}, ${JSON.stringify(rpQ)}
+x = torch.tensor([X], dtype=torch.float64)
+a, b = x.new_tensor(W3), x.new_tensor(W1)[:, :, None, None]
+s = ${S}
+def bn(y, mean, var, gamma, beta):
+    return F.batch_norm(y, x.new_tensor(mean), x.new_tensor(var),
+                        x.new_tensor(gamma), x.new_tensor(beta), eps=.001)
+y = bn(F.conv2d(x, a, stride=s, padding=1), [.5,-.25], [.999,3.999], [1,1], [.25,-.5])
+y = y + bn(F.conv2d(x, b, stride=s), [-.25,.5], [3.999,.999], [1,-1], [0,.25])
+if s == 1:
+    y = y + bn(x, [.25,.75], [.999,.999], [.75,1.25], [-.5,.5])
+K = x.new_tensor(${JSON.stringify(Z.K)})
+B = x.new_tensor(${JSON.stringify(Z.B)})
+fused = F.conv2d(x, K, B, stride=s, padding=1)
+torch.testing.assert_close(y, fused)
+print(fused.shape, (y-fused).abs().max().item())`;
+ }
+ const marks=[0,57,125,150];
+ function stop(){if(!run)return;run=false;cancelAnimationFrame(raf);if(activeTimeline===stop)activeTimeline=null;if(host.isConnected)paint()}
+ function seek(a){stop();at=a;paint()}
+ function frame(n){if(!run||!host.isConnected)return stop();at=Math.min(150,Math.floor((n-start)/39));paint();if(at===150)stop();else raf=requestAnimationFrame(frame)}
+ e("play").onclick=()=>{if(run)return stop();if(matchMedia("(prefers-reduced-motion: reduce)").matches)return seek(at===150?0:150);activeTimeline?.();if(at===150)at=0;activeTimeline=stop;framePlayback(host);start=performance.now()-39*at;run=true;paint();raf=requestAnimationFrame(frame)};
+ e("prev").onclick=()=>seek(marks.slice().reverse().find(n=>n<at)??0);e("next").onclick=()=>seek(marks.find(n=>n>at)??150);
+ e("seek").oninput=()=>seek(+e("seek").value);for(const k of ["stride","in","out","site"])e(k).onchange=()=>{stop();choose();paint()};
+ E("rp-detail").addEventListener("toggle",()=>{if(!E("rp-detail").open)stop()});choose();paint();
+}
 function setupResidualMerge(){
   const el=E("resnet-merge");
   el.innerHTML=`<section class="merge-sheet" aria-labelledby="rm-title">
@@ -14942,6 +15051,8 @@ function setupResidualMerge(){
     </div>
     <p class="stack-note" id="rm-note"></p><p class="stack-note">只看合并前后的特征，不算末端 ReLU。F 是原创的横向卷积算例，非论文权重。<a href="https://openaccess.thecvf.com/content_cvpr_2016/papers/He_Deep_Residual_Learning_CVPR_2016_paper.pdf#page=3">ResNet 原论文 §3.2</a> · <a href="#resnet/lab">查看反传、投影与训练</a></p>
   </section>`;
+  el.insertAdjacentHTML("beforeend",'<details class="stack-code" id="rp-detail"><summary>进阶 · RepVGG 推理时为什么只剩一个卷积？</summary><section id="rp-player" class="epoch-panel"></section></details>');
+  setupRepVGG(E("rp-player"));
   const ns="http://www.w3.org/2000/svg",cv=E("rm-map");
   const make=(name,attrs,parent)=>{
     const node=document.createElementNS(ns,name);
@@ -20715,6 +20826,7 @@ const nnExperiments=[
  {key:"dense-recompute",route:"densenet/lab",root:"densenet-lab",id:"dc-detail",seek:"dc-seek",open:"dense-lens-epochs",opts:{layer:"dc-layer"},kind:"五轮训练",title:"DenseNet 保存与重算拼接",tags:"checkpoint 激活 显存 内存 反向 重算"},
  {key:"ctc-paths",route:"rnn/start",root:"rnn-demo",id:"ctc-detail",seek:"ctc-seek",open:"rnn-lens-epochs",opts:{target:"ctc-target"},kind:"序列实验",title:"CTC 如何给重复字母对齐",tags:"CTC blank 空白 语音 对齐 转写 logsumexp 路径概率 梯度"},
  {key:"teacher-feedback",route:"rnn/start",root:"rnn-demo",id:"tf-detail",seek:"tf-seek",open:"rnn-lens-epochs",opts:{mode:"tf-mode",sample:"tf-sample"},kind:"五轮训练",title:"RNN 喂真值或自己预测",tags:"teacher forcing 自回归 GRU 解码 预测反馈"},
+ {key:"repvgg-fuse",route:"resnet/merge",root:"resnet-merge",id:"rp-detail",seek:"rp-seek",opts:{stride:"rp-stride",input:"rp-in",output:"rp-out",site:"rp-site"},kind:"卷积实验",title:"RepVGG：三路卷积重参数化",tags:"RepVGG 结构重参数化 卷积合并 identity BN 部署 推理 1x1 3x3"},
  {key:"resnet-stack-real",route:"resnet/lab",root:"resnet-lab",id:"rv-detail",seek:"rv-seek",open:"res-lens-epochs",opts:{lane:"rv-lane",block:"rv-block"},kind:"五轮训练",title:"真实卷积栈有无恒等捷径",tags:"resnet 反传 深层 梯度 六块 shortcut PyTorch"},
  {key:"resnet-zero-gamma",route:"resnet/lab",root:"resnet-lab",id:"zg-detail",seek:"zg-seek",open:"res-lens-norm",opts:{init:"zg-init",target:"zg-target"},kind:"五轮训练",title:"零 γ 残差支路怎样启动",tags:"resnet zero gamma 缩放 零初始化 残差 恒等"},
  {key:"dead-relu",route:"mlp/lab",root:"lab",id:"dr-detail",seek:"dr-seek",open:"show-epochs",opts:{sample:"dr-sample"},kind:"5 轮训练",title:"损失在降，为什么还有神经元学不动",tags:"Dying ReLU LeakyReLU 梯度 激活 SGD 死亡神经元"},
