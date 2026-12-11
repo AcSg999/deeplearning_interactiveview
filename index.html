@@ -1111,6 +1111,28 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 #rnn-epoch-panel .res-epoch-chart circle{fill:var(--accent)}
 .rnn-epoch-values>div{display:grid;grid-template-columns:minmax(71px,.75fr) repeat(3,minmax(0,1fr));gap:.18rem;border-top:1px solid var(--line);font-size:.76rem}
 .rnn-epoch-values code{text-align:right;padding-inline:.2rem;font:600 .75rem var(--mono)}
+#future-stage{scroll-margin-top:3.8rem}
+#future-stage .epoch-control{border:0;padding:.32rem 0 .55rem;margin:0;min-height:2.4rem}
+#future-plate{border:1px solid var(--line);border-radius:.36rem;overflow:hidden;background:#f7f2e6}
+#future-art{display:block;width:100%;max-height:44vh;overflow:hidden;font-family:var(--mono)}
+#future-art text{font-size:17px;text-anchor:middle;fill:var(--fv-ink)}
+#future-art .fv-axis{font-size:14px;letter-spacing:.10em;fill:var(--fv-muted)}
+#future-art .fv-label,#future-art .fv-key{text-anchor:start;font-family:var(--sans,system-ui);font-size:15px}
+#future-art .fv-key{fill:var(--fv-muted)}
+#future-art .fv-rule,#future-art .fv-quiet,#future-art .fv-arrow{stroke:#b1a58d;fill:none}
+#future-art .fv-rule{stroke:#d8ceb9;stroke-dasharray:2 6}
+#future-art .fv-quiet{stroke-dasharray:3 5}
+#future-art .fv-arrow{marker-end:url(#fv-tip)}
+#future-art rect{fill:#f6f2e7;stroke:var(--fv-moss);stroke-width:1}
+#future-art .fv-changed rect{fill:#f4e1d3;stroke:var(--fv-rust)}
+#future-art .fv-actor rect{fill:#9d4f35;stroke:#7a3b28}
+#future-art .fv-actor text{font-size:12px;fill:#fff9ee}
+#future-art #fv-gate{visibility:hidden;stroke:var(--fv-rust);stroke-width:4}
+#future-art #fv-gate.fv-closed{visibility:visible}
+#future-caption{border-top:1px solid #dbcfb9;padding:.48rem .8rem .56rem;color:#3e3c30;min-height:4.25rem}
+#future-caption strong{font-size:.9rem;color:#273b32}
+#future-caption p{margin:.16rem 0 0;font-size:.8rem}
+#rnn-future-panel details pre{max-height:17rem;overflow:auto}
 #rnn-future-panel .epoch-intro{margin:.28rem 0}
 .future-controls{display:flex;align-items:center;justify-content:space-between;gap:.55rem;flex-wrap:wrap}
 .future-controls label{display:flex;align-items:center;gap:.52rem;font-size:.83rem}
@@ -3483,56 +3505,162 @@ function setupPackedOrder(){
 }
 
 function setupRnnFuture(host){
-  host.innerHTML='<div class="epoch-title"><div><span class="micro">前向对照 / FUTURE INPUT</span><h3>只改未来一个输入，前面的状态会变吗？</h3></div><span class="phase-tag" id="future-badge"></span></div>'+
-    '<p class="epoch-intro">固定权重和前两个输入，只改 x³。看浅层与深层分别在哪一条路径上收到这次改动。</p>'+
+  host.innerHTML='<div class="epoch-title"><div><span class="micro">前向对照 / FUTURE INPUT</span><h3>只改 x₃，为什么第二层 → 在 t = 1 就变了？</h3></div><span class="phase-tag" id="future-badge"></span></div>'+
+    '<details id="future-stage" class="stack-code" open aria-label="双向 RNN 未来信息路径"><summary>数值路径：从 x₃ 到早期状态</summary>'+
     '<div class="future-controls"><div class="controls res-mode" role="group" aria-label="对照的循环层数"><button id="future-one" aria-pressed="false">单层双向</button><button id="future-two" aria-pressed="true">双层双向</button></div>'+
-    '<label for="future-x">未来输入 x³ <input type="range" id="future-x" min="-1.2" max="1.2" step=".05" value="-1"><output id="future-value" for="future-x"></output></label></div>'+
-    '<label class="future-freeze"><input id="future-freeze" type="checkbox"> 上层暂时只接收未改动的下层 ← 通道（用于验证路径）</label>'+
-    '<div id="future-grid" aria-label="改动前后的时间位置"></div>'+
-    '<div class="future-copy"><strong id="future-title"></strong><p id="future-note"></p></div>'+
-    '<div class="epoch-control"><button id="future-prev">上一步</button><button id="future-play" class="primary">播放路径</button>'+
+    '<label for="future-x">未来输入 x₃ <input type="range" id="future-x" min="-1.2" max="1.2" step=".05" value="-1"><output id="future-value" for="future-x"></output></label></div>'+
+    '<select id="future-depth" hidden aria-label="当前双向层数"><option value="1">1</option><option value="2" selected>2</option></select>'+
+    '<label class="future-freeze"><input id="future-freeze" type="checkbox" value="0"> 只冻结送入上层的 ← 通道（沿用改动前的值）</label>'+
+    '<div class="epoch-control"><button id="future-prev">上一步</button><button id="future-play" class="primary">连续播放</button>'+
     '<button id="future-next">下一步</button><button id="future-reset">恢复输入</button>'+timelineMarkup("future")+'</div>'+
-    '<p class="epoch-note">本页只测一个受控的输入改动，不改变权重。差值为 0 不总说明没有连接；也可能是权重、数值抵消等原因。</p>';
-  let depth=2,beat=0,value=-1,freeze=false,timeline;
-  const bars=["输入","第一层","第二层","预测"];
-  const fmt=n=>n.toFixed(4);
-  function paint(){
-    const t=rnnFutureTrace(value,depth,freeze);
-    const step=depth===1&&beat===2?3:beat;
-    function row(label,x,y,from){
-      const shown=step>=from;
-      return '<div class="future-row"><b>'+label+'</b>'+x.map((v,i)=>{
-        const changed=shown&&Math.abs(v-y[i])>1e-9;
-        return '<span'+(changed?' data-different="true"':'')+'><code>'+
-          (shown?(changed?fmt(v)+' → '+fmt(y[i]):fmt(v)):'·')+'</code></span>';
-      }).join("")+'</div>';
-    }
-    E("future-grid").innerHTML='<div class="future-row future-axis"><b>时间位</b><span>t = 1</span><span>t = 2</span><span>t = 3</span></div>'+
-      row("原始输入",sequence.map(v=>v[0]),t.changed.map(v=>v[0]),0)+
-      t.states.map((s,l)=>row("第 "+(l+1)+" 层 →",t.a[l].rows[0],s.rows[0],l+1)+row("第 "+(l+1)+" 层 ←",t.a[l].rows[1],s.rows[1],l+1)).join("")+
-      row("读出 p",t.basePred,t.pred,3);
-    const notes=[
-      ["先只改变 t = 3","前两个位置的原始输入和所有权重都保持不变。"],
-      ["第一层：→ 在前两个位置不变","它还没读到第三个数；← 从第三个位置开始读，所以改动可传回前两个位置。"],
-      [freeze?"冻结通道后，顶层 → 的早期状态不变":"第二层：→ 也可能看到未来",
-       freeze?"只把送入上层的下层 ← 特征换回原值。下层 ← 的实测值仍显示为已改变；上层 → 在 t=1、t=2 的改动消失，说明那个通道是信息来源。":
-       "上层在 t=1、t=2 读取的是下层同位置的两路拼接，不只是原始输入。下层 ← 已经把未来信息带回来了。"],
-      ["读出用同一时刻的两路","前向方向不等于实时可用。不能提前读到未来输入时，只用单向 →，或选择明确保证因果性的结构。"]
-    ];
-    E("future-title").textContent=notes[step][0];
-    E("future-note").textContent=notes[step][1];
-    E("future-badge").textContent=bars[step];E("future-value").textContent=fmt(value);
-    E("future-one").setAttribute("aria-pressed",String(depth===1));E("future-two").setAttribute("aria-pressed",String(depth===2));
-    E("future-freeze").disabled=depth===1;E("future-freeze").checked=freeze;
+    '<div id="future-plate"><svg id="future-art" viewBox="0 0 850 358" role="img" aria-label="从右上角的 x3 经第一层的反向状态，抵达第二层第一个正向状态"></svg>'+
+    '<div id="future-caption"><strong id="future-title"></strong><p id="future-note"></p></div></div></details>'+
+    '<details class="stack-code"><summary>所有位置的原值、改后值和读出，以及 PyTorch 复核代码</summary>'+
+    '<div id="future-grid" aria-label="改动前后的时间位置"></div><pre><code id="future-code"></code></pre></details>'+
+    '<p class="epoch-note">权重固定，初态为 0；绿色轮廓表示原值或不变，棕色记号表示改动正在沿哪条边传递。Δ 是两次前向的差，不是梯度。<a href="https://doi.org/10.1109/78.650093">Schuster &amp; Paliwal：双向 RNN →</a>。仅凭差值为 0 不能判断没有连接。</p>';
+  const art=E("future-art"),X=[234,483,732],clamp=v=>Math.max(0,Math.min(1,v)),fmt=n=>n.toFixed(4);
+  let depth=2,value=-1,freeze=false,at=0,raf=null,start=null,cache=null;
+  const marks=[0,17,33,48,69,90,100];
+  const notes=[
+    ["01　扰动输入","只把原来的 x₃ = 1.0000 改成滑块里的值；x₁、x₂ 和所有权重不变。"],
+    ["02　先到第 3 个反向状态","上排的 g 从 t = 3 向左递推；数值包显示源节点的 Δ，不是把新结果复制过去。"],
+    ["03　沿第一层 ← 往回传","g₃ 改变后，g₂ 用自己的 x₂ 和新 g₃ 重算，再把改变传给 g₁。"],
+    ["04　到达 t = 1","同位置的第一层 h₁ = tanh(0.6x₁)，仍是原值；第一层 g₁ 已收到来自 x₃ 的信息。"],
+    ["05　拼接，不是相加","第二层在 t = 1 读取 [h₁, g₁]。绿色半格不动，右半格接收第一层 ← 的变化。"],
+    ["06　第二层 → 重算第一个状态","前向链在 t = 1 的初态仍为 0；h₁⁽²⁾ = tanh(0.52h₁ − 0.20g₁)，所以也会变。"]
+  ];
+  const ink="#203a32", muted="#756e5c", paper="#f7f2e6", moss="#4b6753", rust="#985136";
+  const svgText=(id,x,y,v,cls="fv-text")=>'<text '+(id?'id="'+id+'" ':'')+'x="'+x+'" y="'+y+'" class="'+cls+'">'+v+'</text>';
+  const nodes=(row,y,w)=>X.map((x,i)=>'<g id="fv-'+row+'-'+i+'"><rect x="'+(x-w/2)+'" y="'+(y-18)+'" width="'+w+'" height="36" rx="4"/>'+svgText('fv-'+row+'v-'+i,x,y+5,"—")+'</g>').join("");
+  const actor=(id,w=114)=>'<g id="'+id+'" class="fv-actor" opacity="0"><rect x="'+(-w/2)+'" y="-11" width="'+w+'" height="22" rx="11"/>'+svgText(id+"-v",0,4,"")+'</g>';
+  art.innerHTML='<defs><marker id="fv-tip" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="#847966"/></marker></defs>'+
+    '<path class="fv-rule" d="M124 92H828M124 204H828"/>'+
+    X.map((x,i)=>svgText('',x,22,'t = '+(i+1),'fv-axis')).join("")+
+    svgText('',15,68,'输入 x','fv-label')+nodes('x',63,136)+
+    svgText('',15,119,'第一层','fv-label')+svgText('',15,145,'←  g','fv-label')+svgText('',15,182,'→  h','fv-label')+
+    '<path class="fv-arrow" d="M732 82V112"/><path class="fv-arrow" d="M665 127H552"/><path class="fv-arrow" d="M416 127H302"/>'+
+    '<path class="fv-quiet" d="M303 175H412M551 175H660"/>'+nodes('g',127,132)+nodes('h',175,132)+
+    '<g id="fv-deep">'+svgText('',15,227,'第二层','fv-label')+
+    '<path class="fv-quiet" d="M155 125H135V248H149M235 195V223"/>'+
+    '<path class="fv-arrow" d="M234 267V299"/>'+
+    '<line id="fv-gate" x1="123" x2="147" y1="213" y2="213"/>'+
+    '<g id="fv-join-h"><rect x="151" y="225" width="83" height="40" rx="4"/>'+svgText("fv-in-h",192,250,"—")+'</g>'+
+    '<g id="fv-join-g"><rect x="234" y="225" width="83" height="40" rx="4"/>'+svgText("fv-in-g",275,250,"—")+'</g>'+
+    '<g id="fv-upper"><rect x="126" y="300" width="216" height="38" rx="4"/>'+svgText("fv-upper-v",234,324,"—")+'</g>'+
+    svgText('',347,246,'[h₁, g₁]：第一层同一时刻的两路状态','fv-key')+
+    svgText('',365,324,'第二层 →：只观察 t = 1','fv-key')+'</g>'+
+    actor("fv-input-token")+actor("fv-reverse-token")+actor("fv-lift-token",92)+actor("fv-upper-token",120);
+  art.style.setProperty("--fv-ink",ink);art.style.setProperty("--fv-muted",muted);art.style.setProperty("--fv-paper",paper);
+  art.style.setProperty("--fv-moss",moss);art.style.setProperty("--fv-rust",rust);
+  const pct=E("future-seek"),play=E("future-play"),tickLabel=pct.nextElementSibling;
+  pct.max=100;pct.step=1;
+  const D=(a,b)=>b-a, delta=n=>(n>1e-9?"+":"")+((Math.abs(n)<1e-9?0:n).toFixed(4));
+  function state(row,i,a,b,show){
+    E("fv-"+row+"v-"+i).textContent=show?fmt(b):fmt(a);
+    E("fv-"+row+"-"+i).classList.toggle("fv-changed",show&&Math.abs(D(a,b))>1e-9);
+    E("fv-"+row+"-"+i).setAttribute("data-delta",show?delta(D(a,b)):"0.0000");
   }
-  timeline=connectTimeline({prefix:"future",playId:"future-play",prevId:"future-prev",nextId:"future-next",position:()=>beat,
-     end:()=>depth===2?3:2,render:i=>{beat=i;paint()},interval:900,label:i=>bars[depth===1&&i===2?3:i]});
-  function depthOf(d){depth=d;freeze=false;timeline.seek(0)}
-  E("future-one").onclick=()=>depthOf(1);E("future-two").onclick=()=>depthOf(2);
-  E("future-x").oninput=e=>{value=+e.currentTarget.value;timeline.pause();paint()};
-  E("future-freeze").onchange=e=>{freeze=e.currentTarget.checked;timeline.seek(2)};
-  E("future-reset").onclick=()=>{value=1;freeze=false;E("future-x").value=value;timeline.seek(0)};
-  paint();
+  function item(id,txt,xy,live){
+    const e=E(id);
+    e.setAttribute("opacity",live?"1":"0");
+    if(live){e.setAttribute("transform","translate("+xy[0].toFixed(2)+" "+xy[1].toFixed(2)+")");E(id+"-v").textContent=txt;}
+  }
+  const v=(a,b,q)=>[a[0]+(b[0]-a[0])*clamp(q),a[1]+(b[1]-a[1])*clamp(q)];
+  function poly(points,q){
+    const seg=points.slice(1).map((p,j)=>Math.hypot(p[0]-points[j][0],p[1]-points[j][1]));
+    let k=clamp(q)*seg.reduce((a,b)=>a+b,0);
+    for(let j=0;j<seg.length;j++){if(k<=seg[j]||j===seg.length-1)return v(points[j],points[j+1],k/seg[j]);k-=seg[j];}
+  }
+  function row(label,a,b,shown=true){
+    return '<div class="future-row"><b>'+label+'</b>'+a.map((n,i)=>'<span'+(shown&&Math.abs(n-b[i])>1e-9?' data-different="true"':'')+'><code>'+
+      (shown&&Math.abs(n-b[i])>1e-9?fmt(n)+' → '+fmt(b[i]):fmt(n))+'</code></span>').join("")+'</div>';
+  }
+  function rebuild(){
+    cache=rnnFutureTrace(value,depth,freeze);
+    const t=cache;
+    E("future-grid").innerHTML='<div class="future-row future-axis"><b>时间位</b><span>t = 1</span><span>t = 2</span><span>t = 3</span></div>'+
+      row("原始输入",sequence.map(v=>v[0]),t.changed.map(v=>v[0]))+
+      t.states.map((s,l)=>row("第 "+(l+1)+" 层 →",t.a[l].rows[0],s.rows[0])+row("第 "+(l+1)+" 层 ←",t.a[l].rows[1],s.rows[1])).join("")+
+      row("读出 p（两路）",t.basePred,t.pred);
+    E("future-code").textContent='import torch\nD = torch.float64\nbase = [0.8, -0.4, 1.0]\nedit = [0.8, -0.4, '+value+']\ndepth, freeze = '+depth+', '+(freeze?"True":"False")+'\n\n'+
+      'def layer(weights, recurrent):\n    cell = torch.nn.RNN(len(weights[0]), 1, bias=False,\n                        batch_first=True, bidirectional=True, dtype=D)\n    with torch.no_grad():\n        for i, suffix in enumerate(("", "_reverse")):\n            getattr(cell, "weight_ih_l0"+suffix).copy_(torch.tensor([weights[i]], dtype=D))\n            getattr(cell, "weight_hh_l0"+suffix).fill_(recurrent[i])\n    return cell\n\n'+
+      'lower = layer([[.6], [-.45]], [.4, .32])\nupper = layer([[.52, -.20], [.28, .57]], [.38, -.24])\na, _ = lower(torch.tensor(base, dtype=D).reshape(1, 3, 1))\nb, _ = lower(torch.tensor(edit, dtype=D).reshape(1, 3, 1))\nif depth == 2:\n    q = torch.cat((b[:,:,:1], a[:,:,1:]), dim=-1) if freeze else b\n    A, _ = upper(a)\n    B, _ = upper(q)\nelse:\n    A, B = a, b\nprint("第一层 t=1 [h,g] Δ", (b-a)[0,0].tolist())\nprint("最高层 t=1 [h,g] Δ", (B-A)[0,0].tolist())';
+    E("future-one").setAttribute("aria-pressed",String(depth===1));
+    E("future-two").setAttribute("aria-pressed",String(depth===2));
+    E("future-freeze").disabled=depth===1;E("future-freeze").checked=freeze;E("future-freeze").value=freeze?"1":"0";E("future-depth").value=String(depth);
+    E("future-value").textContent=fmt(value);
+  }
+  function paint(pos){
+    at=Math.min(100,Math.max(0,pos));const t=cache,base=t.a[0].rows,next=t.states[0].rows;
+    const gh=depth===2?t.states[1].input[0][1]:next[1][0],on=depth===2, active=(x,y)=>at>=x&&at<y;
+    for(let j=0;j<3;j++){
+      state("x",j,sequence[j][0],t.changed[j][0],at>0);
+      state("g",j,base[1][j],next[1][j],at>=[48,33,17][j]);
+      state("h",j,base[0][j],next[0][j],at>=17);
+    }
+    const g=next[1].map((x,i)=>D(base[1][i],x)),dx=D(1,value),sig=D(base[1][0],gh);
+    item("fv-input-token","Δx₃ "+delta(dx),v([732,82],[732,112],at/17),active(1,17)&&Math.abs(dx)>1e-9);
+    const first=at<33, q=first?(at-17)/16:(at-33)/15, from=first?2:1;
+    item("fv-reverse-token","Δg"+(first?"₃ ":"₂ ")+delta(g[from]),v([X[from],127],[X[from-1],127],q),active(17,48)&&Math.abs(g[from])>1e-9);
+    E("fv-deep").style.display=on?"":"none";
+    art.setAttribute("viewBox",on?"0 0 850 358":"0 0 850 201");
+    let du=0;
+    if(on){
+      E("fv-in-h").textContent=at>=69?fmt(next[0][0]):"h₁";
+      E("fv-in-g").textContent=at>=69?fmt(gh):"g₁";
+      E("fv-join-g").classList.toggle("fv-changed",at>=69&&Math.abs(sig)>1e-9);
+      E("fv-gate").classList.toggle("fv-closed",freeze&&at>=48);
+      const gpath=freeze?[[169,126],[135,126],[135,208]]:[[169,126],[135,126],[135,245],[275,245]];
+      item("fv-lift-token","Δg₁ "+delta(g[0]),poly(gpath,(at-48)/21),active(48,69)&&Math.abs(g[0])>1e-9);
+      du=D(t.a[1].rows[0][0],t.states[1].rows[0][0]);
+      item("fv-upper-token","传入 Δg₁ "+delta(sig),v([234,267],[234,298],(at-69)/21),active(69,90)&&Math.abs(sig)>1e-9);
+      E("fv-upper-v").textContent=at>=90?fmt(t.states[1].rows[0][0])+"  (Δ "+delta(du)+")":at>=69?fmt(t.a[1].rows[0][0])+"  →  ?":"h₁⁽²⁾";
+      E("fv-upper").classList.toggle("fv-changed",at>=90&&Math.abs(du)>1e-9);
+    }else{item("fv-lift-token","",[0,0],false);item("fv-upper-token","",[0,0],false);}
+    const idx=at<17?0:at<33?1:at<48?2:!on||at<69?3:at<90?4:5;
+    let [title,body]=notes[idx];
+    if(!on&&at>=48){title="04　单层 → 的早期状态没变";body="在 t = 1，Δh₁ = "+delta(D(base[0][0],next[0][0]))+"，Δg₁ = "+delta(g[0])+"。双向读出仍可能变，因为它同时读取 h₁ 和 g₁。";}
+    if(on&&freeze&&at>=48){title=at<69?"05　冻结拦在两层之间":"06　改动仍在第一层，第二层 t = 1 不动";
+      body=at<69?"棕色包停在边界。送给上层的是改动前的 g₁；第一层 g₁ 本身没有被还原。":"冻结只作用于送给上层的反向通道，不切断第一层反向递推，也不把上层所有位置清零。";}
+    if(on&&at>=90)body+=" 第一层 ← 的 Δg₁ = "+delta(g[0])+"；第二层 → 的 Δh₁⁽²⁾ = "+delta(du)+"。";
+    if(Math.abs(dx)<1e-9&&at>0)body+=" 当前 x₃ 和原输入相同，所以所有差值为 0。";
+    if(E("future-title").textContent!==title)E("future-title").textContent=title;
+    if(E("future-note").textContent!==body)E("future-note").textContent=body;
+    const shown=at>=100?100:Math.min(99,Math.round(at));
+    if(+pct.value!==shown)pct.value=shown;
+    if(tickLabel.textContent!==shown+"%")tickLabel.textContent=shown+"%";
+    pct.setAttribute("aria-valuetext",shown+"%，"+title);
+    E("future-badge").textContent="路径 "+Math.min(idx+1,on?6:4)+" / "+(on?6:4);
+    E("future-prev").disabled=at<=0;E("future-next").disabled=at>=100;
+    play.textContent=raf!==null?"暂停":at>=100?"重播":"连续播放";
+  }
+  function pause(){if(raf!==null)cancelAnimationFrame(raf);raf=null;start=null;if(activeTimeline===pause)activeTimeline=null;paint(at);}
+  function jump(n){pause();paint(n);}
+  function frame(now){
+    if(!host.isConnected||host.closest("[hidden]")){pause();return;}
+    if(start===null)start=now-at*58;
+    const t=(now-start)/58;
+    if(t>=100){at=100;pause();return;}
+    paint(t);raf=requestAnimationFrame(frame);
+  }
+  play.onclick=()=>{
+    if(raf!==null){pause();return;}
+    activeTimeline?.();
+    if(matchMedia("(prefers-reduced-motion: reduce)").matches){jump(100);return;}
+    if(at>=100)at=0;
+    activeTimeline=pause;framePlayback(E("future-stage").querySelector(".epoch-control"));raf=requestAnimationFrame(frame);paint(at);
+  };
+  pct.onpointerdown=pause;pct.oninput=()=>jump(+pct.value);
+  const checkpoints=()=>depth===2?marks:[0,17,33,48,100];
+  E("future-prev").onclick=()=>jump(checkpoints().filter(m=>m<at-.01).at(-1)??0);
+  E("future-next").onclick=()=>jump(checkpoints().find(m=>m>at+.01)??100);
+  function change(d){pause();depth=d;freeze=false;rebuild();paint(0);}
+  E("future-depth").onchange=e=>change(Number(e.currentTarget.value));
+  E("future-one").onclick=()=>change(1);E("future-two").onclick=()=>change(2);
+  E("future-x").oninput=e=>{pause();value=+e.currentTarget.value;rebuild();paint(at);};
+  E("future-freeze").onchange=e=>{pause();freeze=e.currentTarget.checked;rebuild();paint(at);};
+  E("future-reset").onclick=()=>{value=1;E("future-x").value=value;change(depth);};
+  rebuild();paint(0);
 }
 const lstmWh=Object.freeze([.43,.25,-.48,.57]);
 function lstmMemoryTrace(intervene=false){
@@ -22888,6 +23016,7 @@ const nnExperiments=[
  {key:"coordconv",route:"cnn/padding",root:"cnn-padding",id:"cc-detail",seek:"cc-seek",opts:{sample:"cc-sample",p:"cc-pick"},kind:"5 轮训练",title:"坐标卷积为什么能知道位置",tags:"CoordConv coordinate coordinates 坐标 图片 位置 通道共享"},
  {key:"partial-convolution",route:"cnn/padding",root:"cnn-padding",id:"pm-detail",seek:"pm-seek",opts:{fill:"pm-fill",pixel:"pm-pick"},kind:"三层动画",title:"部分卷积与动态掩码",tags:"图像修复 inpainting mask partial conv 填洞 归一化"},
  {key:"dense-recompute",route:"densenet/lab",root:"densenet-lab",id:"dc-detail",seek:"dc-seek",open:"dense-lens-epochs",opts:{layer:"dc-layer"},kind:"五轮训练",title:"DenseNet 保存与重算拼接",tags:"checkpoint 激活 显存 内存 反向 重算"},
+ {key:"future-flow",route:"rnn/start",root:"rnn-demo",id:"future-stage",seek:"future-seek",open:"rnn-lens-future",opts:{d:"future-depth",x:"future-x",f:"future-freeze"},kind:"序列实验",title:"未来输入如何进入第二层 →",tags:"双向 RNN 未来 泄漏 时间方向 冻结 深层 信息路径"},
  {key:"ctc-beam",route:"rnn/start",root:"rnn-demo",id:"beam-detail",seek:"beam-seek",open:"rnn-lens-epochs",opts:{mode:"beam-mode",width:"beam-width"},kind:"序列实验",title:"CTC 贪心为何输给束搜索",tags:"CTC beam search 贪心 束搜索 前缀 剪枝 空白 重复 解码"},
  {key:"weight-tying",route:"rnn/start",root:"rnn-demo",id:"tied-detail",seek:"tied-seek",open:"rnn-lens-epochs",opts:{mode:"tied-mode",row:"tied-row"},kind:"序列实验",title:"输入与输出共享权重",tags:"weight tying embedding softmax 词嵌入 权重绑定 梯度"},
  {key:"ctc-paths",route:"rnn/start",root:"rnn-demo",id:"ctc-detail",seek:"ctc-seek",open:"rnn-lens-epochs",opts:{target:"ctc-target"},kind:"序列实验",title:"CTC 如何给重复字母对齐",tags:"CTC blank 空白 语音 对齐 转写 logsumexp 路径概率 梯度"},
@@ -23040,6 +23169,11 @@ function openNNLab(address){
     const el=card.querySelector("#"+id),value=params.get(key);
     if(el?.tagName==="SELECT"&&Array.from(el.options).some(o=>o.value===value)){
       el.value=value;el.dispatchEvent(new Event("change",{bubbles:true}));
+    }else if(q.key==="future-flow"&&key==="x"&&el?.type==="range"&&value!==null&&
+       /^-?\d{1,2}(\.\d{1,2})?$/.test(value)&&+value>=+el.min&&+value<=+el.max){
+      el.value=value;el.dispatchEvent(new Event("input",{bubbles:true}));
+    }else if(q.key==="future-flow"&&key==="f"&&el?.type==="checkbox"&&!el.disabled&&(value==="0"||value==="1")){
+      el.checked=value==="1";el.dispatchEvent(new Event("change",{bubbles:true}));
     }
   }
   const n=params.get("at");
