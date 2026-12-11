@@ -10425,6 +10425,87 @@ function setupActivationZero(){
  fold.addEventListener('toggle',()=>{if(!fold.open)stop()});
  draw(0);return{pause:stop};
 }
+function traceFusionBoundary(sample,pos){
+ const inputs=[[1,1,1,1,1,1,1,1,1],[1,0,0,0,0,0,0,0,0],[2,0,-1,1,-2,3,3,0,2]],x=inputs[sample];
+ const get=(r,c)=>r>=0&&r<3&&c>=0&&c<3?x[r*3+c]:0;
+ const halo=Array.from({length:25},(_,i)=>{
+  const r=(i/5|0)-1,c=i%5-1;
+  let v=0;for(let y=-1;y<=1;y++)for(let a=-1;a<=1;a++)v+=get(r+y,c+a);
+  return {i,r,c,v,out:r<0||c<0||r>2||c>2};
+ });
+ const r=pos/3|0,c=pos%3,a=[1,2,3,2,1];
+ const terms=Array.from({length:9},(_,k)=>halo[(r+(k/3|0))*5+c+k%3]);
+ const clipped=terms.reduce((n,t)=>n+(t.out?0:t.v),0),full=terms.reduce((n,t)=>n+t.v,0);
+ let fused=0;for(let y=0;y<5;y++)for(let j=0;j<5;j++)fused+=a[y]*a[j]*get(r+y-2,c+j-2);
+ return{x,halo,terms,clipped,full,fused,r,c,a};
+}
+globalThis.NNlabFusionBoundary=traceFusionBoundary;
+function setupFusionBoundary(){
+ const host=E('fb-player'),fold=E('fb-detail'),G=k=>E('fb-'+k);
+ host.innerHTML=`<style>#fb-player{padding:12px;scroll-margin-top:68px}#fb-player h3{margin:0}
+ #fb-board{display:block;width:100%;max-width:900px;margin:auto;background:#f7f1e6;border:1px solid #b9ae9c}
+ #fb-player .epoch-control,#fb-player .epoch-note{margin:7px 0}#fb-seek{flex:1;min-width:80px;accent-color:#376a5e}</style>
+ <header class="epoch-title"><div><span class="micro">NNLAB / CNN / TWO LINEAR LAYERS</span><h3>卷积可以合并，裁掉的边缘回不来</h3></div><strong id="fb-phase"></strong></header>
+ <div class="epoch-control"><button id="fb-prev" type="button">上一拍</button><button id="fb-play" type="button" class="primary">播放完整过程</button><button id="fb-next" type="button">下一拍</button>
+ <label>输入 <select id="fb-sample"><option value="0">全 1</option><option value="1">左上角脉冲</option><option value="2">混合正负数</option></select></label>
+ <label>输出位置 <select id="fb-pos">${['左上','正上','右上','左边','中心','右边','左下','正下','右下'].map((x,i)=>'<option value="'+i+'">'+x+'</option>').join('')}</select></label>
+ <input type="range" id="fb-seek" min="0" max="100" aria-label="卷积合并边界进度"></div>
+ <svg viewBox="0 0 860 379" id="fb-board" role="img" aria-label="同一中间特征图的九个格分别流向逐层补零和合并卷积两条路径"></svg>
+ <p class="epoch-note" id="fb-note"></p><details><summary>用 PyTorch 核对：保留中间外圈才等价于合并核</summary><pre><code id="fb-example"></code></pre><p>单通道、无偏置、无激活，步幅为 1。两层都用全 1 的 3×3 核。这个反例只讨论逐层裁边，不把带非线性或任意填充的网络当作可合并。<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Conv2d.html">PyTorch：Conv2d</a></p></details>`;
+ G('example').textContent="import torch\nfrom torch.nn.functional import conv2d\nx = torch.ones((1, 1, 3, 3))\nw = torch.ones((1, 1, 3, 3))\na = torch.tensor([1., 2., 3., 2., 1.])\nkernel = (a[:, None] * a[None, :])[None, None]\ncropped = conv2d(conv2d(x, w, padding=1), w, padding=1)\nhalo = conv2d(conv2d(x, w, padding=2), w)\nfused = conv2d(x, kernel, padding=2)\ntorch.testing.assert_close(halo, fused)\nprint(cropped[0, 0, 0, 0].item(), fused[0, 0, 0, 0].item())  # 25, 36\nprint(cropped[0, 0, 1, 1].item(), fused[0, 0, 1, 1].item())  # 49, 49\n";
+ const ink='#282d27',line='#c7bba6',paper='#eee7d9',pale='#fbf6ea',muted='#726c60',good='#36695d',green='#dce9dd',warn='#94543b',rust='#efddca';
+ const txt=(x,y,v,n=12,c=ink,ex='')=>`<text x="${x}" y="${y}" font-size="${n}" fill="${c}" ${ex}>${v}</text>`;
+ const rect=(x,y,w,h,fill=pale,extra='')=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="2" fill="${fill}" stroke="${line}" ${extra}/>`;
+ const mono='text-anchor="middle" font-family="monospace"';
+ const cell=(x,y,v,size,tint,c=ink,ex='')=>rect(x,y,size-2,size-2,tint,ex)+txt(x+(size-2)/2,y+(size+6)/2,v,11,c,mono);
+ const cap=x=>Math.min(1,Math.max(0,x)),ease=q=>{let u=cap(q);return u*u*(3-2*u)};
+ const tick=G('seek'),play=G('play'),beats=[0,24,80,100];let now=0,raf=0,running=false;
+ function paint(p){
+  now=p;tick.value=p;const d=traceFusionBoundary(+G('sample').value,+G('pos').value),sv=G('board');
+  G('phase').textContent=p<24?'01 / 中间图':p<80?'02 / 九项汇入':p<100?'03 / 对比':'03 / 完成';
+  let s=txt(135,24,'输入 · 3 × 3',14)+txt(435,24,'第一层输出（含一圈可计算的外缘）',14)+txt(689,24,'合并核 · 5 × 5',14);
+  for(let i=0;i<9;i++)s+=cell(135+i%3*29,55+(i/3|0)*29,d.x[i],29,paper);
+  s+=txt(135,157,'图像之外补浮点 0',11,muted)+`<path d="M248 98H385" stroke="${line}" fill="none" stroke-dasharray="3 3"/>`;
+  for(const t of d.halo){
+   const on=d.terms.includes(t),x=435+(t.c+1)*26,y=39+(t.r+1)*26;
+   s+=cell(x,y,t.v,26,on?t.out?rust:green:t.out?pale:paper,on?(t.out?warn:good):muted,t.out?'stroke-dasharray="3 2"':'');
+  }
+  s+=txt(435,182,'虚线：逐层 same 会裁掉的外圈',11,warn);
+  for(let i=0;i<25;i++)s+=cell(689+i%5*26,39+(i/5|0)*26,d.a[i%5]*d.a[i/5|0],26,paper);
+  s+=txt(689,182,'核数值为 [1,2,3,2,1] 的外积',10,muted);
+  for(let b=0;b<2;b++){
+   const bx=25+419*b,col=b?good:warn,tint=b?green:rust;
+   s+=rect(bx,201,391,151,pale)+rect(bx+8,209,375,25,tint)+txt(bx+18,227,b?'保留外圈 → 等价于单个 5×5 核':'逐层 same → 外圈被清零',13,col);
+   let sum=0,n=0;
+   d.terms.forEach((t,i)=>{
+    const q=ease((p-24-i*3.35)/25),x=bx+16+i*40,y=254,v=!b&&t.out?0:t.v;
+    if(q===1){sum+=v;n++}
+    s+=cell(x,y,q===1?v:'·',39,t.out?tint:paper,col);
+    if(q>0&&q<1){
+     const sx=447+(t.c+1)*26,sy=51+(t.r+1)*26,X=sx+(x+18-sx)*q,Y=sy+(y+16-sy)*q;
+     s+=`<g data-fb-token="${b}-${i}" transform="translate(${X} ${Y})">${rect(-10,-9,20,18,q>.6&&!b&&t.out?rust:green)}${txt(0,4,q>.6?v:t.v,10,col,mono)}</g>`;
+    }
+   });
+   s+=txt(bx+17,320,`${p>=80?'输出':'部分和'}  ${n?sum:'—'}`,15,col,`data-fb-result="${b?p>=80?d.fused:sum:sum}"`)+txt(bx+17,338,b?'用原图直接跑合并核，得到相同结果':'虚线格仍占窗口位置，但送入第二层的是 0',10,muted);
+  }
+  s+=txt(26,370,p<80?'跟着九个中间值看它们如何汇入两个输出。':`两者差 ${d.fused-d.clipped} = 被逐层补零丢掉的窗口项之和。`,11,muted);
+  sv.innerHTML=s;
+  G('note').textContent=p<24?'先固定同一个输出位置：绿色是第一层正常输出，棕色虚线格是可计算却常被丢弃的外圈。':p<80?'上面的中间值沿两条路径移动；左侧外圈落地前变成 0，右侧保留数值。':d.r===1&&d.c===1?'中心窗口不查外圈，逐层补零与单个合并核完全一致。':'边缘窗口会查外圈。切换输入，看看外圈存在时，输出就一定不同吗？';
+ }
+ function pause(){cancelAnimationFrame(raf);running=false;play.textContent=now===100?'重播':'播放完整过程';play.setAttribute('aria-pressed','false')}
+ function go(x){paint(x);pause()}
+ play.onclick=()=>{
+  if(running){pause();return}
+  if(matchMedia('(prefers-reduced-motion: reduce)').matches){go(now===100?0:100);return}
+  if(now===100)paint(0);running=true;play.textContent='暂停';play.setAttribute('aria-pressed','true');framePlayback(host);
+  const t0=performance.now()-now*51;
+  const next=t=>{if(!running||!fold.open||!host.isConnected){pause();return}paint(Math.min(100,(t-t0)/51));if(now<100)raf=requestAnimationFrame(next);else pause()};
+  raf=requestAnimationFrame(next);
+ };
+ tick.oninput=()=>go(+tick.value);G('prev').onclick=()=>go(beats.filter(k=>k<now).pop()??0);G('next').onclick=()=>go(beats.find(k=>k>now)??100);
+ for(const k of ['pos','sample'])G(k).onchange=()=>go(now);
+ fold.addEventListener('toggle',()=>{if(!fold.open)pause()});paint(0);return {pause};
+}
 function setupCnnStack(){
   const host=E("cnn-stack");
   host.innerHTML=stackLenses("stack")+'<section class="cnn-stack-sheet" aria-labelledby="stack-title"><header class="stack-head">'+
@@ -10438,6 +10519,7 @@ function setupCnnStack(){
     '<div class="stack-transport"><button id="stack-prev">上一步</button><button class="primary" id="stack-play">连续播放</button><button id="stack-next">下一步</button>'+timelineMarkup("stack")+'</div>'+
     '<p class="stack-note">青绿色框是理论感受野：网络结构允许读取的位置。实际影响只可能沿池化选中的位置、激活的 ReLU 和非零权重传播；不是框里的格子都参与同一个输出。</p></section>'+
     '<details class="stack-code" id="wq-detail"><summary>部署实验 · INT8 权重：共享尺度和逐通道尺度</summary><section class="epoch-panel" id="wq-player"></section></details>'+
+    '<details class="stack-code" id="fb-detail"><summary>层叠实验 · 两层卷积合成一个核，边缘为何会变？</summary><section class="epoch-panel" id="fb-player"></section></details>'+
     '<details class="stack-code" id="az-detail"><summary>部署实验 · 激活量化：为什么不能直接用整数 0 补边？</summary><section class="epoch-panel" id="az-player"></section></details>'+
     '<details class="stack-code" id="do-detail"><summary>进阶 · Dropout 和 Dropout2d 的掩码</summary><section id="do-panel" class="cnn-stack-sheet" aria-labelledby="do-title"></section></details>'+
     '<details class="stack-code"><summary>PyTorch 对照：保留批次与通道轴</summary><pre><code>import torch\nfrom torch import nn\n\nnet = nn.Sequential(\n    nn.Conv2d(1, 2, 3), nn.ReLU(),\n    nn.MaxPool2d(2, stride=2),\n    nn.Conv2d(2, 3, 3), nn.ReLU(),\n)\nx = torch.ones(1, 1, 12, 12)\nwith torch.no_grad():\n    for layer in net:\n        x = layer(x)\n        print(tuple(x.shape))</code></pre>'+
@@ -10512,12 +10594,12 @@ function setupCnnStack(){
   grids.onclick=e=>{const b=e.target.closest("[data-stack-stage]");if(b)timeline.seek(reverse?3-(+b.dataset.stackStage):+b.dataset.stackStage)};
   timeline=connectTimeline({prefix:"stack",playId:"stack-play",prevId:"stack-prev",nextId:"stack-next",position:()=>at,end:()=>trace.length-1,
     render:paint,label:i=>stackLayers[reverse?3-i:i].name,interval:1350,onStart:()=>framePlayback(host.querySelector(".cnn-stack-sheet")),onPause:()=>E("stack-packets").replaceChildren()});
-  const dropout=setupDropoutGate(),weightQuant=setupWeightQuant(),activationZero=setupActivationZero();
+  const dropout=setupDropoutGate(),weightQuant=setupWeightQuant(),activationZero=setupActivationZero(),fusionBoundary=setupFusionBoundary();
   setupReceptiveWeights(host);
-  E("lens-head").onclick=()=>{timeline.pause();dropout.pause();weightQuant.pause();activationZero.pause();setupCnnHead();E("lens-head").focus()};
-  E("lens-pool").onclick=()=>{timeline.pause();dropout.pause();weightQuant.pause();activationZero.pause();setupPoolGrad();E("lens-pool").focus()};
-  E("lens-mean").onclick=()=>{timeline.pause();dropout.pause();weightQuant.pause();activationZero.pause();setupLossMean();E("lens-mean").focus()};
-  E("lens-stable").onclick=()=>{timeline.pause();dropout.pause();weightQuant.pause();activationZero.pause();setupCnnStable();E("lens-stable").focus()};
+  E("lens-head").onclick=()=>{timeline.pause();dropout.pause();weightQuant.pause();activationZero.pause();fusionBoundary.pause();setupCnnHead();E("lens-head").focus()};
+  E("lens-pool").onclick=()=>{timeline.pause();dropout.pause();weightQuant.pause();activationZero.pause();fusionBoundary.pause();setupPoolGrad();E("lens-pool").focus()};
+  E("lens-mean").onclick=()=>{timeline.pause();dropout.pause();weightQuant.pause();activationZero.pause();fusionBoundary.pause();setupLossMean();E("lens-mean").focus()};
+  E("lens-stable").onclick=()=>{timeline.pause();dropout.pause();weightQuant.pause();activationZero.pause();fusionBoundary.pause();setupCnnStable();E("lens-stable").focus()};
   function setDirection(mode){
     reverse=mode;E("stack-fwd").setAttribute("aria-pressed",String(!mode));E("stack-rev").setAttribute("aria-pressed",String(mode));
     E("stack-middle-label").hidden=!mode;
@@ -19694,6 +19776,7 @@ const nnExperiments=[
  {key:"lenet-prototypes",route:"cnn/lenet",root:"cnn-lenet",id:"lre-detail",seek:"lre-seek",kind:"五轮训练",title:"固定原型怎样学出特征",tags:"rbf 原型距离 固定 分类 特征"},
  {key:"weight-int8",route:"cnn/stack",root:"cnn-stack",id:"wq-detail",seek:"wq-seek",opts:{size:"wq-size",pos:"wq-pos"},kind:"部署实验",title:"INT8 权重怎样让小卷积核归零",tags:"量化 权重量化 int8 quantization 逐通道 共享尺度 fake quant"},
  {key:"activation-zero-point",route:"cnn/stack",root:"cnn-stack",id:"az-detail",seek:"az-seek",opts:{range:"az-range",pos:"az-pos"},kind:"部署实验",title:"激活量化的零点与卷积补边",tags:"量化 激活量化 零点 补零 zero point padding uint8 quantization 仿射"},
+ {key:"conv-fusion-boundary",route:"cnn/stack",root:"cnn-stack",id:"fb-detail",seek:"fb-seek",opts:{sample:"fb-sample",pos:"fb-pos"},kind:"部署实验",title:"两层卷积核合并时的边界误差",tags:"卷积核合并 等效核 层间裁切 padding kernel fusion boundary"},
  {key:"gap-transfer",route:"cnn/stack",root:"cnn-stack",id:"gt-detail",seek:"gt-seek",open:"lens-head",opts:{size:"gt-size",sample:"gt-sample"},kind:"5 轮训练",title:"只用一种尺寸训练，换尺寸还能分类吗",tags:"全局平均池化 分辨率 可变尺寸 GAP flatten Linear transfer 分类头"},
  {key:"stride-phase",route:"cnn/stack",root:"cnn-stack",id:"sp-detail",seek:"sp-seek",open:"lens-pool",opts:{pattern:"sp-pattern",shift:"sp-shift"},kind:"采样实验",title:"步幅取样与平移混叠",tags:"抗混叠 步幅 stride blurpool 条纹 平移 取样"},
  {key:"padding-position",route:"cnn/padding",root:"cnn-padding",id:"pz-detail",seek:"pz-seek",opts:{kernel:"pz-k",pixel:"pz-pick"},kind:"采样实验",title:"边界补零怎样传到第五层",tags:"位置 泄露 padding 边界 补零 卷积 层叠 循环"},
