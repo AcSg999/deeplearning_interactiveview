@@ -4897,6 +4897,102 @@ function setupTeacherFeedback(){
  seek.oninput=()=>{stop();paint(+seek.value)};sample.onchange=mode.onchange=()=>{stop();paint(f)};
  area.addEventListener("toggle",()=>{if(!area.open)stop()});paint(0);
 }
+const ctcP=[[.20,.65,.15],[.35,.55,.10],[.25,.60,.15],[.55,.29,.16]];
+const ctcLabels=["∅","A","B"],ctcTargets=[[1],[1,1],[1,2]];
+function ctcTrace(mode=1,p=ctcP){
+ const target=ctcTargets[mode],seq=[0,...target.flatMap(i=>[i,0])];
+ const sources=seq.map((i,s)=>[s,...(s>0?[s-1]:[]),...(s>1&&i!==0&&i!==seq[s-2]?[s-2]:[])]);
+ const alpha=p.map(row=>seq.map(()=>0)),ends=[seq.length-2,seq.length-1];
+ alpha[0][0]=p[0][0];alpha[0][1]=p[0][target[0]];
+ for(let t=1;t<p.length;t++)for(let s=0;s<seq.length;s++)
+  alpha[t][s]=p[t][seq[s]]*sources[s].reduce((z,i)=>z+alpha[t-1][i],0);
+ const prob=ends.reduce((a,i)=>a+alpha.at(-1)[i],0),valid=[];
+ function walk(path,w){
+  const t=path.length;
+  if(t<p.length){for(let i=0;i<3;i++)walk([...path,i],w*p[t][i]);return}
+  const ends=path.filter((v,i)=>i===0||v!==path[i-1]).filter(i=>i!==0);
+  if(ends.length===target.length&&ends.every((i,n)=>i===target[n]))valid.push({path,w});
+ }
+ walk([],1);
+ const gamma=p.map((a,t)=>a.map((_,i)=>valid.filter(q=>q.path[t]===i).reduce((z,q)=>z+q.w,0)/prob));
+ return {target,seq,sources,alpha,ends,prob,valid,gamma,grad:gamma.map((r,t)=>r.map((a,i)=>p[t][i]-a))};
+}
+globalThis.NNlabCTC=ctcTrace;
+function setupCTC(){
+ const host=E("ctc-player");
+ host.innerHTML=`<style>#ctc-player{scroll-margin-top:62px;padding:10px 12px}#ctc-player h3{margin:2px 0}#ctc-player .epoch-control,#ctc-player .epoch-note{margin:5px 0}</style>
+ <header class="epoch-title"><div><span class="micro">NNLAB / SEQUENCE / CTC</span><h3>没有逐帧标签，CTC 怎么算损失？</h3></div><strong id="ctc-phase"></strong></header>
+ <div class="epoch-control"><button type="button" class="primary" id="ctc-play">播放对齐</button><button type="button" id="ctc-prev">上一步</button><button type="button" id="ctc-next">下一步</button>
+ <label>转写 <select id="ctc-target"><option value="1">AA · 重复字母</option><option value="2">AB · 不同字母</option><option value="0">A · 单个字母</option></select></label><label>进度 <input type="range" id="ctc-seek" min="0" max="200" value="0"></label></div>
+ <svg id="ctc-board" viewBox="0 0 860 330" role="img" aria-label="上方显示每帧概率，下方格点显示有效对齐的概率流动与汇合" style="display:block;width:100%;max-width:860px;margin:4px auto;border:1px solid var(--line);border-radius:5px"></svg>
+ <p id="ctc-note" class="epoch-note"></p>
+ <details><summary>PyTorch 核对与反向：一个目标对齐可以分摊到多个时间位</summary><p>空白是一个类别，不是 padding。先合并路径中连续的同类输出，再删掉空白。真实实现使用 log 概率；这里用概率和展示这四帧。对 softmax 之前的 logits，梯度 = 模型概率 − 该时刻路径后验。</p><pre><code id="ctc-code"></code></pre><a href="https://www.cs.toronto.edu/~graves/icml_2006.pdf">Graves 等 · CTC 原论文 §4.1</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.CTCLoss.html">PyTorch CTCLoss</a></details>`;
+ const e=k=>E("ctc-"+k),col=["var(--muted)","var(--forward)","var(--backward)"],ink="var(--ink)",line="var(--line)",paper="var(--surface)";
+ const X=t=>148+145*t, U=i=>i*34-34,Y=s=>151+s*34;
+ const T=(x,y,s,n=13,c=ink)=>`<text x="${x}" y="${y}" text-anchor="middle" font-size="${n}" fill="${c}">${s}</text>`;
+ const R=(x,y,w,c=line)=>`<rect x="${x-w/2}" y="${y-11}" width="${w}" height="22" rx="4" fill="${paper}" stroke="${c}"/>`;
+ const P=(x,y,a,b,c=line,o=.55)=>`<path d="M${x} ${y}L${a} ${b}" fill="none" stroke="${c}" opacity="${o}"/>`;
+ const N=x=>x.toFixed(4),cap=x=>Math.max(0,Math.min(1,x)),ease=x=>x*x*(3-2*x);
+ let t=0,raf=0,run=false,start=0,res=ctcTrace(1),mode=1;
+ function paint(){
+  const done=t>=200,k=Math.min(4,Math.floor(t/40)),u=ease(cap((t%40)/40));
+  let h=T(62,28,"输出概率",13)+P(12,109,849,109)+T(64,128,"CTC 状态",13);
+  ctcP.forEach((p,j)=>{
+   const x=X(j);h+=T(x,28,"时间 "+(j+1),13);
+   p.forEach((n,i)=>{h+=R(x+U(i),61,30,col[i])+T(x+U(i),55,ctcLabels[i],10,col[i])+T(x+U(i),69,n.toFixed(2),10,col[i])});
+  });
+  res.seq.forEach((sym,s)=>{
+   const y=Y(s),color=col[sym];h+=T(65,y+4,s+" · "+ctcLabels[sym],13,color);
+   for(let j=1;j<4;j++)for(const src of res.sources[s]){
+    const d=res.alpha[j-1][src],xx=X(j-1)+24,yy=Y(src),a=X(j)-24;
+    h+=P(xx,yy,a,y,d?color:line,d?.32:.20);
+    if(j===k&&d>0&&u<1){
+     const q=xx+(a-xx)*u,w=yy+(y-yy)*u;
+     h+=`<circle data-ctc-flow="${j}-${src}-${s}" cx="${q}" cy="${w}" r="3.8" fill="${color}" />`;
+    }
+   }
+   for(let j=0;j<4;j++){
+    const x=X(j),v=res.alpha[j][s],known=j<k;
+    h+=R(x,y,54,known&&v?color:line)+T(x,y+4,known?N(v):"·",11,known&&v?color:ink);
+    if(j===k&&v&&u>.03){const l=X(j)+U(sym)+(x-X(j)-U(sym))*u,m=72+(y-72)*u;
+     h+=`<circle data-ctc-weight="${j}-${s}" cx="${l}" cy="${m}" r="3.4" fill="${color}" />`;
+    }
+   }
+  });
+  const by=Y((res.ends[0]+res.ends[1])/2);
+  for(const s of res.ends){h+=P(X(3)+29,Y(s),744,by,col[1],.55);
+   if(k===4&&!done){h+=`<circle data-ctc-end="${s}" cx="${X(3)+29+(744-X(3)-29)*u}" cy="${Y(s)+(by-Y(s))*u}" r="4.5" fill="${col[1]}" />`;}}
+  h+=T(785,by-18,"终点相加",13)+R(785,by,75,col[1])+T(785,by+4,done?N(res.prob):"·",14);
+  h+=T(700,82,done?"−log P = "+N(-Math.log(res.prob)):"空白 ∅ 不等于静音帧",13);
+  h+=T(702,101,done?res.valid.length+" 条有效对齐":"同层各格保留不同前缀",12,col[0]);
+  const top=res.valid.slice().sort((a,b)=>b.w-a.w)[0],target=res.target.map(i=>ctcLabels[i]).join("");
+  if(done)h+=T(360,314,"最可能的有效路径："+top.path.map(i=>ctcLabels[i]).join(" ")+" → "+target+"，概率 "+N(top.w)+"；损失用所有有效路径之和。",12);
+  if(!done&&k>0&&k<4){
+   const reached=res.alpha[k].map((v,i)=>v>0?i:-1).filter(i=>i>=0);
+   const s=reached.filter(i=>res.seq[i]!==0).at(-1)??reached.at(-1);
+   const add=res.sources[s].map(j=>res.alpha[k-1][j]).filter(x=>x>0).map(N).join(" + ");
+   h+=T(365,314,"格 "+s+"：("+add+") × "+ctcP[k][res.seq[s]].toFixed(2)+" = "+N(res.alpha[k][s]),12,col[res.seq[s]]);
+  }
+  e("board").innerHTML=h;e("seek").value=t;
+  const phase=k===4?"⑤ 汇总终点":`0${k+1} / 时间位 ${k+1}`;
+  e("phase").textContent=phase;e("seek").setAttribute("aria-valuetext",phase+" · "+t+" / 200");
+  e("note").textContent=mode===1?"AA：相同字母之间必须经过空白，不能从第一个 A 跳到第二个 A。":"可以停留、前进一步；内容不同且不是空白时可以从上一个字母跨过中间空白。";
+  e("play").textContent=run?"暂停":done?"重播":t?"继续播放":"播放对齐";
+ }
+ function choose(){
+  mode=+e("target").value;res=ctcTrace(mode);
+  e("code").textContent="import torch\nimport torch.nn.functional as F\np = "+JSON.stringify(ctcP)+"\nlogits = torch.tensor(p, dtype=torch.float64).log().requires_grad_()\ntarget = torch.tensor("+JSON.stringify(res.target)+")\nloss = F.ctc_loss(logits.log_softmax(-1)[:, None, :], target, [4], ["+res.target.length+"], blank=0, reduction='sum')\nloss.backward()\nprint('P=', (-loss).exp().item(), 'loss=', loss.item())\nprint('dL/dlogits[0]=', logits.grad[0].tolist())";
+ }
+ const cuts=[0,40,80,120,160,200];
+ function pause(){if(!run)return;run=false;cancelAnimationFrame(raf);if(activeTimeline===pause)activeTimeline=null;paint()}
+ function seek(v){pause();t=v;paint()}
+ function frame(n){if(!run)return;t=Math.min(200,Math.floor((n-start)/29));paint();if(t===200)pause();else raf=requestAnimationFrame(frame)}
+ e("play").onclick=()=>{if(run)return pause();if(matchMedia("(prefers-reduced-motion: reduce)").matches)return seek(t===200?0:200);activeTimeline?.();if(t===200)t=0;activeTimeline=pause;framePlayback(host);start=performance.now()-t*29;run=true;paint();raf=requestAnimationFrame(frame)};
+ e("prev").onclick=()=>seek(cuts.slice().reverse().find(x=>x<t)??0);e("next").onclick=()=>seek(cuts.find(x=>x>t)??200);
+ e("seek").oninput=()=>seek(+e("seek").value);e("target").onchange=()=>{pause();choose();paint()};
+ E("ctc-detail").addEventListener("toggle",()=>{if(!E("ctc-detail").open)pause()});
+ choose();paint();return {pause};
+}
 function setupRecurrentEpochs(el){
   const manual=E("rnn-player");
   manual.insertAdjacentHTML("beforebegin",'<div class="mlp-lenses" role="group" aria-label="循环实验模式">'+
@@ -4911,8 +5007,9 @@ function setupRecurrentEpochs(el){
     '<div class="controls res-mode" role="group" aria-label="追踪顶层哪一方向的共享参数"><button id="rnn-epoch-arrow-forward" aria-pressed="true">顶层 →</button><button id="rnn-epoch-arrow-back" aria-pressed="false">顶层 ←</button></div>'+
     '<div class="res-summary" id="rnn-epoch-detail"></div><p id="rnn-epoch-note"></p></div></div>'+
     '<div class="epoch-control"><button id="rnn-epoch-prev">上一步</button><button id="rnn-epoch-play" class="primary">连续播放</button><button id="rnn-epoch-next">下一步</button><button id="rnn-epoch-reset">回到初始</button>'+timelineMarkup("rnn-epoch")+'</div>'+
-    '<p class="epoch-note">固定学习率 0.10，无动量。两次前向扫描都属于前向；反传才沿各自的依赖倒序走。每条序列完整可见，不是实时预测。</p><details class="stack-code" id="tf-detail"><summary>真实五轮训练 · 喂真值与喂预测</summary><section id="tf-player" class="epoch-panel"></section></details></section>');
+    '<p class="epoch-note">固定学习率 0.10，无动量。两次前向扫描都属于前向；反传才沿各自的依赖倒序走。每条序列完整可见，不是实时预测。</p><details class="stack-code" id="tf-detail"><summary>真实五轮训练 · 喂真值与喂预测</summary><section id="tf-player" class="epoch-panel"></section></details><details class="stack-code" id="ctc-detail"><summary>序列读出 · CTC 路径概率与重复字母</summary><section id="ctc-player" class="epoch-panel"></section></details></section>');
   setupTeacherFeedback();
+  setupCTC();
   E("rnn-epoch-panel").insertAdjacentHTML("afterend",'<section id="rnn-future-panel" class="sim-card epoch-panel" hidden aria-label="未来输入对照"></section>');
   setupRnnFuture(E("rnn-future-panel"));
   E("rnn-future-panel").insertAdjacentHTML("afterend",'<section id="lstm-panel" class="sim-card epoch-panel" hidden aria-label="LSTM 记忆与读出"></section>');
@@ -20431,6 +20528,7 @@ const nnExperiments=[
  {key:"coordconv",route:"cnn/padding",root:"cnn-padding",id:"cc-detail",seek:"cc-seek",opts:{sample:"cc-sample",p:"cc-pick"},kind:"5 轮训练",title:"坐标卷积为什么能知道位置",tags:"CoordConv coordinate coordinates 坐标 图片 位置 通道共享"},
  {key:"partial-convolution",route:"cnn/padding",root:"cnn-padding",id:"pm-detail",seek:"pm-seek",opts:{fill:"pm-fill",pixel:"pm-pick"},kind:"三层动画",title:"部分卷积与动态掩码",tags:"图像修复 inpainting mask partial conv 填洞 归一化"},
  {key:"dense-recompute",route:"densenet/lab",root:"densenet-lab",id:"dc-detail",seek:"dc-seek",open:"dense-lens-epochs",opts:{layer:"dc-layer"},kind:"五轮训练",title:"DenseNet 保存与重算拼接",tags:"checkpoint 激活 显存 内存 反向 重算"},
+ {key:"ctc-paths",route:"rnn/start",root:"rnn-demo",id:"ctc-detail",seek:"ctc-seek",open:"rnn-lens-epochs",opts:{target:"ctc-target"},kind:"序列实验",title:"CTC 如何给重复字母对齐",tags:"CTC blank 空白 语音 对齐 转写 logsumexp 路径概率 梯度"},
  {key:"teacher-feedback",route:"rnn/start",root:"rnn-demo",id:"tf-detail",seek:"tf-seek",open:"rnn-lens-epochs",opts:{mode:"tf-mode",sample:"tf-sample"},kind:"五轮训练",title:"RNN 喂真值或自己预测",tags:"teacher forcing 自回归 GRU 解码 预测反馈"},
  {key:"resnet-stack-real",route:"resnet/lab",root:"resnet-lab",id:"rv-detail",seek:"rv-seek",open:"res-lens-epochs",opts:{lane:"rv-lane",block:"rv-block"},kind:"五轮训练",title:"真实卷积栈有无恒等捷径",tags:"resnet 反传 深层 梯度 六块 shortcut PyTorch"},
  {key:"resnet-zero-gamma",route:"resnet/lab",root:"resnet-lab",id:"zg-detail",seek:"zg-seek",open:"res-lens-norm",opts:{init:"zg-init",target:"zg-target"},kind:"五轮训练",title:"零 γ 残差支路怎样启动",tags:"resnet zero gamma 缩放 零初始化 残差 恒等"},
