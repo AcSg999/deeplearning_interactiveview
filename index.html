@@ -8899,6 +8899,97 @@ for u in (x, x_shift):
   reset();return tl;
 }
 
+function traceMaxTie(mode,up){
+ const x=[5,[5,5.01,4.99][mode],2,1,5,4],g=[[6,-4],[6,4],[-6,4]][up];
+ const w=[[0,1,3,4],[1,2,4,5]].map((idx,j)=>{
+  const value=Math.max(...idx.map(k=>x[k])),hits=idx.filter(k=>x[k]===value);
+  return {idx,value,hits,pick:hits[0],g:g[j]};
+ });
+ const route=[w.map(p=>[[p.pick,p.g]]),w.map(p=>p.hits.map(k=>[k,p.g/p.hits.length]))];
+ const sum=t=>t.flat().reduce((a,[i,g])=>{a[i]+=g;return a},Array(6).fill(0));
+ return {x,g,w,route,dx:route.map(sum)};
+}
+globalThis.NNlabMaxTie=traceMaxTie;
+function setupMaxTie(){
+ const host=E('mt-player'),fold=E('mt-detail'),G=k=>E('mt-'+k);
+ host.innerHTML=`<style>
+ #mt-player{padding:12px;scroll-margin-top:65px}#mt-player h3{margin:0}#mt-player .epoch-control,#mt-player .epoch-note{margin:6px 0}
+ #mt-board{display:block;margin:auto;width:100%;max-width:922px;background:#f8f1e6;border:1px solid #baae99}
+ #mt-seek{min-width:86px;flex:1;accent-color:#486e61}
+ </style>
+ <header class="epoch-title"><div><span class="micro">NNLAB / CNN / MAXIMUM TIES</span><h3>最大值一样，反向不一定一样</h3></div><strong id="mt-stage"></strong></header>
+ <div class="epoch-control"><button id="mt-prev" type="button">上一拍</button><button id="mt-play" type="button" class="primary">播放完整过程</button><button id="mt-next" type="button">下一拍</button>
+ <label>中间像素 <select id="mt-mode"><option value="0">5：并列</option><option value="1">5.01：打破并列</option><option value="2">4.99：一侧仍并列</option></select></label>
+ <label>上游梯度 <select id="mt-up"><option value="0">+6 / −4</option><option value="1">+6 / +4</option><option value="2">−6 / +4</option></select></label>
+ <input aria-label="最大值并列实验进度" type="range" id="mt-seek" min="0" max="100"></div>
+ <svg id="mt-board" viewBox="0 0 860 330" role="img" aria-label="两个重叠窗口，最大池化只回传给被选中的格，amax 平分给所有并列格"></svg>
+ <p class="epoch-note" id="mt-note"></p><details><summary>用 PyTorch 复算，并查看前向保存的坐标</summary><pre><code id="mt-code"></code></pre>
+ <p>每个 2×2 窗口分别算最大值，无补边。只保证这里验证过的 CPU 运行结果，不把并列时选择的坐标当作其他设备的约定。<a href="https://docs.pytorch.org/docs/stable/generated/torch.amax.html">PyTorch amax</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.MaxPool2d.html">MaxPool2d</a></p></details>`;
+ G('code').textContent="import torch\nimport torch.nn.functional as F\nx = torch.tensor([[5., 5., 2.], [1., 5., 4.]], requires_grad=True)\ng = torch.tensor([6., -4.])\npool, who = F.max_pool2d(x[None, None], 2, 1, return_indices=True)\nwindows = x.unfold(0, 2, 1).unfold(1, 2, 1)\nmaxima = windows.amax(dim=(-2, -1)).flatten()\ntorch.testing.assert_close(pool.flatten(), maxima)\nleft, = torch.autograd.grad(pool.flatten(), x, g, retain_graph=True)\nright, = torch.autograd.grad(maxima, x, g)\nprint(left, right, who)\n";
+ const ink='#282b24',paper='#eee5d6',pale='#fbf6eb',line='#c5b7a1',muted='#70695e',green='#366b5d',rust='#9b593c',vTint='#dce8dc',rTint='#f0ddca';
+ const fmt=v=>String(Math.abs(v)<1e-8?0:Number(v.toFixed(3))).replace('-','−');
+ const rect=(a,b,w,h,fill,ex='')=>`<rect x="${a}" y="${b}" width="${w}" height="${h}" rx="3" fill="${fill}" stroke="${line}" ${ex}/>`;
+ const text=(x,y,v,n=12,c=ink,ex='')=>`<text x="${x}" y="${y}" font-size="${n}" fill="${c}" ${ex}>${v}</text>`;
+ const mid='text-anchor="middle" font-family="monospace"';
+ const set=(x,y,v,w=38,h=33,fill=paper,c=ink,ex='')=>rect(x,y,w-2,h-2,fill,ex)+text(x+(w-2)/2,y+h*.64,typeof v==='number'?fmt(v):v,11,c,mid);
+ const cap=x=>Math.max(0,Math.min(1,x)),ease=v=>{const t=cap(v);return t*t*(3-2*t)};
+ const at=G('seek'),play=G('play'),beats=[0,27,44,70,100];let t=0,raf=0,playing=false;
+ function paint(p){
+  t=p;at.value=p;const d=traceMaxTie(+G('mode').value,+G('up').value);
+  G('stage').textContent=p<27?'01 / 两次取最大值':p<44?'02 / 上游梯度':p<70?'03 / 左窗回传':p<100?'04 / 右窗累加':'04 / 比较输入梯度';
+  let s='';
+  for(let side=0;side<2;side++){
+   const bx=9+425*side,c=side?green:rust,tint=side?vTint:rTint,
+     positions=[0,1,2,3,4,5].map(i=>[bx+66+i%3*46,56+(i/3|0)*33]),
+     dest=positions.map(([x,y])=>[x,y+187]), nodes=[[bx+106,156],[bx+240,156]];
+   s+=rect(bx,9,416,308,pale)+text(bx+13,31,side?'逐窗 amax · 平分给并列格':'MaxPool2d · 只回到所选格',13,c);
+   s+=text(bx+15,62,'输入',10,muted)+text(bx+15,255,'梯度',10,muted)+text(bx+225,66,'左窗  (0:2, 0:2)',11,muted)+text(bx+225,85,'右窗  (0:2, 1:3)',11,muted);
+   for(let k=0;k<6;k++){
+    const sel=d.w.some(w=>w.hits.includes(k)),[x,y]=positions[k];
+    s+=set(x,y,d.x[k],46,33,sel?tint:paper,ink,sel?'stroke-dasharray="3 2"':'');
+   }
+   const sum=Array(6).fill(0);
+   for(let j=0;j<2;j++){
+    const st=j===0?44:70,en=j===0?69:95,q=ease((p-st)/(en-st));
+    const [X,Y]=nodes[j],m=d.w[j],g=d.g[j];
+    s+=rect(X-40,Y-16,80,45,tint)+text(X,Y+2,p>=27?m.value:'·',14,c,mid+` data-mt-out="${p>=27?m.value:''}"`)+text(X,Y+19,p>=38?'g = '+fmt(g):'池化值',10,muted,mid);
+    if(p>=8&&p<27){
+     const f=ease((p-8-j*2.5)/16),[a,b]=positions[m.pick];
+     const x=a+22+(X-a-22)*f,y=b+16+(Y-b-16)*f;
+     s+=`<g data-mt-forward="${side}-${j}" transform="translate(${x} ${y})">${rect(-12,-11,24,21,tint)}${text(0,4,fmt(m.value),11,c,mid)}</g>`;
+    }
+    for(const [k,val] of d.route[side][j]){
+     if(q>=1){sum[k]+=val;continue;}
+     if(p<st||p>en)continue;
+     const [a,b]=dest[k],x=a+22,y=b+15;
+     const A=X+(x-X)*q,B=Y+20+(y-Y-20)*q-Math.sin(Math.PI*q)*11;
+     s+=`<path d="M${X} ${Y+20} Q${(X+x)/2} ${(y+Y)/2-14} ${x} ${y}" fill="none" stroke="${c}" opacity=".45"/>
+      <g data-mt-back="${side}-${j}-${k}" transform="translate(${A} ${B})">${rect(-14,-10,28,20,tint)}${text(0,4,fmt(val),11,c,mid)}</g>`;
+    }
+   }
+   for(let k=0;k<6;k++){
+    const [x,y]=dest[k],show=p>=44,done=p>=95;
+    s+=set(x,y,show?sum[k]:'·',46,33,show&&Math.abs(sum[k])>0?tint:paper,c,done?`data-mt-dx="${sum[k]}"`:'');
+   }
+   s+=text(bx+232,257,side?'每个窗口内分摊':'记录每窗一个坐标',11,muted)+text(bx+232,278,'重叠格把两窗贡献相加',11,muted);
+  }
+  G('board').innerHTML=s;
+  G('note').textContent=p<27?'两个算子都对同两个窗口取最大值，前向数值相同。':p<44?'接下来同一上游梯度分别沿两种规则回传。':p<70?'跟着左窗梯度：只有并列最大值可参与，amax 的分母是并列格数。':p<95?'右窗梯度落在同一格时相加，符号相反时可以抵消。':d.dx[0].every((n,i)=>n===d.dx[1][i])?'两窗都只有一个最大值，两种反向结果也一致。':'前向输出相同，反向路径不同。把中间像素调高 0.01，再比较两条路。';
+ }
+ function stop(){cancelAnimationFrame(raf);playing=false;play.textContent=t===100?'重播':'播放完整过程';play.setAttribute('aria-pressed','false')}
+ function go(v){paint(v);stop()}
+ play.onclick=()=>{
+  if(playing){stop();return;}
+  if(matchMedia('(prefers-reduced-motion: reduce)').matches){go(t===100?0:100);return;}
+  if(t===100)paint(0);playing=true;play.textContent='暂停';play.setAttribute('aria-pressed','true');framePlayback(host);
+  const start=performance.now()-t*48;
+  const run=k=>{if(!playing||!fold.open||!host.isConnected){stop();return}paint(Math.min(100,(k-start)/48));if(t<100)raf=requestAnimationFrame(run);else stop()};
+  raf=requestAnimationFrame(run);
+ };
+ at.oninput=()=>go(+at.value);G('prev').onclick=()=>go(beats.filter(x=>x<t).pop()??0);G('next').onclick=()=>go(beats.find(x=>x>t)??100);
+ for(const k of ['mode','up'])G(k).onchange=()=>go(t);fold.addEventListener('toggle',()=>{if(!fold.open)stop()});paint(0);
+ return {pause:stop};
+}
 function setupPoolGrad(){
   E("cnn-stack").innerHTML=stackLenses("pool")+
     '<section class="cnn-stack-sheet" id="cnn-pool-player" aria-labelledby="pool-title">'+
@@ -8913,6 +9004,7 @@ function setupPoolGrad(){
     '<div class="head-detail" id="pool-window-copy"></div>'+
     '<div class="stack-transport"><button id="pool-prev">上一步</button><button class="primary" id="pool-play">连续播放</button><button id="pool-next">下一步</button>'+timelineMarkup("pool")+'</div>'+
     '<p class="stack-note"><span id="pool-kind-note"></span></p></section>'+
+    '<details class="stack-code" id="mt-detail"><summary>进阶 · 最大值并列：相同前向，不同反向</summary><section id="mt-player" class="epoch-panel"></section></details>'+
     '<details class="stack-code" id="ceilp-detail"><summary>进阶 · 奇数边缘怎么池化？</summary><section id="ceilp-player" class="epoch-panel" aria-labelledby="ceilp-title"></section></details>'+
     '<details class="stack-code" id="maxu-detail"><summary>进阶 · 反池化能不能恢复原图？</summary><section id="maxu-player" class="epoch-panel"></section></details>'+
     '<details class="stack-code" id="avp-detail"><summary>进阶 · 补零算不算平均池化的分母？</summary><section id="avp-panel" class="epoch-panel"></section></details>'+
@@ -9031,9 +9123,9 @@ function setupPoolGrad(){
   E("pool-kind").onchange=()=>{
     kind=E("pool-kind").value; data=tracePoolGrad(stride,tie,kind);t.seek(frame);snippet();
   };
-  const adaptive=setupAdaptivePool(),unpool=setupMaxUnpool(),ceilPool=setupCeilPool(),avgPad=setupAvgPad(),avgTail=setupAvgTail(),adaptMax=setupAdaptiveMax();
+  const adaptive=setupAdaptivePool(),unpool=setupMaxUnpool(),ceilPool=setupCeilPool(),avgPad=setupAvgPad(),avgTail=setupAvgTail(),adaptMax=setupAdaptiveMax(),maxTie=setupMaxTie();
   const stridePhase=mountStridePhase();
-  const pause=()=>{t.pause();adaptive.pause();unpool.pause();ceilPool.pause();avgPad.pause();avgTail.pause();adaptMax.pause();stridePhase.pause()};
+  const pause=()=>{t.pause();adaptive.pause();unpool.pause();ceilPool.pause();avgPad.pause();avgTail.pause();adaptMax.pause();stridePhase.pause();maxTie.pause()};
   E("lens-stack").onclick=()=>{pause();setupCnnStack();E("lens-stack").focus()};
   E("lens-head").onclick=()=>{pause();setupCnnHead();E("lens-head").focus()};
   E("lens-mean").onclick=()=>{pause();setupLossMean();E("lens-mean").focus()};
@@ -19777,6 +19869,7 @@ const nnExperiments=[
  {key:"weight-int8",route:"cnn/stack",root:"cnn-stack",id:"wq-detail",seek:"wq-seek",opts:{size:"wq-size",pos:"wq-pos"},kind:"部署实验",title:"INT8 权重怎样让小卷积核归零",tags:"量化 权重量化 int8 quantization 逐通道 共享尺度 fake quant"},
  {key:"activation-zero-point",route:"cnn/stack",root:"cnn-stack",id:"az-detail",seek:"az-seek",opts:{range:"az-range",pos:"az-pos"},kind:"部署实验",title:"激活量化的零点与卷积补边",tags:"量化 激活量化 零点 补零 zero point padding uint8 quantization 仿射"},
  {key:"conv-fusion-boundary",route:"cnn/stack",root:"cnn-stack",id:"fb-detail",seek:"fb-seek",opts:{sample:"fb-sample",pos:"fb-pos"},kind:"部署实验",title:"两层卷积核合并时的边界误差",tags:"卷积核合并 等效核 层间裁切 padding kernel fusion boundary"},
+ {key:"max-tie-gradient",route:"cnn/stack",root:"cnn-stack",id:"mt-detail",seek:"mt-seek",open:"lens-pool",opts:{mode:"mt-mode",up:"mt-up"},kind:"池化实验",title:"并列最大值：MaxPool2d 与 amax 的反向",tags:"并列 梯度 最大值 最大池化 amax maxpool backward tie"},
  {key:"gap-transfer",route:"cnn/stack",root:"cnn-stack",id:"gt-detail",seek:"gt-seek",open:"lens-head",opts:{size:"gt-size",sample:"gt-sample"},kind:"5 轮训练",title:"只用一种尺寸训练，换尺寸还能分类吗",tags:"全局平均池化 分辨率 可变尺寸 GAP flatten Linear transfer 分类头"},
  {key:"stride-phase",route:"cnn/stack",root:"cnn-stack",id:"sp-detail",seek:"sp-seek",open:"lens-pool",opts:{pattern:"sp-pattern",shift:"sp-shift"},kind:"采样实验",title:"步幅取样与平移混叠",tags:"抗混叠 步幅 stride blurpool 条纹 平移 取样"},
  {key:"padding-position",route:"cnn/padding",root:"cnn-padding",id:"pz-detail",seek:"pz-seek",opts:{kernel:"pz-k",pixel:"pz-pick"},kind:"采样实验",title:"边界补零怎样传到第五层",tags:"位置 泄露 padding 边界 补零 卷积 层叠 循环"},
