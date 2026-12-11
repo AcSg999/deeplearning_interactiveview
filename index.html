@@ -15400,6 +15400,76 @@ function mlpMomentumTrace(mu=.9,rate=.12){
   return seq;
 }
 globalThis.NNlabMomentum=Object.freeze({trace:mlpMomentumTrace,examples:()=>structuredClone(epochExamples)});
+function traceNesterov(eta=.13,mu=.8){
+ const loss=w=>4*w[0]**2+.25*w[1]**2;
+ return [false,true].map(nesterov=>{
+  let w=[1.75,2.8],b=[0,0];
+  const o=[{w,b,loss:loss(w)}];
+  for(let i=1;i<=5;i++){
+   const g=[8*w[0],.5*w[1]],prior=b;
+   b=g.map((v,j)=>v+mu*b[j]);
+   const d=nesterov?g.map((v,j)=>v+mu*b[j]):b;
+   w=w.map((v,j)=>v-eta*d[j]);o.push({w,b,prior,g,d,loss:loss(w)});
+  }
+  return o;
+ });
+}
+globalThis.NNlabNesterov=traceNesterov;
+function setupNesterov(){
+ const host=E("nv-player"),fold=E("nv-detail");if(!host)return {pause(){}};
+ host.innerHTML=`<style>#nv-player{padding:12px;scroll-margin-top:72px}#nv-player h3{margin:2px 0}#nv-player .epoch-control,#nv-player .epoch-note{margin:6px 0}</style>
+ <header class="epoch-title"><div><span class="micro">NNLAB / OPTIMIZER / NESTEROV</span><h3>两种动量都存了梯度，为什么走的方向不一样？</h3></div><strong id="nv-pass"></strong></header>
+ <div class="epoch-control"><button id="nv-play" class="primary" type="button">播放五轮</button><button id="nv-prev" type="button">上一轮</button><button id="nv-next" type="button">下一轮</button>
+ <label>学习率 <select id="nv-rate"><option value=".13">0.13</option><option value=".05">0.05</option></select></label>
+ <label>进度 <input id="nv-seek" type="range" min="0" max="500" value="0"></label></div>
+ <svg id="nv-board" viewBox="0 0 900 358" role="img" aria-label="普通动量和 Nesterov 五轮的参数轨迹及真实损失" style="display:block;width:100%;max-width:900px;margin:6px auto;border:1px solid var(--line);border-radius:5px"></svg>
+ <p class="epoch-note" id="nv-note">四个样本每轮全批更新一次。两者都算 b ← μb + g；普通动量用 b，Nesterov 用 g + μb。光点只插值相邻更新，不代表额外步骤。</p>
+ <details><summary>用 PyTorch 验证 · 两种 SGD</summary><p>无偏置线性模型，数据是 (±4,0)、(0,±1)，目标均为零。损失 ½mean(ŷ²)。固定动量 0.8，dampening 与 weight_decay 都是 0。</p><pre><code id="nv-code"></code></pre><a href="https://docs.pytorch.org/docs/stable/generated/torch.optim.SGD.html">PyTorch · SGD</a></details>`;
+ const e=k=>E("nv-"+k),blue="var(--forward)",orange="var(--backward)",ink="var(--ink)",line="var(--line)",muted="var(--muted)";
+ const colors=[blue,orange],names=["普通动量","Nesterov"],f=x=>+x.toFixed(3),vec=a=>a.map(f).join(", ");
+ const T=(x,y,s,size=13,fill=ink,anchor="middle")=>`<text x="${x}" y="${y}" text-anchor="${anchor}" fill="${fill}" font-size="${size}">${s}</text>`;
+ let t=0,run=false,start=0,raf=0;
+ function draw(code=false){
+  const eta=Number(e("rate").value),paths=traceNesterov(eta),done=Math.floor(t/100),j=Math.min(4,done),p=t===500?1:(t%100)/100,blend=p*p*(3-2*p);
+  const maxLoss=paths[0][0].loss,X=w=>230+87*w[0],Y=w=>240-59*w[1],U=i=>495+i*69,V=l=>214-l/maxLoss*157;
+  let h=`<path d="M54 239H417M230 48V250M495 57V214H841M461 21V252M20 260H879" fill="none" stroke="${line}"/>`+
+   T(228,23,"参数空间 · 每个点是一轮更新",16)+T(675,23,"训练损失 · 更新后完整重算",16)+T(398,236,"w₁",12,muted)+T(243,58,"w₂",12,muted,"start");
+  for(const l of [.8,2,4,8,14])h+=`<ellipse cx="230" cy="240" rx="${87*Math.sqrt(l/4)}" ry="${59*Math.sqrt(l/.25)}" fill="none" stroke="${line}" opacity=".53" clip-path="url(#nv-window)"/>`;
+  h='<defs><clipPath id="nv-window"><rect x="54" y="47" width="353" height="192"/></clipPath></defs>'+h;
+  for(let k=0;k<=5;k++)h+=T(U(k),237,k,11,muted);
+  h+=T(488,V(maxLoss)+5,f(maxLoss),10,muted,"end")+T(488,V(0)+5,0,10,muted,"end");
+  for(const [a,route] of paths.entries()){
+   const color=colors[a],z=route[done],end=route[j+1],beg=route[j],from=[X(beg.w),Y(beg.w)],to=[X(end.w),Y(end.w)];
+   const C=[from[0]+(to[0]-from[0])*blend,from[1]+(to[1]-from[1])*blend];
+   const path=route.slice(0,done+1).map(k=>[X(k.w),Y(k.w)]);
+   const plot=route.map((k,i)=>[U(i),V(k.loss)]);
+   const polys=(arr,opacity=1)=>`<polyline points="${arr.map(k=>k.join(',')).join(' ')}" fill="none" stroke="${color}" stroke-width="2" opacity="${opacity}"/>`;
+   h+=polys([...path,C],.76)+polys(plot.slice(0,done+1),.76);
+   for(const [ii,[x,y]] of path.entries())h+=`<circle cx="${x}" cy="${y}" r="${ii===done?4:2.5}" fill="${color}"/>`;
+   h+=`<g data-nv-moving="${a}" transform="translate(${C.join(' ')})"><circle r="5.4" fill="var(--surface)" stroke="${color}" stroke-width="2"/></g>
+   <circle cx="${U(done)}" cy="${V(z.loss)}" r="4.6" fill="${color}"/>`;
+   const k=done===5?5:j+1,row=route[k],y=282+a*36,direction=a?"g + μb":"b";
+   h+=T(22,y,names[a],14,color,"start")+T(145,y,"w = ("+vec(z.w)+")",12,ink,"start")+T(340,y,"L = "+f(z.loss),12,ink,"start")+
+     T(470,y,"第 "+k+" 轮更新 · "+direction+" = ("+vec(row.d)+")",12,color,"start")+
+     T(470,y+16,"g = ("+vec(row.g)+")　b = ("+vec(row.b)+")",10,muted,"start");
+  }
+  e("board").innerHTML=h;e("seek").value=t;
+  e("pass").textContent=t===500?"五轮完成":t%100?"第 "+(j+1)+" 轮 · 更新中":"已完成 "+done+" / 5 轮";
+  e("seek").setAttribute("aria-valuetext",e("pass").textContent);
+  e("play").textContent=run?"暂停":t===500?"重播":t?"继续播放":"播放五轮";
+  if(code)e("code").textContent="import torch\nX = torch.tensor([[4.,0.],[-4.,0.],[0.,1.],[0.,-1.]], dtype=torch.float64)\nfor nesterov in (False, True):\n    w = torch.tensor([1.75,2.8], dtype=X.dtype, requires_grad=True)\n    opt = torch.optim.SGD([w], lr="+eta+", momentum=.8, nesterov=nesterov)\n    for epoch in range(1, 6):\n        opt.zero_grad()\n        ((X @ w).square().mean() / 2).backward()\n        opt.step()\n        print(nesterov, epoch, w.tolist(), (X @ w).square().mean().item()/2)";
+ }
+ function pause(){if(!run)return;run=false;cancelAnimationFrame(raf);if(activeTimeline===pause)activeTimeline=null;draw(true)}
+ function seek(p){pause();t=p;draw(true)}
+ function frame(now){if(!run)return;t=Math.min(500,Math.floor((now-start)/11));draw();if(t>=500)pause();else raf=requestAnimationFrame(frame)}
+ e("play").onclick=()=>{if(run)return pause();if(matchMedia("(prefers-reduced-motion: reduce)").matches)return seek(t===500?0:500);
+  activeTimeline?.();if(t===500)t=0;framePlayback(host);activeTimeline=pause;start=performance.now()-11*t;run=true;draw();raf=requestAnimationFrame(frame);
+ };
+ e("prev").onclick=()=>seek(Math.max(0,(Math.ceil(t/100)-1)*100));
+ e("next").onclick=()=>seek(Math.min(500,(Math.floor(t/100)+1)*100));
+ e("seek").oninput=()=>seek(+e("seek").value);e("rate").onchange=()=>seek(0);
+ fold?.addEventListener("toggle",()=>{if(!fold.open)pause()});draw(true);return {pause};
+}
 function setupMlpMomentum(host){
   const plain=mlpMomentumTrace(0);
   let at=0,mu=.9,mom=mlpMomentumTrace(mu),field="c";
@@ -15419,6 +15489,8 @@ function setupMlpMomentum(host){
     '<div class="epoch-readout"><p class="micro">THIS UPDATE</p><strong id="mom-label"></strong>'+chart+'<div class="res-summary" id="mom-detail"></div><p id="mom-note"></p></div></div>'+
     '<div class="epoch-control"><button id="mom-prev">上一步</button><button id="mom-play" class="primary">连续播放</button><button id="mom-next">下一步</button><button id="mom-reset">复位</button>'+timelineMarkup("mom")+'</div>'+
     '<p class="epoch-note">5 轮，各按 A → B → C 做三次更新；初值、数据次序与 η = 0.12 相同。无 dampening、weight decay 或 Nesterov。<a href="https://docs.pytorch.org/docs/stable/generated/torch.optim.SGD.html">PyTorch SGD</a></p>';
+  host.insertAdjacentHTML('beforeend','<details class="stack-code" id="nv-detail"><summary>进阶 · 普通动量与 Nesterov 实际走了哪五步？</summary><section id="nv-player" class="epoch-panel"></section></details>');
+  setupNesterov();
   const nfmt=x=>x.toFixed(4),read=p=>field==="c"?p.c:field==="v"?p.v[0]:p.w[0][0];
   const lerpPlot=(n)=>38+n*61;
   function vectors(i,q){
@@ -20215,6 +20287,7 @@ const nnExperiments=[
  {key:"resnet-zero-gamma",route:"resnet/lab",root:"resnet-lab",id:"zg-detail",seek:"zg-seek",open:"res-lens-norm",opts:{init:"zg-init",target:"zg-target"},kind:"五轮训练",title:"零 γ 残差支路怎样启动",tags:"resnet zero gamma 缩放 零初始化 残差 恒等"},
  {key:"dead-relu",route:"mlp/lab",root:"lab",id:"dr-detail",seek:"dr-seek",open:"show-epochs",opts:{sample:"dr-sample"},kind:"5 轮训练",title:"损失在降，为什么还有神经元学不动",tags:"Dying ReLU LeakyReLU 梯度 激活 SGD 死亡神经元"},
  {key:"clip-geometry",route:"mlp/lab",root:"lab",id:"gc-detail",seek:"gc-seek",open:"show-epochs",kind:"五轮训练",title:"梯度裁剪的长度与方向",tags:"范数 逐元素 clip_grad_norm clip_grad_value SGD"},
+ {key:"nesterov-sgd",route:"mlp/lab",root:"lab",id:"nv-detail",seek:"nv-seek",open:"show-momentum",opts:{rate:"nv-rate"},kind:"五轮训练",title:"普通动量与 Nesterov：五轮优化轨迹",tags:"nesterov sgd 动量 缓冲 更新 梯度 凸 等高线"},
  {key:"adam-resume",route:"mlp/lab",root:"lab",id:"ar-detail",seek:"ar-seek",open:"show-adam",opts:{cut:"ar-cut",field:"ar-field"},kind:"五轮训练",title:"Adam 续训：权重和优化器状态",tags:"续训 adam checkpoint 检查点 断点 动量 状态 保存点"},
 ];
 let nnExperimentLocation=null;
