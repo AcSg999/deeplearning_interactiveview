@@ -11419,6 +11419,81 @@ function setupNNWS(){
  b.onclick=()=>{if(raf){stop();return}if(matchMedia('(prefers-reduced-motion: reduce)').matches){u=100;draw();stop();return}if(u>=100)u=0;b.textContent='暂停';b.setAttribute('aria-pressed','true');raf=requestAnimationFrame(tick);};
  s.oninput=()=>{stop();u=+s.value;draw();};for(const k of ['mode','input','filter'])$(k).onchange=draw;draw();
 }
+function nnSpectralConv(raw=[1,1],n=4){
+ const sigma=Math.hypot(...raw),w=raw.map(v=>v/sigma),m=n-1;
+ const yAxis=Array.from({length:m},(_,j)=>Math.sqrt(2/n)*Math.sin(Math.PI*(j+1)/n)*(w[0]*w[1]<0&&j%2?-1:1));
+ const back=x=>Array.from({length:n},(_,j)=>(x[j]??0)*w[0]+(x[j-1]??0)*w[1]);
+ const k=back(yAxis),x=k.map(v=>v/Math.hypot(...k));
+ const terms=Array.from({length:m},(_,j)=>[x[j]*w[0],x[j+1]*w[1]]),y=terms.map(a=>a[0]+a[1]);
+ return {sigma,w,x,y,terms,grad:back(yAxis),operator:Math.hypot(...y),yAxis};
+}
+globalThis.NNlabSpectralConv=nnSpectralConv;
+function setupNNSpectral(){
+ const h=E('sns-player'),fold=E('sns-detail');if(!h||!fold)return;
+ h.innerHTML=`<style>#sns-player{padding:12px 16px;scroll-margin-top:60px}#sns-player h3{margin:4px 0}#sns-board{display:block;width:100%;max-width:900px;margin:9px auto;border:1px solid var(--line);border-radius:6px;font-variant-numeric:tabular-nums}#sns-seek{width:min(64%,480px);accent-color:#4e7c73;vertical-align:middle}#sns-controls{display:flex;flex-wrap:wrap;align-items:center;column-gap:14px;row-gap:6px}</style>
+ <h3>卷积核归一化到了 1，整张特征图为什么还能被放大？</h3>
+ <p class="epoch-note">单输入、单输出通道；步幅 1，不补边，无偏置。选择的是该卷积的最大增益输入（单位范数），不是随意挑的一组数字。</p>
+ <div id="sns-controls" class="epoch-control"><button id="sns-play" class="btn" type="button">播放全部窗口</button>
+ <label>卷积核 <select id="sns-kernel"><option value="0">[1, 1] · 同号</option><option value="1">[1, −1] · 异号</option><option value="2">[1, 0] · 不重叠</option><option value="3">[2, 1] · 不等权</option></select></label>
+ <label>输入长度 <select id="sns-size"><option value="4">4</option><option value="3">3</option><option value="6">6</option><option value="8">8</option></select></label></div>
+ <svg id="sns-board" viewBox="0 0 860 288" role="img" aria-label="同一个输入位置进入相邻卷积窗口，保留输出值和整层增益"></svg>
+ <label for="sns-seek">进度 </label><input type="range" id="sns-seek" min="0" max="100" value="0"><p id="sns-note" class="epoch-note"></p>
+ <details><summary>用 PyTorch 看整个滑窗矩阵与它的奇异值</summary><pre><code id="sns-code"></code></pre></details>
+ <p class="epoch-note">PyTorch <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.utils.parametrizations.spectral_norm.html" target="_blank" rel="noopener">spectral_norm</a> 将高维权重压成二维矩阵，通常用幂迭代估计它的范数。本例只有一个核，直接算等价的精确归一化；不是把完整空间卷积算子的范数归成 1。</p>`;
+ const $=k=>h.querySelector('#sns-'+k),s=$('seek'),b=$('play'),svg=$('board'),kernels=[[1,1],[1,-1],[1,0],[2,1]];
+ const text=(x,y,t,col='#2c2920',sz=14,anchor='start')=>`<text x="${x}" y="${y}" fill="${col}" font-size="${sz}" text-anchor="${anchor}">${t}</text>`;
+ const box=(x,y,w,h,fill,stroke='#c7bdab')=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="5" fill="${fill}" stroke="${stroke}"/>`;
+ const path=(d,c,w=1)=>`<path d="${d}" fill="none" stroke="${c}" stroke-width="${w}"/>`;
+ const f=v=>(Math.abs(v)<1e-10?0:v).toFixed(3);
+ const smooth=z=>(z=Math.max(0,Math.min(1,z)),z*z*(3-2*z));
+ let u=0,raf=0,last=0;
+ function draw(){
+  s.value=Math.round(u);const kernel=kernels[+$('kernel').value],n=+$('size').value,q=nnSpectralConv(kernel,n);
+  const full=n-1,p=Math.min(full,u/100*full),anchor=Math.min(full-1,Math.floor(p)),phase=p-anchor;
+  const step=690/n,at=i=>115+(i+.5)*step,to=j=>(at(j)+at(j+1))/2;
+  const fs=(lo,hi)=>smooth((phase-lo)/(hi-lo));const sp=fs(.12,.87);
+  let t=`<rect width="860" height="288" fill="#f6efe4"/>`+
+   text(24,27,'单窗的权重： '+kernel.join('，')+'　÷　'+f(q.sigma)+'　=　'+q.w.map(f).join('，'),'#78462e')+
+   text(836,27,'核矩阵谱范数 1.000','#78462e',13,'end')+
+   path('M24 42 H836','#cabfae')+text(24,82,'输入 x','#594c40')+text(24,213,'输出 y','#355f53');
+  const win=anchor+(anchor>0?fs(0,.12)-1:0),a=at(win)-step*.45;
+  t+=box(a,54,step*1.9,47,'#e8d5bd','#ad7950');
+  for(let j=0;j<n;j++){
+   const x=at(j);t+=box(x-29,61,58,32,'#fcf7ed')+text(x,82,f(q.x[j]),'#5d432e',13,'middle');
+  }
+  for(let j=0;j<full;j++){
+   const x=to(j),show=j<anchor||j===anchor&&phase>=.86;
+   t+=box(x-29,191,58,32,show?'#d9e7de':'#f1eadf')+text(x,212,show?f(q.y[j]):'·','#355f53',13,'middle');
+  }
+  for(let k=0;k<2;k++){
+   const start=at(anchor+k),end=to(anchor)+(k?25:-25),x=start+(end-start)*sp,y=101+sp*72,
+     color=k?'#4e7c73':'#ac7448';
+   t+=path(`M${start} 94 Q${start} 136 ${end} 182`,color,1.2)
+    +`<g data-sns-token="${k}" transform="translate(${x} ${y})">${box(-24,-8,48,22,k?'#d7e6e2':'#eed8bd',color)}${text(0,7,f(q.terms[anchor][k]),color,11,'middle')}</g>`;
+  }
+  const done=u>=99.9;
+  t+=path('M24 243 H836','#cabfae')+text(24,268,'输入 L₂ = 1.000','#5d432e')+
+   text(308,268,'窗口 '+(anchor+1)+' / '+full,'#5d432e')+
+   text(835,268,done?'整层最大增益 '+f(q.operator):'逐窗口累计输出；完成后比较 L₂','#355f53',15,'end');
+  svg.innerHTML=t;
+  $('note').textContent=kernel[1]===0?'对照：第二个系数是 0，非零输入不重复叠加，最大增益恰好为 1。':done?`整层最大增益为 ${f(q.operator)}。相邻窗口共享内部输入，局部归一化不等于整体归一化。`:'棕色和绿色分别是当前窗口的两笔乘积：它们从原输入格移动到同一个输出格，相加后写入。';
+  $('code').textContent=`import torch
+from torch import nn
+from torch.nn.utils.parametrizations import spectral_norm
+
+layer = nn.Conv1d(1, 1, 2, bias=False, dtype=torch.float64)
+with torch.no_grad():
+    layer.weight.copy_(torch.tensor([[[${kernel.join(', ')}]]]))
+layer = spectral_norm(layer).eval()
+basis = torch.eye(${n}, dtype=torch.float64).unsqueeze(1)
+T = layer(basis).squeeze(1).T
+print(layer.weight, torch.linalg.svdvals(T)[0])`;
+ }
+ function stop(){cancelAnimationFrame(raf);raf=0;last=0;b.setAttribute('aria-pressed','false');b.textContent=u>=100?'重播':'播放全部窗口';}
+ function tick(now){if(!h.isConnected||!fold.open){stop();return}const dt=last?Math.min(60,now-last):0;last=now;const pace=16+7*(+$('size').value-1);u=Math.min(100,u+dt/pace);draw();if(u<100)raf=requestAnimationFrame(tick);else stop();}
+ b.onclick=()=>{if(raf){stop();return}if(matchMedia('(prefers-reduced-motion: reduce)').matches){u=100;draw();stop();return}if(u>=100)u=0;b.textContent='暂停';b.setAttribute('aria-pressed','true');raf=requestAnimationFrame(tick);};
+ s.oninput=()=>{stop();u=+s.value;draw();};for(const k of ['kernel','size'])$(k).onchange=draw;draw();
+}
 function setupFusionBoundary(){
  const host=E('fb-player'),fold=E('fb-detail'),G=k=>E('fb-'+k);
  host.innerHTML=`<style>#fb-player{padding:12px;scroll-margin-top:68px}#fb-player h3{margin:0}
@@ -11499,6 +11574,7 @@ function setupCnnStack(){
     '<p class="stack-note">青绿色框是理论感受野：网络结构允许读取的位置。实际影响只可能沿池化选中的位置、激活的 ReLU 和非零权重传播；不是框里的格子都参与同一个输出。</p></section>'+
     '<details class="stack-code" id="wq-detail"><summary>部署实验 · INT8 权重：共享尺度和逐通道尺度</summary><section class="epoch-panel" id="wq-player"></section></details>'+
     '<details class="stack-code" id="wst-detail"><summary>卷积核实验 · 给每个权重加同一个数，结果会变吗？</summary><section class="epoch-panel" id="wst-player"></section></details>'+
+    '<details class="stack-code" id="sns-detail"><summary>谱归一化 · 每个窗口增益 ≤1，整层也 ≤1 吗？</summary><section class="epoch-panel" id="sns-player"></section></details>'+
     '<details class="stack-code" id="fb-detail"><summary>层叠实验 · 两层卷积合成一个核，边缘为何会变？</summary><section class="epoch-panel" id="fb-player"></section></details>'+
     '<details class="stack-code" id="az-detail"><summary>部署实验 · 激活量化：为什么不能直接用整数 0 补边？</summary><section class="epoch-panel" id="az-player"></section></details>'+
     '<details class="stack-code" id="do-detail"><summary>进阶 · Dropout 和 Dropout2d 的掩码</summary><section id="do-panel" class="cnn-stack-sheet" aria-labelledby="do-title"></section></details>'+
@@ -11576,6 +11652,7 @@ function setupCnnStack(){
     render:paint,label:i=>stackLayers[reverse?3-i:i].name,interval:1350,onStart:()=>framePlayback(host.querySelector(".cnn-stack-sheet")),onPause:()=>E("stack-packets").replaceChildren()});
   const dropout=setupDropoutGate(),weightQuant=setupWeightQuant(),activationZero=setupActivationZero(),fusionBoundary=setupFusionBoundary();
   setupNNWS();
+  setupNNSpectral();
   setupReceptiveWeights(host);
   E("lens-head").onclick=()=>{timeline.pause();dropout.pause();weightQuant.pause();activationZero.pause();fusionBoundary.pause();setupCnnHead();E("lens-head").focus()};
   E("lens-pool").onclick=()=>{timeline.pause();dropout.pause();weightQuant.pause();activationZero.pause();fusionBoundary.pause();setupPoolGrad();E("lens-pool").focus()};
@@ -21332,6 +21409,7 @@ const nnExperiments=[
  {key:"weight-int8",route:"cnn/stack",root:"cnn-stack",id:"wq-detail",seek:"wq-seek",opts:{size:"wq-size",pos:"wq-pos"},kind:"部署实验",title:"INT8 权重怎样让小卷积核归零",tags:"量化 权重量化 int8 quantization 逐通道 共享尺度 fake quant"},
  {key:"activation-zero-point",route:"cnn/stack",root:"cnn-stack",id:"az-detail",seek:"az-seek",opts:{range:"az-range",pos:"az-pos"},kind:"部署实验",title:"激活量化的零点与卷积补边",tags:"量化 激活量化 零点 补零 zero point padding uint8 quantization 仿射"},
  {key:"ws-shift",route:"cnn/stack",root:"cnn-stack",id:"wst-detail",seek:"wst-seek",opts:{mode:"wst-mode",input:"wst-input",filter:"wst-filter"},kind:"卷积实验",title:"WS：卷积核整体平移，输出为何不变",tags:"weight standardization 权重标准化 卷积核 梯度 标准差"},
+ {key:"spectral-conv",route:"cnn/stack",root:"cnn-stack",id:"sns-detail",seek:"sns-seek",opts:{kernel:"sns-kernel",size:"sns-size"},kind:"卷积实验",title:"卷积谱归一化：单个滑窗不等于整层",tags:"spectral normalization 谱归一化 滑窗 重叠 奇异值"},
  {key:"conv-fusion-boundary",route:"cnn/stack",root:"cnn-stack",id:"fb-detail",seek:"fb-seek",opts:{sample:"fb-sample",pos:"fb-pos"},kind:"部署实验",title:"两层卷积核合并时的边界误差",tags:"卷积核合并 等效核 层间裁切 padding kernel fusion boundary"},
  {key:"lrn-competition",route:"cnn/stack",root:"cnn-stack",id:"lrn-detail",seek:"lrn-seek",open:"lens-pool",opts:{size:"lrn-size",site:"lrn-site",gain:"lrn-gain"},kind:"归一化实验",title:"LRN：相邻通道怎样影响输出？",tags:"LRN local response norm 跨通道 AlexNet 归一化 邻域 平方和"},
  {key:"max-tie-gradient",route:"cnn/stack",root:"cnn-stack",id:"mt-detail",seek:"mt-seek",open:"lens-pool",opts:{mode:"mt-mode",up:"mt-up"},kind:"池化实验",title:"并列最大值：MaxPool2d 与 amax 的反向",tags:"并列 梯度 最大值 最大池化 amax maxpool backward tie"},
