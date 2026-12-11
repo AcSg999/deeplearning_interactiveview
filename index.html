@@ -12090,6 +12090,146 @@ print(y[0, :, *site], x.grad[0, :, *site])`;
  play.onclick=()=>{if(raf){stop();return;}if(matchMedia('(prefers-reduced-motion: reduce)').matches){now=100;draw();stop();return;}if(now>=100)now=0;play.textContent='暂停';play.setAttribute('aria-pressed','true');raf=requestAnimationFrame(tick);};
  seek.oninput=()=>{stop();now=+seek.value;draw();};$('cell').onchange=$('scale').onchange=draw;draw();
 }
+const mvX=[[.51,.12,.2,.71,.42,-.22,.09,.50,.60],[-.19,.61,.02,.15,-.56,.31,.44,-.1,.69]];
+const mvA=[[.8,.3],[-.3,.6],[.4,-.7],[.9,.4]],mvB=[[.62,-.3,.28,.51],[-.35,.48,.61,-.32]];
+const mvK=[[.09,.12,.06,.18,.89,.10,.07,.11,.05],[.09,-.06,.10,.04,.64,.14,.09,.08,-.06],[.05,.20,.03,.07,.81,.16,-.03,.14,.12],[.12,.18,.09,.12,.72,.09,.02,-.04,.06]];
+const mvU=[.67,-.31,.55,.61],mvV=[.92,-.78,.71,1.06],mvUp=[1,-.4];
+const mvDot=(a,b)=>a.reduce((s,x,j)=>s+x*b[j],0);
+const mvGate=x=>Math.max(0,Math.min(1,(x+3)/6));
+const mvAct=x=>x*mvGate(x);
+const mvSlope=x=>x< -3?0:x>3?1:.5+x/3;
+function nnMobileV3(X,stride=1,se=true){
+ const size=Math.ceil(3/stride),N=size*size,mean=a=>a.reduce((s,x)=>s+x,0)/a.length;
+ const e=mvA.map(a=>X[0].map((_,p)=>mvDot(a,X.map(c=>c[p]))));
+ const h=e.map(a=>a.map(mvAct));
+ const footprint=Array.from({length:N},(_,p)=>Array.from({length:9},(_,j)=>{
+  const row=Math.floor(p/size)*stride+Math.floor(j/3)-1,col=p%size*stride+j%3-1;
+  return row<0||row>=3||col<0||col>=3?-1:row*3+col;
+ }));
+ const d=mvK.map((k,c)=>footprint.map(ids=>ids.reduce((s,x,j)=>s+(x<0?0:k[j]*h[c][x]),0)));
+ const a=d.map(v=>v.map(mvAct)),avg=a.map(mean),s=Math.max(0,mvDot(avg,mvU)+.33),g0=mvV.map(v=>s*v);
+ const g=se?g0.map(mvGate):Array(4).fill(1),z=a.map((v,c)=>v.map(x=>x*g[c]));
+ const skip=stride===1,p=mvB.map(w=>footprint.map((_,i)=>mvDot(w,z.map(c=>c[i]))));
+ const y=p.map((v,c)=>v.map((x,i)=>x+(skip?X[c][i]:0)));
+ const dz=mvB[0].map((_,c)=>mvUp[0]*mvB[0][c]+mvUp[1]*mvB[1][c]);
+ const ds=se&&s>0?mvDot(mvV,g0.map((x,c)=>x> -3&&x<3?a[c][0]*dz[c]/6:0)):0;
+ const da=a.map((v,c)=>v.map((_,i)=>ds*mvU[c]/N+(i===0?dz[c]*g[c]:0)));
+ const dh=h.map(row=>row.map(()=>0));
+ da.forEach((v,c)=>v.forEach((dv,p)=>footprint[p].forEach((i,j)=>{
+  if(i>=0)dh[c][i]+=dv*mvSlope(d[c][p])*mvK[c][j];
+ })));
+ const dx=X.map((v,c)=>v.map((_,i)=>dh.reduce((q,w,j)=>q+w[i]*mvSlope(e[j][i])*mvA[j][c],skip&&i===0?mvUp[c]:0)));
+ return {size,footprint,h,d,a,avg,s,g,z,p,y,skip,dx,da};
+}
+globalThis.NNlabMobileV3=nnMobileV3;
+function setupNNMobileV3(){
+ const host=E('mv3-player'),fold=E('mv3-detail');if(!host||!fold)return;
+ host.innerHTML=`<style>#mv3-player{padding:12px 16px;scroll-margin-top:68px}#mv3-player h3{margin:2px 0 4px}#mv3-board{display:block;width:100%;max-width:950px;margin:8px auto;border:1px solid var(--line);border-radius:4px}#mv3-seek{width:min(70%,500px);accent-color:#527661;vertical-align:middle}#mv3-note{margin:5px 0;min-height:2.7em}#mv3-player details{margin-top:7px}</style>
+ <h3>MobileNetV3：一个远角，怎样改变这里的输出？</h3>
+ <p class="epoch-note">在两张 3×3 特征图中，只改右下角。盯住左上角：逐通道卷积的窗口碰不到远角，SE 却可以通过全图平均改变左上角的通道权重。</p>
+ <div class="epoch-control"><button class="btn" type="button" id="mv3-play" aria-pressed="false">播放整个块</button>
+ <label>步幅 <select id="mv3-stride"><option value="1">1 · 有捷径</option><option value="2">2 · 无捷径</option></select></label>
+ <label>通道门 <select id="mv3-se"><option value="yes">开启 SE</option><option value="no">关闭 SE</option></select></label>
+ <label>右下角 <select id="mv3-far"><option value="0">原值</option><option value="5" selected>C0 加 5</option></select></label></div>
+ <svg id="mv3-board" viewBox="0 0 945 344" role="img" aria-label="两张输入图先扩通道；逐通道卷积、全图池化控制 SE 门；下方展示投影、捷径和远角梯度。"></svg>
+ <label for="mv3-seek">过程 </label><input type="range" id="mv3-seek" min="0" max="100" value="0"><p class="epoch-note" id="mv3-note"></p>
+ <details><summary>用 PyTorch 复现这一块与远角梯度</summary><pre><code id="mv3-code"></code></pre></details>
+ <p class="epoch-note">示例 2→4→2，使用教学权重，省略 BatchNorm；两个卷积后的非线性均为 Hard-Swish。SE 的缩减层用 ReLU，门用 Hard-Sigmoid。投影后不加激活；步幅为 1 且输入输出通道相同才直连。本页只演示一块的前向/反向，不是训练。参考 <a href="https://arxiv.org/abs/1905.02244" target="_blank" rel="noopener">原论文</a>、<a href="https://pytorch.org/blog/torchvision-mobilenet-v3-implementation/" target="_blank" rel="noopener">TorchVision 实现</a>。</p>`;
+ const $=k=>host.querySelector('#mv3-'+k),seek=$('seek'),play=$('play'),svg=$('board');
+ const ink='#372d25',sub='#64584c',olive='#446956',rust='#985536',line='#c3b398',paper='#f8f3e9',cold='#e4ebdd',warm='#f1e2d5';
+ const S=(x,y,s,k=ink,n=13,anchor='start')=>`<text x="${x}" y="${y}" fill="${k}" font-size="${n}" text-anchor="${anchor}">${s}</text>`;
+ const R=(x,y,w,h,c,stroke='none',rr=4)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rr}" fill="${c}" stroke="${stroke}"/>`;
+ const L=(x,y,u,v,c=line,d='')=>`<path d="M${x},${y} L${u},${v}" stroke="${c}" fill="none" ${d}/>`;
+ const nn=x=>x!==0&&Math.abs(x)<.001?x.toExponential(2):x.toFixed(4);
+ const f=x=>x.toFixed(2),vec=a=>a.map(f).join(' / '),inter=(a,b,t)=>a+(b-a)*t;
+ const ease=(t,a,b)=>{const q=Math.min(1,Math.max(0,(t-a)/(b-a)));return q*q*(3-2*q);};
+ let now=0,raf=0,last=0;
+ function draw(){
+  const t=now/100,stride=+$('stride').value,se=$('se').value==='yes',far=+$('far').value;
+  const X=mvX.map(row=>[...row]);X[0][8]+=far;
+  const m=nnMobileV3(X,stride,se),before=nnMobileV3(mvX,stride,se);
+  const close=m.footprint[0],delta=m.y.map((a,c)=>a[0]-before.y[c][0]);
+  seek.value=Math.round(now);seek.setAttribute('aria-valuetext',Math.round(now)+'% · '+(t<.30?'空间卷积':t<.67?'全图门控':t<.85?'线性投影':'反向传播'));
+  let h=R(0,0,945,344,paper)+L(15,206,930,206)+S(19,23,'01 / 本地窗口',olive,15)+S(402,23,'02 / 全图统计与逐通道门',olive,15),moving='';
+  const flow=(id,x,y,u,v,start,end,val,color=olive,arch=0)=>{
+   const q=ease(t,start,end);if(q<=0||q>=1)return;
+   moving+=`<g data-mv3-token="${id}" transform="translate(${inter(x,u,q)} ${inter(y,v,q)+arch*Math.sin(q*Math.PI)})">${R(-19,-9,38,18,color===rust?warm:cold,color)}${S(0,4,val,color,9.6,'middle')}</g>`;
+  };
+  for(let c=0;c<2;c++){
+   const x0=20+c*89,y0=59;h+=S(x0,y0-10,'输入 C'+c,sub,10);
+   for(let i=0;i<9;i++){
+    const x=x0+i%3*23,y=y0+Math.floor(i/3)*23;
+    h+=R(x,y,21,21,i===8&&c===0?warm:close.includes(i)?cold:paper,i===8&&c===0?rust:line,2)
+      +S(x+10.5,y+14,f(X[c][i]),i===8&&c===0?rust:ink,8.7,'middle');
+   }
+  }
+  h+=L(177,91,191,91)+R(192,65,70,55,cold,line)+S(201,83,'1×1 升维',olive,11)+S(201,105,'2→4 通道',ink,11)
+   +L(262,91,277,91)+R(278,56,106,84,cold,line)+S(286,75,'DW 3×3',olive,11)
+   +S(286,93,'各自卷积',ink,12)+S(286,115,'步幅 '+stride+' → '+m.size+'×'+m.size,sub,10)
+   +S(20,153,'绿框内：左上窗口接触到的输入格。',sub,11)+S(20,174,'红框：右下角在窗口之外。',rust,11);
+  flow('local',53.5,92.5,319,106,.07,.24,f(X[0][4]),olive,-19);
+  for(let c=0;c<4;c++){
+   const y=61+c*30;
+   h+=S(403,y+4,'C'+c,olive,11)+L(425,y,497,y)+L(684,y,745,y)
+    +R(505,y-10,46,20,cold,line)+R(633,y-10,46,20,warm,line)
+    +R(750,y-10,61,20,cold,line)
+    +S(528,y+4,t>=.48&&se?f(m.avg[c]):'·',ink,10,'middle')
+    +S(656,y+4,t>=.65?f(m.g[c]):'·',rust,10,'middle')
+    +S(780,y+4,t>=.73?f(m.z[c][0]):'·',ink,10,'middle');
+   for(let i=0;i<m.size*m.size;i++){
+    const u=441+(i%m.size)*13,v=y-13+Math.floor(i/m.size)*9;
+    const tone=m.a[c][i]>.3?'#a5bea6':m.a[c][i]>.15?'#c1d1b8':'#e8ebde';
+    h+=R(u,v,11,8,t>=.27?tone:paper,i===0?rust:line,1);
+    if(se){
+     const a1=.29+(i%3)*.025+c*.005;
+     flow('pool-'+c+'-'+i,u+5.5,v+4,526,y,a1,.48,f(m.a[c][i]),olive,((i%3)-1)*9);
+    }
+   }
+   if(se){
+    h+=L(552,y,571,107)+L(608,107,631,y,rust);
+    flow('squeeze-'+c,529,y,591,107,.45+c*.008,.535+c*.006,f(m.avg[c]*mvU[c]),olive,-3);
+    flow('gate-'+c,591,107,656,y,.535+c*.011,.65+c*.007,f(m.g[c]),rust,-4);
+   }
+   flow('product-'+c,660,y,777,y,.63+c*.008,.73+c*.004,f(m.z[c][0]),olive,8);
+  }
+  if(se)h+=R(571,94,37,24,cold,line)+S(589.5,110,t>=.54?f(m.s):'·',ink,10,'middle')+S(588,141,'C4→1',sub,9,'middle');
+  h+=S(428,180,'DW 激活图',sub,10)+S(501,180,'全图平均',sub,10)+S(634,180,'SE 权重',rust,10)+S(750,180,'左上 × 权重',sub,10)
+   +S(834,57,se?'全图→1→4':'全图门旁路',sub,10)+S(834,76,se?'ReLU → HSig':'每通道 ×1',sub,10);
+  h+=S(19,229,'03 / 线性投影与输出',olive,15)+S(483,229,'04 / 只对左上输出反传',rust,15);
+  const card=(x,w,title,value,color=olive)=>R(x,243,w,53,color===rust?warm:cold,line)+S(x+8,261,title,color,10.5)+S(x+8,281,value,ink,13);
+  h+=card(20,126,'1×1 · C4→C2',t>=.79?vec(m.p.map(x=>x[0])):'…')
+    +card(156,132,m.skip?'捷径 · 原输入':'步幅 2 · 无捷径',m.skip?vec(X.map(c=>c[0])):'—')
+    +card(301,159,'左上输出 · C2',t>=.83?vec(m.y.map(x=>x[0])):'…')
+    +card(483,202,'右下 C0 的 ∂L/∂x',t>=.98?nn(m.dx[0][8]):'…',rust)
+    +card(696,228,'改动远角后的 Δy[0,0]',t>=.83?delta.map(nn).join(' / '):'…',rust)
+    +S(21,324,'形状：2×3×3 → 4×3×3 → 4×'+m.size+'×'+m.size+' → 2×'+m.size+'×'+m.size,sub,13)
+    +S(483,324,'反传标量 L = y₀[0,0] − 0.4·y₁[0,0]',sub,12);
+  flow('projection',779,149,82,272,.73,.83,vec(m.p.map(x=>x[0])),olive,41);
+  if(m.skip)flow('shortcut',209,275,369,275,.70,.83,f(X[0][0]),olive,-14);
+  if(se)flow('gradient',596,278,77,112,.84,.98,nn(m.dx[0][8]),rust,21);
+  svg.innerHTML=h+moving;
+  $('note').textContent=t<.28?'局部路径：DW 只看 3×3 窗口，每个通道各算一次。':t<.66?(se?'全局路径：每张 DW 特征图的所有位置取平均，缩减后生成四个门。':'关闭 SE 后，远角没有全局路径。'):t<.84?'门作用在所有空间位置，包括远角触及不到的左上。随后线性投影回两个通道。':se?'远角梯度来自 SE；不是卷积窗口变大。把 SE 关掉，同一像素的 Δy 和梯度都归零。':'SE 已关闭：远角变化不影响左上，两者的梯度为零。';
+  $('code').textContent=`import torch
+import torch.nn.functional as F
+x = torch.tensor(${JSON.stringify(X)}, dtype=torch.float64).reshape(1,2,3,3).requires_grad_()
+A, B = x.new_tensor(${JSON.stringify(mvA)}), x.new_tensor(${JSON.stringify(mvB)})
+k = x.new_tensor(${JSON.stringify(mvK)}).reshape(4,1,3,3)
+h = F.hardswish(F.conv2d(x, A[:,:,None,None]))
+a = F.hardswish(F.conv2d(h, k, stride=${stride}, padding=1, groups=4))
+u, v = x.new_tensor(${JSON.stringify(mvU)}), x.new_tensor(${JSON.stringify(mvV)})
+s = F.relu((a.mean((2,3)) * u).sum() + .33)
+g = F.hardsigmoid(s*v) if ${se?'True':'False'} else x.new_ones(4)
+y = F.conv2d(a*g[None,:,None,None], B[:,:,None,None])
+if ${stride} == 1:
+    y = y + x
+(y[0,:,0,0]*x.new_tensor([1.,-.4])).sum().backward()
+print(y[0,:,0,0], x.grad[0,0,2,2])`;
+ }
+ function stop(){cancelAnimationFrame(raf);raf=0;last=0;play.setAttribute('aria-pressed','false');play.textContent=now>=100?'重播':'播放整个块';}
+ function tick(t){if(!host.isConnected||!fold.open){stop();return;}now=Math.min(100,now+(last?Math.min(65,t-last):0)/60);last=t;draw();if(now<100)raf=requestAnimationFrame(tick);else stop();}
+ play.onclick=()=>{if(raf){stop();return;}if(matchMedia('(prefers-reduced-motion: reduce)').matches){now=100;draw();stop();return;}if(now>=100)now=0;play.setAttribute('aria-pressed','true');play.textContent='暂停';raf=requestAnimationFrame(tick);};
+ seek.oninput=()=>{stop();now=+seek.value;draw();};['stride','se','far'].forEach(k=>$(k).onchange=draw);draw();
+}
 function setupFusionBoundary(){
  const host=E('fb-player'),fold=E('fb-detail'),G=k=>E('fb-'+k);
  host.innerHTML=`<style>#fb-player{padding:12px;scroll-margin-top:68px}#fb-player h3{margin:0}
@@ -12171,6 +12311,7 @@ function setupCnnStack(){
     '<details class="stack-code" id="wq-detail"><summary>部署实验 · INT8 权重：共享尺度和逐通道尺度</summary><section class="epoch-panel" id="wq-player"></section></details>'+
     '<details class="stack-code" id="wst-detail"><summary>卷积核实验 · 给每个权重加同一个数，结果会变吗？</summary><section class="epoch-panel" id="wst-player"></section></details>'+
     '<details class="stack-code" id="cxb-detail"><summary>结构进阶 · ConvNeXt：从逐通道卷积到残差相加</summary><section class="epoch-panel" id="cxb-player"></section></details>'+
+    '<details class="stack-code" id="mv3-detail"><summary>结构进阶 · MobileNetV3：远角像素如何改变通道门控</summary><section class="epoch-panel" id="mv3-player"></section></details>'+
     '<details class="stack-code" id="wnd-detail"><summary>权重实验 · Weight Norm：长度和方向如何分开更新？</summary><section class="epoch-panel" id="wnd-player"></section></details>'+
     '<details class="stack-code" id="glu-detail"><summary>门控实验 · GLU：四通道如何拆成内容与门？</summary><section class="epoch-panel" id="glu-player"></section></details>'+
     '<details class="stack-code" id="gmp-detail"><summary>池化实验 · GeM：平均到最大怎样连续过渡？</summary><section class="epoch-panel" id="gmp-player"></section></details>'+
@@ -12256,6 +12397,7 @@ function setupCnnStack(){
   const dropout=setupDropoutGate(),weightQuant=setupWeightQuant(),activationZero=setupActivationZero(),fusionBoundary=setupFusionBoundary();
   setupNNWS();
   setupNNConvNeXtBlock();
+  setupNNMobileV3();
   setupNNWeightDirection();
   setupNNGatedSplit();
   setupNNGeMPool();
@@ -22020,6 +22162,7 @@ const nnExperiments=[
  {key:"activation-zero-point",route:"cnn/stack",root:"cnn-stack",id:"az-detail",seek:"az-seek",opts:{range:"az-range",pos:"az-pos"},kind:"部署实验",title:"激活量化的零点与卷积补边",tags:"量化 激活量化 零点 补零 zero point padding uint8 quantization 仿射"},
  {key:"ws-shift",route:"cnn/stack",root:"cnn-stack",id:"wst-detail",seek:"wst-seek",opts:{mode:"wst-mode",input:"wst-input",filter:"wst-filter"},kind:"卷积实验",title:"WS：卷积核整体平移，输出为何不变",tags:"weight standardization 权重标准化 卷积核 梯度 标准差"},
  {key:"convnext-block",route:"cnn/stack",root:"cnn-stack",id:"cxb-detail",seek:"cxb-seek",opts:{scale:"cxb-scale",cell:"cxb-cell"},kind:"整网结构",title:"ConvNeXt 残差块：空间卷积与通道混合",tags:"ConvNeXt depthwise LayerNorm GELU LayerScale 空间 通道 残差"},
+ {key:"mobilenet-v3",route:"cnn/stack",root:"cnn-stack",id:"mv3-detail",seek:"mv3-seek",opts:{stride:"mv3-stride",se:"mv3-se",far:"mv3-far"},kind:"整网结构",title:"MobileNetV3 倒残差与全图门控",tags:"MobileNetV3 SE hardswish depthwise stride 逐通道 门控 倒残差"},
  {key:"weight-direction",route:"cnn/stack",root:"cnn-stack",id:"wnd-detail",seek:"wnd-seek",opts:{scale:"wnd-scale",source:"wnd-source"},kind:"权重实验",title:"Weight Norm：长度支路与切向梯度",tags:"weight normalization weight_norm 重参数化 长度 方向 径向 切向 投影"},
  {key:"gated-split",route:"cnn/stack",root:"cnn-stack",id:"glu-detail",seek:"glu-seek",opts:{kind:"glu-kind",gate:"glu-gate"},kind:"门控实验",title:"GLU 与 SwiGLU：拆分、配对和两条梯度",tags:"GLU SwiGLU gated linear SiLU sigmoid 门控 通道 切分 饱和"},
  {key:"gem-pool",route:"cnn/stack",root:"cnn-stack",id:"gmp-detail",seek:"gmp-seek",opts:{power:"gmp-p",tie:"gmp-tie"},kind:"池化实验",title:"GeM 池化：从四格平分到最大值独占",tags:"GeM pooling pooling generalized mean 平均 最大 并列 反传 指数 池化"},
