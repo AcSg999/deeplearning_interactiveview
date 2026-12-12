@@ -1977,6 +1977,11 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .nn-guide h2{margin:4px 0 0;font-size:clamp(1rem,1.6vw,1.32rem);line-height:1.35}
 .nn-guide p,.nn-guide-topic-note{margin:0 0 4px;color:var(--ink-2);font-size:.83rem;line-height:1.5}
 .nn-guide a{font-size:.83rem;font-weight:700;color:var(--accent)}
+.nn-lenet-comp ol{list-style:none;margin:8px 0;padding:0}
+.nn-lenet-comp li{padding:7px 0;border-top:1px solid var(--line)}
+.nn-lenet-comp li b{font-size:.82rem}
+.nn-lenet-comp li div{display:flex;flex-wrap:wrap;gap:4px 14px}
+.nn-lenet-comp li a{text-decoration:underline;text-underline-offset:.2em}
 .nn-guide-fold{padding:8px 13px;margin:7px 0 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
 .nn-guide-fold > summary{padding:3px 0;cursor:pointer;font-size:.91rem;font-weight:730}
 .nn-guide-fold > summary > small{margin-inline-start:10px;color:var(--ink-2);font-weight:500}
@@ -26296,6 +26301,32 @@ function nnLabFold(title,detail){
 function nnLabReveal(node){
   for(let p=node?.parentElement;p;p=p.parentElement)if(p.matches("details.nn-guide-fold"))p.open=true;
 }
+const nnLeNetComparisons=[
+ ["01 · C3 的接线","固定 C3 的第 1 张输出图和同一个输入格改变量 +0.25，只换 S2 通道。对照 Δ，找出不接线时为什么是零。","lenet-c3",[
+   ["S2 第 1 通道：已接",{at:2,out:0,src:0}],["S2 第 5 通道：未接",{at:2,out:0,src:4}]]],
+ ["02 · C5 的滑窗","固定 5×5 核和第 16 个输入通道，把 S4 的高宽从 5 改到 6。对照输出是 1 格还是 4 格，核参数不变。","lenet-c5",[
+   ["5×5 输入：单窗口",{at:0,size:5,channel:15,back:"weight"}],["6×6 输入：四个窗口",{at:0,size:6,channel:15,back:"weight"}]]],
+ ["03 · C1 的更新","同样的初值、样本 A 和第 1 轮更新。对照 C1 权重首项，再继续播放后续四轮；冻结 C1 不等于冻结整网。","lenet-five",[
+   ["更新 C1",{at:39,lane:0,sample:0,layer:0}],["冻结 C1",{at:39,lane:1,sample:0,layer:0}]]],
+];
+function nnLabMountLeNetComparisons(right,next){
+ const section=document.createElement("details");section.className="nn-lenet-comp nn-guide-check";
+ section.append(nnLabText("summary","三个对照：接线 → 滑窗 → 更新"));
+ const list=document.createElement("ol");
+ for(const [title,prompt,key,pairs] of nnLeNetComparisons){
+  const q=nnExperiments.find(q=>q.route==="cnn/lenet"&&q.key===key);
+  if(!q)continue;
+  const item=document.createElement("li");item.append(nnLabText("b",title),nnLabText("p",prompt));
+  const links=document.createElement("div");
+  for(const [label,values] of pairs){
+   const a=nnLabText("a",label);a.href=nnLabPath(q)+"?"+new URLSearchParams(values).toString();
+   a.onclick=ev=>{if(location.hash===a.hash&&!ev.ctrlKey&&!ev.altKey&&!ev.shiftKey&&!ev.metaKey){ev.preventDefault();openNNLab(nnLabEntry(a.hash));}};
+   links.append(a);
+  }
+  item.append(links);list.append(item);
+ }
+ section.append(list);right.insertBefore(section,next);
+}
 function mountNNLabReadingRoute(key){
   const spec=nnLabReadingRoutes[key],root=spec&&E(spec.root);
   if(!root||root.querySelector(":scope > .nn-guide"))return;
@@ -26313,6 +26344,7 @@ function mountNNLabReadingRoute(key){
     check.append(nnLabText("summary","自测："+spec.check),nnLabText("p",spec.answer));
     right.insertBefore(check,next);
   }
+  if(key==="cnn/lenet")nnLabMountLeNetComparisons(right,next);
   if(spec.required){
     const main=nnLabText("h2","主线下一步","nn-guide-hub-title nn-guide-step");
     const cards=spec.required.map(id=>root.querySelector("#"+id)).filter(Boolean);
