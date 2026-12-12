@@ -15265,6 +15265,106 @@ for mode in ("mean", "dfl"):
  update();
 }
 
+function traceLoRAZero(which=0,alternative=0){
+ const W=[[.25,-.15],[.12,.45]],cases=[[[.9,.5],[.6,-.35]],[[-.45,.8],[.55,.65]],[[-.7,-.5],[.8,-.3]]];
+ const [Bt,At]=cases[which],eta=.72,delta=Bt.map(b=>At.map(a=>a*b)),Y=W.map((r,i)=>r.map((v,j)=>v+delta[i][j]));
+ const base=[.62,-.25],swapped=[-.32,.57];
+ const all=[{a:base,b:[0,0]}, alternative===0?{a:[0,0],b:[0,0]}:alternative===1?{a:[0,0],b:swapped}:{a:base,b:swapped}];
+ const rows=all.map(({a,b})=>Array.from({length:6},()=>{
+  const BA=b.map(v=>a.map(x=>x*v)),out=W.map((r,i)=>r.map((v,j)=>v+BA[i][j]));
+  const err=out.map((r,i)=>r.map((v,j)=>v-Y[i][j])),loss=.5*err.flat().reduce((s,v)=>s+v*v,0);
+  const ga=a.map((_,j)=>b.reduce((s,v,i)=>s+v*err[i][j],0)),gb=b.map((_,i)=>a.reduce((s,v,j)=>s+v*err[i][j],0));
+  const rec={a,b,BA,out,ga,gb,loss};
+  a=a.map((v,j)=>v-eta*ga[j]);b=b.map((v,j)=>v-eta*gb[j]);
+  return rec;
+ }));
+ return {W,delta,Y,eta,which,alternative,all,rows};
+}
+globalThis.NNlabLoRAZero=traceLoRAZero;
+function setupLoRAZero(){
+ const h=E('lrz-player'),fold=E('lrz-detail');if(!h||!fold)return;fold.style.scrollMarginTop='65px';
+ h.innerHTML=`<header class="stack-head"><div><span class="micro">LINEAR ADAPTER / RANK-ONE UPDATE</span><h3>LoRA 从零改动出发，为什么还能学？</h3></div><span class="phase-tag" id="lrz-stage"></span></header>
+ <div class="epoch-control"><label>目标 <select id="lrz-ratio"><option value="0">任务 1</option><option value="1">任务 2</option><option value="2">任务 3</option></select></label><label>右侧初始化 <select id="lrz-mode"><option value="0">A 和 B 都为零</option><option value="1">A = 0，B 非零</option><option value="2">A 和 B 都非零</option></select></label><span>冻结原矩阵 W · 只训练 A、B</span></div>
+ <svg id="lrz-board" viewBox="0 0 880 350" role="img" aria-label="两个秩一适配器的矩阵、梯度和五次更新对照" style="display:block;width:100%;max-width:880px;margin:8px auto;border:1px solid var(--line);border-radius:6px"><g id="lrz-art"></g><g id="lrz-motion" aria-hidden="true"></g></svg>
+ <div class="stack-transport"><button id="lrz-prev">上一步</button><button id="lrz-play" class="primary">连续播放</button><button id="lrz-next">下一步</button><label for="lrz-seek">进度</label><input id="lrz-seek" type="range" min="0" max="6" step=".001" value="0"></div>
+ <p class="epoch-note" id="lrz-note"></p><details><summary>PyTorch 示例 · 冻结 W，用 autograd 验证 A 和 B</summary><pre><code id="lrz-code"></code></pre></details>
+ <p class="epoch-note">采用两条基向量为一个完整批次、无偏置、秩 1，且 α/r = 1；每轮一次 SGD。原论文把 A 随机初始化、B 置零，这里用固定非零向量方便复算。<a href="https://arxiv.org/abs/2106.09685">LoRA 原论文 §4.1</a></p>`;
+ const $=k=>E('lrz-'+k),ink='#392a23',weak='#65544b',line='#ccbaa9',A='#457571',B='#a45841';
+ const F=x=>Math.abs(x)<.0005?'0':x.toFixed(3);
+ const T=(x,y,v,s=12,c=ink,a='start')=>`<text x="${x}" y="${y}" font-size="${s}" fill="${c}" text-anchor="${a}">${v}</text>`;
+ const R=(x,y,w,h,c,e='none',r=0)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${c}" stroke="${e}"/>`;
+ $('motion').innerHTML=Array.from({length:2},(_,k)=>`<g>${Array.from({length:4},(_,i)=>`<g data-lrz="${k}-${i}"><rect x="-24" y="-9" width="48" height="18" rx="3" fill="${i<2?A:B}"/><text y="4" text-anchor="middle" font-size="10" fill="#fff"></text></g>`).join('')}</g>`).join('');
+ const nodes=Array.from($('motion').children,v=>Array.from(v.children));
+ const rm=matchMedia('(prefers-reduced-motion: reduce)');let d,p=0,run=0,t0=null,start=0;
+ function draw(f){
+  $('seek').value=p=f;
+  const n=Math.min(5,Math.max(0,Math.floor(f-1+1e-8))),t=Math.max(0,Math.min(1,f-1-n));
+  const v=Math.max(0,Math.min(1,t*1.64-.17)),u=v*v*(3-2*v),j=n+(t>0&&v===1?1:0);
+  const matrix=(x,y,M,fill)=>M.map((r,i)=>r.map((val,j)=>R(x+j*48,y+i*21,45,19,fill,line,2)+T(x+j*48+22,y+i*21+13,F(val),10,ink,'middle')).join('')).join('');
+  let s=R(0,0,880,350,'#f6ebdd')+R(18,10,844,68,'#fdf7ed',line,4);
+  s+=T(33,36,'原线性层不动',15)+T(33,58,'输出 = (W + BA)x',11,weak)+T(245,34,'冻结矩阵 W',12)+matrix(333,21,d.W,'#ece7dd')
+    +T(501,34,'该任务需要的改动 ΔW*',12)+matrix(677,21,d.delta,'#f5e0d4');
+  for(let k=0;k<2;k++){
+   const left=k?452:18, r=d.rows[k][n],next=d.rows[k][Math.min(n+1,5)],now=d.rows[k][j],lerp=(x,y)=>x+(y-x)*u;
+   const a=r.a.map((x,i)=>lerp(x,next.a[i])),b=r.b.map((x,i)=>lerp(x,next.b[i]));
+   const name=k?['A = 0，B = 0','A = 0，B 非零','A、B 都非零'][d.alternative]:'A 非零，B = 0';
+   s+=R(left,88,410,247,'#fdf7ed',line,4)+T(left+15,113,name,15);
+   s+=T(left+18,144,'梯度',11,weak)+T(left+113,144,'更新中的因子',11,weak)+T(left+293,144,'实际改动 BA',11,weak);
+   for(let i=0;i<4;i++){
+    const ca=i<2,grad=[...r.ga,...r.gb][i],y=167+i*35,x0=left+123,x1=left+209,g=nodes[k][i];
+    const tone=ca?A:B,par=(ca?'A':'B')+((i%2)+1);
+    s+=T(left+22,y+4,par,11,tone)+T(left+91,y+4,F(grad),10,tone,'end');
+    s+=`<path d="M${left+102} ${y}h63" stroke="${line}" fill="none"/>`;
+    const d1=ca?a[i]:b[i-2];g.setAttribute('transform',`translate(${x0+(x1-x0)*u} ${y})`);
+    g.setAttribute('visibility',Math.abs(grad)>1e-8&&v>0&&v<1?'visible':'hidden');
+    g.lastElementChild.textContent=F(-d.eta*grad);
+    s+=R(x1-30,y-10,60,20,ca?'#e5eeea':'#f5e3d8',line,3)+T(x1,y+4,F(d1),12,tone,'middle');
+   }
+   s+=matrix(left+289,157,b.map(x=>a.map(y=>x*y)),'#f1e4d6');
+   s+=T(left+287,222,`轮 ${j}：损失 ${F(now.loss)}`,11)
+     +T(left+286,246,`‖∇A‖ ${F(Math.hypot(...now.ga))}`,10,A)+T(left+286,267,`‖∇B‖ ${F(Math.hypot(...now.gb))}`,10,B);
+   s+=T(left+21,320,k===1&&d.alternative===0?'两边初始都是 0，就没有任何一边先变。':'飞过来的数字是更新量 −η × 梯度，不是梯度本身。',10,weak);
+  }
+  const notes=f<1?(d.alternative===2?'右侧 A 和 B 都非零时，BA 起点就可能改变原模型输出。':'两边起初 BA 都是 0、输出相同。梯度不同，因为它取决于另一侧的因子。'):f>=6?(d.alternative===0?'左边 B 首轮先动，之后 A 才有梯度；右边始终不动。两边都是零并不等于安全初始化。':'同一任务，初始化不同会改变哪一侧先学；别把五轮迷你实验当成效果排名。'):'梯度和损失以整轮采样为准；因子和 BA 的中间状态只用于显示参数怎样移动。';
+  $('art').innerHTML=s;$('stage').textContent=f<1?'初始化':`更新 ${n} / 5`;$('note').textContent=notes;
+ }
+ function stop(){if(run)cancelAnimationFrame(run);run=0;t0=null;$('play').textContent=p>=6?'重播':'连续播放';}
+ function tick(t){if(t0===null)t0=t;draw(Math.min(6,start+(t-t0)/1100));if(p>=6)stop();else run=requestAnimationFrame(tick);}
+ function update(){
+  d=traceLoRAZero(+$('ratio').value,+$('mode').value);
+  $('code').textContent=`import torch
+W = torch.tensor(${JSON.stringify(d.W)}, dtype=torch.float64)
+Y = torch.tensor(${JSON.stringify(d.Y)}, dtype=W.dtype)
+X = torch.eye(2, dtype=W.dtype)  # 两条基向量
+inits = ${JSON.stringify(d.all)}
+records = []
+for init in inits:
+    A = W.new_tensor(init["a"]).reshape(1, 2).requires_grad_()
+    B = W.new_tensor(init["b"]).reshape(2, 1).requires_grad_()
+    track = []
+    for step in range(6):
+        BA = B @ A
+        out = (W + BA) @ X
+        loss = 0.5 * (out - Y).square().sum()
+        ga, gb = torch.autograd.grad(loss, (A, B))
+        track.append((A.flatten().tolist(), B.flatten().tolist(),
+                      BA.tolist(), out.tolist(), ga.flatten().tolist(),
+                      gb.flatten().tolist(), loss.item()))
+        if step < 5:
+            A = (A - ${d.eta} * ga).detach().requires_grad_()
+            B = (B - ${d.eta} * gb).detach().requires_grad_()
+    records.append(track)
+    print(track)`;
+  draw(0);
+ }
+ $('play').onclick=()=>{if(run){stop();return;}if(rm.matches){draw(6);stop();return;}if(p>=6)draw(0);start=p;$('play').textContent='暂停';run=requestAnimationFrame(tick);};
+ $('prev').onclick=()=>{stop();draw(Math.max(0,Math.ceil(p-1e-6)-1));stop();};
+ $('next').onclick=()=>{stop();draw(Math.min(6,Math.floor(p+1e-6)+1));stop();};
+ $('seek').oninput=()=>{stop();draw(+$('seek').value);stop();};
+ for(const n of ['ratio','mode'])$(n).onchange=()=>{stop();update();stop();};
+ update();
+}
+
 function setupCnnStack(){
   const host=E("cnn-stack");
   host.innerHTML=stackLenses("stack")+'<section class="cnn-stack-sheet" aria-labelledby="stack-title"><header class="stack-head">'+
@@ -15300,6 +15400,7 @@ function setupCnnStack(){
     '<details class="stack-code" id="asc-detail"><summary>整网进阶 · 注意力缩放：为什么除以 √d？</summary><section class="epoch-panel" id="asc-player"></section></details>'+
     '<details class="stack-code" id="gix-detail"><summary>整网进阶 · 边框不相交时，梯度从哪来？</summary><section class="epoch-panel" id="gix-player"></section></details>'+
     '<details class="stack-code" id="dfb-detail"><summary>整网进阶 · 边框距离：坐标对了，分布就对了吗？</summary><section class="epoch-panel" id="dfb-player"></section></details>'+
+    '<details class="stack-code" id="lrz-detail"><summary>整网进阶 · LoRA：为什么只把一侧初始化为零？</summary><section class="epoch-panel" id="lrz-player"></section></details>'+
     '<details class="stack-code" id="fpn-detail"><summary>结构进阶 · FPN：从粗到细传递的特征金字塔</summary><section class="epoch-panel" id="fpn-player"></section></details>'+
     '<details class="stack-code" id="wnd-detail"><summary>权重实验 · Weight Norm：长度和方向如何分开更新？</summary><section class="epoch-panel" id="wnd-player"></section></details>'+
     '<details class="stack-code" id="glu-detail"><summary>门控实验 · GLU：四通道如何拆成内容与门？</summary><section class="epoch-panel" id="glu-player"></section></details>'+
@@ -15398,6 +15499,7 @@ function setupCnnStack(){
   setupNNGeMPool();
   setupNNFocalGradient();
   setupNNTemp();
+  setupLoRAZero();
   setupDFLTrace();
   setupGIoUTrace();
   setupAttnScale();
@@ -25721,6 +25823,7 @@ addEventListener("resize",()=>{uiMotion.get("chapter-indicator")?.cancel();chapt
 // Stable IDs are independent of duplicate legacy DOM IDs and display text.
 // Each lab declares only parameters that can be restored without executing code.
 const nnExperiments=[
+ {key:"lora-zero",route:"cnn/stack",root:"cnn-stack",id:"lrz-detail",seek:"lrz-seek",opts:{ratio:"lrz-ratio",mode:"lrz-mode"},kind:"整网结构",title:"LoRA 的两侧梯度与零初始化",tags:"LoRA low rank adapter 初始化 冻结 梯度"},
  {key:"dfl-distance",route:"cnn/stack",root:"cnn-stack",id:"dfb-detail",seek:"dfb-seek",opts:{ratio:"dfb-ratio",mode:"dfb-mode"},kind:"整网结构",title:"DFL：用相邻格学习连续距离",tags:"DFL GFL 分布焦点损失 软标签 边框 距离"},
  {key:"giou-gap",route:"cnn/stack",root:"cnn-stack",id:"gix-detail",seek:"gix-seek",opts:{ratio:"gix-ratio",mode:"gix-mode"},kind:"整网结构",title:"GIoU：不相交的框怎么靠近？",tags:"DETR IoU GIoU 检测框 梯度 相交"},
  {key:"attention-scale",route:"cnn/stack",root:"cnn-stack",id:"asc-detail",seek:"asc-seek",opts:{ratio:"asc-ratio",mode:"asc-mode",tile:"asc-tile"},kind:"整网结构",title:"注意力缩放：维度和得分间距",tags:"SDPA scaled dot product sqrt 注意力 缩放 饱和"},
