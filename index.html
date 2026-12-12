@@ -2065,6 +2065,9 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .nn-find input,.nn-find select{width:100%;box-sizing:border-box;min-height:34px;padding:5px 8px;border:1px solid var(--line);border-radius:4px;background:var(--surface);color:var(--ink);font:inherit}
 .nn-find :is(input,select):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .nn-find output{grid-column:1/-1;margin:0;color:var(--ink-2);font-size:.73rem}
+.nn-lesson-frame-fold{margin-top:8px;border-top:1px solid var(--line);padding:7px 0 4px;font-size:.78rem;color:var(--ink-2)}
+.nn-lesson-frame-fold>summary{cursor:pointer}
+#group-player,#conv-epoch-panel{scroll-margin-top:64px}
 .nn-find-empty{margin:12px 24px;color:var(--ink-2);font-size:.82rem}
 .lab-index-list a{min-width:0}
 .lab-index-list a small{text-align:right}
@@ -9389,14 +9392,18 @@ function setupShuffleLab(host){
       "y = F.conv2d(b,x.new_ones(2,2,1,1),groups=2)\nprint(a.flatten(), b.flatten(), y.flatten())";
   }
   E("cs-mode").onchange=E("cs-delta").onchange=choose;
-  E("cs-back").onclick=()=>{t.pause();setupGroupLab();E("group-shuffle").focus()};
+  E("cs-back").onclick=()=>{t.pause();setupGroupLab();restoreGroupIndex();E("group-shuffle").focus()};
   choose();
 }
 
+function restoreGroupIndex(){
+  mountNNLabReadingRoute("cnn/groups");mountNNLabCnnPath("cnn","groups");
+  bindNNLabTools(nnExperiments.filter(q=>q.route==="cnn/groups"));
+}
 function setupGroupLab(){
   const host=E("cnn-group");
   host.innerHTML='<section id="group-player" class="pad-sheet" aria-labelledby="group-title">'+
-    '<header class="pad-head"><div><span class="micro">02 / CHANNEL MIXING</span><h2 id="group-title">只改一个输入，哪些输出会变？</h2></div>'+
+    '<header class="pad-head"><div><span class="micro">02 / CHANNEL MIXING</span><h2 id="group-title">只改一个输入，哪些输出会变？</h2><select hidden aria-hidden="true" id="group-count"><option value="1">1</option><option selected value="2">2</option><option value="4">4</option></select></div>'+
     '<div class="group-toggle" role="group" aria-label="卷积分组数"><button data-groups="1">1 · 普通</button><button data-groups="2">2 · 分组</button><button data-groups="4">4 · 逐通道</button><button id="group-depthwise">深度可分卷积 →</button><button id="group-shuffle">通道重排 →</button></div></header>'+
     '<p class="pad-subtitle">固定一个像素、4 个输入和 4 个输出，使用 1 × 1 核。只比较通道间的连接，不移动空间窗口。</p>'+
     '<div class="group-layout"><div class="group-map"><table aria-label="输入到输出的权重矩阵"><caption>输入 → 输出 <span>— 表示未连接，不是权重为零</span></caption>'+
@@ -9453,7 +9460,8 @@ function setupGroupLab(){
     timeline.seek(i);writeSnippet();
   }
   E("group-input").onchange=E("group-delta").oninput=()=>recheck(at);
-  host.querySelectorAll("[data-groups]").forEach(b=>b.onclick=()=>{groups=+b.dataset.groups;recheck(at)});
+  const count=E("group-count");count.onchange=()=>{groups=+count.value;recheck(at)};
+  host.querySelectorAll("[data-groups]").forEach(b=>b.onclick=()=>{count.value=b.dataset.groups;count.onchange()});
   out.querySelectorAll("button").forEach(b=>b.onclick=()=>timeline.seek(+b.dataset.groupOutput));
   E("group-shuffle").onclick=()=>{timeline.pause();setupShuffleLab(host);E("cs-play").focus()};
   E("group-depthwise").onclick=()=>{timeline.pause();setupDepthwiseLab(host);E("dw-play").focus()};
@@ -9649,7 +9657,7 @@ function setupDepthwiseLab(host){
     onStart:()=>{if(E("dw-player").getBoundingClientRect().bottom>innerHeight)framePlayback(E("dw-player"))}});
   E("dw-rank").onclick=()=>{time.pause();setupDepthwiseRank(host);E("dr-play").focus()};
   E("dw-inverted").onclick=()=>{time.pause();setupInvertedMobile(host);E("im-play").focus()};
-  E("dw-back").onclick=()=>{time.pause();setupGroupLab();E("group-depthwise").focus()};
+  E("dw-back").onclick=()=>{time.pause();setupGroupLab();restoreGroupIndex();E("group-depthwise").focus()};
   E("dw-channel").onchange=E("dw-delta").oninput=()=>{
     ch=+E("dw-channel").value;delta=+E("dw-delta").value;read=traceDepthwise(ch,delta);
     time.seek(i);snippet();
@@ -17923,7 +17931,7 @@ function setupConvEpochs(wrap){
     '<p class="epoch-intro">每轮依次看 A、B 两张 5×5 图。一个 3×3 卷积核在每张图的九个窗口间共享。每图计算梯度后做一次 SGD，轮末只评估。</p>'+
     '<div class="epoch-body conv-epoch-body"><figure><figcaption>训练集平均损失 · 轮末评估</figcaption><div id="conv-epoch-chart"></div></figure>'+
     '<div class="epoch-readout"><p class="micro" id="conv-epoch-counter"></p><strong id="conv-epoch-action"></strong><p id="conv-epoch-explain"></p>'+
-    '<div id="conv-epoch-kernel" class="conv-grid" style="--n:3" role="group" aria-label="选择要跟踪的核权重"></div>'+
+    '<div id="conv-epoch-kernel" class="conv-grid" style="--n:3" role="group" aria-label="选择要跟踪的核权重"></div><select hidden aria-hidden="true" id="conv-epoch-choice"><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option></select>'+
     '<p id="conv-epoch-cell"></p></div></div>'+
     '<div class="epoch-control"><button id="conv-epoch-prev">上一步</button><button id="conv-epoch-play" class="primary">连续播放</button><button id="conv-epoch-next">下一步</button><button id="conv-epoch-reset">回到初始</button>'+timelineMarkup("conv-epoch")+'</div>'+
     '<p class="epoch-note">固定 η = 0.15，无动量。目标由一个固定的教学卷积核生成；这个演示不代表真实图像分类，也没有验证集。</p></section>');
@@ -17962,7 +17970,10 @@ function setupConvEpochs(wrap){
     position:()=>at,end:()=>trace.length-1,render:paint,interval:650,label:i=>{
       const f=trace[i];return f.epoch?"第 "+f.epoch+" 轮，"+(f.phase==="eval"?"轮末评估":f.sample.id+(f.phase==="step"?" 更新":" 求梯度")):"训练前";
     }});
-  kernel.onclick=e=>{const b=e.target.closest("[data-epoch-weight]");if(b){timeline.pause();k=+b.dataset.epochWeight;paint(at)}};
+  const position=E("conv-epoch-choice");position.value=String(k);
+  position.onchange=()=>{timeline.pause();k=+position.value;paint(at)};
+  kernel.onclick=e=>{const b=e.target.closest("[data-epoch-weight]");
+    if(b){position.value=b.dataset.epochWeight;position.onchange();}};
   function view(show){
     activeTimeline?.();
     E("conv-epoch-panel").hidden=!show;
@@ -26372,6 +26383,8 @@ addEventListener("resize",()=>{uiMotion.get("chapter-indicator")?.cancel();chapt
 // Stable IDs are independent of duplicate legacy DOM IDs and display text.
 // Each lab declares only parameters that can be restored without executing code.
 const nnExperiments=[
+ {key:"conv-five",route:"cnn/lab",root:"cnn-lab",id:"conv-epoch-panel",seek:"conv-epoch-seek",open:"conv-view-epochs",focus:"#conv-epoch-panel h3",opts:{weight:"conv-epoch-choice"},kind:"五轮训练",title:"共享核：九个窗口的梯度怎样变成五轮更新？",tags:"CNN 卷积 共享权重 梯度 训练 SGD epoch 初值 学习率"},
+ {key:"group-routing",route:"cnn/groups",root:"cnn-group",id:"group-player",seek:"group-seek",focus:"#group-title",ranges:["delta"],opts:{groups:"group-count",input:"group-input",delta:"group-delta"},kind:"连接对照",title:"普通、分组、逐通道：哪些输出读得到 X₁？",tags:"CNN 卷积 通道 接线 分组 groups depthwise 逐通道 1×1 参数 Δ 梯度"},
  {key:"transition-loss",route:"densenet/transition",root:"densenet-transition",id:"dx-detail",seek:"dx-seek",opts:{axis:"dx-axis",width:"dx-width"},kind:"机制演示",title:"过渡层：差异在哪一步消失？",tags:"DenseNet 过渡层 通道 空间 池化"},
  {key:"lora-rank",route:"cnn/stack",root:"cnn-stack",id:"lrp-detail",seek:"lrp-seek",opts:{ratio:"lrp-ratio",mode:"lrp-mode",probe:"lrp-probe"},kind:"整网结构",title:"LoRA：秩一与秩二的几何差别",tags:"LoRA SVD Eckart Young 低秩 方向"},
  {key:"lora-zero",route:"cnn/stack",root:"cnn-stack",id:"lrz-detail",seek:"lrz-seek",opts:{ratio:"lrz-ratio",mode:"lrz-mode"},kind:"整网结构",title:"LoRA 的两侧梯度与零初始化",tags:"LoRA low rank adapter 初始化 冻结 梯度"},
@@ -26561,7 +26574,13 @@ function bindNNLabTools(items){
       }
       status.textContent="已收藏在本机";paintNNFrames(false);
     };
-    row.append(desc,status,saveLocal,button);card.querySelector("summary").after(row);
+    row.append(desc,status,saveLocal,button);
+    const summary=card.querySelector(":scope > summary");
+    if(summary)summary.after(row);
+    else{
+      const box=document.createElement("details");box.className="nn-lesson-frame-fold";
+      box.append(nnLabText("summary","收藏或分享当前帧"),row);card.append(box);
+    }
     const fallback=document.createElement("label");fallback.textContent="手动复制";
     const field=document.createElement("input");field.readOnly=true;field.setAttribute("aria-label","当前实验帧的链接");fallback.append(field);fallback.hidden=true;row.append(fallback);
     button.onclick=async()=>{
@@ -26754,6 +26773,14 @@ function mountNNLabReadingRoute(key){
     check.append(nnLabText("summary","自测："+spec.check),nnLabText("p",spec.answer));
     right.insertBefore(check,next);
   }
+  if(key==="cnn/groups")nnLabMountComparisons(right,next,key,"对照：同一个输入变化，三种接线",[
+    ["只改分组数","保持 X₁+2、观察 Y₃；判断哪条边存在，不要把「不连接」当成数值为 0。","group-routing",[
+      ["普通 · 1 组",{at:2,groups:1,input:0,delta:2}],["分组 · 2 组",{at:2,groups:2,input:0,delta:2}],["逐通道 · 4 组",{at:2,groups:4,input:0,delta:2}]]]
+  ]);
+  if(key==="cnn/lab")nnLabMountComparisons(right,next,key,"对照：同一个核先算梯度，再写入",[
+    ["固定核的中心格","第 1 轮先对图 A 求梯度、再更新同一份核；五轮后读的是轮末评估，不是第 5 次 SGD。","conv-five",[
+      ["第 1 轮 · A 的梯度",{at:1,weight:4}],["第 1 轮 · A 更新后",{at:2,weight:4}],["第 5 轮 · 轮末评估",{at:25,weight:4}]]]
+  ]);
   if(key==="cnn/lenet")nnLabMountComparisons(right,next,key,"三个对照：接线 → 滑窗 → 更新",nnLeNetComparisons);
   if(key==="cnn/inception")nnLabMountComparisons(right,next,key,"三个对照：通道投影 → 辅助梯度 → 五轮结果",nnInceptionComparisons);
   if(spec.required){
@@ -26901,13 +26928,16 @@ function openNNLab(address){
   const {entry:q,params}=address;
   let nodes=nnLabNodes(q),button=nodes.root?.querySelector("#"+q.open);
   if(button&&button.getAttribute("aria-pressed")!=="true"){nnLabReveal(button);button.click();mountNNLabReadingRoute(q.route);nodes=nnLabNodes(q);}
+  if(q.key==="group-routing"&&nodes.root&&!nodes.card){
+    setupGroupLab();mountNNLabReadingRoute(q.route);mountNNLabCnnPath("cnn","groups");nodes=nnLabNodes(q);
+  }
   const {card,seek,root}=nodes;
   if(!card||!seek)return;
   for(const [key,id] of Object.entries(q.opts??{})){
     const el=card.querySelector("#"+id),value=params.get(key)??(q.key==="lenet-c3"&&key==="wire"?"original":null);
     if(el?.tagName==="SELECT"&&Array.from(el.options).some(o=>o.value===value)){
       el.value=value;el.dispatchEvent(new Event("change",{bubbles:true}));
-    }else if(((q.key==="future-flow"&&key==="x")||(q.key==="bottleneck-morph"&&key==="layer"&&/^\d{1,2}$/.test(value??"")))&&el?.type==="range"&&value!==null&&
+    }else if(((q.key==="future-flow"&&key==="x")||(q.key==="bottleneck-morph"&&key==="layer"&&/^\d{1,2}$/.test(value??""))||q.ranges?.includes(key))&&el?.type==="range"&&value!==null&&
        /^-?\d{1,2}(\.\d{1,2})?$/.test(value)&&+value>=+el.min&&+value<=+el.max){
       el.value=value;el.dispatchEvent(new Event("input",{bubbles:true}));
     }else if(q.key==="future-flow"&&key==="f"&&el?.type==="checkbox"&&!el.disabled&&(value==="0"||value==="1")){
@@ -26921,10 +26951,12 @@ function openNNLab(address){
   }
   nnLabReveal(button);nnLabReveal(card);
   card.open=true;bindNNLabTools([q]);
-  const summary=card.querySelector("summary");
+  const summary=q.focus?root.querySelector(q.focus):card.querySelector("summary");
+  if(q.focus&&summary)summary.tabIndex=-1;
   requestAnimationFrame(()=>{
     if(!summary?.isConnected||root.hidden||nnLabEntry()?.entry!==q)return;
-    summary.focus({preventScroll:true});summary.scrollIntoView({block:"start",behavior:"instant"});
+    summary.focus({preventScroll:true});
+    (q.focus?card:summary).scrollIntoView({block:"start",behavior:"instant"});
   });
 }
 function watchNNLabLenses(){
