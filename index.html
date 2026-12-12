@@ -567,6 +567,26 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 @media(max-width:650px){.bias-board{grid-template-columns:1fr}}
 #lab [hidden]{display:none!important}
 @media(max-width:650px){.epoch-body{grid-template-columns:1fr;gap:9px}}
+#epoch-panel .em-plot{display:block;width:100%;max-height:205px;background:var(--soft,var(--panel));border-block:1px solid var(--line);color:var(--ink)}
+#epoch-panel .em-route{stroke:var(--line);stroke-width:1.1}
+#epoch-panel .em-station rect{fill:var(--panel,var(--paper));stroke:var(--line)}
+#epoch-panel .em-station text,#epoch-panel .em-heading{fill:var(--ink);font:13px var(--mono)}
+#epoch-panel .em-heading{fill:var(--muted);font-size:11px}
+#epoch-panel .em-station[data-seen] rect{stroke:var(--accent)}
+#epoch-panel .em-station .em-value{font-size:13px;font-weight:700}
+#epoch-panel .em-carrier rect{fill:var(--accent);stroke:var(--accent)}
+#epoch-panel .em-carrier text{fill:var(--panel,var(--paper));font:600 13px var(--mono)}
+#epoch-panel .em-carrier[data-back] rect{fill:var(--ink);stroke:var(--ink)}
+#epoch-panel .em-line{fill:none;stroke:var(--accent);stroke-width:2;stroke-linecap:round}
+#epoch-panel .em-caption{min-height:1.6em;margin:6px 0;color:var(--muted);font-size:.85rem}
+#epoch-panel .epoch-body{padding:5px 0;gap:17px}
+#epoch-panel #epoch-chart svg{height:99px;width:100%}
+#epoch-panel .epoch-readout p{min-height:0}
+#epoch-panel .epoch-readout dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
+#epoch-panel .epoch-readout dl div{display:block}
+#epoch-panel .epoch-readout dd{text-align:left}
+#epoch-panel .epoch-control>button{white-space:nowrap}
+@media(max-width:650px){#epoch-panel .em-plot{min-height:128px}#epoch-panel .epoch-readout dl{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #cnn-pool-player{scroll-margin-block-start:68px}
 #cnn-pool-player .pad-flow svg{height:145px}
 .pool-arc{position:relative;isolation:isolate}
@@ -19937,6 +19957,116 @@ function setupDeadRelu(){
  render(0);return stop;
 }
 
+function expandMlpEpochs(trace){
+  return trace.flatMap((f,source)=>[...(f.sample?["forward","backward","update"]:["eval"])].map(kind=>({kind,source,f})));
+}
+function setupEpochFlow(panel,trace,paintSnapshot){
+  const records=expandMlpEpochs(trace),end=records.length-1;
+  const board=E("epoch-motion");
+  const nodes=[
+    [94,47,"输入 x"],[276,47,"仿射 z"],[458,47,"激活 h"],[645,47,"预测 ŷ"],
+    [94,131,"偏置 c"],[276,131,"Δc = −ηg"],[458,131,"g = ∂L/∂c"],[645,131,"误差 ŷ−y"]
+  ];
+  board.innerHTML='<svg class="em-plot" viewBox="0 0 741 177" role="img" aria-labelledby="em-title">'+
+    '<title id="em-title">样本前向和输出偏置的梯度、更新流</title><path class="em-route" d="M94 47H645M645 65V131H94" fill="none"/>'+
+    '<text class="em-heading" x="14" y="14">01 / 前向：样本 → 预测</text><text class="em-heading" x="14" y="100">02 / 追踪一个参数：由误差回到 c</text>'+
+    nodes.map(([x,y,l],i)=>'<g class="em-station" data-em-index="'+i+'" transform="translate('+x+' '+y+')">'+
+      '<rect x="-79" y="-18" width="158" height="42" rx="4"/><text y="-3" text-anchor="middle">'+l+'</text><text y="15" class="em-value" text-anchor="middle">—</text></g>').join("")+
+    '<path class="em-line" id="epoch-motion-path" d="" />'+
+    '<g class="em-carrier" id="epoch-packet" aria-hidden="true"><rect x="-66" y="-10" width="132" height="20" rx="4"/><text y="4" text-anchor="middle"></text></g></svg>';
+  const carrier=E("epoch-packet"),path=E("epoch-motion-path"),cards=[...board.querySelectorAll("[data-em-index]")];
+  const caption=E("epoch-motion-caption"),bar=E("epoch-seek"),button=E("epoch-play"),prev=E("epoch-prev"),next=E("epoch-next");
+  const value=x=>Array.isArray(x)?"["+x.map(v=>fmt(v)).join(", ")+"]":fmt(x);
+  const set=(el,t)=>{if(el.textContent!==t)el.textContent=t};
+  const mix=(a,b,t)=>a+(b-a)*t,soft=t=>t*t*(3-2*t),point=(i)=>[nodes[i][0],nodes[i][1]+27];
+  const phases={eval:"平均损失",forward:"前向",backward:"反传",update:"更新"};
+  const reduced=matchMedia("(prefers-reduced-motion: reduce)");
+  let at=0,shown="",raf=0,playing=false,base=0,origin=0;
+  function resolve(pos){
+    if(pos===0)return {idx:0,t:1};
+    const idx=Math.ceil(pos-1e-8);
+    return {idx,t:Math.min(1,Math.max(0,pos-idx+1))};
+  }
+  function paint(pos){
+    at=Math.min(end,Math.max(0,pos));
+    let {idx,t}=resolve(at);
+    if(reduced.matches&&t<1){idx--;t=1}else t=Math.min(1,t/.84);
+    const {kind,source,f}=records[idx];
+    panel.dataset.epochBeat=kind;panel.dataset.epochIndex=idx;panel.dataset.epochFraction=t.toFixed(3);
+    const synced=kind==="update"&&t<1?"applying":kind;
+    if(shown!==idx+" "+synced){
+      shown=idx+" "+synced;
+      paintSnapshot(source,synced);
+      bar.setAttribute("aria-valuetext",f.epoch?"第 "+f.epoch+" 轮 · "+(f.sample?f.sample.id+" · ":"")+phases[kind]:"训练前");
+      set(bar.nextElementSibling,(f.epoch||"初始")+" / 5 · "+phases[kind]);
+    }
+    if(!playing||Math.abs(+bar.value-at)>.019)bar.value=at;
+    const vals=Array(8).fill("—"),seen=new Set();
+    let from=-1,to=-1,dist=1,txt="",note="";
+    if(kind==="eval"){
+      vals[4]=value(f.p.c);seen.add(4);
+      note=f.epoch===0?"先测整组 A、B、C 的初始损失，不更新。":"用同一组新参数评估全部样本；下一轮继承它。";
+    }else{
+      const a=f.act,delta=f.p.c-f.prior.c,g=a.grad.c;
+      const xs=[f.sample.x,a.z,a.h,a.pred,f.prior.c,delta,g,a.error];
+      const order=kind==="forward"?[0,1,2,3]:kind==="backward"?[3,7,6]:[6,5,4];
+      if(kind!=="forward")for(const i of [0,1,2,3]){vals[i]=value(xs[i]);seen.add(i)}
+      if(kind==="update"){seen.add(6);seen.add(7);vals[6]=value(g);vals[7]=value(a.error)}
+      const sub=t*(order.length-1),j=Math.min(order.length-2,Math.floor(sub));
+      for(const i of order.slice(0,1+Math.floor(sub+1e-9))){seen.add(i);vals[i]=value(xs[i])}
+      from=order[j];to=order[j+1];dist=soft(sub-j);
+      txt=value(to===4&&t>=1?f.p.c:xs[t>=1?to:from]);
+      if(kind==="forward")note="z = Wx+b，h = ReLU(z)，最后 ŷ = v·h+c。";
+      if(kind==="backward")note="ŷ − y = "+fmt(a.pred)+" − ("+fmt(f.sample.y)+")；由于 ∂ŷ/∂c = 1，误差就是 g。";
+      if(kind==="update"){
+        note="Δc = −0.12g = "+fmt(delta)+"。其余权重和偏置也一起更新。";
+        vals[4]=value(t>=1?f.p.c:f.prior.c);seen.add(4);
+      }
+    }
+    for(let i=0;i<8;i++){set(cards[i].lastElementChild,vals[i]);cards[i].toggleAttribute("data-seen",seen.has(i));cards[i].dataset.value=vals[i]}
+    set(caption,note);
+    if(from<0){carrier.style.visibility="hidden";path.setAttribute("d","")}
+    else{
+      carrier.style.visibility="visible";carrier.toggleAttribute("data-back",kind!=="forward");
+      const [x,y]=point(from),[u,v]=point(to),xx=mix(x,u,dist),yy=mix(y,v,dist);
+      carrier.setAttribute("transform","translate("+xx+" "+yy+")");set(carrier.lastElementChild,txt);
+      path.setAttribute("d","M"+x+" "+y+"L"+xx+" "+yy);
+    }
+    prev.disabled=at<=0;next.disabled=at>=end;
+    if(!playing)set(button,at>=end?"重播":"连续播放");
+  }
+  function pause(){
+    playing=false;cancelAnimationFrame(raf);
+    if(activeTimeline===pause)activeTimeline=null;
+    set(button,at>=end?"重播":"连续播放");
+  }
+  function seek(p){pause();paint(p)}
+  bar.max=end;bar.step=".01";
+  bar.oninput=()=>seek(+bar.value);
+  bar.onpointerdown=pause;
+  bar.onkeydown=e=>{
+    const m={Home:0,End:end,ArrowRight:Math.floor(at+.0001)+1,ArrowUp:Math.floor(at+.0001)+1,
+      ArrowLeft:Math.ceil(at-.0001)-1,ArrowDown:Math.ceil(at-.0001)-1}[e.key];
+    if(m!==undefined){e.preventDefault();seek(m)}
+  };
+  prev.onclick=()=>seek(Math.ceil(at-.0001)-1);next.onclick=()=>seek(Math.floor(at+.0001)+1);
+  button.onclick=()=>{
+    if(playing){pause();return}
+    activeTimeline?.();
+    if(at>=end)paint(0);
+    if(panel.getBoundingClientRect().top<0||E("epoch-play").getBoundingClientRect().bottom>innerHeight)framePlayback(panel);
+    activeTimeline=pause;playing=true;set(button,"暂停");base=at;origin=performance.now();
+    function run(now){
+      if(!playing||!panel.isConnected||panel.closest("[hidden]")){pause();return}
+      paint(base+(now-origin)/490);
+      if(at>=end){pause();return}
+      raf=requestAnimationFrame(run);
+    }
+    raf=requestAnimationFrame(run);
+  };
+  seek(0);return {seek};
+}
+
 function setupMlpEpochs(){
   const lab=E("lab");
   const manual=lab.querySelector(".lab");
@@ -19946,6 +20076,7 @@ function setupMlpEpochs(){
     '<section id="epoch-panel" class="sim-card epoch-panel" aria-label="MLP 五轮训练">'+
     '<div class="epoch-title"><div><span class="micro">训练实验 / MLP</span><h3>同一组参数，五次遍历</h3></div><span class="phase-tag" id="epoch-badge"></span></div>'+
     '<p class="epoch-intro">每轮按 A → B → C 遍历三条样本。每条样本更新一次；轮末用同一组参数对三条样本重新求平均损失，不更新。</p>'+
+    '<div id="epoch-motion"></div><p class="em-caption" id="epoch-motion-caption"></p>'+
     '<div class="epoch-body"><figure><figcaption>每轮训练后的平均损失</figcaption><div id="epoch-chart"></div></figure>'+
     '<div class="epoch-readout"><span class="micro" id="epoch-counter"></span><strong id="epoch-action"></strong><p id="epoch-detail"></p>'+
     '<dl><div><dt>W[0,0]</dt><dd id="epoch-w"></dd></div><div><dt>v₁</dt><dd id="epoch-v"></dd></div><div><dt>输出偏置 c</dt><dd id="epoch-c"></dd></div></dl></div></div>'+
@@ -19958,15 +20089,13 @@ function setupMlpEpochs(){
   header.textContent="先看参数怎样跨轮累积，再放慢，拆开一次更新。";
   const trace=mlpEpochTrace(), points=trace.filter(f=>f.mean!==undefined);
   const max=points[0].mean, fmt4=x=>x.toFixed(4);
-  let at=0;
-  function paintEpoch(i){
-    at=i;
-    const f=trace[i], evaluation=f.mean!==undefined;
+  function paintEpoch(i,kind){
+    const f=trace[i], evaluation=f.mean!==undefined,applied=kind==="update";
     E("epoch-badge").textContent=f.epoch?"EPOCH "+f.epoch+" / 5":"训练前";
-    E("epoch-counter").textContent="SGD 更新 "+f.n+" / 15";
-    E("epoch-action").textContent=evaluation?(i?"第 "+f.epoch+" 轮平均损失":"初始平均损失")+" · "+fmt4(f.mean):"样本 "+f.sample.id+"：前向 → 梯度 → SGD";
+    E("epoch-counter").textContent="SGD 更新 "+(f.sample&&!applied?f.n-1:f.n)+" / 15";
+    E("epoch-action").textContent=evaluation?(i?"第 "+f.epoch+" 轮平均损失":"初始平均损失")+" · "+fmt4(f.mean):"样本 "+f.sample.id+" · "+({forward:"用旧参数做预测",backward:"由误差求梯度",applying:"用梯度计算改变量",update:"写回参数"}[kind]);
     E("epoch-detail").textContent=evaluation?(i?"用更新后的同一组参数评估 A、B、C；下一轮从这组参数继续。":"这组初始权重尚未见到训练数据。"):"x = "+vec(f.sample.x)+"，目标 "+fmt(f.sample.y)+"，本次更新前样本损失 "+fmt4(f.act.loss);
-    const param=(before,after)=>before===null?fmt4(after):fmt4(before)+" → "+fmt4(after);
+    const param=(before,after)=>before===null?fmt4(after):applied?fmt4(before)+" → "+fmt4(after):fmt4(before);
     E("epoch-w").textContent=param(f.prior?.w[0][0]??null,f.p.w[0][0]);
     E("epoch-v").textContent=param(f.prior?.v[0]??null,f.p.v[0]);
     E("epoch-c").textContent=param(f.prior?.c??null,f.p.c);
@@ -19979,12 +20108,8 @@ function setupMlpEpochs(){
       seen.map(([x,y],n)=>'<circle cx="'+x+'" cy="'+y+'" r="'+(n===seen.length-1?4.5:3)+'"><title>'+fmt4(points[n].mean)+'</title></circle>').join("")+'</svg>';
     E("epoch-chart").innerHTML=svg;
   }
-  epochTimeline=connectTimeline({prefix:"epoch",playId:"epoch-play",prevId:"epoch-prev",nextId:"epoch-next",
-    position:()=>at,end:()=>trace.length-1,render:paintEpoch,interval:660,label:i=>{
-      const f=trace[i];
-      return f.epoch===0?"训练前":("第 "+f.epoch+" 轮，"+(f.sample?"样本 "+f.sample.id:"全量评估"));
-    }});
   const panel=E("epoch-panel");
+  const epochTimeline=setupEpochFlow(panel,trace,paintEpoch);
   setupGradClip();
   const pauseDeadRelu=setupDeadRelu();
   const reduction=E("red-player"),bias=E("bias-player");
@@ -20000,7 +20125,6 @@ function setupMlpEpochs(){
   E("epoch-reset").onclick=()=>epochTimeline.seek(0);
   for(const key of ["epochs","step","reduction","bias","momentum","adam","decay","schedule","activation","he","shared","symmetry","checkpoint","gelu"])E("show-"+key).onclick=()=>select(key);
   select("epochs");
-  paintEpoch(0);
 }
 
 function setupLab(){
