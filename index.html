@@ -1973,6 +1973,18 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .lab-frame-tools .frame-save{margin-left:auto}
 .lab-frame-tools .frame-copy{margin-left:0}
 .lab-frame-target>summary{scroll-margin-top:66px}
+#cnn-study-path{padding:13px 16px;margin:0 0 12px;border:1px solid var(--line);border-radius:9px;background:var(--surface)}
+#cnn-study-path header{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:9px}
+#cnn-study-path header span{color:var(--ink-2);font-size:.77rem}
+#cnn-study-path ol{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:0;padding:0;list-style:none}
+#cnn-study-path li{min-width:0;padding:7px 9px;border-left:2px solid var(--line);border-radius:2px}
+#cnn-study-path li[data-current="yes"]{background:var(--wash);border-color:var(--accent)}
+#cnn-study-path li b{font-size:.8rem}
+#cnn-study-path li p{margin:.26rem 0 .46rem;font-size:.73rem;line-height:1.5;color:var(--ink-2)}
+#cnn-study-path li div{display:flex;flex-wrap:wrap;gap:2px 9px}
+#cnn-study-path a{font-size:.73rem;text-underline-offset:.15em}
+#cnn-study-path a[aria-current]{font-weight:700;text-decoration:underline}
+@media(max-width:850px){#cnn-study-path ol{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .nn-guide{display:grid;grid-template-columns:minmax(12rem,.8fr) minmax(0,1.2fr);gap:12px 24px;padding:15px 17px;margin:0 0 12px;border:1px solid var(--line);border-radius:9px;background:var(--surface)}
 .nn-guide h2{margin:4px 0 0;font-size:clamp(1rem,1.6vw,1.32rem);line-height:1.35}
 .nn-guide p,.nn-guide-topic-note{margin:0 0 4px;color:var(--ink-2);font-size:.83rem;line-height:1.5}
@@ -26339,6 +26351,52 @@ function nnLabMountComparisons(right,next,route,heading,comparisons){
  }
  section.append(list);right.insertBefore(section,next);
 }
+const nnCnnPath=[
+ {title:"学一个卷积",goal:"看同一片权重怎样扫过输入，再解释补零和通道连接。",
+  links:[["start","结构"],["lab","滑窗"],["padding","补零"],["groups","分组"]]},
+ {title:"叠成小网络",goal:"追踪高宽、通道和感受野，直到分类头。",
+  links:[["stack","层叠与感受野"]]},
+ {title:"比较两种整网",goal:"LeNet 按层推进；Inception 在同一层并行再拼接。",
+  links:[["lenet","LeNet-5"],["inception","GoogLeNet / Inception"]]},
+ {title:"手写并验证",goal:"把层与张量形状对应，再运行前向和测试。",
+  links:[["coding","PyTorch 工作台"]]}
+];
+function mountNNLabCnnPath(model,page){
+  const previous=document.getElementById("cnn-study-path");
+  // Editing workspaces and some lab lenses keep their DOM across routes.
+  if(model!=="cnn"){previous?.remove();return;}
+  const rootId={start:"overview",lab:"cnn-lab",padding:"cnn-padding",groups:"cnn-group",
+    stack:"cnn-stack",lenet:"cnn-lenet",inception:"cnn-inception",coding:"coding"}[page];
+  const root=rootId&&E(rootId);
+  if(!root||root.hidden){previous?.remove();return;}
+  if(previous?.parentElement===root&&previous.dataset.cnnPage===page)return;
+  previous?.remove();
+  const stage=nnCnnPath.findIndex(s=>s.links.some(([slug])=>slug===page));
+  if(stage<0)return;
+  const nav=document.createElement("nav");
+  nav.id="cnn-study-path";
+  nav.dataset.cnnPage=page;
+  nav.setAttribute("aria-label","CNN 四步主线");
+  const title=document.createElement("header");
+  title.append(nnLabText("strong","CNN 四步主线"),nnLabText("span","当前第 "+(stage+1)+" 段，共 "+nnCnnPath.length+" 段"));
+  const list=document.createElement("ol");
+  nnCnnPath.forEach((section,i)=>{
+    const li=document.createElement("li");li.dataset.current=i===stage?"yes":"no";
+    li.append(nnLabText("b",String(i+1).padStart(2,"0")+" · "+section.title),nnLabText("p",section.goal));
+    const links=document.createElement("div");
+    for(const [slug,label] of section.links){
+      const link=nnLabText("a",label);
+      link.href="#cnn/"+slug;
+      if(slug===page)link.setAttribute("aria-current","page");
+      links.append(link);
+    }
+    li.append(links);list.append(li);
+  });
+  nav.append(title,list);
+  const guide=root.querySelector(":scope > .nn-guide");
+  if(guide)guide.before(nav);
+  else root.prepend(nav);
+}
 function mountNNLabReadingRoute(key){
   const spec=nnLabReadingRoutes[key],root=spec&&E(spec.root);
   if(!root||root.querySelector(":scope > .nn-guide"))return;
@@ -26483,6 +26541,7 @@ function watchNNLabLenses(){
     if(!id||(!nnExperiments.some(q=>q.open===id)&&!(lastRoute==="cnn/stack"&&["lens-stack","lens-head","lens-pool","lens-stable","lens-mean"].includes(id))))return;
     queueMicrotask(()=>{
       mountNNLabReadingRoute(lastRoute);
+      mountNNLabCnnPath(routeModel,routePage);
       bindNNLabTools(nnExperiments.filter(q=>q.route===lastRoute));
     });
   });
@@ -26627,6 +26686,7 @@ function route(){
   if(!E("densenet-bottleneck").hidden)setupDenseBottleneck();
   lastRoute=routeModel+"/"+routePage;
   mountNNLabReadingRoute(lastRoute);
+  mountNNLabCnnPath(routeModel,routePage);
   mountNNLabIndex(lastRoute);
   if(nnExperimentLocation?.entry.route===lastRoute)openNNLab(nnExperimentLocation);
   if(previous&&previous!==lastRoute){
