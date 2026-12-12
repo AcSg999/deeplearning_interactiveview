@@ -153,6 +153,48 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 @keyframes res-trace{from{opacity:.3}to{opacity:1}}
 @media(prefers-reduced-motion:reduce){.res-connect .res-wire.res-hot{animation:none}}
 #resnet-lab .lab>section{min-width:0}@media(max-width:450px){#res-graph{overflow-x:auto}.res-connect{min-width:395px}}
+/* Continuous two-way vector trace in the core residual experiment. */
+#resnet-lab .rvm-shell{display:grid;grid-template-columns:minmax(0,1fr);gap:0;margin:0}
+.rvm-shell .sim-diagram{padding:12px 15px 9px}
+.rvm-shell .res-ablation{margin:8px 0 9px}
+.rvm-shell .res-ablation select{font:inherit;min-height:32px;border:1px solid var(--line);border-radius:5px;padding:3px 5px;color:var(--ink);background:var(--surface)}
+.rvm-shell .res-ablation button{min-height:32px;font-size:.8rem}
+.rvm-shell #res-graph{border-radius:6px;background:var(--paper)}
+#rvm-board{width:100%;height:auto;max-height:232px}
+#rvm-board .rvm-wire{fill:none;stroke:var(--line-2,var(--line));stroke-width:2}
+#rvm-board .rvm-shortcut.rvm-wire{stroke-dasharray:5 4}
+#rvm-board .rvm-stop rect{fill:var(--surface);stroke:var(--line)}
+#rvm-board .rvm-stop[data-ready=true] rect{stroke:var(--forward);stroke-width:1.3}
+#rvm-board .rvm-stop.rvm-skip[data-ready=true] rect{stroke:var(--blue)}
+#rvm-board[data-reverse=true] .rvm-stop[data-ready=true] rect{stroke:var(--backward)}
+#rvm-board .rvm-stop[data-blocked=true] rect{fill:var(--rose);stroke-width:2}
+#rvm-board .rvm-stop text,#rvm-board .rvm-packet text{text-anchor:middle;fill:var(--ink)}
+#rvm-board .rvm-label{font:700 12px/1.15 system-ui,sans-serif}
+#rvm-board .rvm-value,#rvm-board .rvm-packet text{font:700 12px var(--mono);font-variant-numeric:tabular-nums}
+#rvm-board .rvm-packet text{fill:var(--ink);dominant-baseline:middle;font-size:11.5px}
+#rvm-board .rvm-packet rect{fill:var(--mint);stroke:var(--forward);stroke-width:1.4}
+#rvm-board .rvm-packet.rvm-shortcut rect{fill:var(--wash);stroke:var(--blue);stroke-dasharray:3 2}
+#rvm-board[data-reverse=true] .rvm-packet rect{fill:var(--rose);stroke:var(--backward)}
+#rvm-board .rvm-direction,#rvm-board .rvm-reference{font:650 12px system-ui,sans-serif;fill:var(--muted)}
+#rvm-board .rvm-direction{fill:var(--forward)}
+#rvm-board[data-reverse=true] .rvm-direction{fill:var(--backward)}
+.rvm-shell .rvm-current{border-top:1px solid var(--line);margin-top:8px;display:grid;grid-template-columns:minmax(0,1fr) minmax(230px,.92fr);gap:5px 13px;align-items:center;padding:7px 0 2px;min-height:65px}
+.rvm-current #res-current h3{font-size:.91rem}
+.rvm-current #res-current p{font-size:.79rem;line-height:1.35}
+.rvm-current #res-paths{overflow-wrap:anywhere;white-space:normal;min-width:0}
+.rvm-current .formula{margin:0;border-radius:5px;padding:6px 8px;font-size:.75rem;line-height:1.36}
+.rvm-shell .rvm-control.sim-controls{margin:7px 0;padding:6px 10px;gap:5px}
+.rvm-shell .rvm-control button{min-height:31px;font-size:.78rem}
+.rvm-shell .rvm-control .timeline{flex:1 1 205px;gap:7px}
+.rvm-shell .rvm-control input{height:28px}
+.rvm-shell .rvm-film{padding:3px 0 4px}
+.rvm-shell .rvm-film .meter{margin:0;display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
+.rvm-shell .rvm-film button{min-height:30px;border-radius:5px;font:700 .74rem/1.12 system-ui;padding:3px 5px;white-space:normal}
+.rvm-current #res-apply{min-height:28px;font-size:.74rem;margin-top:4px}
+.rvm-shell .rvm-meta{font-size:.76rem;color:var(--muted);margin:3px 0 0}
+#resnet-lab .rvm-scope{font-size:.79rem}
+@media(max-width:600px){.rvm-shell .rvm-current{grid-template-columns:1fr}.rvm-shell .rvm-film .meter{grid-template-columns:repeat(4,minmax(0,1fr))}}
+#rvm-board .rvm-wire{opacity:.85}
 /* Keep the complete RNN diagram, numbers and transport in one playback stage. */
 .seq-player{scroll-margin-top:64px}
 .seq-transport .timeline{flex:1 1 230px}
@@ -15462,23 +15504,131 @@ function residualUpdate(params,grad,step){
 }
 globalThis.DLResidual=Object.freeze({initial:residualParams,trace:residualTrace,update:residualUpdate,
   x:[...residualX],target:[...residualTarget]});
-function residualLabSvg(s,step,projected,finalRelu){
-  const back=step===4||step===5,lit=step>0;
-  const box=(x,y,w,label,value,on)=>'<g class="res-box'+(on?' res-on':'')+'"><rect x="'+x+'" y="'+y+'" width="'+w+'" height="48" rx="8"/><text x="'+(x+w/2)+'" y="'+(y+20)+'">'+label+'</text><text class="res-value" x="'+(x+w/2)+'" y="'+(y+38)+'">'+value+'</text></g>';
-  const path=(d,kind,at)=>'<path class="res-wire '+kind+(at?' res-hot':'')+'" d="'+d+'" '+(back?'marker-start':'marker-end')+'="url(#res-tip)"/>';
-  const val=(v,when)=>step>=when?vec(v).replaceAll(", ",","):"·";
-  return '<svg class="res-connect'+(back?' res-back':'')+'" viewBox="0 0 622 208" role="img" aria-label="'+(back?'梯度从输出反传，在加号处分两条支路':'前向：输入经过残差支路和捷径，在加号处汇合')+'">'+
-    '<defs><marker id="res-tip" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto-start-reverse"><path fill="context-stroke" d="M0 0L7 3.5L0 7Z"/></marker></defs>'+
-    path("M133 80H186","main",step===1||back)+path("M352 80H379","main",step===2||back)+
-    path("M149 80V167H185","shortcut",step===1||back)+path("M352 167H414V107","shortcut",step===2||back)+
-    path("M447 80H476","readout",step===3||back)+
-    box(12,56,120,back?"输入梯度 ∂L/∂x":"输入 x",back?val(s.dx,5):vec(residualX),step===0||step===5)+
-    box(187,56,165,back?"主路返到 x":"残差支路 F",back?val(s.dxMain,4):val(s.f,1),step===1||back)+
-    box(187,143,165,back?(projected?"投影捷径返到 x":"恒等捷径返到 x"):(projected?"投影捷径 P":"恒等捷径 I"),back?val(s.dxSkip,4):val(s.skip,1),step===1||back)+
-    box(381,56,65,"+",back?"∂L/∂u":step>=2?"已相加":"·",step===2||back)+
-    box(478,56,142,back?"输出梯度 ∂L/∂y":(finalRelu?"相加后 ReLU":"相加后直出"),back?val(s.dy,4):val(s.out,3),step===3||back)+
-    '<text x="416" y="25" class="res-time" text-anchor="middle">'+(back?'反向：右 → 左':'前向：左 → 右')+'</text></svg>';
+function createResidualMorph(){
+  const graph=E("res-graph");
+  const stage=[["x",88,112,128],["f",290,66,147],["skip",290,161,147],["u",495,112,154],["gate",658,112,111],["y",808,112,153]];
+  const box=([k,x,y,w])=>`<g class="rvm-stop rvm-${k}" data-rvm-stop="${k}" transform="translate(${x} ${y})"><rect x="${-w/2}" y="-29" width="${w}" height="58" rx="5"/><text class="rvm-label" x="0" y="-8"></text><text class="rvm-value" x="0" y="13"></text></g>`;
+  const wire=(k,d)=>`<path class="rvm-wire rvm-${k}" d="${d}"/>`;
+  const packet=k=>`<g class="rvm-packet rvm-${k}" data-rvm-packet="${k}" visibility="hidden"><rect x="-67" y="-13" width="134" height="26" rx="4"/><text y="1" x="0"></text></g>`;
+  graph.innerHTML=`<svg id="rvm-board" viewBox="0 0 898 212" role="img" aria-labelledby="rvm-board-title">
+    <title id="rvm-board-title">同一位置的特征从输入到输出，梯度再从输出返回</title>
+    <text id="rvm-direction" x="21" y="22" class="rvm-direction"></text>
+    <text x="878" y="22" text-anchor="end" class="rvm-reference">同一个特征图位置 · 通道向量</text>
+    <g aria-hidden="true">
+      ${wire("main","M88 112C167 112 149 66 225 66H290C378 66 390 112 495 112")}
+      ${wire("shortcut","M88 112C167 112 149 161 225 161H290C378 161 390 112 495 112")}
+      ${wire("merge","M495 112H808")}
+      ${stage.map(box).join("")}
+      ${packet("main")}${packet("shortcut")}${packet("merge")}
+    </g></svg>`;
+  const svg=E("rvm-board"),direction=E("rvm-direction"),stops=Object.fromEntries([...graph.querySelectorAll("[data-rvm-stop]")].map(e=>[e.dataset.rvmStop,e]));
+  const packets=Object.fromEntries([...graph.querySelectorAll("[data-rvm-packet]")].map(e=>[e.dataset.rvmPacket,e]));
+  let s,projected,finalRelu;
+  const dec=x=>(Math.abs(x)<.00005?"0":Number(x.toFixed(4)).toString()).replace("-","−");
+  const v=a=>a?"["+a.map(dec).join(a.length===3?",":", ")+"]":"·";
+  const ease=t=>t*t*(3-2*t),mix=(a,b,t)=>a+(b-a)*t;
+  const xy={x:[88,112],f:[290,66],skip:[290,161],u:[495,112],gate:[658,112],y:[808,112]};
+  function squeeze(node,max){
+    if(node.textContent.length>max){
+      node.setAttribute("textLength",String(max*7.12));
+      node.setAttribute("lengthAdjust","spacingAndGlyphs");
+    }else node.removeAttribute("textLength");
+  }
+  function place(k,from,to,t,data,label,offset=0,fade=true){
+    const node=packets[k],a=xy[from],b=xy[to],n=ease(t);
+    const X=mix(a[0],b[0],n),Y=mix(a[1],b[1],n)+offset*Math.sin(t*Math.PI);
+    node.setAttribute("transform",`translate(${X.toFixed(3)} ${Y.toFixed(3)})`);
+    node.setAttribute("visibility","visible");
+    node.style.opacity=String(fade?Math.min(1,t*8,(1-t)*8+.18):1);
+    const val=node.querySelector("text"),labelled=label?label+"  "+v(data):v(data);
+    if(val.textContent!==labelled){val.textContent=labelled;squeeze(val,16);}
+  }
+  function labelText(node,text){if(node.textContent!==text)node.textContent=text;}
+  let renderedStep=-1,renderedBack=null;
+  function paint(progress){
+    const step=Math.min(6,Math.floor(progress+1e-7)),f=progress-step,back=progress>3.00001;
+    if(step!==renderedStep||back!==renderedBack){
+      svg.dataset.reverse=String(back);svg.dataset.phase=String(step);
+      const activeGate=s.mask.some(n=>!n),yTitle=finalRelu?"ReLU":"直出";
+      labelText(direction,back?"反向 ← 梯度回到输入":"前向 → 特征传到输出");
+      const labels=back?{x:["输入梯度 ∂L/∂x",step>=5?s.dx:null],f:["主路返到 x",step>=5?s.dxMain:null],skip:[projected?"Pᵀ 返到 x":"恒等返到 x",step>=5?s.dxSkip:null],
+        u:["加号接收 ∂L/∂u",step>=4?s.du:null],gate:[yTitle+" 的导数",s.mask],y:["输出梯度 ∂L/∂y",s.dy]}:
+        {x:["输入 x",residualX],f:["残差 F(x)",step>=1?s.f:null],skip:[projected?"投影 Px":"恒等捷径 x",step>=1?s.skip:null],
+         u:["逐通道相加 u",step>=2?s.u:null],gate:[yTitle,step>=3?(finalRelu?[0]:[1]):null],y:["输出 y",step>=3?s.out:null]};
+      for(const [k,[title,vec]] of Object.entries(labels)){
+        const n=stops[k];labelText(n.querySelector(".rvm-label"),title);const value=n.querySelector(".rvm-value");
+        labelText(value,k==="gate"&&!back?(step>=3?(finalRelu?"max(0, u)":"保留 u"):"·"):v(vec));
+        squeeze(value,k==="gate"?12:k==="x"?16:19);
+        n.dataset.ready=String(Boolean(vec));
+      }
+      stops.gate.dataset.blocked=String(back&&finalRelu&&activeGate);
+      renderedStep=step;renderedBack=back;
+    }
+    for(const p of Object.values(packets))p.setAttribute("visibility","hidden");
+    if(!(f>.005))return;
+    if(step===0){
+      place("main","x","f",f,residualX,"",3);
+      place("shortcut","x","skip",f,residualX,"",-3);
+    }else if(step===1){
+      place("main","f","u",f,s.f,"",-14);
+      place("shortcut","skip","u",f,s.skip,"",14);
+    }else if(step===2){
+      if(f<.51)place("merge","u","gate",f/.51,s.u,"",14,false);
+      else place("merge","gate","y",(f-.51)/.49,s.out,"",18,false);
+    }else if(step===3){
+      if(f<.49)place("merge","y","gate",f/.49,s.dy,"",-16,false);
+      else place("merge","gate","u",(f-.49)/.51,s.du,"",22,false);
+    }else if(step===4){
+      if(f<.48){
+        place("main","u","f",f/.48,s.du,"",-14,false);
+        place("shortcut","u","skip",f/.48,s.du,"",14,false);
+      }else{
+        place("main","f","x",(f-.48)/.52,s.dxMain,"",-10,false);
+        place("shortcut","skip","x",(f-.48)/.52,s.dxSkip,"",10,false);
+      }
+    }
+  }
+  return {paint,set(trace,projection,activation){
+    s=trace;projected=projection;finalRelu=activation;renderedStep=-1;
+  }};
 }
+function connectResidualMorph(diagram,labels,stageRead){
+  const b=E("res-play"),r=E("res-seek"),last=labels.length-1,reduced=matchMedia("(prefers-reduced-motion:reduce)");
+  let at=0,frame=0,base=0,current=-1,duringGate=false,running=false;
+  r.max=last;r.step=.01;
+  function paint(force=false){
+    const stage=Math.min(last,Math.floor(at+1e-7));
+    const gate=at>3.00001&&at<4;
+    if(stage!==current||force||gate!==duringGate){current=stage;duringGate=gate;stageRead(stage,gate);r.setAttribute("aria-valuetext",`第 ${stage+1} / ${last+1} 步：${labels[stage]}`);}
+    diagram.paint(at);r.value=at;
+    r.nextElementSibling.textContent=(stage+1)+" / "+(last+1);
+    b.textContent=reduced.matches?(at>=last?"回到起点":"下一关键帧"):running?"暂停":at>=last?"重播":"连续播放";
+    E("res-prev").disabled=at<=0;E("res-next").disabled=at>=last;
+  }
+  function pause(){cancelAnimationFrame(frame);running=false;if(activeTimeline===pause)activeTimeline=null;paint();}
+  function seek(n){pause();at=Math.max(0,Math.min(last,Number(n)||0));paint(true);}
+  function tick(now){
+    if(!b.isConnected||b.closest("[hidden]")){pause();return;}
+    if(!base)base=now-at*1080;
+    at=Math.min(last,(now-base)/1080);
+    if(at>=last){pause();return;}
+    paint();frame=requestAnimationFrame(tick);
+  }
+  b.onclick=()=>{
+    if(running){pause();return;}
+    activeTimeline?.();
+    if(reduced.matches){seek(at>=last?0:Math.min(last,Math.floor(at)+1));return;}
+    if(at>=last)at=0;
+    const core=E("res-core-panel"),bounds=core.getBoundingClientRect();
+    if(bounds.top<66||bounds.bottom>innerHeight-8)core.scrollIntoView({block:"center",behavior:"instant"});
+    running=true;base=0;activeTimeline=pause;paint();frame=requestAnimationFrame(tick);
+  };
+  r.onpointerdown=pause;r.oninput=()=>seek(+r.value);
+  E("res-prev").onclick=()=>seek(Math.ceil(at-1e-7)-1);
+  E("res-next").onclick=()=>seek(Math.floor(at+1e-7)+1);
+  return {seek,position:()=>at};
+}
+
 // The same vector block, trained on a fixed two-example dataset. The browser
 // calculates the trace; the regression independently checks PyTorch autograd.
 function resEpochTrace(projected=false,rate=.15){
@@ -17957,23 +18107,35 @@ function setupResidualLab(){
   const el=E("resnet-lab");
   const stages=["输入","两条支路","相加","激活与损失","拆开梯度","梯度汇总","参数更新"];
   let projected=false,p=residualParams(false),step=0,last=null,finalRelu=true;
-  el.innerHTML='<p class="lab-lead">把一个特征图位置简化成 2 维输入，隔离相加、捷径和 ReLU。这里不模拟卷积空间滑动或 BN。比较恒等与投影，再到反向阶段切换相加后的 ReLU，看看梯度在哪一步被挡住。</p>'+
-    '<div class="lab"><section><div class="sim-card sim-diagram"><div class="sim-heading"><div><span class="micro">LIVE TRACE / RESNET</span><h3>同一个输入，两条路</h3></div><span class="phase-tag" id="res-count"></span></div>'+
-    '<div class="controls res-mode res-ablation"><span role="group" aria-label="残差捷径"><button data-proj="0">恒等 · 2→2</button><button data-proj="1">投影 · 2→3</button></span>'+
-    '<label for="res-final">相加后的操作 <select id="res-final"><option value="1">ReLU（原始）</option><option value="0">直出（对照）</option></select></label></div>'+
-    '<div id="res-graph" class="graph" tabindex="0"></div><p id="res-note" class="sim-note"></p></div>'+
-    '<div class="sim-card sim-controls"><button id="res-prev">上一步</button><button id="res-play" class="primary">播放</button><button id="res-next">下一步</button><button id="res-reset">复位</button>'+timelineMarkup("res")+'</div>'+
-    '<div class="sim-card sim-film"><span class="micro">逐帧回看 / FILMSTRIP</span><div class="meter">'+stages.map((label,i)=>'<button data-res-step="'+i+'">'+label+'</button>').join("")+'</div></div></section>'+
-    '<aside><div class="sim-card sim-caption"><span class="micro">这一拍 / THIS STEP</span><div id="res-current" class="step" aria-live="polite"></div><button id="res-apply" class="primary" hidden>应用一次 SGD</button></div>'+
-    '<div class="sim-card sim-caption"><span class="micro">分路检查 / PATH CHECK</span><div id="res-paths"></div></div></aside></div>'+
-    '<p class="sim-note" id="res-scope-note">直出只移除相加后的激活，不是完整的预激活块。<a href="https://arxiv.org/abs/1603.05027">Identity Mappings §2–4</a>；<a href="#resnet/examples">查看 BasicBlock 结构示例 →</a></p>';
-  function paint(){
-    const target=residualTarget.slice(0,projected?3:2),s=residualTrace(residualX,target,p,finalRelu);
-    const mask="["+s.mask.join(", ")+"]";
+  el.innerHTML=`<p class="lab-lead">追踪一个特征图位置：同一个 x 分成两路，按通道相加。反向再看 ReLU 是否把两条路一起截断。</p>
+  <div id="res-core-panel" class="lab rvm-shell">
+    <div class="sim-card sim-diagram">
+      <div class="sim-heading"><div><span class="micro">RESNET / VECTOR TRACE</span><h3>同一个输入，两条路线</h3></div><span class="phase-tag" id="res-count"></span></div>
+      <div class="controls res-mode res-ablation"><span role="group" aria-label="残差捷径"><button data-proj="0">恒等 · 2→2</button><button data-proj="1">投影 · 2→3</button></span>
+        <label for="res-final">加法之后 <select id="res-final"><option value="1">ReLU（原始）</option><option value="0">直出（对照）</option></select></label></div>
+      <div id="res-graph" class="graph" tabindex="0" aria-describedby="res-paths"></div>
+      <section class="rvm-current" aria-label="这一拍的计算">
+        <div><div id="res-current" aria-live="polite"></div><button id="res-apply" class="primary" hidden>应用一次 SGD</button></div>
+        <code id="res-paths" class="formula"></code>
+      </section>
+    </div>
+    <div class="sim-card sim-controls rvm-control"><button id="res-prev" type="button">上一步</button><button id="res-play" class="primary" type="button">连续播放</button><button id="res-next" type="button">下一步</button><button id="res-reset" type="button">复位</button>${timelineMarkup("res")}</div>
+    <div class="rvm-film"><div class="meter" role="group" aria-label="选择关键帧">${stages.map((label,i)=>'<button data-res-step="'+i+'">'+label+'</button>').join("")}</div></div>
+    <p id="res-note" class="rvm-meta"></p>
+  </div>
+  <p class="sim-note rvm-scope" id="res-scope-note">省略空间卷积和 BN。直出只隔离相加后的激活，不是完整预激活块。<a href="https://arxiv.org/abs/1603.05027">Identity Mappings §2–4</a>；<a href="#resnet/examples">BasicBlock 代码示例 →</a></p>`;
+  const diagram=createResidualMorph();
+  let s;
+  function compute(){
+    s=residualTrace(residualX,residualTarget.slice(0,projected?3:2),p,finalRelu);
+    diagram.set(s,projected,finalRelu);
+  }
+  function paint(at,gate){
+    step=at;
+    const target=residualTarget.slice(0,projected?3:2),mask="["+s.mask.join(", ")+"]";
     const blocked=s.mask.flatMap((v,i)=>v===0?[String(i+1)]:[]);
-    E("res-graph").innerHTML=residualLabSvg(s,step,projected,finalRelu);
     E("res-count").textContent=(step+1)+" / "+stages.length;
-    E("res-note").textContent=projected?"原输入是 2 维，不能直接加到 3 维的 F(x)。P 把两路变成同宽。":"两路同是 2 维，捷径直接传 x，不需要训练额外参数。";
+    E("res-note").textContent=projected?"同一位置，主路和 P 都输出 3 个通道，才可逐项相加。":"同一位置，恒等捷径不修改输入，也没有参数。";
     const text=[
       ["两条路径读同一个 x","主路计算变化量，捷径决定原输入如何到达加号。","x = "+vec(residualX)],
       ["先各算各的","F 经过两次线性变换，中间一次 ReLU；捷径"+(projected?"先用 P 对齐输出宽度。":"原样传 x。"),"F(x) = "+vec(s.f)+"；捷径 = "+vec(s.skip)],
@@ -17985,28 +18147,31 @@ function setupResidualLab(){
       ["同一个 x 的两份梯度在输入合并",projected?"捷径梯度先乘 Pᵀ，再和残差支路相加。":"捷径是恒等映射，梯度原样回来，再与残差路相加。","∂L/∂x = "+vec(s.dxMain)+" + "+vec(s.dxSkip)+" = "+vec(s.dx)],
       ["只更新有参数的部分",projected?"W₁、W₂ 和 P 都可更新；按按钮才执行 SGD。":"只更新 W₁、W₂，不更新恒等捷径；按按钮才执行 SGD。","学习率 η = 0.15；θ′ = θ − η∇L"]
     ][step];
-    E("res-current").innerHTML='<h3>'+text[0]+'</h3><p>'+text[1]+'</p><code class="formula">'+text[2]+'</code>'+
+    if(gate){
+      text[0]="反向先过"+(finalRelu?" ReLU":"直出");
+      text[1]=blocked.length?"被截断的通道到不了加号，主路和捷径都收不到这一项。":"这一拍原样通过，抵达加号后，两路各收到一份。";
+      text[2]="∂L/∂y "+vec(s.dy)+" ⊙ "+mask+" → ∂L/∂u "+vec(s.du);
+    }
+    E("res-current").innerHTML='<h3>'+text[0]+'</h3><p>'+text[1]+'</p>'+
       (last?'<p class="res-change">最近一步 SGD：损失 '+last[0].toFixed(5)+' → '+last[1].toFixed(5)+'</p>':'');
-    E("res-paths").innerHTML='<div class="res-summary"><div><b>输入宽度</b><code>2</code></div><div><b>相加宽度</b><code>'+s.u.length+'</code></div>'+
-      (step>=4?'<div><b>输出梯度 ∂L/∂y</b><code>'+vec(s.dy)+'</code></div><div><b>末端通过掩码</b><code>'+mask+'</code></div>'+
-      '<div><b>加号收到 ∂L/∂u</b><code>'+vec(s.du)+'</code></div><div><b>主路返到 x</b><code>'+vec(s.dxMain)+'</code></div><div><b>捷径返到 x</b><code>'+vec(s.dxSkip)+'</code></div>':'')+'</div>';
+    E("res-paths").textContent=text[2];
+    E("res-paths").dataset.grad=step===4?s.du.join(","):step===5?s.dx.join(","):"";
     E("res-apply").hidden=step!==6;
     el.querySelectorAll("[data-proj]").forEach(b=>b.setAttribute("aria-pressed",String(Boolean(+b.dataset.proj)===projected)));
     el.querySelectorAll("[data-res-step]").forEach((b,i)=>{if(i===step)b.setAttribute("aria-current","step");else b.removeAttribute("aria-current")});
   }
-  const timeline=connectTimeline({prefix:"res",playId:"res-play",prevId:"res-prev",nextId:"res-next",
-    position:()=>step,end:()=>stages.length-1,render:i=>{step=i;paint()},interval:970,label:i=>stages[i]});
-  const go=timeline.seek;
-  E("res-reset").onclick=()=>{p=residualParams(projected);last=null;go(0)};
-  E("res-final").onchange=()=>{finalRelu=E("res-final").value==="1";last=null;go(step)};
+  compute();
+  const timeline=connectResidualMorph(diagram,stages,paint),go=timeline.seek;
+  E("res-reset").onclick=()=>{p=residualParams(projected);last=null;compute();go(0)};
+  E("res-final").onchange=()=>{const at=timeline.position();finalRelu=E("res-final").value==="1";last=null;compute();go(at)};
   E("res-apply").onclick=()=>{
-    const target=residualTarget.slice(0,projected?3:2),s=residualTrace(residualX,target,p,finalRelu);
-    p=residualUpdate(p,s.grad,.15);last=[s.loss,residualTrace(residualX,target,p,finalRelu).loss];
+    const before=s.loss;
+    p=residualUpdate(p,s.grad,.15);compute();last=[before,s.loss];
     go(0);E("res-next").focus();
   };
-  el.querySelectorAll("[data-proj]").forEach(b=>b.onclick=()=>{projected=Boolean(+b.dataset.proj);p=residualParams(projected);last=null;go(0)});
+  el.querySelectorAll("[data-proj]").forEach(b=>b.onclick=()=>{projected=Boolean(+b.dataset.proj);p=residualParams(projected);last=null;compute();go(0)});
   el.querySelectorAll("[data-res-step]").forEach((b,i)=>b.onclick=()=>go(i));
-  paint();
+  go(0);
   setupResEpochs(el);setupResStackReal();
   setupResSpatial(el);
   setupResOrder(el);
