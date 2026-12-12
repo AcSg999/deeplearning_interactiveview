@@ -488,6 +488,23 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .mlp-lenses{display:flex;gap:7px;margin:0 0 11px}
 .mlp-lenses button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent);box-shadow:inset 0 -2px var(--accent)}
 .epoch-panel{padding:14px 17px;margin-bottom:12px}
+.dense-motion-card{scroll-margin-top:68px}
+#dense-block-lanes{margin:8px 0 0;display:block}
+#dense-main-motion{display:block;width:100%;height:auto;max-height:355px;color:var(--ink);border-block:1px solid var(--line);overflow:visible}
+#dense-main-motion text{fill:var(--ink);font:12px var(--mono)}
+#dense-main-motion .df-meta{fill:var(--muted);font-size:11px}
+#dense-main-motion .df-value{font-weight:700}
+#dense-main-motion .df-rule{stroke:var(--line);stroke-width:1;fill:none}
+#dense-main-motion .df-rail{stroke:var(--accent);stroke-width:1;opacity:.23;fill:none;stroke-dasharray:3 4}
+#dense-main-motion [data-df-kind]{--df-ink:var(--accent)}
+#dense-main-motion [data-df-kind="1"]{--df-ink:var(--ink)}
+#dense-main-motion [data-df-kind="2"]{--df-ink:#95603e}
+#dense-main-motion [data-df-slot] rect,#dense-main-motion [data-df-port] rect{fill:var(--paper,var(--panel));stroke:var(--line)}
+#dense-main-motion [data-df-slot][data-ready] rect,#dense-main-motion [data-df-port][data-ready] rect{stroke:var(--df-ink)}
+#dense-main-motion [data-df-token] rect{fill:var(--paper,var(--panel));stroke:var(--df-ink);stroke-width:1.8}
+#dense-main-motion [data-df-token] text{font-weight:660}
+#dense-main-motion [data-df-path]{stroke:var(--df-ink);fill:none;stroke-width:1.6;opacity:.75}
+#densenet-lab .df-note{min-height:1.25em;margin:6px 0;color:var(--muted);font-size:.83rem}
 .epoch-title{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .epoch-title h3{margin:2px 0;font-size:1.15rem}
 .epoch-intro,.epoch-note{margin:4px 0 10px;font-size:.82rem;color:var(--muted)}
@@ -2573,14 +2590,115 @@ function setupDenseGrowth(){
 
 }
 
+// Stable slot identities: copied channels keep their lane while only the
+// computed feature enters the new lane. Backward has separate packets.
+function makeDenseMotion(){
+  const host=E("dense-block-lanes"),xs=[169,268,367,466],ys=[45,103,161],names=["x₀·1","x₀·2","x₁","x₂"];
+  const group=(a,b,id,tag,k,ww=84)=>'<g '+tag+'="'+id+'" data-df-kind="'+k+'" transform="translate('+a+' '+b+')"><rect x="'+(-ww/2)+'" y="-18" width="'+ww+'" height="36" rx="3"/><text class="df-meta" y="-3" text-anchor="middle"></text><text class="df-value" y="11" text-anchor="middle">·</text></g>';
+  host.innerHTML='<svg id="dense-main-motion" viewBox="0 0 650 289" role="img" aria-label="原通道沿相同列向下一行复制，新特征加在最右侧。反向按槽位拆分梯度并在输入处汇合。">'+
+    '<path class="df-rule" d="M10 16H638M10 198H638"/><text x="16" y="13" class="df-meta">01 / 通道身份与追加</text>'+
+    ys.map((y,i)=>'<text x="16" y="'+(y+4)+'">'+["输入 · 2","追加 · 3","输出 · 4"][i]+'</text>').join("")+
+    xs.map(x=>'<path class="df-rail" d="M'+x+' 63V178"/>').join("")+
+    ys.map((y,i)=>xs.map((x,j)=>group(x,y,i*4+j,"data-df-slot",Math.max(0,j-1))).join("")).join("")+
+    [0,1].map(i=>group(571,ys[i+1],i,"data-df-port",i+1,99)).join("")+
+    '<text x="16" y="219" class="df-meta" id="df-reverse-title"></text>'+
+    [0,1,2,3].map(i=>group(xs[i],251,i+2,"data-df-port",i%3,87)).join("")+
+    Array.from({length:7},(_,i)=>'<path data-df-path="'+i+'" data-df-kind="'+(i%3)+'" d=""/>').join("")+
+    Array.from({length:7},(_,i)=>'<g data-df-token="'+i+'" data-df-kind="'+(i%3)+'" aria-hidden="true"><rect x="-37" y="-10" width="74" height="20" rx="3"/><text text-anchor="middle" y="4"></text></g>').join("")+
+    '</svg>';
+  const cards=[...host.querySelectorAll("[data-df-slot]")],ports=[...host.querySelectorAll("[data-df-port]")],
+    tokens=[...host.querySelectorAll("[data-df-token]")],paths=[...host.querySelectorAll("[data-df-path]")];
+  const set=(el,x)=>{if(el.textContent!==x)el.textContent=x};
+  const mix=(a,b,t)=>a+(b-a)*t,between=(t,l,h)=>Math.max(0,Math.min(1,(t-l)/(h-l)));
+  function box(n,label,v,on){
+    set(n.children[1],label);set(n.children[2],on?v:"·");n.toggleAttribute("data-ready",on);
+    n.dataset.value=on?v:"";n.children[2].style.fontSize=(v?.length>10?"9.4px":"12px");
+  }
+  function fly(i,v,a,b,t,k){
+    t=t*t*(3-2*t);
+    const x=mix(a[0],b[0],t),y=mix(a[1],b[1],t),n=tokens[i],p=paths[i];
+    n.style.visibility="visible";n.setAttribute("transform","translate("+x+" "+y+")");set(n.lastElementChild,v);n.lastElementChild.style.fontSize=v.length>10?"8.5px":"12px";
+    n.setAttribute("data-df-kind",k);p.setAttribute("data-df-kind",k);
+    p.setAttribute("d",t>0?"M"+a[0]+" "+a[1]+" L"+x+" "+y:"");
+  }
+  return (s,beat,t)=>{
+    host.dataset.beat=beat;host.dataset.fraction=t.toFixed(3);
+    for(let i=0;i<tokens.length;i++){tokens[i].style.visibility="hidden";paths[i].setAttribute("d","")}
+    for(let i=0;i<3;i++)for(let j=0;j<4;j++){
+      const on=j<i+2&&(beat>i||beat===i&&(i===0||t>=(j===i+1?.87:.72)));
+      box(cards[4*i+j],names[j],fmt(s.block[j]),on);
+    }
+    box(ports[0],"卷积→ReLU",fmt(s.h1),beat===1&&t>=.33);
+    box(ports[1],"卷积→ReLU",fmt(s.h2),beat===2&&t>=.33);
+    const headline=beat<3?"卷积可混合通道；拼接只保序。":beat===3?"读出把四个位置映成一个预测":beat===4?"Concat 反传：梯度按原槽位拆回":beat===5?"输入 x₀ 获得三路贡献，逐元素相加":"只有点击时才应用一次 SGD";
+    set(E("df-reverse-title"),headline);
+    const q=beat===4?s.dBlock.map(x=>fmt(x)):beat===5?[vec(s.dBlock.slice(0,2)),vec(s.from2.slice(0,2)),vec(s.dx1),vec(s.dx)]:beat===3?["","","",fmt(s.pred)]:[];
+    const labs=beat===5?["直达","经第二层","经第一层","合计"]:beat===3?["","","","预测 ŷ"]:names.map(x=>"g · "+x);
+    for(let i=0;i<4;i++){
+      ports[2+i].style.visibility=beat===4||beat===5||(beat===3&&i===3)?"visible":"hidden";
+      box(ports[i+2],labs[i],q[i],q[i]!==undefined&&q[i]!==""&&(beat===5&&i<3||t>=.80));
+    }
+    if(beat===1||beat===2){
+      for(let j=0;j<beat+1;j++)if(t<.72)fly(j,fmt(s.block[j]),[xs[j],ys[beat-1]+9],[xs[j],ys[beat]+9],between(t,.07,.72),Math.max(0,j-1));
+      if(t<.32){
+        for(let j=0;j<beat+1;j++)fly(j+3,fmt(s.block[j]),[xs[j],ys[beat-1]-14],[571,ys[beat]-18],between(t,.04,.32),beat);
+      }else if(t<.87)fly(6,fmt(beat===1?s.h1:s.h2),[571,ys[beat]+4],[xs[beat+1],ys[beat]+8],between(t,.44,.87),beat);
+    }else if(beat===3&&t<.80){
+      for(let i=0;i<4;i++){const from=.03+i*.15,to=from+.28;if(t>=from&&t<to)fly(i,fmt(s.block[i]),[xs[i],170],[465,244],between(t,from,to),Math.max(0,i-1));}
+    }else if(beat===4&&t<.80){
+      for(let i=0;i<4;i++)fly(i,fmt(s.dBlock[i]),[xs[i],170],[xs[i],247],between(t,.07,.80),Math.max(0,i-1));
+    }else if(beat===5&&t<.80){
+      for(let i=0;i<3;i++){const from=.01+i*.26,to=from+.24;if(t>=from&&t<to)fly(i,q[i],[xs[i],274],[xs[3],266],between(t,from,to),i);}
+    }
+  };
+}
+function connectDenseMorph(paint,labels){
+  const bar=E("dense-seek"),play=E("dense-play"),prev=E("dense-prev"),next=E("dense-next"),panel=E("densenet-lab"),
+    reduced=matchMedia("(prefers-reduced-motion: reduce)"),end=labels.length-1;
+  let t=0,running=false,raf=0,visibleBeat=-1;
+  bar.max=end;bar.step=".01";
+  const reflectBeat=()=>reduced.matches?Math.floor(t+1e-9):Math.ceil(t-1e-9);
+  function draw(pos){
+    t=Math.max(0,Math.min(pos,end));
+    const k=reflectBeat(),share=k===0||reduced.matches?1:Math.min(1,(t-k+1)/.88);
+    paint(k,share,k!==visibleBeat);visibleBeat=k;
+    bar.value=t;bar.nextElementSibling.textContent=(k+1)+" / "+labels.length;
+    bar.setAttribute("aria-valuetext",labels[k]);
+    prev.disabled=t<=0;next.disabled=t>=end;
+    if(!running)play.textContent=t===end?"重播":"连续播放";
+  }
+  function pause(){running=false;cancelAnimationFrame(raf);if(activeTimeline===pause)activeTimeline=null;play.textContent=t===end?"重播":"连续播放"}
+  function seek(n){pause();visibleBeat=-1;draw(n)}
+  bar.onpointerdown=pause;bar.oninput=()=>seek(+bar.value);
+  bar.onkeydown=e=>{
+    const n={Home:0,End:end,ArrowLeft:Math.ceil(t-.00001)-1,ArrowDown:Math.ceil(t-.00001)-1,
+      ArrowRight:Math.floor(t+.00001)+1,ArrowUp:Math.floor(t+.00001)+1}[e.key];
+    if(n!==undefined){e.preventDefault();seek(n)}
+  };
+  prev.onclick=()=>seek(Math.ceil(t-.00001)-1);next.onclick=()=>seek(Math.floor(t+.00001)+1);
+  play.onclick=()=>{
+    if(running){pause();return}
+    activeTimeline?.();if(t>=end)draw(0);
+    const root=panel.querySelector(".dense-motion-card"),limit=play.getBoundingClientRect().bottom;
+    if(limit>innerHeight||root.getBoundingClientRect().top<0)framePlayback(root);
+    const start=performance.now(),old=t;running=true;activeTimeline=pause;play.textContent="暂停";
+    function loop(now){
+      if(!running||!bar.isConnected||bar.closest("[hidden]")){pause();return}
+      draw(old+(now-start)/1550);if(t>=end)pause();else raf=requestAnimationFrame(loop);
+    }
+    raf=requestAnimationFrame(loop);
+  };
+  return {seek};
+}
+
 function setupDenseLab(){
   const el=E("densenet-lab"),labels=["输入","追加 x₁","追加 x₂","读出与损失","拼接拆梯度","合并到 x₀","预览更新"];
   let step=0,p=structuredClone(denseInitial),updates=0,last=null,muted=false;
   el.innerHTML='<p class="lab-lead">只看一张特征图上的同一个空间位置。初始有 2 个通道，每层生成 1 个（k = 1）。这里用 1×1 卷积与 ReLU 把通道间计算单独显示，不是完整的 DenseNet 层。'+
     ' <a href="#densenet/start">看 Concat 与 Add 的结构对照</a> · <a href="#densenet/coding">手写同结构 DenseBlock →</a></p>'+
-    '<div class="lab"><section><div class="sim-card"><div class="sim-heading"><div><span class="micro">LIVE TRACE / DENSE BLOCK</span><h3>2 → 3 → 4：新通道放在末尾</h3></div></div>'+
+    '<div class="lab"><section><div class="sim-card dense-motion-card"><div class="sim-heading"><div><span class="micro">LIVE TRACE / DENSE BLOCK</span><h3>2 → 3 → 4：新通道放在末尾</h3></div></div>'+
     '<div id="dense-block-lanes" class="dense-block-lanes" aria-label="逐层保留通道"></div>'+
-    '<p class="sim-note">横向的位置就是拼接后通道的顺序。空白的槽位还没有算出。</p></div>'+
+    '<p class="df-note">每列追踪一个通道。下一层可以读旧值，但只把新通道追加到末尾。</p></div>'+
     '<div class="sim-card sim-controls"><button id="dense-prev">上一步</button><button id="dense-play" class="primary">连续播放</button><button id="dense-next">下一步</button><button id="dense-reset">复位</button>'+timelineMarkup("dense")+'</div>'+
     '<div class="sim-card sim-film"><span class="micro">逐帧回看 / FILMSTRIP</span><div class="meter">'+labels.map((v,i)=>'<button data-dense-beat="'+i+'">'+v+'</button>').join("")+'</div></div></section>'+
     '<aside><div class="sim-card sim-caption"><span class="micro">这一拍 / THIS STEP</span><div id="dense-current" class="step" aria-live="polite"></div>'+
@@ -2588,14 +2706,14 @@ function setupDenseLab(){
     '<div class="sim-card sim-caption"><span class="micro">对照 / ReLU GATE</span><button id="dense-gate" type="button" aria-pressed="false">关闭第 2 层的 ReLU 通道</button>'+
     '<p class="sim-note">切换例子时改用一组初始偏置，保留直接路径，观察经第 2 层的梯度是否归零。</p></div></aside></div>'+
     '<p class="sim-note">参见 <a href="https://arxiv.org/abs/1608.06993">DenseNet 原论文 §3</a>。这个读出头不是过渡层，实际过渡层还可以压缩通道和降采样。</p>';
-  function paint(){
-    const s=denseTrace(denseX,p),after=denseTrace(denseX,denseUpdate(p,s.grad));
-    const row=(label,count,on,focus)=>'<div class="dense-block-row"><strong>'+label+'</strong>'+s.block.map((v,i)=>{
-      const source=i<2?"原 "+(i+1):"x"+(i-1);
-      return '<span data-source="'+(i<2?"input":i===2?"first":"second")+'"'+(on&&i===focus?' data-new':'')+'>'+
-        (on&&i<count?'<small>'+source+'</small><code>'+fmt(v)+'</code>':'<span aria-hidden="true">·</span>')+'</span>';
-    }).join("")+'</div>';
-    E("dense-block-lanes").innerHTML=row("输入 · 2",2,true,-1)+row("追加 x₁ · 3",3,step>=1,1<step?-1:2)+row("追加 x₂ · 4",4,step>=2,2<step?-1:3);
+  const showFlow=makeDenseMotion();
+  let cached=null,after=null;
+  function paint(i=step,t=1,redraw=true){
+    step=i;
+    if(!cached){cached=denseTrace(denseX,p);after=denseTrace(denseX,denseUpdate(p,cached.grad));}
+    const s=cached;
+    showFlow(s,step,t);
+    if(!redraw)return;
     const detail=[
       ["开头只有两组原始通道","后面的层不会用新特征替换它们。","x₀ = "+vec(denseX)],
       ["第一层读取 2 个通道","卷积先混合两个输入，ReLU 决定是否保留新值；再把新值追加到末尾。","x₁ = ReLU("+fmt(s.z1)+") = "+fmt(s.h1)+"；[x₀, x₁] = "+vec(s.in2)],
@@ -2616,10 +2734,9 @@ function setupDenseLab(){
     E("dense-gate").textContent=muted?"恢复第 2 层的初始 ReLU 通道":"关闭第 2 层的 ReLU 通道";
     el.querySelectorAll("[data-dense-beat]").forEach((n,i)=>{if(i===step)n.setAttribute("aria-current","step");else n.removeAttribute("aria-current")});
   }
-  const timeline=connectTimeline({prefix:"dense",playId:"dense-play",prevId:"dense-prev",nextId:"dense-next",
-    position:()=>step,end:()=>labels.length-1,render:i=>{step=i;paint()},interval:1100,label:i=>labels[i]});
+  const timeline=connectDenseMorph(paint,labels);
   function reset(gate,beat=0){
-    p=structuredClone(denseInitial);muted=gate;updates=0;last=null;
+    p=structuredClone(denseInitial);muted=gate;updates=0;last=null;cached=null;
     if(muted)p.b2=-.65;
     timeline.seek(beat);
   }
@@ -2627,11 +2744,11 @@ function setupDenseLab(){
   E("dense-gate").onclick=()=>reset(!muted,step);
   E("dense-apply").onclick=()=>{
     const before=denseTrace(denseX,p);
-    p=denseUpdate(p,before.grad);updates++;
+    p=denseUpdate(p,before.grad);updates++;cached=null;
     last=[before.loss,denseTrace(denseX,p).loss];timeline.seek(0);E("dense-next").focus();
   };
   el.querySelectorAll("[data-dense-beat]").forEach((n,i)=>n.onclick=()=>timeline.seek(i));
-  paint();
+  timeline.seek(0);
   setupDenseEpochs(el);
 }
 // Exact per-position channel projection and 2×2 spatial average, with no padding.
