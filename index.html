@@ -1973,6 +1973,22 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .lab-frame-tools .frame-save{margin-left:auto}
 .lab-frame-tools .frame-copy{margin-left:0}
 .lab-frame-target>summary{scroll-margin-top:66px}
+.nn-guide{display:grid;grid-template-columns:minmax(12rem,.8fr) minmax(0,1.2fr);gap:12px 24px;padding:15px 17px;margin:0 0 12px;border:1px solid var(--line);border-radius:9px;background:var(--surface)}
+.nn-guide h2{margin:4px 0 0;font-size:clamp(1rem,1.6vw,1.32rem);line-height:1.35}
+.nn-guide p,.nn-guide-topic-note{margin:0 0 4px;color:var(--ink-2);font-size:.83rem;line-height:1.5}
+.nn-guide a{font-size:.83rem;font-weight:700;color:var(--accent)}
+.nn-guide-fold{padding:8px 13px;margin:7px 0 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.nn-guide-fold > summary{padding:3px 0;cursor:pointer;font-size:.91rem;font-weight:730}
+.nn-guide-fold > summary > small{margin-inline-start:10px;color:var(--ink-2);font-weight:500}
+.nn-guide-fold > :not(summary){margin-top:8px}
+.nn-guide-lens-section{padding-top:6px;border-top:1px solid var(--line)}
+.nn-guide-lens-section h3,.nn-guide-hub-title{margin:0 0 5px;font-size:1rem}
+.nn-guide-lens-section .mlp-lenses{margin:7px 0 2px}
+.nn-guide-hub{margin-top:24px}
+.nn-guide-hub h2{font-size:1.1rem}
+.nn-guide-hub > .nn-guide-fold .stack-code{margin:6px 0}
+@media(max-width:680px){.nn-guide{grid-template-columns:1fr;gap:6px}}
+.nn-index-topic h3{margin:2px 12px 4px;padding:6px 0 0;border-top:1px solid var(--line);font-size:.83rem}
 </style>
 </head>
 <body>
@@ -3196,7 +3212,7 @@ function setupTransitionLab(){
   const range=E("tr-seek"),play=E("tr-play"),board=E("tr-motion").parentElement,overlay=E("tr-motion");
   range.max=100;range.step=1;
   const stops=[0,34,74,100];
-  let progress=0,frame=0,t0=0,playing=false,lastStep=-1;
+  let progress=0,frame=0,t0=null,startAt=0,playing=false,lastStep=-1;
   const tiles=Array.from({length:4},()=>{
     const d=document.createElement("span");d.className="tr-token";overlay.append(d);return d;
   });
@@ -3215,7 +3231,7 @@ function setupTransitionLab(){
     tag.dataset.packet=i;
   }
   function render(force=false){
-    const p=progress,now=stops.findLastIndex(t=>p>=t);
+    const p=progress,now=Math.max(0,stops.findLastIndex(t=>p>=t));
     if(force||now!==lastStep){step=lastStep=now;paint();}
     const win=poolWindow(cell),inputs=E("tr-input").children,mix=E("tr-mixed").children,po=E("tr-pool").children[cell],terms=E("tr-operands").children;
     const values=muted<0?baseline:transitionTrace(transitionPlanes,transitionWeights,muted);
@@ -3232,18 +3248,29 @@ function setupTransitionLab(){
     range.setAttribute("aria-valuetext",(reverse?reverseLabels:forwardLabels)[step]+" · "+Math.round(p)+"%");
   }
   function button(){play.textContent=playing?"暂停":progress>=100?"重播":"播放";}
-  function stop(){playing=false;cancelAnimationFrame(frame);button();}
-  function seek(n){stop();progress=n;render(true);button();}
+  function clamp(n){return Number.isFinite(n)?Math.max(0,Math.min(100,n)):0;}
+  function stop(){
+    playing=false;cancelAnimationFrame(frame);frame=0;t0=null;
+    if(activeTimeline===stop)activeTimeline=null;
+    button();
+  }
+  function seek(n){stop();progress=clamp(n);render(true);button();}
   function tick(now){
-    progress=Math.min(100,(now-t0)/32);render();
+    if(!playing||!board.isConnected||el.hidden){stop();return;}
+    // A queued animation frame can carry the timestamp of the frame that
+    // began before this click. Anchor on the first delivered frame, not now().
+    if(t0===null)t0=now;
+    progress=clamp(startAt+Math.max(0,now-t0)/32);
+    render();
     if(progress>=100)stop();else frame=requestAnimationFrame(tick);
   }
   play.onclick=()=>{
     if(playing){stop();return;}
+    activeTimeline?.();
     framePlayback(board);
     if(reducedMotion.matches){seek(100);return;}
     if(progress>=100)progress=0;
-    activeTimeline=stop;playing=true;t0=performance.now()-progress*32;
+    activeTimeline=stop;playing=true;startAt=progress;t0=null;render(true);
     frame=requestAnimationFrame(tick);button();
   };
   E("tr-prev").onclick=()=>seek(stops.findLast(n=>n<progress-.01)??0);
@@ -22375,7 +22402,7 @@ function setupMlpEpochs(){
     '<section id="bias-player" class="sim-card epoch-panel" aria-label="一维偏置的学习率对照" hidden></section>'+
     '<section id="mom-player" class="sim-card epoch-panel" aria-label="MLP 动量比较" hidden></section>'+
     '<section id="adam-player" class="sim-card epoch-panel" aria-label="Adam 初值校正比较" hidden></section><section id="wd-player" class="sim-card epoch-panel" aria-label="Adam 与 AdamW 比较" hidden></section><section id="sc-player" class="sim-card epoch-panel" aria-label="学习率预热与余弦下降" hidden></section><section id="rgt-player" class="sim-card epoch-panel" aria-label="激活门训练对照" hidden></section><section id="he-player" class="cnn-stack-sheet" aria-label="初始化深层信号对照" hidden></section><section id="sw-player" class="cnn-stack-sheet" aria-label="两支路共享参数对照" hidden></section><section id="sy-player" class="cnn-stack-sheet" aria-label="隐藏单元的初始化对称性对照" hidden></section><div id="ck-player" hidden></div><div id="ge-player" hidden></div>');
-  header.textContent="先看参数怎样跨轮累积，再放慢，拆开一次更新。";
+  header.textContent="先拆开一次更新，再看同一组参数怎样跨轮累积。";
   const trace=mlpEpochTrace(), points=trace.filter(f=>f.mean!==undefined);
   const max=points[0].mean, fmt4=x=>x.toFixed(4);
   function paintEpoch(i,kind){
@@ -25912,6 +25939,7 @@ addEventListener("resize",()=>{uiMotion.get("chapter-indicator")?.cancel();chapt
 // Stable IDs are independent of duplicate legacy DOM IDs and display text.
 // Each lab declares only parameters that can be restored without executing code.
 const nnExperiments=[
+ {key:"transition-loss",route:"densenet/transition",root:"densenet-transition",id:"dx-detail",seek:"dx-seek",opts:{axis:"dx-axis",width:"dx-width"},kind:"机制演示",title:"过渡层：差异在哪一步消失？",tags:"DenseNet 过渡层 通道 空间 池化"},
  {key:"lora-rank",route:"cnn/stack",root:"cnn-stack",id:"lrp-detail",seek:"lrp-seek",opts:{ratio:"lrp-ratio",mode:"lrp-mode",probe:"lrp-probe"},kind:"整网结构",title:"LoRA：秩一与秩二的几何差别",tags:"LoRA SVD Eckart Young 低秩 方向"},
  {key:"lora-zero",route:"cnn/stack",root:"cnn-stack",id:"lrz-detail",seek:"lrz-seek",opts:{ratio:"lrz-ratio",mode:"lrz-mode"},kind:"整网结构",title:"LoRA 的两侧梯度与零初始化",tags:"LoRA low rank adapter 初始化 冻结 梯度"},
  {key:"dfl-distance",route:"cnn/stack",root:"cnn-stack",id:"dfb-detail",seek:"dfb-seek",opts:{ratio:"dfb-ratio",mode:"dfb-mode"},kind:"整网结构",title:"DFL：用相邻格学习连续距离",tags:"DFL GFL 分布焦点损失 软标签 边框 距离"},
@@ -26101,19 +26129,123 @@ function bindNNLabTools(items){
     };
   }
 }
+// A reading route comes before the list of experiments. Existing lesson
+// nodes are moved, not rebuilt, so callbacks and saved frame IDs are kept.
+const nnLabReadingRoutes={
+  "mlp/lab":{root:"lab",question:"一次训练，究竟改了谁？",model:"两层 Linear，中间 ReLU。",watch:"先追踪一条样本的预测、损失与梯度；再看 5 轮训练怎样沿用同一组参数。",next:"去手写两层 MLP",to:"#mlp/coding",core:["show-step","show-epochs"],series:[
+    ["损失与批次","固定模型，对比损失怎样影响每条样本的梯度。","show-reduction"],
+    ["学习率与优化器","固定任务，换更新规则，看步幅、动量和缓存怎样改变路径。","show-bias show-momentum show-adam show-decay show-schedule"],
+    ["为什么梯度走不通","看激活、初始化和共享参数在哪一步改变反传。","show-activation show-he show-shared show-symmetry show-checkpoint show-gelu"]
+  ]},
+  "cnn/lab":{root:"cnn-lab",question:"同一个卷积核，怎么从九个窗口一起学习？",model:"5×5 输入 → 一个 3×3 卷积核 → 3×3 输出。",watch:"先盯住输出的一格，看九个乘积相加；反向时反过来盯住一个权重，看九个位置的贡献怎样汇总。",next:"去看卷积层叠",to:"#cnn/stack",core:["conv-view-step","conv-view-epochs"]},
+  "resnet/lab":{root:"resnet-lab",question:"捷径能让梯度绕过哪些计算？",model:"同一个 x 分给 F(x) 和捷径，两路逐项相加。",watch:"先跟一份梯度走过加法分支；再看五轮对照。注意相加后如果还有 ReLU，它可以同时截断两路。",next:"去手写残差块",to:"#resnet/coding",core:["res-lens-step","res-lens-epochs"],series:[
+    ["形状与层顺序","先解决能不能相加，再看步幅与激活放在哪一侧。","res-lens-spatial res-lens-bottleneck res-lens-order"],
+    ["深层的梯度和门控","把块堆起来，观察归一化、通道门和捷径的作用。","res-lens-stack res-lens-norm res-lens-se"]
+  ]},
+  "densenet/lab":{root:"densenet-lab",question:"为什么拼接、而不是相加？",model:"2 个输入通道，每层追加 1 个：2 → 3 → 4。",watch:"先追一列旧通道：前向还保留在哪里，反向又从哪几条路收到梯度。再看五轮训练。",next:"去看过渡层如何压缩",to:"#densenet/transition",core:["dense-lens-step","dense-lens-epochs"]},
+  "densenet/transition":{root:"densenet-transition",question:"通道和高宽，分别在哪一步变小？",model:"4×4×4 → 1×1 混合通道 → 2×2 平均池化 → 2×2×2。",watch:"前向跟一个窗口看数值。反向从一格的梯度 1 开始，看它怎样分成四个 ¼，再按权重传回输入通道。",next:"去手写 DenseNet",to:"#densenet/coding"},
+  "cnn/stack":{root:"cnn-stack",question:"卷积层叠起来，特征图最后怎样变成分类结果？",model:"卷积与下采样 → 多层特征图 → 分类头。",watch:"先在主线里看高宽、通道和感受野怎样变化，再对照 Flatten 与全局平均池化。下方专题不必按顺序全看。",next:"去读一遍 LeNet-5",to:"#cnn/lenet"}
+};
+const nnStackTopics=[
+ ["cnn-blocks","卷积骨干与通道连接","换一种卷积块，会改变通道间的信息流还是计算量？",["cxb","mv3","ghost","fire","dwr","cbam"]],
+ ["cnn-spatial","空间尺度与特征融合","缩放、上采样与跨层跳接，会保留哪些位置信息？",["blurdown","subphase","spp","gmp","fpn","aspp","usg","fb","erw"]],
+ ["cnn-attention","视觉 Token 与注意力","从切块开始，看位置、掩码和多头怎样决定从哪儿读信息。",["vp","vo","asc","attnmask","hm","crossmem"]],
+ ["cnn-tasks","分类、分割与定位","先分清输出是类别、像素还是坐标，再看损失怎么更新它。",["stm","flg","dice","softxy","setmatch","gix","dfb"]],
+ ["cnn-adapt","低秩微调","冻结原权重，分别看新增分支怎样启动、能改几个方向。",["lrz","lrp"]],
+ ["cnn-practice","权重、稳定性与部署","对照归一化、随机掩码与量化；别把部署时的数值变换当作网络深度。",["wst","wnd","glu","sns","do","wq","az"]]
+];
+function nnLabText(tag,value,cls){
+  const n=document.createElement(tag);n.textContent=value;if(cls)n.className=cls;return n;
+}
+function nnLabFold(title,detail){
+  const group=document.createElement("details");group.className="nn-guide-fold";
+  const sum=nnLabText("summary",title),note=nnLabText("p",detail,"nn-guide-topic-note");
+  group.append(sum,note);
+  group.addEventListener("toggle",()=>{if(!group.open){
+    for(const button of group.querySelectorAll("button"))if(button.textContent.trim()==="暂停")button.click();
+  }});
+  return group;
+}
+function nnLabReveal(node){
+  for(let p=node?.parentElement;p;p=p.parentElement)if(p.matches("details.nn-guide-fold"))p.open=true;
+}
+function mountNNLabReadingRoute(key){
+  const spec=nnLabReadingRoutes[key],root=spec&&E(spec.root);
+  if(!root||root.querySelector(":scope > .nn-guide"))return;
+  const guide=document.createElement("section");guide.className="nn-guide";guide.setAttribute("aria-label","本章学习路线");
+  const left=document.createElement("div"),right=document.createElement("div");
+  left.append(nnLabText("span","先看主线","micro"),nnLabText("h2",spec.question));
+  right.append(nnLabText("p","结构："+spec.model),nnLabText("p","看点："+spec.watch));
+  const next=nnLabText("a",spec.next+" →");next.href=spec.to;right.append(next);guide.append(left,right);
+  root.prepend(guide);
+  const lens=root.querySelector(":scope > .mlp-lenses");
+  if(lens&&spec.core){
+    const [detail,epochs]=spec.core.map(E);
+    if(detail&&epochs){
+      lens.prepend(detail,epochs);
+      detail.textContent="01 拆解一次计算";
+      epochs.textContent="02 看连续五轮";
+      // On entering the chapter, prioritize the single-example trace.
+      if(key==="mlp/lab"&&!nnExperimentLocation)detail.click();
+    }
+    if(spec.series){
+      const hub=nnLabFold("补充实验 · 按问题找","先完成上面两段。想追某个机制，再从下面选。");
+      lens.after(hub);
+      for(const [label,description,ids] of spec.series){
+        const group=document.createElement("section");group.className="nn-guide-lens-section";
+        const row=document.createElement("div");row.className="mlp-lenses";
+        for(const id of ids.split(" ")){const button=E(id);if(button)row.append(button);}
+        group.append(nnLabText("h3",label),nnLabText("p",description,"nn-guide-topic-note"),row);hub.append(group);
+      }
+    }
+  }
+  const inline={
+    "mlp/lab":["训练问题补充","正常训练看完后，再追为什么有些单元学不到或梯度很大。",["dr-detail","gc-detail"]],
+    "resnet/lab":["残差训练补充","同一条捷径下，再看随机残差门和六层卷积栈。",["sdp-detail"]],
+    "densenet/lab":["实现专题","能追踪拼接梯度后，再比较保存和重算中间通道。",["dc-detail"]],
+    "densenet/transition":["过渡层补充","固定两个不同输入，对照差异是在通道混合还是空间平均时消失。",["dx-detail"]]
+  }[key];
+  if(inline){
+    const [name,note,ids]=inline,cards=ids.map(E).filter(Boolean);
+    if(cards.length){const fold=nnLabFold(name,note);cards[0].before(fold);fold.append(...cards);}
+  }
+  if(key==="cnn/stack"&&E("lens-stack")?.getAttribute("aria-pressed")==="true"){
+    const cards=Array.from(root.querySelectorAll(":scope > details.stack-code"));
+    if(!cards.length)return;
+    const hub=document.createElement("section");hub.className="nn-guide-hub";
+    hub.append(nnLabText("h2","专题实验","nn-guide-hub-title"),nnLabText("p","下面是补充，不是后续必修。先选要弄懂的问题，每个专题内按概念顺序排列。","nn-guide-topic-note"));
+    root.append(hub);
+    const groups=nnStackTopics.map(([id,title,note,ids])=>{
+      const group=nnLabFold(title,note);group.id=id;
+      const set=ids.map(id=>cards.find(c=>c.id===id+"-detail")).filter(Boolean);
+      group.querySelector("summary").append(nnLabText("small",set.length+" 项"));
+      if(set.length){group.append(...set);hub.append(group);}
+      return set;
+    }).flat();
+    const rest=cards.filter(c=>!groups.includes(c));
+    if(rest.length){const more=nnLabFold("代码对照与其它实验","用同一组输入检查实现与形状。");more.append(...rest);hub.append(more);}
+  }
+}
+
 function mountNNLabIndex(routeKey){
   const box=E("nnlab-lab-index"),items=nnExperiments.filter(q=>q.route===routeKey);
   box.hidden=items.length===0;box.open=false;box.replaceChildren();
   if(!items.length)return;
-  const summary=document.createElement("summary"),label=document.createElement("small"),list=document.createElement("ul");
-  summary.textContent="本章实验";label.textContent=items.length+" 项 · 可定位到具体画面";summary.append(label);
+  const summary=document.createElement("summary"),label=document.createElement("small"),list=document.createElement("ul"),groups=new Map();
+  summary.textContent="本章实验索引";label.textContent=items.length+" 项 · 可定位到具体画面";summary.append(label);
   list.className="lab-index-list";
   for(const q of items){
     const li=document.createElement("li"),link=document.createElement("a"),kind=document.createElement("small");
-    link.href=nnLabPath(q);link.textContent=q.title;kind.textContent=q.kind;link.append(kind);li.append(link);list.append(li);
+    link.href=nnLabPath(q);link.textContent=q.title;kind.textContent=q.kind;link.append(kind);li.append(link);
+    const groupTitle=routeKey==="cnn/stack"?(nnStackTopics.find(x=>x[3].some(id=>id+"-detail"===q.id))?.[1]??"采样、分类头及其它专题"):"";
+    if(groupTitle&&!groups.has(groupTitle)){
+      const section=document.createElement("section"),inner=document.createElement("ul");inner.className="lab-index-list";
+      section.className="nn-index-topic";section.append(nnLabText("h3",groupTitle),inner);groups.set(groupTitle,{section,inner});
+    }
+    (groups.get(groupTitle)?.inner??list).append(li);
     link.onclick=ev=>{if(location.hash===link.hash&&!ev.metaKey&&!ev.ctrlKey&&!ev.shiftKey&&!ev.altKey){ev.preventDefault();openNNLab(nnLabEntry());}};
   }
-  box.append(summary,list);markNNLabIndex();bindNNLabTools(items);
+  box.append(summary,...Array.from(groups.values(),g=>g.section));if(list.children.length)box.append(list);markNNLabIndex();bindNNLabTools(items);
   // A few older lenses rebuild only their own chapter content, not the route.
   // Handle that known entry click, rather than watching all SVG changes while playing.
 }
@@ -26121,7 +26253,7 @@ function openNNLab(address){
   if(!address)return;
   const {entry:q,params}=address;
   let nodes=nnLabNodes(q),button=nodes.root?.querySelector("#"+q.open);
-  if(button&&button.getAttribute("aria-pressed")!=="true"){button.click();nodes=nnLabNodes(q);}
+  if(button&&button.getAttribute("aria-pressed")!=="true"){nnLabReveal(button);button.click();mountNNLabReadingRoute(q.route);nodes=nnLabNodes(q);}
   const {card,seek,root}=nodes;
   if(!card||!seek)return;
   for(const [key,id] of Object.entries(q.opts??{})){
@@ -26140,6 +26272,7 @@ function openNNLab(address){
     seek.value=Math.max(+seek.min,Math.min(+seek.max,+n));
     seek.dispatchEvent(new Event("input",{bubbles:true}));
   }
+  nnLabReveal(button);nnLabReveal(card);
   card.open=true;bindNNLabTools([q]);
   const summary=card.querySelector("summary");
   requestAnimationFrame(()=>{
@@ -26150,8 +26283,11 @@ function openNNLab(address){
 function watchNNLabLenses(){
   E("lesson").addEventListener("click",ev=>{
     const id=ev.target.closest("button")?.id;
-    if(!id||!nnExperiments.some(q=>q.open===id))return;
-    queueMicrotask(()=>bindNNLabTools(nnExperiments.filter(q=>q.route===lastRoute)));
+    if(!id||(!nnExperiments.some(q=>q.open===id)&&!(lastRoute==="cnn/stack"&&["lens-stack","lens-head","lens-pool","lens-stable","lens-mean"].includes(id))))return;
+    queueMicrotask(()=>{
+      mountNNLabReadingRoute(lastRoute);
+      bindNNLabTools(nnExperiments.filter(q=>q.route===lastRoute));
+    });
   });
 }
 function route(){
@@ -26293,6 +26429,7 @@ function route(){
   E("densenet-bottleneck").hidden=routePage!=="bottleneck"||routeModel!=="densenet";
   if(!E("densenet-bottleneck").hidden)setupDenseBottleneck();
   lastRoute=routeModel+"/"+routePage;
+  mountNNLabReadingRoute(lastRoute);
   mountNNLabIndex(lastRoute);
   if(nnExperimentLocation?.entry.route===lastRoute)openNNLab(nnExperimentLocation);
   if(previous&&previous!==lastRoute){
