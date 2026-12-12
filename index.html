@@ -15064,6 +15064,103 @@ print(g1.tolist(), g2.tolist())`;
  update();
 }
 
+function giouFixture(x,y){
+ const w=2.4,h=2.4,r=x+w,b=y+h;
+ const ix=[Math.max(2,x),Math.max(2,x,Math.min(5,r))],iy=[Math.max(2,y),Math.max(2,y,Math.min(5,b))];
+ const c=[Math.min(2,x),Math.min(2,y),Math.max(5,r),Math.max(5,b)];
+ const iw=ix[1]-ix[0],ih=iy[1]-iy[0],I=iw*ih;
+ const dI=iw>0?ih*((r<5?1:r===5?.5:0)-(x>2?1:x===2?.5:0)):0;
+ const U=9+w*h-I,cy=c[3]-c[1],C=(c[2]-c[0])*cy,dC=cy*((r>5?1:r===5?.5:0)-(x<2?1:x===2?.5:0));
+ const eps=1e-7,iou=I/U,penalty=(C-U)/(C+eps);
+ const diou=dI*(U+I)/U**2,diouEps=dI*(U+eps+I)/(U+eps)**2,dp=(dC+dI)/(C+eps)-(C-U)*dC/(C+eps)**2;
+ return {x,y,w,h,ix,iy,c,I,U,C,iou,penalty,giou:I/(U+eps)-penalty,g:[-diou,-diouEps+dp]};
+}
+function traceGIoUGap(start=0,offset=0){
+ const x0=[5.66,4.38,6.85][start],y=[2.23,3.46][offset],rate=1.35;
+ const rows=[0,1].map(k=>{
+  let x=x0;
+  return Array.from({length:6},()=>{const d=giouFixture(x,y);x-=rate*d.g[k];return d;});
+ });
+ return {x0,y,rate,rows};
+}
+globalThis.NNlabGIoUGap=traceGIoUGap;
+function setupGIoUTrace(){
+ const h=E('gix-player'),fold=E('gix-detail');if(!h||!fold)return;
+ fold.style.scrollMarginTop='65px';
+ h.innerHTML=`<header class="stack-head"><div><span class="micro">DETECTION / BOX GEOMETRY & GRADIENTS</span><h3>两个框没碰到，梯度怎么让它靠近？</h3></div><span class="phase-tag" id="gix-stage"></span></header>
+ <div class="epoch-control"><label>起点 <select id="gix-ratio"><option value="0">间隔 0.66</option><option value="1">起初已有重叠</option><option value="2">间隔 1.85</option></select></label><label>高度 <select id="gix-mode"><option value="0">大部分纵向重叠</option><option value="1">小部分纵向重叠</option></select></label><span>只更新预测框横坐标 · 步长 1.35</span></div>
+ <svg id="gix-board" viewBox="0 0 876 335" role="img" aria-label="左右两路从同一预测框开始，五次梯度下降对照" style="display:block;width:100%;max-width:876px;margin:8px auto;border:1px solid var(--line);border-radius:6px"><defs><pattern id="gix-hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M1 0v7" stroke="#9a7459" opacity=".38"/></pattern></defs><g id="gix-art"></g><g id="gix-motion" aria-hidden="true"></g></svg>
+ <div class="stack-transport"><button id="gix-prev">上一步</button><button id="gix-play" class="primary">连续播放</button><button id="gix-next">下一步</button><label for="gix-seek">进度</label><input id="gix-seek" type="range" min="0" max="6" step=".001" value="0"></div>
+ <p class="epoch-note" id="gix-note"></p><details><summary>PyTorch 示例 · 只更新一个坐标，核对五步</summary><pre><code id="gix-code"></code></pre></details>
+ <p class="epoch-note">只优化一个横坐标，不是训练完整检测器。C 是最小外接矩形面积，U 是并集面积。<a href="https://docs.pytorch.org/vision/stable/generated/torchvision.ops.generalized_box_iou_loss.html">TorchVision GIoU loss</a> · <a href="https://openaccess.thecvf.com/content_CVPR_2019/papers/Rezatofighi_Generalized_Intersection_Over_Union_A_Metric_and_a_Loss_for_CVPR_2019_paper.pdf">GIoU 原论文</a></p>`;
+ const $=k=>E('gix-'+k),ink='#382b24',mute='#625248',stroke='#d0bcab',trueColor='#44716b',pred='#a14837';
+ const F=x=>Math.abs(x)<1e-8?'0':x.toFixed(3);
+ const T=(x,y,v,s=12,c=ink,a='start')=>`<text x="${x}" y="${y}" font-size="${s}" fill="${c}" text-anchor="${a}">${v}</text>`;
+ const B=(x,y,w,h,fill,edge='none',dash='',rad=0,opacity=1)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rad}" fill="${fill}" stroke="${edge}" stroke-dasharray="${dash}" opacity="${opacity}"/>`;
+ $('motion').innerHTML=[0,1].map(i=>`<g data-gix="${i}"><rect width="84" height="84" rx="1" fill="none" stroke="${pred}" stroke-width="2.5"/><text x="5" y="16" fill="${pred}" font-size="11">预测框</text></g>`).join('');
+ const nodes=Array.from($('motion').children);
+ const rm=matchMedia('(prefers-reduced-motion: reduce)');let d,p=0,run=0,t0=null,start=0;
+ function draw(f){
+  $('seek').value=p=f;
+  const n=Math.min(5,Math.max(0,Math.floor(f-1+1e-8))),w=Math.max(0,Math.min(1,f-1-n));
+  const a=Math.max(0,Math.min(1,w*1.6-.15)),u=a*a*(3-2*a);
+  let s=B(0,0,876,335,'#f5ebde');
+  for(let k=0;k<2;k++){
+   const left=k?452:19,X=v=>left+35+(v-.5)*35,Y=v=>66+(v-1)*35;
+   const d0=d.rows[k][n],d1=d.rows[k][Math.min(n+1,5)],x=d0.x+(d1.x-d0.x)*u,q=giouFixture(x,d.y);
+   const box=(v,z,w,h,c,e,dash='',opacity=1)=>B(X(v),Y(z),35*w,35*h,c,e,dash,0,opacity);
+   s+=B(left,12,405,286,'#fff9ef',stroke,'',4)+T(left+14,36,k?'1 − GIoU':'1 − IoU',17)+T(left+137,36,k?'交并比 + 外接空白惩罚':'只看交集 ÷ 并集',11,mute);
+   for(let z=1;z<=7;z++)s+=`<path d="M${X(.5)} ${Y(z)}h315" stroke="#e1d5c8" stroke-width=".65"/>`;
+   for(let i=1;i<=9;i++)s+=`<path d="M${X(i)} ${Y(1)}v210" stroke="#e1d5c8" stroke-width=".65"/>`;
+   const C=q.c,shade=Math.min(1,Math.max(0,f/.82));
+   if(k)s+=box(C[0],C[1],C[2]-C[0],C[3]-C[1],'url(#gix-hatch)','#9d7456','4 3',shade);
+   s+=box(2,2,3,3,'#dbe9de',trueColor)+T(X(2)+5,Y(2)+15,'真值框',11,trueColor);
+   s+=box(x,q.y,q.w,q.h,'#f6dfcf');
+   if(q.I>0)s+=box(q.ix[0],q.iy[0],q.ix[1]-q.ix[0],q.iy[1]-q.iy[0],'#9785ae','none','',.7);
+   if(k)s+=T(X(C[0])+4,Y(C[1])-7,'最小外接框 C',10,'#805b41');
+   nodes[k].setAttribute('transform',`translate(${X(x)} ${Y(q.y)})`);
+   nodes[k].setAttribute('data-x',x);
+   s+=T(left+14,286,`交集 ${F(q.I)}  ·  IoU ${F(q.iou)}  ·  ${k?'GIoU '+F(q.giou):'∂L/∂x '+F(d0.g[k])}`,11);
+   if(k)s+=T(left+14,59,`阴影占比 (C − U) / C = ${F(q.penalty)}`,11,'#805b41');
+   const j=n+(w>0&&u>=1?1:0),show=k?d.rows[1][j]:d.rows[0][j];
+   s+=T(left+14,319,`第 ${j} 次更新后  ·  x = ${F(show.x)}  ·  ∂L/∂x = ${F(show.g[k])}`,12,k?'#80503d':mute);
+  }
+  $('art').innerHTML=s;
+  $('stage').textContent=f<1?'比较起点':`更新 ${n} / 5`;
+  $('note').textContent=f<1?(d.x0>5?'两框不相交，左边看不到远近。右边用斜纹显示最小外接框里没被盖住的面积。':'已有重叠，左边的 IoU 也会随预测框移动而改变。'):(f>=6?'五次更新已完成。GIoU 惩罚外接框浪费的面积，不等于在任何情况下都直接优化中心距离。':'两路在每次更新前分别算梯度。图中平滑移框只是连接前后坐标，不在插值位置重新更新。');
+ }
+ function stop(){if(run)cancelAnimationFrame(run);run=0;t0=null;$('play').textContent=p>=6?'重播':'连续播放';}
+ function tick(t){if(t0===null)t0=t;draw(Math.min(6,start+(t-t0)/1080));if(p>=6)stop();else run=requestAnimationFrame(tick);}
+ function update(){
+  d=traceGIoUGap(+$('ratio').value,+$('mode').value);
+  $('code').textContent=`import torch
+from torchvision.ops import box_iou, generalized_box_iou_loss
+gt = torch.tensor([[2., 2., 5., 5.]], dtype=torch.float64)
+records = {}
+for metric in ("IoU", "GIoU"):
+    x = gt.new_tensor(${d.x0}, requires_grad=True)
+    y = gt.new_tensor(${d.y})
+    trace = []
+    for step in range(6):
+        pred = torch.stack((x, y, x + 2.4, y + 2.4))[None]
+        score = box_iou(gt, pred)[0, 0]
+        loss = 1 - score if metric == "IoU" else generalized_box_iou_loss(gt, pred)[0]
+        grad, = torch.autograd.grad(loss, x)
+        trace.append((x.item(), score.item(), loss.item(), grad.item()))
+        if step < 5:
+            x = (x - ${d.rate} * grad).detach().requires_grad_()
+    records[metric] = trace
+    print(metric, trace)`;
+  draw(0);
+ }
+ $('play').onclick=()=>{if(run){stop();return;}if(rm.matches){draw(6);stop();return;}if(p>=6)draw(0);start=p;$('play').textContent='暂停';run=requestAnimationFrame(tick);};
+ $('prev').onclick=()=>{stop();draw(Math.max(0,Math.ceil(p-1e-6)-1));stop();};
+ $('next').onclick=()=>{stop();draw(Math.min(6,Math.floor(p+1e-6)+1));stop();};
+ $('seek').oninput=()=>{stop();draw(+$('seek').value);stop();};
+ for(const n of ['ratio','mode'])$(n).onchange=()=>{stop();update();stop();};
+ update();
+}
+
 function setupCnnStack(){
   const host=E("cnn-stack");
   host.innerHTML=stackLenses("stack")+'<section class="cnn-stack-sheet" aria-labelledby="stack-title"><header class="stack-head">'+
@@ -15097,6 +15194,7 @@ function setupCnnStack(){
     '<details class="stack-code" id="attnmask-detail"><summary>整网进阶 · 注意力掩码：被屏蔽的权重去哪了？</summary><section class="epoch-panel" id="attnmask-player"></section></details>'+
     '<details class="stack-code" id="hm-detail"><summary>整网进阶 · 多头注意力：分头后怎样合并？</summary><section class="epoch-panel" id="hm-player"></section></details>'+
     '<details class="stack-code" id="asc-detail"><summary>整网进阶 · 注意力缩放：为什么除以 √d？</summary><section class="epoch-panel" id="asc-player"></section></details>'+
+    '<details class="stack-code" id="gix-detail"><summary>整网进阶 · 边框不相交时，梯度从哪来？</summary><section class="epoch-panel" id="gix-player"></section></details>'+
     '<details class="stack-code" id="fpn-detail"><summary>结构进阶 · FPN：从粗到细传递的特征金字塔</summary><section class="epoch-panel" id="fpn-player"></section></details>'+
     '<details class="stack-code" id="wnd-detail"><summary>权重实验 · Weight Norm：长度和方向如何分开更新？</summary><section class="epoch-panel" id="wnd-player"></section></details>'+
     '<details class="stack-code" id="glu-detail"><summary>门控实验 · GLU：四通道如何拆成内容与门？</summary><section class="epoch-panel" id="glu-player"></section></details>'+
@@ -15195,6 +15293,7 @@ function setupCnnStack(){
   setupNNGeMPool();
   setupNNFocalGradient();
   setupNNTemp();
+  setupGIoUTrace();
   setupAttnScale();
   setupHeadMerge();
   setupAttnMask();
@@ -25516,6 +25615,7 @@ addEventListener("resize",()=>{uiMotion.get("chapter-indicator")?.cancel();chapt
 // Stable IDs are independent of duplicate legacy DOM IDs and display text.
 // Each lab declares only parameters that can be restored without executing code.
 const nnExperiments=[
+ {key:"giou-gap",route:"cnn/stack",root:"cnn-stack",id:"gix-detail",seek:"gix-seek",opts:{ratio:"gix-ratio",mode:"gix-mode"},kind:"整网结构",title:"GIoU：不相交的框怎么靠近？",tags:"DETR IoU GIoU 检测框 梯度 相交"},
  {key:"attention-scale",route:"cnn/stack",root:"cnn-stack",id:"asc-detail",seek:"asc-seek",opts:{ratio:"asc-ratio",mode:"asc-mode",tile:"asc-tile"},kind:"整网结构",title:"注意力缩放：维度和得分间距",tags:"SDPA scaled dot product sqrt 注意力 缩放 饱和"},
  {key:"head-merge",route:"cnn/stack",root:"cnn-stack",id:"hm-detail",seek:"hm-seek",opts:{ratio:"hm-ratio",mode:"hm-mode",tile:"hm-tile"},kind:"整网结构",title:"多头注意力：分头和合并",tags:"multihead attention concat output projection 多头 注意力 输出投影 拼接"},
  {key:"attention-mask",route:"cnn/stack",root:"cnn-stack",id:"attnmask-detail",seek:"attnmask-seek",opts:{ratio:"attnmask-ratio",mode:"attnmask-mode",tile:"attnmask-tile"},kind:"整网结构",title:"注意力掩码：因果与填充",tags:"causal mask padding softmax 注意力 因果 掩码"},
