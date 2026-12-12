@@ -14579,6 +14579,117 @@ print(z.argmax(), coord, z.grad.reshape(3, 5))
  reset();
 }
 
+function traceSetMatch(mode=0,loc=1,cls=1){
+ const q=[[.43,.49],[.19,.28],[.69,.70]],gt=[[.31,.47],[.61,.52]];
+ const a=mode?[[2.5,2.5,-.7],[1.9,-.5,1.8],[-.7,4,.2]]:[[2.5,2.5,-.7],[4,-.5,.2],[-.7,1.8,1.4]];
+ const p=a.map(l=>{const m=Math.max(...l),v=l.map(x=>Math.exp(x-m)),S=v.reduce((s,x)=>s+x,0);return v.map(x=>x/S)});
+ const d=q.map(v=>gt.map(t=>Math.abs(v[0]-t[0])+Math.abs(v[1]-t[1])));
+ const cost=d.map((r,i)=>r.map((x,j)=>loc*x-cls*p[i][j]));
+ const ind=[0,1].map(j=>[0,1,2].sort((u,v)=>cost[u][j]-cost[v][j]||u-v)[0]);
+ const candidates=[];for(let i=0;i<3;i++)for(let j=0;j<3;j++)if(i!==j)candidates.push({pair:[i,j],v:cost[i][0]+cost[j][1]});
+ candidates.sort((a,b)=>a.v-b.v||a.pair[0]-b.pair[0]||a.pair[1]-b.pair[1]);
+ const match=candidates[0].pair,lab=[2,2,2],dx=q.map(()=>[0,0]);let nll=0,box=0;
+ match.forEach((i,j)=>{lab[i]=j;box+=d[i][j];dx[i]=q[i].map((x,k)=>Math.sign(x-gt[j][k]))});
+ const dl=p.map((r,i)=>{nll-=Math.log(r[lab[i]]);return r.map((x,j)=>(x-+(lab[i]===j))/3)});
+ return {mode,loc,cls,q,gt,a,p,d,cost,ind,candidates,match,lab,dx,dl,nll:nll/3,box};
+}
+globalThis.NNlabSetMatch=traceSetMatch;
+function setupSetMatch(){
+ const h=E('setmatch-player'),fold=E('setmatch-detail');if(!h||!fold)return;
+ fold.style.scrollMarginTop='65px';
+ h.innerHTML=`<header class="stack-head"><div><span class="micro">DETR / SET PREDICTION</span><h3>两个真值都最喜欢 Q₁，该把它分给谁？</h3></div><span id="setmatch-stage" class="phase-tag"></span></header>
+ <div class="epoch-control"><label>分类场景 <select id="setmatch-ratio"><option value="0">Q₂ 更像 A</option><option value="1">Q₃ 更像 B</option></select></label>
+ <label>坐标权重 <select id="setmatch-mode"><option value="1">1</option><option value="3" selected>3</option><option value="6">6</option></select></label>
+ <label>类别权重 <select id="setmatch-tile"><option value="0">0 · 只看位置</option><option value="1" selected>1</option><option value="3">3 · 更重类别</option></select></label></div>
+ <svg id="setmatch-board" viewBox="0 0 900 350" role="img" aria-label="同一组预测先计算分类和坐标代价，再进行全局一对一分配，最后反传" style="display:block;width:100%;max-width:920px;margin:8px auto;border:1px solid var(--line);border-radius:6px"><g id="setmatch-art"></g><g id="setmatch-motion" aria-hidden="true"></g></svg>
+ <div class="stack-transport"><button id="setmatch-prev">上一步</button><button id="setmatch-play" class="primary">连续播放</button><button id="setmatch-next">下一步</button><label for="setmatch-seek">进度</label><input id="setmatch-seek" type="range" min="0" max="4" step=".001" value="0"></div>
+ <p class="epoch-note" id="setmatch-note"></p><details><summary>PyTorch 示例 · 配对不求导；分类与回归各走自己的梯度</summary><pre><code id="setmatch-code"></code></pre></details>
+ <p class="epoch-note">这是 3 个查询、2 个真值的最小版。这里只用中心 L1，省掉框尺寸、GIoU 和无目标类别加权。实际 DETR 用匈牙利匹配；示例用 6 种分法穷举，验证的是同一最小总代价。<a href="https://arxiv.org/abs/2005.12872">原论文</a> · <a href="https://github.com/facebookresearch/detr/blob/main/models/matcher.py">官方匹配器</a>。</p>`;
+ const $=k=>E('setmatch-'+k),ink='#352b25',muted='#6e6055',rule='#cfc0af',R=(x,y,w,z,f='#fcf7ee',b=rule)=>`<rect x="${x}" y="${y}" width="${w}" height="${z}" rx="4" fill="${f}" stroke="${b}"/>`;
+ const L=(x,y,t,n=12,c=ink)=>`<text x="${x}" y="${y}" text-anchor="middle" font-size="${n}" fill="${c}">${t}</text>`;
+ const C=['#9a543d','#35686a','#615977'],color=['#9a543d','#307277','#746351'],F=z=>String(+z.toFixed(3));
+ const rows=[116,171,226],costX=[411,488],labY=[111,184,257];
+ const nodes=Array.from({length:6},(_,i)=>{
+  $('motion').insertAdjacentHTML('beforeend',`<g data-setmatch="${i}" visibility="hidden"><rect x="-16" y="-10" width="32" height="20" rx="3"/><text y="4" text-anchor="middle" fill="white" font-size="10"></text></g>`);
+  return $('motion').lastElementChild;
+ });
+ function move(i,a,b,t,k,c,arc){
+  const n=nodes[i],x=Math.max(0,Math.min(1,t)),g=x*x*(3-2*x);
+  n.setAttribute('visibility',t>0&&t<1?'visible':'hidden');
+  n.setAttribute('transform',`translate(${a[0]+g*(b[0]-a[0])} ${a[1]+g*(b[1]-a[1])+arc*Math.sin(Math.PI*g)})`);
+  n.firstElementChild.setAttribute('fill',c);n.lastElementChild.textContent=k;
+ }
+ let f=0,d,job=0,t0=null,at=0,memo='';
+ const reduce=matchMedia('(prefers-reduced-motion: reduce)');
+ function draw(v){
+  f=v;$('seek').value=v;const {match,lab,p,q,gt,d:dist,cost,ind,dx,dl,candidates}=d;
+  let s=R(0,0,900,350,'#f7efe4')+R(16,14,271,318)+R(300,14,268,318)+R(581,14,301,318);
+  s+=L(150,42,'01 · 预测和真值',15)+L(433,42,'02 · 比较成本',15)+L(731,42,'03 · 给查询分标签',15);
+  s+=L(150,65,'圆：查询中心 / 方：真实目标',11,muted)+L(433,65,`${d.loc}×L1 − ${d.cls}×类别概率`,11,muted)+L(731,65,'Q 只能接到一个训练标签',11,muted);
+  s+=R(47,82,206,174,'#f3e9db');
+  q.forEach(([x,y],i)=>{
+   const a=47+x*206,b=82+y*174;
+   s+=`<circle cx="${a}" cy="${b}" r="8" stroke="${C[i]}" fill="white" stroke-width="2"/>`+L(a,b-14,'Q'+(i+1),11,C[i]);
+  });
+  gt.forEach(([x,y],i)=>{const a=47+x*206,b=82+y*174;s+=R(a-7,b-7,14,14,color[i])+L(a,b+24,'真值 '+(i?'B':'A'),10,color[i]);});
+  s+=L(150,288,'三个预测，只能匹配两个真值',11,muted);
+  for(let j=0;j<2;j++)s+=L(costX[j],91,j?'目标 B':'目标 A',11,color[j]);
+  for(let i=0;i<3;i++){
+   const y=rows[i],k=lab[i];
+   s+=L(331,y+4,'Q'+(i+1),11,C[i]);
+   for(let j=0;j<2;j++){
+    const x=costX[j],take=v>=1.96?match[j]===i:v>=.96&&ind[j]===i;
+    s+=R(x-34,y-14,68,31,take?'#efd9c5':'#fcf7ee',take?color[j]:rule)+L(x,y+6,v>=.94?F(cost[i][j]):'·',11);
+   }
+   s+=R(613,labY[i]-21,237,49,v>=2.93?'#f1e2d3':'#fcf7ee',v>=2.93?color[k]:rule);
+   const label=k===2?'无目标':k===0?'目标 A':'目标 B';
+   s+=L(730,labY[i]-2,v>=2.93?`Q${i+1} → ${label}`:`Q${i+1} 等待分配`,12,v>=2.93?color[k]:muted);
+   if(v>=3.96)s+=L(730,labY[i]+16,k===2?`只分类 · ∂背景 logit = ${F(dl[i][2])}`:`分类＋回归 · ∂中心 = [${dx[i].join(', ')}]`,10,muted);
+   // Matching tokens retain their own identities in the source row.
+   if(v<3)move(i,[331,y],[649,labY[i]-2],(v-2.03-i*.055)/.78,'Q'+(i+1),C[i],-15+8*i);
+   else move(i,[649,labY[i]-2],[331,y],(v-3.08-i*.04)/.74,k===2?'分类':'两项',color[k],8*i);
+   move(3+i,[47+q[i][0]*206,82+q[i][1]*174],[331,y],(v-.08-i*.077)/.72,'Q'+(i+1),C[i],-13+4*i);
+  }
+  const duplicate=ind[0]===ind[1];
+  s+=L(433,270,v>=1.96?`全局最小总成本 ${F(candidates[0].v)}`:v>=.96?`逐列选：Q${ind[0]+1}、Q${ind[1]+1}${duplicate?'（冲突）':''}`:'6 组配对，成本不同',11,duplicate?C[0]:muted);
+  s+=L(433,297,v>=1.96?`次优 ${F(candidates[1].v)}，每组不重复用 Q`:'较小的匹配代价更好',11,muted);
+  s+=L(731,305,v>=3.96?'无目标的查询，坐标梯度恰好为 0':'没配上，也需要学习“无目标”',11,muted);
+  $('art').innerHTML=s;
+  let stage=['形成代价','逐列近邻对照','全局配对','反传训练信号','检查无目标'][Math.min(4,Math.floor(v+1e-7))];
+  $('stage').textContent=stage;$('seek').setAttribute('aria-valuetext',stage);$('prev').disabled=v<=0;$('next').disabled=v>=4;
+  const n=v<.96?'同一个查询与两个真值都比成本。分类越相信那个真值、中心越近，成本越低。':v<1.96?(duplicate?'逐列挑最优会重复使用同一个查询，这不是合法的一对一配对。':'这里逐列并未冲突；全局仍按不同查询、总代价最小来决定。'):v<2.96?'在不能重复用 Q 的前提下，挑两项和最小的一组。':'配对索引不参与求导；全部查询学分类，只有匹配上的查询更新中心。';
+  if(n!==memo){$('note').textContent=n;memo=n;}
+ }
+ function stop(){cancelAnimationFrame(job);job=0;t0=null;if(activeTimeline===stop)activeTimeline=null;$('play').textContent=f>=4?'重播':'连续播放';}
+ function seek(v){stop();draw(v);$('play').textContent=v>=4?'重播':'连续播放';}
+ function tick(n){if(!h.isConnected||!fold.open){stop();return;}if(t0===null)t0=n;draw(Math.min(4,at+(n-t0)/1450));if(f>=4)stop();else job=requestAnimationFrame(tick);}
+ function reset(){
+  d=traceSetMatch(+$('ratio').value,+$('mode').value,+$('tile').value);
+  $('code').textContent=`import itertools
+import torch
+import torch.nn.functional as F
+a = torch.tensor(${JSON.stringify(d.a)}, dtype=torch.float64, requires_grad=True)
+q = torch.tensor(${JSON.stringify(d.q)}, dtype=torch.float64, requires_grad=True)
+target = q.new_tensor(${JSON.stringify(d.gt)})
+with torch.no_grad():
+    p = a.softmax(-1)
+    cost = ${d.loc} * torch.cdist(q, target, p=1) - ${d.cls} * p[:, :2]
+    pair = min(itertools.permutations(range(3), 2), key=lambda ij: float(cost[ij[0], 0] + cost[ij[1], 1]))
+    y = torch.full((3,), 2, dtype=torch.long) # 2: no object
+    y[list(pair)] = torch.arange(2)
+loss_cls = F.cross_entropy(a, y)
+loss_xy = F.l1_loss(q[list(pair)], target, reduction="sum")
+(loss_cls + loss_xy).backward()
+print(cost, pair, y, q.grad, a.grad)
+`;
+  seek(0);
+ }
+ for(const k of ['ratio','mode','tile'])$(k).onchange=reset;
+ $('prev').onclick=()=>seek(Math.max(0,Math.ceil(f)-1));$('next').onclick=()=>seek(Math.min(4,Math.floor(f)+1));$('seek').oninput=()=>seek(+$('seek').value);
+ $('play').onclick=()=>{if(job){stop();return}if(reduce.matches){seek(4);return}activeTimeline?.();if(f>=4)draw(0);at=f;activeTimeline=stop;$('play').textContent='暂停';job=requestAnimationFrame(tick);};
+ reset();
+}
+
 function setupCnnStack(){
   const host=E("cnn-stack");
   host.innerHTML=stackLenses("stack")+'<section class="cnn-stack-sheet" aria-labelledby="stack-title"><header class="stack-head">'+
@@ -14607,6 +14718,7 @@ function setupCnnStack(){
     '<details class="stack-code" id="subphase-detail"><summary>整网进阶 · 子像素卷积为何会出现棋盘纹？</summary><section class="epoch-panel" id="subphase-player"></section></details>'+
     '<details class="stack-code" id="blurdown-detail"><summary>整网进阶 · 降采样为什么会把细条纹变成平色？</summary><section class="epoch-panel" id="blurdown-player"></section></details>'+
     '<details class="stack-code" id="softxy-detail"><summary>整网进阶 · 热图如何变成可微坐标？</summary><section class="epoch-panel" id="softxy-player"></section></details>'+
+    '<details class="stack-code" id="setmatch-detail"><summary>整网进阶 · DETR：为什么同一个预测不能服务两个目标？</summary><section class="epoch-panel" id="setmatch-player"></section></details>'+
     '<details class="stack-code" id="fpn-detail"><summary>结构进阶 · FPN：从粗到细传递的特征金字塔</summary><section class="epoch-panel" id="fpn-player"></section></details>'+
     '<details class="stack-code" id="wnd-detail"><summary>权重实验 · Weight Norm：长度和方向如何分开更新？</summary><section class="epoch-panel" id="wnd-player"></section></details>'+
     '<details class="stack-code" id="glu-detail"><summary>门控实验 · GLU：四通道如何拆成内容与门？</summary><section class="epoch-panel" id="glu-player"></section></details>'+
@@ -14705,6 +14817,7 @@ function setupCnnStack(){
   setupNNGeMPool();
   setupNNFocalGradient();
   setupNNTemp();
+  setupSetMatch();
   setupSoftXY();
   setupBlurDown();
   setupSubpixelPhase();
@@ -25021,6 +25134,7 @@ addEventListener("resize",()=>{uiMotion.get("chapter-indicator")?.cancel();chapt
 // Stable IDs are independent of duplicate legacy DOM IDs and display text.
 // Each lab declares only parameters that can be restored without executing code.
 const nnExperiments=[
+ {key:"set-match",route:"cnn/stack",root:"cnn-stack",id:"setmatch-detail",seek:"setmatch-seek",opts:{ratio:"setmatch-ratio",mode:"setmatch-mode",tile:"setmatch-tile"},kind:"整网结构",title:"DETR：一对一配对与无目标标签",tags:"DETR 一对一 二分图 匈牙利 匹配 查询 无目标 no-object"},
  {key:"soft-xy",route:"cnn/stack",root:"cnn-stack",id:"softxy-detail",seek:"softxy-seek",opts:{ratio:"softxy-ratio",mode:"softxy-mode",tile:"softxy-tile"},kind:"整网结构",title:"热图坐标：Soft-argmax 与双峰陷阱",tags:"Soft-argmax DSNT 热图 坐标 姿态 期望 梯度"},
  {key:"blur-down",route:"cnn/stack",root:"cnn-stack",id:"blurdown-detail",seek:"blurdown-seek",opts:{ratio:"blurdown-ratio",mode:"blurdown-mode",tile:"blurdown-tile"},kind:"整网结构",title:"降采样：采样相位与抗锯齿",tags:"BlurPool 抗锯齿 低通 下采样 相位 shift aliasing"},
  {key:"subpixel-phase",route:"cnn/stack",root:"cnn-stack",id:"subphase-detail",seek:"subphase-seek",opts:{ratio:"subphase-ratio",mode:"subphase-mode",tile:"subphase-tile",pick:"subphase-pick"},kind:"整网结构",title:"子像素卷积：相位、棋盘纹与初始化",tags:"PixelShuffle 子像素卷积 checkerboard ICNR 相位 初始化 超分辨率"},
