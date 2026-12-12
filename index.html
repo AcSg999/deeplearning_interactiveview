@@ -1697,6 +1697,23 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .lc3-compare label{font-family:var(--sans);font-weight:600}
 .lc3-compare span b{font-weight:600;color:var(--muted)}
 .lc3-compare strong{margin-inline-start:auto;color:var(--accent)}
+#in-handoff{scroll-margin-top:66px}
+#in-handoff summary b{color:var(--accent)}
+.ih-sheet{padding:8px 12px 12px}
+.ih-sheet p{margin:6px 0}
+.ih-controls{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;font-size:.8rem;margin:10px 0}
+.ih-controls .phase-tag{margin-left:auto}
+#ih-origin{display:flex;gap:3px;color:var(--ink);font:.78rem var(--mono)}
+#ih-origin span{min-width:47px;background:var(--wash);border:1px solid var(--line);padding:3px 7px}
+#ih-origin span[data-picked=true]{border-color:var(--accent);box-shadow:inset 0 -2px var(--accent)}
+#ih-origin small{display:block;color:var(--muted)}
+.ih-pairs{display:grid;grid-template-columns:minmax(122px,1fr) minmax(0,3fr);gap:12px;align-items:start;margin:10px 0}
+.ih-pairs table{width:100%;border-collapse:collapse;text-align:left;font-size:.76rem}
+.ih-pairs :is(th,td){padding:4px 5px;border-bottom:1px solid var(--line);font-weight:450}
+.ih-pairs thead th{font-weight:700}
+#ih-window{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;max-width:152px;margin-top:5px}
+#ih-window span{font:.72rem var(--mono);text-align:center;padding:4px 2px;background:var(--wash);border:1px solid var(--line)}
+#ih-window [data-center]{border-color:var(--accent);font-weight:700}
 #stack-formula{font:600 .76rem var(--mono);color:var(--muted);overflow-wrap:anywhere}
 #stack-forward-flow [hidden]{display:none}
 #torch-accum{margin:12px 0 18px;scroll-margin-top:73px}
@@ -17269,6 +17286,7 @@ function setupInceptionFeatureFlow(){
     '<div class="in-transport"><button id="im-play" class="primary" type="button">播放</button><button id="im-step" type="button">下一段</button>'+
     '<label class="timeline"><span>播放进度</span><input id="im-seek" type="range" min="0" max="100" step="1" value="0"><span id="im-time"></span></label></div>'+
     '<p class="stack-note" id="im-note"></p>'+
+    '<p class="stack-note"><a href="#cnn/inception?guide=handoff" id="im-handoff">看过四路拼接，再追 3a 的一个通道进 3b →</a></p>'+
     '<p class="stack-note">这里用 2×7×7 的教学输入和原创示例权重；结构对应 <a href="https://openaccess.thecvf.com/content_cvpr_2015/papers/Szegedy_Going_Deeper_With_2015_CVPR_paper.pdf#page=4">原论文图 2(b)</a>，非论文训练结果。选「论文宽度对照」可查看实际 3a/3b。</p>';
   const cv=E("im-canvas"),ctx=cv.getContext("2d"),range=E("im-seek"),play=E("im-play"),note=E("im-note");
   const tune=E("im-perturb"),probe=E("im-probe");
@@ -17701,6 +17719,57 @@ function setupInceptionActual(){
  box.addEventListener("toggle",()=>{if(!box.open)stop()});
  paint(0);
 }
+const inHandoffSlots=[63,64,191,192,223,224],inHandoffNames=['1×1','3×3','5×5','池化'];
+function inHandoffTrace(slot,amount){
+ if(!Number.isInteger(slot)||slot<0||slot>=256||!Number.isFinite(amount))throw RangeError('Expected a 3a channel and a finite change');
+ const lanes=traceInception(28,'3a'),owner=lanes.findIndex(q=>slot>=q.start&&slot<q.end);
+ // Synthetic 3a output, cropped to the nine neighbours of one 3b site.
+ const sample=(c,j)=>(((c*13+j*17+((c>>3)%7)*7)%41)-20)/16;
+ const weights=(b,c)=>((c*11+7*b)%19+1)*(c%2?-1:1)/64;
+ const window=Array.from({length:9},(_,j)=>sample(slot,j)),mid=window[4],beforePool=Math.max(...window);
+ const afterPool=Math.max(...window.map((v,j)=>v+(j===4?amount:0)));
+ const rows=Array.from({length:4},(_,b)=>{
+   const sampleAt=c=>b===3?Math.max(...Array.from({length:9},(_,j)=>sample(c,j))):sample(c,4);
+   const before=Array.from({length:256},(_,c)=>sampleAt(c)*weights(b,c)).reduce((a,v)=>a+v,0);
+   const valueBefore=b===3?beforePool:mid,valueAfter=b===3?afterPool:mid+amount;
+   return {valueBefore,valueAfter,w:weights(b,slot),before,after:before+(valueAfter-valueBefore)*weights(b,slot)};
+ });
+ return {slot,owner,local:slot-lanes[owner].start,window,mid,rows};
+}
+globalThis.NNlabInceptionHandoff=inHandoffTrace;
+function openInceptionHandoff(){
+ const h=E('in-handoff');if(!h)return;
+ activeTimeline?.();h.open=true;requestAnimationFrame(()=>{
+  if(!h.isConnected||E('cnn-inception').hidden)return;
+  const t=h.querySelector('summary');t.focus({preventScroll:true});t.scrollIntoView({block:'start',behavior:'instant'});
+ });
+}
+function setupInceptionHandoff(){
+ const el=E('in-handoff');if(!el)return;
+ const e=s=>E('ih-'+s);
+ el.innerHTML='<summary><b>3a → 3b</b>：一个通道会传给哪几条路？</summary>'+
+  '<div class="ih-sheet"><p>点选拼接边界两侧的通道。<b>在 3a，它只有一个出处；到 3b，四条路都能读到它。</b></p>'+
+  '<div class="ih-controls"><label>代码下标 <select id="ih-slot">'+inHandoffSlots.map(k=>'<option value="'+k+'">'+k+'</option>').join('')+'</select></label>'+
+  '<label>同一个格子 <select id="ih-amount"><option value="0">不改</option><option value="0.25">+0.25</option><option value="2" selected>+2</option><option value="-2">−2</option></select></label><span class="phase-tag">NCHW · dim=1</span></div>'+
+  '<div id="ih-origin" aria-label="3a 输出的四个相邻通道区间"></div><p id="ih-read" aria-live="polite"></p>'+
+  '<div class="ih-pairs"><div><b>只改中心一格</b><div id="ih-window" aria-label="当前通道的三乘三邻域"></div></div>'+
+  '<table><thead><tr><th scope="col">3b 的第一步</th><th scope="col">本槽读到的值</th><th scope="col">一个投影值的 Δ</th></tr></thead><tbody id="ih-rows"></tbody></table></div>'+
+  '<p class="stack-note">保留论文的通道边界。数值用 3a 的教学输出，在一个位置只看 3b 每路的首个投影，不是整块输出，也不是预训练权重。池化路先在各通道读 3×3 最大值，再做 1×1。</p>'+
+  '<p class="stack-note"><a href="https://arxiv.org/abs/1409.4842">GoogLeNet · 表 1</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.cat.html">torch.cat：除拼接轴外的尺寸必须一样</a> · <button type="button" id="ih-back">回到特征流</button></p></div>';
+ const names=['1×1','3×3 前的 1×1','5×5 前的 1×1','最大池化后的 1×1'];
+ const fmt=v=>Number(v.toFixed(4)).toString().replace('-','−');
+ function update(){
+  const s=+e('slot').value,delta=+e('amount').value,t=inHandoffTrace(s,delta),w=traceInception(28,'3a');
+  e('origin').innerHTML=w.map((l,i)=>'<span data-picked="'+(i===t.owner)+'" style="flex:'+l.out+'"><b>'+inHandoffNames[i]+'</b><small>'+l.start+'…'+(l.end-1)+'</small></span>').join('');
+  e('read').textContent='3a '+inHandoffNames[t.owner]+' 路的第 '+(t.local+1)+' 张图 → y[:, '+s+', :, :] → 3b 四路共用。切换下标不会改变拼接后的 [1, 256, 28, 28]。';
+  e('window').innerHTML=t.window.map((v,j)=>'<span '+(j===4?'data-center title="中心格"':'')+'>'+fmt(v+(j===4?delta:0))+'</span>').join('');
+  e('rows').innerHTML=t.rows.map((r,i)=>'<tr><th scope="row">'+names[i]+'</th><td>'+fmt(r.valueBefore)+' → '+fmt(r.valueAfter)+'</td><td><code title="这一路对同一通道的权重 '+fmt(r.w)+'">'+fmt(r.after-r.before)+'</code></td></tr>').join('');
+ }
+ E('im-handoff').onclick=ev=>{if(!ev.ctrlKey&&!ev.altKey&&!ev.shiftKey&&!ev.metaKey){ev.preventDefault();openInceptionHandoff()}};
+ e('back').onclick=()=>{const n=E('im-handoff');n.focus({preventScroll:true});E('in-morph-root').scrollIntoView({block:'start',behavior:'instant'});};
+ e('slot').onchange=e('amount').onchange=update;update();
+}
+
 function setupInception(){
   const host=E("cnn-inception");
   host.innerHTML='<section class="in-morph" id="in-morph-root"></section><section id="in-player" class="inception-sheet" aria-labelledby="in-title" hidden><header class="in-head">'+
@@ -17718,6 +17787,7 @@ function setupInception(){
     '<div class="in-network-rail"><span>3a → 3b</span><span>4a <small data-aux>辅助头</small></span><span>4b → 4c</span><span>4d <small data-aux>辅助头</small></span><span>4e → 5a → 5b</span><b>主分类头</b></div>'+
     '<p id="in-aux-note"></p></div><p class="stack-note">步幅均为 1，3×3 / 5×5 分别填充 1 / 2，池化填充 1。去掉降维只是成本对照：高宽与输出通道数相同，不代表两种网络的输出值或精度相同。'+
     '<a href="https://openaccess.thecvf.com/content_cvpr_2015/papers/Szegedy_Going_Deeper_With_2015_CVPR_paper.pdf#page=5">原论文表 1</a></p></section>'+
+    '<details id="in-handoff" class="sim-card"></details>'+
     '<details class="stack-code" id="in-order-detail"><summary>实验 · 池化与 1×1 投影能换顺序吗？</summary><section id="in-order"></section></details>'+
     '<details class="stack-code" id="in-back-detail"><summary>反向实验 · 拼接怎么把梯度传回四路？</summary><section id="in-back"></section></details>'+
     '<details class="stack-code" id="in-aux-detail"><summary>训练实验 · 辅助损失怎么改变梯度？</summary><section id="in-aux-lab"></section></details>'+
@@ -17726,6 +17796,7 @@ function setupInception(){
     '<details class="stack-code"><summary id="in-torch-label"></summary><pre id="in-torch"><code></code></pre>'+
     '<p>可复制到独立 Python 环境验证形状与权重数；不是整网或预训练权重。<a href="#cnn/coding">先手写一个 CNN →</a></p></details>';
   setupInceptionFeatureFlow();
+  setupInceptionHandoff();
   setupInceptionPoolOrder();
   setupInceptionDirection(E("in-aux-detail"));
   const chooseView=flow=>{
@@ -26922,6 +26993,7 @@ function route(){
   mountNNLabReadingRoute(lastRoute);
   mountNNLabCnnPath(routeModel,routePage);
   mountNNLabIndex(lastRoute);
+  if(lastRoute==="cnn/inception"&&new URLSearchParams(location.hash.split("?")[1]||"").get("guide")==="handoff")openInceptionHandoff();
   if(nnExperimentLocation?.entry.route===lastRoute)openNNLab(nnExperimentLocation);
   if(previous&&previous!==lastRoute){
     const lessonMotionPanel=["overview","lab","cnn-lab","cnn-padding","cnn-stack","cnn-group","cnn-lenet","cnn-inception","resnet-lab","resnet-merge","resnet-bn","densenet-lab","densenet-growth","densenet-transition","densenet-bottleneck","coding"].map(E).find(panel=>!panel.hidden);
