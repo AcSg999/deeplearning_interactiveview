@@ -1374,6 +1374,18 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 @media(max-width:660px){.lstm-flow{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .ra-lane{margin:7px 0 7px}.ra-lane h4{margin:0 0 6px;font-size:13px;font-weight:650}
 .ra-flow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
+.ra-sheet #ra-plot{display:block;width:100%;max-height:38vh;color:var(--ink);font-family:var(--mono,monospace)}
+.ra-sheet .ra-panel{fill:var(--surface);stroke:var(--line);stroke-width:1}
+.ra-sheet .ra-caption,.ra-sheet .ra-result,.ra-sheet .ra-gate,.ra-sheet .ra-rowname{fill:var(--ink);font-size:12px}
+.ra-sheet .ra-caption{opacity:.84}.ra-sheet .ra-rowname{font-size:14px;font-weight:700}.ra-sheet .ra-result{font-size:12px;font-weight:600}.ra-sheet .ra-gate{fill:var(--accent);font-size:11px}
+.ra-sheet .ra-line{fill:none;stroke:currentColor;stroke-opacity:.24;stroke-width:1.5}
+.ra-sheet .ra-shortcut{stroke:var(--backward);stroke-opacity:.52;stroke-width:1.8;stroke-dasharray:4 4}
+.ra-sheet .ra-token{color:var(--backward)}.ra-sheet .ra-token-main,.ra-sheet .ra-token-branch{color:var(--green)}
+.ra-sheet .ra-frame{fill:var(--paper);stroke:currentColor;stroke-width:1.2}
+.ra-sheet .ra-fill{fill:currentColor;opacity:.64}.ra-sheet .ra-token text{fill:var(--ink);font-size:12px;font-weight:700}
+.ra-sheet .ra-stopped .ra-frame{stroke-dasharray:2 2;stroke-opacity:.68}
+.ra-sheet .ra-negative .ra-fill{opacity:.46}
+.ra-sheet .merge-controls label input{min-width:130px}
 .ra-flow>.rs-tile{min-height:65px;padding:7px 8px}.ra-flow>.rs-live{padding-top:6px}
 .ra-flow code{white-space:nowrap;color:var(--ink)}
 .ra-gradient{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:.35rem 0}
@@ -16191,77 +16203,134 @@ function resOrderTrace(pre=true,caseIndex=0,axis=0){
   const u=f.map((v,i)=>v+x[i]),y=pre?u:u.map(resRelu);
   const seed=x.map((_,i)=>+(i===axis));
   const skip=pre?seed:pass(seed,[1,1],u);
-  const main=pre?pass(trans(w1,pass(trans(w2,skip),a2,t2)),a1,t1):
-    trans(w1,pass(trans(w2,pass(skip,a2,null)),a1,t1));
-  return {x,h,f,u,y,skip,main,dx:skip.map((v,i)=>v+main[i])};
+  const mid=pre?pass(trans(w2,skip),a2,t2):trans(w2,pass(skip,a2,null));
+  const main=pre?pass(trans(w1,mid),a1,t1):trans(w1,pass(mid,a1,t1));
+  return {x,h,f,u,y,skip,mid,main,dx:skip.map((v,i)=>v+main[i])};
 }
 globalThis.NNlabResOrderTrace=resOrderTrace;
 function setupResOrder(el){
   E("res-lens-spatial").insertAdjacentHTML("afterend",'<button id="res-lens-order" aria-pressed="false">预激活 · 改顺序</button>');
-  el.insertAdjacentHTML("beforeend",`<section id="res-order-panel" class="merge-sheet" hidden aria-labelledby="ra-title">
-  <header class="merge-head"><div><span class="micro">RESNET / ACTIVATION ORDER</span><h2 id="ra-title">ReLU 移到主路后，捷径的梯度变了什么？</h2></div><span class="phase-tag" id="ra-stage"></span></header>
-  <div class="merge-readout"><label>同一输入 <select id="ra-input"><option value="0">[−1, 0.8]</option><option value="1">[0.9, −0.75]</option><option value="2">[0, 1]</option></select></label>
+  el.insertAdjacentHTML("beforeend",`<section id="res-order-panel" class="merge-sheet ra-sheet" hidden aria-labelledby="ra-title">
+  <header class="merge-head"><div><span class="micro">RESNET / ACTIVATION ORDER</span><h2 id="ra-title">同一条捷径，为什么过不了末端 ReLU？</h2></div><span class="phase-tag" id="ra-stage"></span></header>
+  <div class="merge-readout"><label>输入 <select id="ra-input"><option value="0">[−1, 0.8]</option><option value="1">[0.9, −0.75]</option><option value="2">[0, 1]</option></select></label>
   <label>反传的输出 <select id="ra-axis"><option value="0">y₁</option><option value="1">y₂</option></select></label></div>
-  <svg id="ra-plot" viewBox="0 0 900 253" role="img" aria-labelledby="ra-desc" style="display:block;width:100%;max-height:40vh;color:var(--ink)">
-  <desc id="ra-desc"></desc><g id="ra-base"></g><g id="ra-moving" aria-hidden="true"></g></svg>
+  <svg id="ra-plot" viewBox="0 0 920 284" role="img" aria-labelledby="ra-desc">
+   <desc id="ra-desc"></desc><g id="ra-base"></g><g id="ra-moving" aria-hidden="true"></g></svg>
   <p id="ra-explain" class="stack-note"></p>
-  <div class="merge-controls in-transport"><button id="ra-prev">上一步</button><button class="primary" id="ra-play">连续播放</button><button id="ra-next">下一步</button><label>进度 <input id="ra-seek" type="range" min="0" max="5" step=".001" value="0"></label></div>
-  <p class="stack-note">按 <a href="https://arxiv.org/abs/1603.05027">He 等，图 4(a)/(e)</a> 排列。两路用同一组 W，BN 固定推理统计量；这里只看等宽恒等捷径。使用示例权重，不是训练结果。</p></section>`);
-  const e=id=>E("ra-"+id), clamp=v=>Math.max(0,Math.min(1,v)), lerp=(a,b,t)=>a+(b-a)*t;
-  const fmt=v=>Number(v.toFixed(3)).toString().replace("-","−");
+  <div class="merge-controls in-transport"><button id="ra-prev">上一步</button><button class="primary" id="ra-play">连续播放</button><button id="ra-next">下一步</button><label>进度 <input id="ra-seek" type="range" min="0" max="7" step=".001" value="0"></label></div>
+  <p class="stack-note">每格是一个通道。两行用同一组示例 W，BN 是冻结的通道仿射变换；这不是模型训练。结构对照 <a href="https://arxiv.org/abs/1603.05027">He 等图 4(a)/(e)</a>。直通项存在不代表总梯度不能被主路抵消。</p></section>`);
+  const e=id=>E("ra-"+id),clamp=v=>Math.max(0,Math.min(1,v)),mix=(a,b,t)=>a+(b-a)*t;
+  const sm=t=>(t=clamp(t),t*t*(3-2*t)), fmt=v=>Number(v.toFixed(3)).toString().replace("-","−");
   const vec=a=>"["+a.map(fmt).join(", ")+"]";
-  function tx(x,y,s,n=13){return `<text x="${x}" y="${y}" text-anchor="middle" fill="currentColor" font-size="${n}">${s}</text>`}
-  const path=(d,dashed=false)=>`<path d="${d}" fill="none" stroke="currentColor" opacity=".38" ${dashed?'stroke-dasharray="4 4"':''}/>`;
-  const tag=(x,y,t,id)=>`<g data-token="${id}" transform="translate(${x.toFixed(1)} ${y.toFixed(1)})" style="color:var(--accent,#a64232)"><rect x="-47" y="-12" width="94" height="24" rx="3" fill="var(--paper,#fff9ef)" stroke="currentColor"/>${tx(0,5,t)}</g>`;
-  const titles=["分流","主路的第 1 段","主路的第 2 段","相加和输出","从输出反传"];
-  let at=0,raf=0,last=null,running=false;
+  const X=[166,320,475,644,843],W=42;
+  const phases=["输入分流","主路第 1 段","主路第 2 段","两路相加","末端激活","梯度到达加法","两路回传","合并输入梯度"];
+  const tags={};
+  const text=(x,y,s,cls="ra-caption")=>`<text x="${x}" y="${y}" class="${cls}" text-anchor="middle">${s}</text>`;
+  const line=(d,type="")=>`<path d="${d}" class="ra-line ${type}"/>`;
+  const point=(x,y,t)=>[x+(t-.5)*W,y];
+  const row=(i,j)=>i*143+j;
+  const keys=["main","skip","seed","direct","branch"];
+  for(let i=0;i<2;i++)for(const k of keys)for(let c=0;c<2;c++){
+    const id=`${i}-${k}-${c}`;
+    e("moving").insertAdjacentHTML("beforeend",`<g data-token="${id}" class="ra-token ra-token-${k}" visibility="hidden">
+     <rect class="ra-frame" x="-20" y="-12" width="40" height="24" rx="3"/><rect class="ra-fill" x="0" y="8" width="0" height="2.5" rx="1"/>
+     <text text-anchor="middle" y="4"></text></g>`);
+    const node=e("moving").lastElementChild;
+    tags[id]={node,bar:node.children[1],label:node.children[2]};
+  }
+  function put(i,k,c,x,y,value,o=1,stopped=false,bar=value){
+    const {node,label,bar:b}=tags[`${i}-${k}-${c}`],pt=point(x,y,c);
+    node.setAttribute("visibility","visible");
+    node.setAttribute("transform",`translate(${pt[0].toFixed(2)} ${pt[1].toFixed(2)})`);
+    node.style.opacity=o.toFixed(3);
+    node.classList.toggle("ra-stopped",stopped);node.classList.toggle("ra-negative",value<0);
+    label.textContent=fmt(value);
+    const bLen=17*clamp(Math.abs(bar));
+    b.setAttribute("width",bLen);b.setAttribute("x",bar<0?-bLen:0);
+  }
+  function pair(i,k,x,y,values,o=1,blocked=false,bars=values){
+    values.forEach((v,c)=>put(i,k,c,x,y,v,o,blocked&&(Number(e("axis").value)===c),bars[c]));
+  }
+  let at=0,raf=0,last=null,running=false,traces=[],signature="";
   const reduced=matchMedia("(prefers-reduced-motion: reduce)");
+  const axis=()=>+e("axis").value;
+  function setBase(i,m,y,s){
+    const captions=i?["输入 x","BN · ReLU · W₁","BN · ReLU · W₂","x + F(x)","原样输出"]:["输入 x","W₁ · BN · ReLU","W₂ · BN","x + F(x)","末端 ReLU"];
+    const has=m.skip[axis()]!==0;
+    return `<rect x="4" y="${i*143+2}" width="912" height="136" rx="5" class="ra-panel"/>`+
+     text(66,y-6,i?"完整预激活":"原始残差块","ra-rowname")+text(66,y+13,i?"02":"01","ra-caption")+
+     line(`M166,${y}H843`)+line(`M166,${y}V${s}H644V${y}`,"ra-shortcut")+
+     text(398,s-16,"恒等捷径")+X.map((x,j)=>text(x,y+25,captions[j])).join("")+
+     text(740,y-17,i?"无末端门":"ReLU","ra-gate")+
+     (at>=4?text(448,y+49,at<5?
+       "相加 "+vec(m.u)+"　→　输出 "+vec(m.y):
+       "末端导数 "+fmt(i||m.u[axis()]>0?1:0)+(at<7?has?" · 传回加法":" · 在末端截断":
+          "　　捷径 "+vec(m.skip)+"　＋　主路 "+vec(m.main)+"　＝　"+vec(m.dx)),"ra-result"):"");
+  }
   function render(){
-    const axis=+e("axis").value, input=+e("input").value;
-    const modes=[resOrderTrace(false,input,axis),resOrderTrace(true,input,axis)];
-    const anchors=[158,326,490,644,820];
-    let base="",moving="";
-    modes.forEach((m,j)=>{
-      const dy=j*125,y=dy+67,g=dy+36;
-      const labels=j?["BN · ReLU · W₁","BN · ReLU · W₂","x + F(x)","直接输出"]:["W₁ · BN · ReLU","W₂ · BN","x + F(x)","ReLU"];
-      base+=tx(64,y-5,j?"完整预激活":"原始残差块")+tx(64,y+16,j?"02":"01",11)
-      +tx(158,y+29,"输入 x",11)+anchors.slice(1).map((x,i)=>tx(x,y+29,labels[i],11)).join("")
-      +path(`M158,${y}H820`)+path(`M158,${y}V${g}H644V${y}`,true)+tx(406,g-7,"恒等捷径",11);
-      if(at<=4){
-        const q=at<=3?at:3+clamp((at-3)/.68), k=Math.min(3,Math.floor(q)), t=clamp(q-k);
-        const vals=[m.x,m.h,m.f,m.u,m.y];moving+=tag(lerp(anchors[k],anchors[k+1],t),y,vec(vals[t>.9?k+1:k]),"main"+j);
-        if(at<3){
-          const f=at/3, yy=f<.13?lerp(y,g,f/.13):f>.87?lerp(g,y,(f-.87)/.13):g;
-          moving+=tag(lerp(158,644,clamp((f-.13)/.74)),yy,vec(m.x),"skip"+j);
+    const sig=e("input").value+"/"+e("axis").value;
+    if(signature!==sig){signature=sig;traces=[0,1].map(i=>resOrderTrace(Boolean(i),+e("input").value,axis()));}
+    Object.values(tags).forEach(q=>q.node.setAttribute("visibility","hidden"));
+    e("base").innerHTML=traces.map((m,i)=>setBase(i,m,row(i,75),row(i,38))).join("");
+    traces.forEach((m,i)=>{
+      const y=row(i,75),s=row(i,38),stage=Math.min(6,Math.floor(at)),t=at-stage;
+      if(stage<4){
+        const vals=[m.x,m.h,m.f,m.u,m.y];
+        const q=sm(t),cur=vals[stage],newVal=vals[stage+1];
+        const bars=cur.map((v,k)=>mix(v,newVal[k],sm((t-.69)/.31)));
+        pair(i,"main",mix(X[stage],X[stage+1],q),y,t>.86?newVal:cur,1,false,bars);
+        if(stage<3){
+          const f=at/3;
+          const sx=mix(X[0],X[3],sm(clamp((f-.10)/.76))),sy=f<.12?mix(y,s,sm(f/.12)):f>.86?mix(s,y,sm((f-.86)/.14)):s;
+          pair(i,"skip",sx,sy,m.x,at<.14?sm(at/.14):1);
         }
-      } else {
-        const b=clamp(at-4);
-        const has=m.skip[axis]!==0;
-        if (b<.42 || !has) moving+=tag(lerp(820,has?644:733,clamp(b/.42)),y,"∂y"+["₁","₂"][axis]+" → "+(has?"1":b<.29?"1":"0"),"grad"+j);
-        if(has&&b>=.42){
-          const q=clamp((b-.42)/.58);
-          moving+=tag(lerp(644,158,q),lerp(y,g,clamp(q*5)),vec(m.skip),"skipgrad"+j);
-          moving+=tag(lerp(644,158,q),y,vec(q>.92?m.main:m.skip),"maingrad"+j);
+      }else if(stage===4){
+        // At the signed output, the selected derivative passes through f'(u).
+        const seed=m.x.map((_,k)=>+(k===axis()));
+        const gap=clamp((at-4.30)/.70),stops=m.skip[axis()]===0,gateX=740;
+        const x=stops?mix(X[4],gateX,sm(gap/.55)):mix(X[4],X[3],sm(gap));
+        if(at<4.30)pair(i,"main",X[4],y,m.y);
+        else pair(i,"seed",x,y,stops&&gap>=.55?m.skip:seed,1,stops&&gap>=.55,
+             stops?seed.map(v=>v*(1-sm((gap-.48)/.22))):seed);
+      }else{
+        const stop=m.skip[axis()]===0;
+        if(stop&&at<7)pair(i,"seed",740,y,m.skip,1,true);
+        else if(!stop&&at<7){
+          const f=sm((at-5)/2),x=mix(X[3],X[0],f),sy=f<.12?mix(y,s,sm(f/.12)):f>.86?mix(s,y,sm((f-.86)/.14)):s;
+          pair(i,"direct",x,sy,m.skip);
+          const B=at-5,v=B/2,k=v<.48?0:1,t=k?(v-.48)/.52:v/.48;
+          const from=[X[3],X[1]][k],to=[X[1],X[0]][k];
+          const gs=k?m.mid:m.skip,ge=k?m.main:m.mid;
+          pair(i,"branch",mix(from,to,sm(t)),y,t>.86?ge:gs,1,false,gs.map((a,c)=>mix(a,ge[c],sm((t-.69)/.31))));
         }
-        if(b>.87)base+=tx(351,y+48,"捷径 "+vec(m.skip)+"  +  主路 "+vec(m.main)+"  =  "+vec(m.dx),11);
+        if(at>=7)pair(i,"direct",X[0],y,m.dx);
       }
     });
-    e("base").innerHTML=base;e("moving").innerHTML=moving;e("seek").value=at;
-    const n=Math.min(4,Math.floor(at+.000001));
-    e("stage").textContent=(n+1)+" / 5 · "+titles[n];
-    e("explain").textContent=["同一张量复制到两条路；虚线上的 x 不经过任何权重或归一化。","原始块先乘 W₁。预激活先把 BN 和 ReLU 做完才乘 W₁。","第二次归一化仍只在主路；虚线上的 x 没有变。","两个块都有加法；原始块还要过末端 ReLU。","从选定输出反传。"+(modes[0].skip[axis]?"这次原始块的和为正，两条捷径都能传梯度。":"这次原始块被末端 ReLU 截断；预激活依然沿捷径回传。")][at>4?4:Math.min(3,n)];
-    e("desc").textContent=e("explain").textContent;
+    const n=Math.min(7,Math.floor(at+.000001)),blocked=traces[0].skip[axis()]===0;
+    e("stage").textContent=(n+1)+" / 8 · "+phases[n];
+    const messages=[
+      "x 分成主路和捷径。朱色的两个通道原样去加法，不乘任何权重。",
+      "同一组权重，运算顺序不同：原块先乘 W₁，预激活块先做 BN 和 ReLU。",
+      "蓝绿通道得到残差 F(x)；等待相加的朱色 x 仍保留原符号。",
+      "按通道相加得 u=x+F(x)，两种块都相加；先别把 u 和最后输出混在一起。",
+      "先看输出：原始块的负值被置零，预激活原样保留相加值。随后从选定输出送回 1。",
+      blocked?"选中的原始块通道 u≤0，梯度到不了加法；不是捷径权重为零。":"这次原始块选中的 u 为正，梯度也能到达加法。",
+      "到达加法的同一梯度被复制到两条路。捷径不改值，主路先回到中间特征 h，再回到 x；数值可能变号。",
+      "回到 x 时，将主路和捷径的梯度逐通道相加。换另一个输出可看同一个例子的另一行雅可比。"
+    ];
+    e("explain").textContent=messages[n];
+    e("desc").textContent=messages[n]+(n===7?" 原始块 "+vec(traces[0].dx)+"；完整预激活 "+vec(traces[1].dx)+"。":"");
+    e("seek").value=at;e("seek").setAttribute("aria-valuetext",`${n+1} / 8 · ${phases[n]}`);
   }
   function stop(){running=false;cancelAnimationFrame(raf);e("play").textContent="连续播放";}
-  function seek(v){stop();at=Math.max(0,Math.min(5,v));render();}
+  function seek(v){stop();at=Math.max(0,Math.min(7,v));render();}
   function tick(time){
-    if(!running|| E("res-order-panel").closest("[hidden]")){stop();return;}
+    if(!running||E("res-order-panel").closest("[hidden]")){stop();return;}
     if(last===null)last=time;
-    at=Math.min(5,at+(time-last)/1200);last=time;render();
-    if(at===5){stop();return;}
-    raf=requestAnimationFrame(tick);
+    at=Math.min(7,at+(time-last)/840);last=time;render();
+    if(at===7){stop();return;}raf=requestAnimationFrame(tick);
   }
-  e("play").onclick=()=>{if(running){stop();return;} if(reduced.matches){seek(5);return;}if(at>=5)at=0;running=true;last=null;e("play").textContent="暂停";raf=requestAnimationFrame(tick);};
+  e("play").onclick=()=>{if(running){stop();return;}if(reduced.matches){seek(7);return;}if(at>=7)at=0;running=true;last=null;e("play").textContent="暂停";raf=requestAnimationFrame(tick);};
   e("prev").onclick=()=>seek(Math.ceil(at)-1);e("next").onclick=()=>seek(Math.floor(at)+1);
   e("seek").oninput=()=>seek(+e("seek").value);e("input").onchange=e("axis").onchange=render;
   E("res-lens-order").onclick=()=>el.residualView("order");
