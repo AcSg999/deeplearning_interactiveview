@@ -26067,7 +26067,7 @@ const nnExperiments=[
  {key:"stride-phase",route:"cnn/stack",root:"cnn-stack",id:"sp-detail",seek:"sp-seek",open:"lens-pool",opts:{pattern:"sp-pattern",shift:"sp-shift"},kind:"采样实验",title:"步幅取样与平移混叠",tags:"抗混叠 步幅 stride blurpool 条纹 平移 取样"},
  {key:"padding-position",route:"cnn/padding",root:"cnn-padding",id:"pz-detail",seek:"pz-seek",opts:{kernel:"pz-k",pixel:"pz-pick"},kind:"采样实验",title:"边界补零怎样传到第五层",tags:"位置 泄露 padding 边界 补零 卷积 层叠 循环"},
  {key:"inception-direction",route:"cnn/inception",root:"cnn-inception",id:"ipd-detail",seek:"ipd-seek",opts:{direction:"ipd-direction",pixel:"ipd-site"},kind:"结构实验",title:"1×1 投影保留了哪种变化",tags:"inception googlenet 方向 瓶颈 通道 投影 降维"},
- {key:"inception-train",route:"cnn/inception",root:"cnn-inception",id:"ia-detail",seek:"ia-seek",kind:"五轮训练",title:"Inception 四分支与辅助梯度",tags:"googlenet 拼接 PyTorch 梯度"},
+ {key:"inception-train",route:"cnn/inception",root:"cnn-inception",id:"ia-detail",seek:"ia-seek",opts:{lane:"ia-lane",channel:"ia-channel"},kind:"五轮训练",title:"Inception 四分支与辅助梯度",tags:"googlenet 拼接 PyTorch 梯度"},
  {key:"inception-aux",route:"cnn/inception",root:"cnn-inception",id:"in-aux-epochs-detail",seek:"aep-seek",kind:"五轮训练",title:"辅助头怎样改变主头的学习",tags:"googlenet inception 辅助头 辅助损失 4a 4d"},
  {key:"pixel-blind",route:"cnn/padding",root:"cnn-padding",id:"pb-detail",seek:"pb-seek",opts:{src:"pb-source"},kind:"算子实验",title:"PixelCNN 盲区与垂直／水平双流",tags:"pixelcnn blind spot receptive field 盲区 因果 卷积 感受野"},
  {key:"pixel-causal",route:"cnn/padding",root:"cnn-padding",id:"rc-detail",seek:"rc-seek",opts:{mode:"rc-mode",site:"rc-site"},kind:"算子实验",title:"二维因果卷积：首层读到答案了吗？",tags:"PixelCNN 掩码 mask 因果 卷积 泄漏 raster"},
@@ -26301,6 +26301,17 @@ function nnLabFold(title,detail){
 function nnLabReveal(node){
   for(let p=node?.parentElement;p;p=p.parentElement)if(p.matches("details.nn-guide-fold"))p.open=true;
 }
+const nnInceptionComparisons=[
+ ["01 · 先看一格：1×1 留下哪种信息？",
+  "固定中央像素和后续 3×3 核。只换两个输入通道是同向还是反向变化，比较 A+B 与 A−B 的输出差。",
+  "inception-direction",[["A +2、B −2",{at:100,direction:0,pixel:4}],["A +2、B +2",{at:100,direction:1,pixel:4}]]],
+ ["02 · 再看片段：辅助头改变前向还是反向？",
+  "固定第 1 轮、同一张条纹图、第 3 通道第 3 行第 4 列。切换辅助损失，比较同一格收到的两路梯度；更新前的特征图和主损失相同。",
+  "inception-train",[["只回传主损失",{at:42,lane:0,channel:2}],["加回 0.3 × 辅助损失",{at:42,lane:1,channel:2}]]],
+ ["03 · 最后看五轮：更新之后还一样吗？",
+  "用上一组相同的两条训练路线，直接到第 5 次更新之后。比较首层卷积权重和主损失。删掉推理辅助头，并不会撤掉它对训练权重的影响。",
+  "inception-train",[["仅主头 · 五轮后",{at:250,lane:0,channel:2}],["加辅助 · 五轮后",{at:250,lane:1,channel:2}]]],
+];
 const nnLeNetComparisons=[
  ["01 · C3 的接线","固定 C3 的第 1 张输出图和同一个输入格改变量 +0.25，只换 S2 通道。对照 Δ，找出不接线时为什么是零。","lenet-c3",[
    ["S2 第 1 通道：已接",{at:2,out:0,src:0}],["S2 第 5 通道：未接",{at:2,out:0,src:4}]]],
@@ -26309,12 +26320,13 @@ const nnLeNetComparisons=[
  ["03 · C1 的更新","同样的初值、样本 A 和第 1 轮更新。对照 C1 权重首项，再继续播放后续四轮；冻结 C1 不等于冻结整网。","lenet-five",[
    ["更新 C1",{at:39,lane:0,sample:0,layer:0}],["冻结 C1",{at:39,lane:1,sample:0,layer:0}]]],
 ];
-function nnLabMountLeNetComparisons(right,next){
+function nnLabMountComparisons(right,next,route,heading,comparisons){
  const section=document.createElement("details");section.className="nn-lenet-comp nn-guide-check";
- section.append(nnLabText("summary","三个对照：接线 → 滑窗 → 更新"));
+ section.dataset.route=route;
+ section.append(nnLabText("summary",heading));
  const list=document.createElement("ol");
- for(const [title,prompt,key,pairs] of nnLeNetComparisons){
-  const q=nnExperiments.find(q=>q.route==="cnn/lenet"&&q.key===key);
+ for(const [title,prompt,key,pairs] of comparisons){
+  const q=nnExperiments.find(q=>q.route===route&&q.key===key);
   if(!q)continue;
   const item=document.createElement("li");item.append(nnLabText("b",title),nnLabText("p",prompt));
   const links=document.createElement("div");
@@ -26344,7 +26356,8 @@ function mountNNLabReadingRoute(key){
     check.append(nnLabText("summary","自测："+spec.check),nnLabText("p",spec.answer));
     right.insertBefore(check,next);
   }
-  if(key==="cnn/lenet")nnLabMountLeNetComparisons(right,next);
+  if(key==="cnn/lenet")nnLabMountComparisons(right,next,key,"三个对照：接线 → 滑窗 → 更新",nnLeNetComparisons);
+  if(key==="cnn/inception")nnLabMountComparisons(right,next,key,"三个对照：通道投影 → 辅助梯度 → 五轮结果",nnInceptionComparisons);
   if(spec.required){
     const main=nnLabText("h2","主线下一步","nn-guide-hub-title nn-guide-step");
     const cards=spec.required.map(id=>root.querySelector("#"+id)).filter(Boolean);
