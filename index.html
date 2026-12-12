@@ -133,6 +133,21 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 @media(max-width:980px){.conv-boards{grid-template-columns:1fr 1fr}.conv-boards>div:first-child{grid-column:1/-1}}
 @media(prefers-reduced-motion:reduce){.conv-grid *{animation:none!important}}
 
+/* Window outline and value packets retain their identities across outputs. */
+#cwflow-view{position:relative}
+#cwflow-layer{position:absolute;inset:0;z-index:3;pointer-events:none}
+#cwflow-outline{position:absolute;top:0;left:0;border:2px solid var(--forward);border-radius:6px;box-shadow:0 0 0 2px var(--paper)}
+.cwflow-chip{position:absolute;top:0;left:0;padding:4px 5px;border:1px solid var(--forward);border-radius:4px;background:var(--surface);color:var(--ink);font:750 .69rem var(--mono);white-space:nowrap;box-shadow:0 2px 6px rgb(0 0 0 / .12)}
+#cwflow-result{background:var(--mint)}
+.cwflow-chip[data-cw-contrib]{border-color:var(--backward);background:var(--rose)}
+#cwflow-focus .sim-heading{gap:.5rem}
+#cwflow-focus .sim-controls .timeline{flex:1 1 185px}
+#cwflow-focus .sim-controls button{min-height:32px;font-size:.79rem}
+#cwflow-focus .sim-film .meter{grid-template-columns:repeat(6,minmax(0,1fr))}
+#cwflow-focus .sim-film button{min-height:30px}
+#cwflow-focus .formula{font-size:.78rem}
+#cwflow-focus .sim-caption .conv-grid{margin-top:7px}
+#cwflow-view[data-sliding=true] #conv-input .conv-cell{background:var(--paper);border-color:var(--line);outline:0;animation:none}
 .res-mode button[aria-pressed=true]{border-color:var(--accent);background:var(--mint);color:var(--ink)}
 .res-connect .res-box rect{fill:var(--surface);stroke:var(--line)}
 .res-connect .res-box text{fill:var(--ink);text-anchor:middle;font:650 13px system-ui,sans-serif}
@@ -15396,14 +15411,113 @@ function setupConvEpochs(wrap){
   paint(0);
 }
 
+function attachConvWindowFlow(onStep,labels){
+  const vp=E("cwflow-view"),r=E("conv-seek"),b=E("conv-play"),end=labels.length;
+  const layer=E("cwflow-layer"),outline=E("cwflow-outline"),term=E("cwflow-term"),result=E("cwflow-result");
+  const grads=[...layer.querySelectorAll("[data-cw-contrib]")];
+  const reduced=matchMedia("(prefers-reduced-motion:reduce)");
+  const clamp=v=>Math.max(0,Math.min(1,v)),ease=v=>v*v*(3-2*v),mix=(x,y,p)=>x+(y-x)*p;
+  const display=v=>String(Math.abs(v)<.00005?0:+v.toFixed(4)).replace("-","−");
+  let pos=0,raf=0,running=false,t0=null,prevStep=-1,prevDone=-1,view,geom;
+  r.max=end;r.step=.01;
+  function coords(){
+    const v=vp.getBoundingClientRect(),rect=el=>{
+      const q=el.getBoundingClientRect();return [q.left-v.left,q.top-v.top,q.width,q.height];
+    };
+    const table=(id,attr)=>[...E(id).querySelectorAll("["+attr+"]")].map(rect);
+    const ins=table("conv-input","data-pixel"),weights=table("conv-weights","data-weight"),out=table("conv-output","data-output");
+    const center=q=>[q[0]+q[2]*.5,q[1]+q[3]*.5];
+    return {ins,weights,out,I:ins.map(center),K:weights.map(center),O:out.map(center),height:v.height};
+  }
+  function box(i,g){
+    const [row,col]=cnnCoord(i),a=g.ins[row*5+col],z=g.ins[(row+2)*5+col+2];
+    return [a[0]-2,a[1]-2,z[0]+z[2]-a[0]+4,z[1]+z[3]-a[1]+4];
+  }
+  function show(n,on){n.hidden=!on;}
+  function packet(n,a,b,p,text,arc=0){
+    p=ease(clamp(p));
+    const x=mix(a[0],b[0],p),y=mix(a[1],b[1],p)+arc*Math.sin(Math.PI*p);
+    n.style.transform=`translate3d(${x.toFixed(2)}px,${y.toFixed(2)}px,0) translate(-50%,-50%)`;
+    if(n.textContent!==text)n.textContent=text;
+    show(n,true);
+  }
+  function track(progress){
+    show(term,false);show(result,false);grads.forEach(p=>show(p,false));
+    const {s,picked,step}=view,g=geom;
+    vp.dataset.sliding=String(step>0&&step<9&&progress<.24);
+    if(step<9){
+      const tile=s.tiles[step],focus=tile[picked];
+      const from=box(Math.max(0,step-1),g),to=box(step,g),t=ease(clamp(progress/.24));
+      const [x,y,W,H]=from.map((q,i)=>mix(q,to[i],t));
+      outline.style.transform=`translate3d(${x.toFixed(2)}px,${y.toFixed(2)}px,0)`;
+      outline.style.width=W+"px";outline.style.height=H+"px";show(outline,true);
+      if(progress>.23&&progress<.58){
+        const a=g.I[focus.offset],dest=g.K[picked],p=(progress-.23)/.35;
+        packet(term,a,dest,p,"x "+display(focus.value),-16);
+      }else if(progress>=.58&&progress<.74){
+        packet(term,g.K[picked],g.K[picked],.5,display(focus.value)+" × "+display(focus.weight)+" = "+display(focus.value*focus.weight));
+      }else if(progress>=.74&&progress<.998){
+        packet(result,g.K[4],g.O[step],(progress-.74)/.258,"Σ "+display(s.output[step]),-21);
+      }
+    }else{
+      show(outline,false);
+      if(step===10){
+        grads.forEach((n,i)=>{
+          const local=(progress-i*.065)/.45;
+          if(local>0&&local<1)packet(n,g.O[i],g.K[picked],local,display(s.contributions[picked][i]),-18-(i%3)*6);
+        });
+      }
+    }
+  }
+  function paint(force=false){
+    const done=Math.floor(pos+1e-7),step=Math.max(0,Math.min(end-1,Math.ceil(pos-1e-7)-1)),f=pos===0?0:pos===done?1:pos-done;
+    if(force||step!==prevStep||done!==prevDone||!view){
+      prevStep=step;prevDone=done;view=onStep(step,done);view.step=step;geom=coords();
+      const text=(step<9?"窗口 ":"")+labels[step];
+      r.setAttribute("aria-valuetext",text+"；已算 "+Math.min(done,9)+" 个输出");
+      E("conv-counter").textContent=(step<9?`窗口 ${step+1} / 9`:labels[step]);
+    }
+    track(f);r.value=pos;r.nextElementSibling.textContent=`${Math.min(done,9)} / 9 格`;
+    b.textContent=reduced.matches?(pos>=end?"回到起点":"下一关键帧"):running?"暂停":pos>=end?"重播":"连续播放";
+    E("conv-prev").disabled=pos===0;E("conv-next").disabled=pos>=end;
+  }
+  function pause(){cancelAnimationFrame(raf);running=false;if(activeTimeline===pause)activeTimeline=null;paint();}
+  function seek(n){pause();pos=Math.min(end,Math.max(0,Number(n)||0));paint(true);}
+  function tick(now){
+    if(!vp.isConnected||vp.closest("[hidden]")){pause();return;}
+    if(t0===null)t0=now-pos*1060;
+    pos=Math.min(end,(now-t0)/1060);
+    if(pos>=end){pause();return;}
+    paint();raf=requestAnimationFrame(tick);
+  }
+  b.onclick=()=>{
+    if(running){pause();return;}
+    activeTimeline?.();
+    if(reduced.matches){seek(pos>=end?0:Math.floor(pos)+1);return;}
+    const block=E("cwflow-focus"),box=block.getBoundingClientRect();
+    if(box.top<65||box.bottom>innerHeight-8)block.scrollIntoView({block:"center",behavior:"instant"});
+    if(pos>=end)pos=0;
+    t0=null;running=true;activeTimeline=pause;paint();raf=requestAnimationFrame(tick);
+  };
+  r.onpointerdown=pause;r.oninput=()=>seek(+r.value);
+  E("conv-prev").onclick=()=>seek(Math.ceil(pos-1e-7)-1);
+  E("conv-next").onclick=()=>seek(Math.floor(pos+1e-7)+1);
+  if(globalThis.ResizeObserver){
+    const ro=new ResizeObserver(()=>{if(vp.isConnected&&view){geom=coords();paint()}else if(!vp.isConnected)ro.disconnect()});
+    ro.observe(vp);
+  }
+  paint(true);
+  return {seek,pause,refresh:()=>paint(true)};
+}
+
 function setupConvLab(){
   const wrap=E("cnn-lab");
   const marks=[...cnnRange.map(i=>{const [r,c]=cnnCoord(i);return r+","+c}),"损失","反传","更新"];
   wrap.innerHTML='<p class="lab-lead">一张 5×5 图，一组 3×3 权重。每次滑动得到一个输出；反传时，再问每个位置给<strong>同一个权重</strong>贡献了多少。图里只跟踪一个卷积核，不加偏置或激活。</p>'+
-   '<div class="lab"><section><div class="sim-card sim-diagram"><div class="sim-heading"><div><span class="micro">LIVE TRACE / CONV2D</span><h3>滑窗、权重与输出</h3></div><span class="phase-tag" id="conv-counter"></span></div>'+
-   '<div class="conv-boards"><div><b>输入 <small>5×5</small></b><div id="conv-input" class="conv-grid" style="--n:5"></div></div>'+
+   '<div class="lab" id="cwflow-focus"><section><div class="sim-card sim-diagram"><div class="sim-heading"><div><span class="micro">LIVE TRACE / CONV2D</span><h3>滑窗、权重与输出</h3></div><span class="phase-tag" id="conv-counter"></span></div>'+
+   '<div class="conv-boards" id="cwflow-view"><div><b>输入 <small>5×5</small></b><div id="conv-input" class="conv-grid" style="--n:5"></div></div>'+
    '<div><b>同一个核 <small>3×3</small></b><div id="conv-weights" class="conv-grid" style="--n:3" aria-label="查看某个权重"></div></div>'+
-   '<div><b>输出 <small>3×3</small></b><div id="conv-output" class="conv-grid" style="--n:3" aria-label="选一个输出的位置"></div></div></div>'+
+   '<div><b>输出 <small>3×3</small></b><div id="conv-output" class="conv-grid" style="--n:3" aria-label="选一个输出的位置"></div></div><div id="cwflow-layer" aria-hidden="true"><span id="cwflow-outline" hidden></span><span id="cwflow-term" class="cwflow-chip" hidden></span><span id="cwflow-result" class="cwflow-chip" hidden></span>'+cnnRange.map(i=>'<span class="cwflow-chip" data-cw-contrib="'+i+'" hidden></span>').join("")+'</div></div>'+
    '<p id="conv-window-help" class="sim-note"></p></div>'+
    '<div class="sim-card sim-controls" aria-label="卷积实验播放控制"><button id="conv-prev">上一步</button><button class="primary" id="conv-play">播放</button><button id="conv-next">下一步</button><button id="conv-reset">复位</button>'+timelineMarkup("conv")+'</div>'+
    '<div class="sim-card sim-film"><span class="micro">逐帧回看 / FILMSTRIP</span><div class="meter" id="conv-film">'+marks.map((m,i)=>'<button data-conv-step="'+i+'" aria-label="'+(i<9?'窗口 '+m:m)+'">'+m+'</button>').join("")+'</div></div></section>'+
@@ -15414,17 +15528,17 @@ function setupConvLab(){
   const last=marks.length-1,rate=.15;
   const number=n=>Math.abs(n)<.00005?"0":Number(n.toFixed(4)).toString();
   const name=(prefix,i)=>{const [r,c]=cnnCoord(i);return prefix+"["+r+","+c+"]"};
-  function paint(){
+  function paint(frame,completed){
+    step=frame;
     const s=cnnTrace(cnnImage,k,cnnTarget),forward=step<9,gradient=step>=10;
     const tile=s.tiles[forward?step:0],u=s.contributions[picked];
     const index=tile[picked].offset,highlighted=new Set(tile.map(v=>v.offset));
-    E("conv-counter").textContent=String(step+1).padStart(2,"0")+" / "+marks.length;
     E("conv-input").innerHTML=cnnImage.map((v,i)=>
       '<span class="conv-cell'+(forward&&highlighted.has(i)?' window':'')+(forward&&i===index?' selected':'')+'" data-pixel="'+i+'">'+number(v)+'</span>').join("");
     E("conv-weights").innerHTML=k.map((v,i)=>
       '<button type="button" class="conv-cell'+(gradient?' gradients':'')+'" data-weight="'+i+'" aria-label="'+name("权重",i)+'" aria-pressed="'+(i===picked)+'">'+number(v)+'</button>').join("");
     E("conv-output").innerHTML=s.output.map((v,i)=>
-      '<button type="button" class="conv-cell'+(gradient?' gradients':'')+'" data-output="'+i+'" aria-label="'+name("输出",i)+'" aria-pressed="'+(i===step)+'">'+(i<=step?number(v):"·")+'</button>').join("");
+      '<button type="button" class="conv-cell'+(gradient?' gradients':'')+'" data-output="'+i+'" aria-label="'+name("输出",i)+'" aria-pressed="'+(i===step)+'">'+(i<completed?number(v):"·")+'</button>').join("");
     E("conv-window-help").textContent=forward?"窗口位置（从 0 开始）："+name("z",step)+"。深色标出与 "+name("w",picked)+" 对应的输入格。":gradient?"点一个核权重，右侧显示九个输出位置对它的贡献。":"九个输出都已得到。和同位置的九个目标值比较。";
     let title,lead,formula,terms;
     if(forward){
@@ -15444,13 +15558,13 @@ function setupConvLab(){
     E("conv-caption").innerHTML='<h3>'+title+'</h3><p>'+lead+'</p><code class="formula">'+formula+'</code>'+
       (update?'<p class="conv-update">最近一次 SGD：损失 '+number(update.before)+' → '+number(update.after)+'</p>':'');
     E("conv-terms").innerHTML='<p>'+(forward?'对应格的乘积':gradient?name("w",picked)+" 的逐位置梯度贡献":"目标值")+'</p><div class="conv-grid" style="--n:3">'+terms.join("")+'</div>';
-    E("conv-apply").hidden=step!==last;
+    E("conv-apply").hidden=completed!==marks.length;
     wrap.querySelectorAll("[data-conv-step]").forEach((b,i)=>{
       if(i===step)b.setAttribute("aria-current","step");else b.removeAttribute("aria-current");
     });
+    return {s,picked};
   }
-  const timeline=connectTimeline({prefix:"conv",playId:"conv-play",prevId:"conv-prev",nextId:"conv-next",
-    position:()=>step,end:()=>last,render:i=>{step=i;paint()},interval:700,label:i=>i<9?"窗口 "+marks[i]:marks[i]});
+  const timeline=attachConvWindowFlow(paint,marks);
   const go=timeline.seek;
   E("conv-reset").onclick=()=>{k=[...cnnKernel];update=null;picked=4;go(0)};
   E("conv-apply").onclick=()=>{
@@ -15461,17 +15575,16 @@ function setupConvLab(){
   };
   E("conv-film").onclick=e=>{
     const b=e.target.closest("[data-conv-step]");
-    if(b){go(+b.dataset.convStep)}
+    if(b){go(+b.dataset.convStep+1)}
   };
   E("conv-weights").onclick=e=>{
     const b=e.target.closest("[data-weight]");
-    if(b){timeline.pause();picked=+b.dataset.weight;paint();wrap.querySelector('[data-weight="'+picked+'"]').focus()}
+    if(b){timeline.pause();picked=+b.dataset.weight;timeline.refresh();wrap.querySelector('[data-weight="'+picked+'"]').focus()}
   };
   E("conv-output").onclick=e=>{
     const b=e.target.closest("[data-output]");
-    if(b){go(+b.dataset.output);wrap.querySelector('[data-output="'+step+'"]').focus()}
+    if(b){go(+b.dataset.output+1);wrap.querySelector('[data-output="'+step+'"]').focus()}
   };
-  paint();
   setupConvEpochs(wrap);
 }
 
