@@ -14001,6 +14001,143 @@ print(patches, tokens, u)`;
  configure();
 }
 
+// Identity projections isolate the positional effect: one full, unmasked head.
+function traceViTOrder(mode=1,plan=0,query=0){
+ const raw=[[1,0],[0,1],[-1,0],[0,-1]],pos=[[0,0],[.9,0],[0,.75],[-.8,.5]],order=plan?[2,0,3,1]:[0,3,2,1];
+ const I=[0,1,2,3];
+ const lane=ids=>{
+  const z=ids.map((i,j)=>raw[i].map((a,k)=>a+(mode===0?0:pos[mode===1?j:i][k])));
+  const scores=z.map(q=>z.map(k=>(q[0]*k[0]+q[1]*k[1])/Math.SQRT2));
+  const weights=scores.map(row=>{const top=Math.max(...row),u=row.map(v=>Math.exp(v-top)),total=u.reduce((a,b)=>a+b,0);return u.map(x=>x/total);});
+  const out=weights.map(w=>[0,1].map(k=>w.reduce((t,a,i)=>t+a*z[i][k],0)));
+  return {z,scores,weights,out,at:ids.indexOf(query)};
+ };
+ const a=lane(I),b=lane(order),aligned=I.map(i=>b.out[order.indexOf(i)]),
+  delta=aligned.map((q,j)=>q.map((v,k)=>v-a.out[j][k]));
+ return {raw,pos,order,a,b,aligned,delta,query,mode,plan};
+}
+globalThis.NNlabViTOrder=traceViTOrder;
+function setupViTOrder(){
+ const host=E("vo-player"),fold=E("vo-detail");if(!host||!fold)return;
+ fold.style.scrollMarginTop="64px";
+ host.innerHTML=`<header class="stack-head"><div><span class="micro">VISION TRANSFORMER / POSITION VS CONTENT</span><h3>只换 Token 的位置，注意力认得出来吗？</h3></div><span class="phase-tag" id="vo-phase"></span></header>
+ <div class="epoch-control"><label>位置向量 <select id="vo-mode"><option value="1">跟槽位 · 换内容不换位置</option><option value="0">不加位置</option><option value="2">跟内容一起搬 · 对照</option></select></label>
+ <label>交换方案 <select id="vo-plan"><option value="0">互换 B / D</option><option value="1">重排为 C A D B</option></select></label>
+ <label>观察哪个查询 <select id="vo-query"><option value="0">A</option><option value="1" selected>B</option><option value="2">C</option><option value="3">D</option></select></label></div>
+ <svg id="vo-board" viewBox="0 0 900 338" role="img" aria-labelledby="vo-title vo-desc" style="display:block;width:100%;max-width:920px;margin:8px auto;border:1px solid var(--line);border-radius:6px">
+ <title id="vo-title">换内容、加位置向量、比较注意力、按内容重新对齐输出</title><desc id="vo-desc"></desc><g id="vo-art"></g><g id="vo-motion" aria-hidden="true"></g></svg>
+ <div class="stack-transport"><button id="vo-prev">上一步</button><button class="primary" id="vo-play">连续播放</button><button id="vo-next">下一步</button><label for="vo-seek">进度</label><input id="vo-seek" type="range" min="0" max="4" step=".001" value="0"></div>
+ <p class="epoch-note" id="vo-note"></p>
+ <details class="stack-code"><summary>PyTorch 对照 · 验证打分矩阵的行列重排和对齐后的输出</summary><pre><code id="vo-code"></code></pre></details>
+ <p class="epoch-note">同一个无掩码注意力头，教学用 Q = K = V = z，点积除以 √2；没有训练、因果遮罩或相对位置偏置。绝对位置向量示意取自固定小数字，不是 ViT 训练权重。<a href="https://arxiv.org/abs/2010.11929">ViT 原论文</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.functional.scaled_dot_product_attention.html">PyTorch 缩放点积注意力</a>。</p>`;
+ const $=k=>E("vo-"+k),letters=["A","B","C","D"],ink="#2e2921",line="#cbbfae",paper="#fcf6ed",muted="#65594d",
+  paint=["#315c83","#8d513c","#426854","#6e5080"],soft=["#dce8f4","#f1dfd3","#dcece2","#eae0ee"];
+ const T=(x,y,v,opt="")=>`<text x="${x}" y="${y}" text-anchor="middle" ${opt.includes("font-size=")?"":'font-size="13"'} ${opt.includes("fill=")?"":'fill="'+ink+'"'} ${opt}>${v}</text>`;
+ const R=(x,y,w,h,fill,stroke=line,r=4)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${fill}" stroke="${stroke}"/>`;
+ const fmt=(a,n=2)=>(Math.abs(a)<1e-10?0:a).toFixed(n).replace("-","−"),
+   vec=a=>`[${fmt(a[0])}, ${fmt(a[1])}]`,ease=x=>(x=Math.max(0,Math.min(1,x)),x*x*(3-2*x)),
+   X=(j,i)=>96+j*460+i*84, steps=["换内容顺序","内容加位置","同一个查询算权重","按内容对齐输出","比较每个 Token"];
+ let p=0,q,frame=0,start=0,startAt=0,last="";
+ const reduced=matchMedia("(prefers-reduced-motion: reduce)"),tokens=[];
+ for(const kind of ["input","pos","w-orig","w-swap","align"]){
+  tokens.push(Array.from({length:4},(_,i)=>{
+   $("motion").insertAdjacentHTML("beforeend",`<g data-vo="${kind}-${i}" visibility="hidden"><rect x="-33" y="-10" width="66" height="20" rx="4"/><text x="0" y="4" fill="white" text-anchor="middle" font-size="10" font-weight="700"></text></g>`);
+   return $("motion").lastElementChild;
+  }));
+ }
+ function move(kind,i,A,B,u,label,visible,arcing=0){
+  const n=tokens[kind][i],t=ease(u);
+  n.setAttribute("transform",`translate(${(A[0]+(B[0]-A[0])*t).toFixed(2)} ${(A[1]+(B[1]-A[1])*t+arcing*Math.sin(Math.PI*t)).toFixed(2)})`);
+  n.setAttribute("visibility",visible?"visible":"hidden");n.firstElementChild.setAttribute("fill",kind===1?"#89735e":paint[i]);
+  n.lastElementChild.textContent=label;
+ }
+ function draw(v){
+  p=v;$("seek").value=v;
+  const stage=Math.min(4,Math.floor(v+1e-7)),from=[0,1,2,3], lanes=[q.a,q.b],largest=Math.max(...q.delta.flat().map(Math.abs));
+  let svg=R(0,0,900,338,"#f7efe4",line,0)+R(16,13,409,310,"#fcf6ec")+R(474,13,410,310,"#fcf6ec");
+  for(let l=0;l<2;l++){
+   const o=l*460,L=lanes[l],next=l?q.order:from,order=v<.95?from:next;
+   svg+=T(219+o,34,l?"02  /  换位后":"01  /  原顺序",`font-size="15" font-weight="750"`);
+   for(let j=0;j<4;j++){
+    const x=X(l,j),i=order[j],label=letters[i],on=q.query===i;
+    svg+=T(x,56,"槽 "+(j+1),`font-size="10" fill="${muted}"`);
+    svg+=R(x-32,65,64,22,soft[i],on?paint[i]:line);
+    svg+=T(x,80,l&&v>.08&&v<.95&&q.order[j]!==j?"·":label,`fill="${paint[i]}" font-weight="750"`);
+    const pos=i=>q.mode===0?[0,0]:q.pos[i];
+    const id=q.mode===2?i:j;
+    svg+=R(x-32,96,64,20,paper)+T(x,110,q.mode===0?"位置关闭":l&&q.mode===2&&v>.08&&v<.95&&q.order[j]!==j?"·":vec(pos(id)),`font-size="9"`);
+    svg+=R(x-35,131,70,22,soft[i],on?paint[i]:line)+T(x,146,v>=1.93?vec(L.z[j]):"·",`font-size="10"`);
+    const w=L.weights[L.at][j],width=w*60;
+    svg+=R(x-34,187,68,25,paper)+R(x-30,194,v>=2.91?width:0,11,soft[i],"none",3);
+    svg+=T(x,204,v>=2.90?fmt(w,3):"·",`font-size="10" font-weight="750"`);
+    svg+=R(x-35,248,70,23,paper,on?paint[i]:line)+T(x,263,v>=2.95?vec(L.out[j]):"·",`font-size="10"`);
+    const al=l?q.aligned[j]:q.a.out[j];
+    svg+=R(x-35,292,70,22,soft[j],q.query===j?paint[j]:line)+T(x,307,v>=3.93?letters[j]+" "+vec(al):"·",`font-size="9"`);
+   }
+   svg+=T(219+o,172,"Q = "+letters[q.query]+" 对各槽的注意力权重",`font-size="11" fill="${muted}"`)+
+    T(219+o,232,"按现有槽位输出（权重 × V 求和）",`font-size="11" fill="${muted}"`)+
+    T(219+o,284,"再按 A / B / C / D 对齐",`font-size="11" fill="${muted}"`);
+  }
+  for(let i=0;i<4;i++){
+   const j=q.order.indexOf(i),at=X(1,j),a=X(0,i),b=X(1,i);
+   move(0,i,[b,76],[at,76],(v-.08)/.82,letters[i],v>.08&&v<.95&&j!==i,i%2?7:-8);
+   if(q.mode===2&&v>.08&&v<.95)move(1,i,[b,106],[at,106],(v-.08)/.82,vec(q.pos[i]),j!==i,i%2?7:-8);
+   else move(1,i,[at,106],[at,142],(v-1.05)/.79,"+ "+vec(q.mode===0?[0,0]:q.pos[q.mode===1?j:i]),v>1.05&&v<1.94&&q.mode!==0);
+   move(2,i,[a,142],[a,199],(v-2.03-.04*i)/.75,fmt(q.a.weights[q.a.at][i],3),v>2.05&&v<2.91);
+   move(3,i,[at,142],[at,199],(v-2.03-.04*i)/.75,fmt(q.b.weights[q.b.at][j],3),v>2.05&&v<2.91);
+   move(4,i,[at,259],[b,302],(v-3.03)/.84,letters[i]+" "+vec(q.aligned[i]),v>3.04&&v<3.93,(i%2-1)*7);
+  }
+  $("art").innerHTML=svg;
+  const note=v<.96?(q.mode===2?"右边把彩色内容和它原来的位置向量一起搬；槽位编号本身不动。":"右边只搬彩色内容 A/B/C/D；槽位的编号不变。"):
+   v<1.94?q.mode===0?"不加位置，只用内容向量。":q.mode===1?"每个内容与新槽位的位置向量相加。被重排的是内容，原位置向量留在槽位。":"位置向量跟着内容一起移动：所以每个相加后的向量本身没变。":
+   v<2.95?"两边始终查询同一个内容。先算点积，再对整行做 Softmax，按权重汇总各个值。":
+   v<3.93?"把右边输出按内容重新对齐，才不会把「序列换顺序」误判成「同一个 Token 的值改变」。":
+   largest<1e-10?"对齐后四个向量都相同。输出跟着输入重排，而不是原顺序不变：这叫置换等变。":
+   "对齐后仍有差异。选中的 "+letters[q.query]+"：最大分量差 "+fmt(Math.max(...q.delta[q.query].map(Math.abs)),3)+"；四个 Token 最大差 "+fmt(largest,3)+"。";
+  if(note!==last){$("note").textContent=note;$("desc").textContent=note;last=note;}
+  $("phase").textContent=steps[stage];$("seek").setAttribute("aria-valuetext",steps[stage]);$("prev").disabled=v<=0;$("next").disabled=v>=4;
+ }
+ function stop(){cancelAnimationFrame(frame);frame=0;start=0;if(activeTimeline===stop)activeTimeline=null;$("play").textContent=p>=4?"重播":"连续播放";}
+ function seek(v){stop();draw(v);$("play").textContent=v>=4?"重播":"连续播放";}
+ function tick(t){
+  if(!host.isConnected||!fold.open){stop();return;}
+  if(!start)start=t;draw(Math.min(4,startAt+(t-start)/1420));
+  if(p>=4)stop();else frame=requestAnimationFrame(tick);
+ }
+ $("play").onclick=()=>{
+  if(frame){stop();return;}
+  if(reduced.matches){seek(4);return;}activeTimeline?.();if(p>=4)draw(0);
+  startAt=p;activeTimeline=stop;$("play").textContent="暂停";frame=requestAnimationFrame(tick);
+ };
+ $("seek").oninput=()=>seek(+$("seek").value);$("prev").onclick=()=>seek(Math.max(0,Math.ceil(p)-1));$("next").onclick=()=>seek(Math.min(4,Math.floor(p)+1));
+ fold.addEventListener("toggle",()=>{if(!fold.open)stop();});
+ function configure(){
+  q=traceViTOrder(+$("mode").value,+$("plan").value,+$("query").value);seek(0);
+  $("code").textContent=`import torch
+import torch.nn.functional as F
+
+x = torch.tensor(${JSON.stringify(q.raw)}, dtype=torch.float64)
+pos = x.new_tensor(${JSON.stringify(q.pos)})
+order = torch.tensor(${JSON.stringify(q.order)})
+mode = ${q.mode}  # 0: none, 1: anchored positions, 2: permute with content
+a = x if mode == 0 else x + pos
+b = x[order] if mode == 0 else x[order] + (pos if mode == 1 else pos[order])
+def attend(z):
+    result = F.scaled_dot_product_attention(z[None, None], z[None, None], z[None, None])[0, 0]
+    scores = z @ z.T / z.shape[-1]**0.5
+    return result, scores
+ya, sa = attend(a)
+yb, sb = attend(b)
+aligned = yb[order.argsort()]
+if mode != 1:
+    torch.testing.assert_close(sb, sa[order][:, order])
+    torch.testing.assert_close(aligned, ya)
+print(ya, aligned, aligned - ya)`;
+ }
+ for(const k of ["mode","plan","query"])$(k).onchange=configure;
+ configure();
+}
+
 function setupCnnStack(){
   const host=E("cnn-stack");
   host.innerHTML=stackLenses("stack")+'<section class="cnn-stack-sheet" aria-labelledby="stack-title"><header class="stack-head">'+
@@ -14024,6 +14161,7 @@ function setupCnnStack(){
     '<details class="stack-code" id="dice-detail"><summary>分割进阶 · BCE 与 Soft Dice：一个像素如何改变另一格的梯度</summary><section id="dice-player"></section></details>'+
     '<details class="stack-code" id="spp-detail"><summary>整网进阶 · SPP：不同输入，为什么输出同样长？</summary><section class="epoch-panel" id="spp-player"></section></details>'+
     '<details class="stack-code" id="vp-detail"><summary>整网进阶 · ViT 入口：卷积怎样得到图像 Token？</summary><section class="epoch-panel" id="vp-player"></section></details>'+
+    '<details class="stack-code" id="vo-detail"><summary>整网进阶 · ViT 位置：Token 换了槽位，注意力会变吗？</summary><section class="epoch-panel" id="vo-player"></section></details>'+
     '<details class="stack-code" id="fpn-detail"><summary>结构进阶 · FPN：从粗到细传递的特征金字塔</summary><section class="epoch-panel" id="fpn-player"></section></details>'+
     '<details class="stack-code" id="wnd-detail"><summary>权重实验 · Weight Norm：长度和方向如何分开更新？</summary><section class="epoch-panel" id="wnd-player"></section></details>'+
     '<details class="stack-code" id="glu-detail"><summary>门控实验 · GLU：四通道如何拆成内容与门？</summary><section class="epoch-panel" id="glu-player"></section></details>'+
@@ -14122,6 +14260,7 @@ function setupCnnStack(){
   setupNNGeMPool();
   setupNNFocalGradient();
   setupNNTemp();
+  setupViTOrder();
   setupPatchEmbedding();
   setupSpatialPyramid();
   setupNNDepthRank();
@@ -24433,6 +24572,7 @@ addEventListener("resize",()=>{uiMotion.get("chapter-indicator")?.cancel();chapt
 // Stable IDs are independent of duplicate legacy DOM IDs and display text.
 // Each lab declares only parameters that can be restored without executing code.
 const nnExperiments=[
+ {key:"vit-order",route:"cnn/stack",root:"cnn-stack",id:"vo-detail",seek:"vo-seek",opts:{mode:"vo-mode",plan:"vo-plan",query:"vo-query"},kind:"整网结构",title:"ViT：位置向量与 Token 置换",tags:"ViT position embedding attention 位置向量 token 置换等变 self attention"},
  {key:"vit-patch",route:"cnn/stack",root:"cnn-stack",id:"vp-detail",seek:"vp-seek",opts:{patch:"vp-patch",feature:"vp-feature",delta:"vp-delta"},kind:"整网结构",title:"ViT：卷积与切块投影得到同一批 Token",tags:"ViT Patch Embedding 图像切块 token unfold linear Conv2d 共享权重"},
  {key:"spp-bins",route:"cnn/stack",root:"cnn-stack",id:"spp-detail",seek:"spp-seek",opts:{size:"spp-size",peak:"spp-peak",loss:"spp-loss"},kind:"整网结构",title:"SPP：不同输入大小也能接同一个分类头",tags:"spatial pyramid pooling 空间金字塔 池化 最大 梯度 分类头 adaptive"},
  {key:"lenet-five",route:"cnn/lenet",root:"cnn-lenet",id:"le2-detail",seek:"le2-seek",opts:{lane:"le2-lane",sample:"le2-sample",layer:"le2-layer"},kind:"五轮训练",title:"LeNet 全网五轮与冻结 C1",tags:"端到端 全网 leNet 冻结 c1 梯度 误差反传"},
