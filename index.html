@@ -13716,6 +13716,149 @@ function setupFusionBoundary(){
  for(const k of ['pos','sample'])G(k).onchange=()=>go(now);
  fold.addEventListener('toggle',()=>{if(!fold.open)pause()});paint(0);return {pause};
 }
+// Teaching SPP variant: parallel PyTorch-style adaptive max pooling, no trainable weights.
+function traceSpatialPyramid(size=0,peak=0,objective=0){
+ const [h,w]=size?[6,7]:[4,5],focus=peak?0:Math.floor((h-1)/2)*w+Math.floor(w/2);
+ const x=Array.from({length:h*w},(_,k)=>k===focus?99:((k*17+5)%43)-9),grad=x.map(()=>0);
+ const weights=objective?[1,-2,3]:[1,1,1];
+ const levels=[1,2,3].map((n,l)=>({n,bins:Array.from({length:n*n},(_,k)=>{
+  const r=Math.floor(k/n),c=k%n,a=Math.floor(r*h/n),b=Math.ceil((r+1)*h/n),u=Math.floor(c*w/n),v=Math.ceil((c+1)*w/n);
+  let at=a*w+u;
+  for(let i=a;i<b;i++)for(let j=u;j<v;j++)if(x[i*w+j]>x[at])at=i*w+j;
+  grad[at]+=weights[l];
+  return {rect:[a,b,u,v],at,y:x[at],g:weights[l]};
+ })}));
+ const vector=levels.flatMap(t=>t.bins.map(b=>b.y));
+ return {h,w,x,focus,levels,vector,grad,weights};
+}
+globalThis.NNlabSpatialPyramid=traceSpatialPyramid;
+function setupSpatialPyramid(){
+ const host=E("spp-player"),fold=E("spp-detail");
+ if(!host||!fold)return;
+ fold.style.scrollMarginTop="64px";
+ host.innerHTML=`<header class="stack-head"><div><span class="micro">CNN / SPATIAL PYRAMID POOLING</span><h3>两张大小不同的图，怎么接同一个分类头？</h3></div><span class="phase-tag" id="spp-phase"></span></header>
+ <div class="epoch-control"><label>输入 <select id="spp-size"><option value="0">4 × 5</option><option value="1">6 × 7</option></select></label>
+ <label>峰值像素 <select id="spp-peak"><option value="0">中部 · 可被多个窗口选中</option><option value="1">左上角 · 各层各一个窗口</option></select></label>
+ <label>各层梯度 <select id="spp-loss"><option value="0">全部 +1</option><option value="1">+1 / −2 / +3</option></select></label></div>
+ <svg id="spp-board" viewBox="0 0 900 365" role="img" aria-labelledby="spp-title spp-desc" style="display:block;width:100%;max-width:920px;margin:8px auto;border:1px solid var(--line);border-radius:6px">
+ <title id="spp-title">同一输入被三个网格读取，返回的梯度汇合到各自最大值坐标</title><desc id="spp-desc"></desc>
+ <g id="spp-base"></g><g id="spp-move" aria-hidden="true"></g></svg>
+ <div class="stack-transport"><button id="spp-prev">上一步</button><button class="primary" id="spp-play">连续播放</button><button id="spp-next">下一步</button>
+ <label for="spp-seek">进度</label><input type="range" id="spp-seek" min="0" max="3" step=".001" value="0"></div>
+ <p class="epoch-note" id="spp-note"></p>
+ <details class="stack-code"><summary>PyTorch 对照 · 每个窗口的原始索引与输入梯度</summary><pre><code id="spp-code"></code></pre></details>
+ <p class="epoch-note"><a href="https://arxiv.org/abs/1406.4729">He 等：SPP-net</a> 用多级空间分箱得到固定长度；本例用 <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.AdaptiveMaxPool2d.html">PyTorch AdaptiveMaxPool2d</a> 构造三支路，不复刻论文的全部尺度、分箱实现或模型权重。单通道是 14 项；一般是 14 × C，批次维仍保留。</p>`;
+ const $=k=>E("spp-"+k),col=["#3d6b56","#406686","#805043"],wash=["#e2eee6","#e0eaf2","#f2e2db"],
+  ink="#2b2925",line="#c9beae",paper="#fbf6ec",mute="#62594f",hot="#664881",darker="#5d3977";
+ const T=(x,y,value,opt="")=>`<text x="${x}" y="${y}" text-anchor="middle" fill="${ink}" font-size="13" ${opt}>${value}</text>`;
+ const R=(x,y,w,h,fill,stroke="none",r=4,opt="")=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${fill}" stroke="${stroke}" ${opt}/>`;
+ const ease=t=>(t=Math.max(0,Math.min(1,t)),t*t*(3-2*t)),num=v=>v<0?"−"+Math.abs(v):String(v),
+  signed=v=>v>0?"+"+v:num(v),steps=["窗口取最大","展平并拼接","梯度回流","输入梯度汇总"];
+ const nodes=[];
+ for(let j=0;j<14;j++){
+  $("move").insertAdjacentHTML("beforeend",`<g data-spp-token="${j}" visibility="hidden"><rect x="-12" y="-9" width="24" height="18" rx="4"/><text x="0" y="4" text-anchor="middle" font-size="11" fill="white" font-weight="750"></text></g>`);
+  nodes.push($("move").lastElementChild);
+ }
+ let q=traceSpatialPyramid(),p=0,raf=0,start=0,origin=0,lastBeat=-1;
+ const reduced=matchMedia("(prefers-reduced-motion: reduce)");
+ function draw(v){
+  p=v;$("seek").value=v;
+  const phase=Math.min(3,Math.floor(v+1e-7)),xs=[145,450,755],step=23,gy=44,gx=450-q.w*step/2;
+  const source=k=>[gx+step*(.5+k%q.w),gy+step*(.5+Math.floor(k/q.w))];
+  const moves=q.levels.flatMap((L,l)=>L.bins.map((b,j)=>({...b,l,j,n:L.n,center:[xs[l]+(j%L.n-(L.n-1)/2)*32,232+26*Math.floor(j/L.n)]})));
+  const focus=moves.filter(b=>b.at===q.focus);
+  let s0=R(0,0,900,365,"#f7f0e6",line,0)+
+   T(144,26,"01  /  输入特征",`font-weight="750"`)+T(144,66,`1 × 1 × ${q.h} × ${q.w}`,`font-size="20"`)+
+   T(144,95,"输入大小可变",`fill="${mute}"`)+T(144,121,"描边：各层选中峰值的窗口",`font-size="11" fill="${mute}"`)+
+   T(756,28,"02  /  定长输出",`font-weight="750"`)+T(756,66,"1 + 4 + 9 = 14",`font-size="22"`)+
+   T(756,95,"三个尺度各自读同一张图",`fill="${mute}"`)+
+   T(756,121,`峰值像素被 ${focus.length} 个窗口选中`,`fill="${darker}" font-weight="750"`);
+  for(let i=0;i<q.x.length;i++){
+   const [x,y]=source(i),hi=i===q.focus,back=v>=2.95,g=q.grad[i];
+   s0+=R(x-10.5,y-10.5,21,21,hi?back?"#e2d0eb":"#ece0f0":back&&g?"#e9dfed":paper,hi?hot:line,3);
+   s0+=T(x,y+4,back?signed(g):num(q.x[i]),`font-size="10" font-weight="${hi?750:500}"`);
+  }
+  // Real, potentially overlapping bin outlines around the marked peak.
+  focus.forEach((b,j)=>{
+   const [a,z,u,w]=b.rect;
+   s0+=R(gx+u*step+j*.55,gy+a*step+j*.55,(w-u)*step-j*1.1,(z-a)*step-j*1.1,"none",col[b.l],3,
+    `stroke-width="${b.l===0?1.4:1.8}" stroke-dasharray="${b.l===1?'5 3':b.l===2?'2 2':'none'}" opacity=".72"`);
+  });
+  s0+=`<path d="M20 187H880" stroke="${line}" stroke-dasharray="4 5"/>`;
+  for(let l=0;l<3;l++){
+   const n=l+1;
+   s0+=R(xs[l]-116,199,232,114,wash[l],line,5)+
+    T(xs[l]-72,219,`${n} × ${n} 窗口`,`font-size="11" fill="${col[l]}" font-weight="750"`)+
+    T(xs[l]+78,219,`${n*n} 项`,`font-size="11" fill="${col[l]}"`);
+  }
+  s0+=T(200,344,"03  /  拼接 · 14 项",`font-size="13" font-weight="750"`);
+  moves.forEach((b,j)=>{
+   const n=nodes[j],A=source(b.at),B=b.center,C=[315+j*31,339],marked=b.at===q.focus;
+   let from=A,to=B,at=ease((v-.04-.024*b.l)/.86),moving=v>0&&v<.98&&at>0;
+   if(v>=1&&v<2){from=B;to=C;at=ease((v-1.07-.055*b.l)/.74);moving=at>0&&at<1;}
+   else if(v>=2&&v<2.38){from=C;to=B;at=ease((v-2.03)/.31);moving=at>0&&at<1;}
+   else if(v>=2.38){from=B;to=A;at=ease((v-2.38-.02*b.l)/.55);moving=at<1;}
+   s0+=R(B[0]-12,B[1]-9,24,18,v>=.96?paper:"#f5eee5",marked?hot:line,3);
+   s0+=T(B[0],B[1]+4,v>=2.37?signed(b.g):v>=.96?num(b.y):"·",`font-size="11" font-weight="${marked?750:500}"`);
+   s0+=R(C[0]-13,C[1]-10,26,20,wash[b.l],marked?hot:line,3);
+   s0+=T(C[0],C[1]+4,v>=2?signed(b.g):v>=1.81+.055*b.l?num(b.y):"·",`font-size="11" font-weight="${marked?750:500}"`);
+   n.setAttribute("visibility",moving?"visible":"hidden");
+   n.setAttribute("transform",`translate(${(from[0]+(to[0]-from[0])*at).toFixed(2)} ${(from[1]+(to[1]-from[1])*at).toFixed(2)})`);
+   n.style.opacity=marked?1:.66;n.firstElementChild.setAttribute("fill",v>=2?hot:col[b.l]);
+   n.lastElementChild.textContent=v>=2?signed(b.g):num(b.y);
+  });
+  $("base").innerHTML=s0;
+  const note=v<.96?"每个窗口只输出一个最大值。移动的数字来自原图里的真实获胜格。":
+   v<2?"接下来按 1×1、2×2、3×3 的顺序展平拼接，保留 14 个分箱位置，而不是只留全图最大值。":
+   v<2.95?"每个输出把自己的梯度交回获胜像素。同一个像素选中多次，就会收到多笔。":
+   `标记像素的梯度：${focus.map(b=>signed(b.g)).join(" ")} = ${num(q.grad[q.focus])}。输入尺寸能改，分类头收到的长度不变。`;
+  if(lastBeat!==phase||v>=2.95||v===0){$("note").textContent=note;$("desc").textContent=note;lastBeat=phase;}
+  $("phase").textContent=steps[phase];$("seek").setAttribute("aria-valuetext",steps[phase]);
+  $("prev").disabled=v<=0;$("next").disabled=v>=3;
+ }
+ function stop(){
+  cancelAnimationFrame(raf);raf=0;start=0;
+  if(activeTimeline===stop)activeTimeline=null;
+  $("play").textContent=p>=3?"重播":"连续播放";
+ }
+ function seek(v){stop();lastBeat=-1;draw(v);$("play").textContent=v===3?"重播":"连续播放";}
+ function run(t){
+  if(!host.isConnected||!fold.open){stop();return;}
+  if(!start)start=t;
+  draw(Math.min(3,origin+(t-start)/1450));
+  if(p>=3)stop();else raf=requestAnimationFrame(run);
+ }
+ $("play").onclick=()=>{
+  if(raf){stop();return;}
+  if(reduced.matches){seek(3);return;}
+  activeTimeline?.();
+  if(p>=3)draw(0);
+  origin=p;activeTimeline=stop;$("play").textContent="暂停";raf=requestAnimationFrame(run);
+ };
+ $("seek").oninput=()=>seek(Number($("seek").value));
+ $("prev").onclick=()=>seek(Math.max(0,Math.ceil(p)-1));
+ $("next").onclick=()=>seek(Math.min(3,Math.floor(p)+1));
+ fold.addEventListener("toggle",()=>{if(!fold.open)stop();});
+ function configure(){
+  q=traceSpatialPyramid(+$("size").value,+$("peak").value,+$("loss").value);
+  seek(0);
+  $("code").textContent=`import torch
+import torch.nn.functional as F
+
+x = torch.tensor(${JSON.stringify(q.x)}, dtype=torch.float64)
+x = x.reshape(1, 1, ${q.h}, ${q.w}).requires_grad_()
+sizes = (1, 2, 3)
+pools = [F.adaptive_max_pool2d(x, (n, n), return_indices=True) for n in sizes]
+vector = torch.cat([y.flatten(1) for y, _ in pools], dim=1)
+weights = ${JSON.stringify(q.weights)}
+loss = sum(a * values.sum() for a, (values, _) in zip(weights, pools))
+loss.backward()
+print(vector, [i.flatten().tolist() for _, i in pools], x.grad)`;
+ }
+ for(const k of ["size","peak","loss"])$(k).onchange=configure;
+ configure();
+}
+
 function setupCnnStack(){
   const host=E("cnn-stack");
   host.innerHTML=stackLenses("stack")+'<section class="cnn-stack-sheet" aria-labelledby="stack-title"><header class="stack-head">'+
@@ -13737,6 +13880,7 @@ function setupCnnStack(){
     '<details class="stack-code" id="cbam-detail"><summary>整网进阶 · CBAM：通道和空间为何分开加权？</summary><section id="cbam-player"></section></details>'+
     '<details class="stack-code" id="aspp-detail"><summary>整网进阶 · DeepLabv3：并行空洞金字塔怎么聚合上下文</summary><section id="aspp-player"></section></details>'+
     '<details class="stack-code" id="dice-detail"><summary>分割进阶 · BCE 与 Soft Dice：一个像素如何改变另一格的梯度</summary><section id="dice-player"></section></details>'+
+    '<details class="stack-code" id="spp-detail"><summary>整网进阶 · SPP：不同输入，为什么输出同样长？</summary><section class="epoch-panel" id="spp-player"></section></details>'+
     '<details class="stack-code" id="fpn-detail"><summary>结构进阶 · FPN：从粗到细传递的特征金字塔</summary><section class="epoch-panel" id="fpn-player"></section></details>'+
     '<details class="stack-code" id="wnd-detail"><summary>权重实验 · Weight Norm：长度和方向如何分开更新？</summary><section class="epoch-panel" id="wnd-player"></section></details>'+
     '<details class="stack-code" id="glu-detail"><summary>门控实验 · GLU：四通道如何拆成内容与门？</summary><section class="epoch-panel" id="glu-player"></section></details>'+
@@ -13835,6 +13979,7 @@ function setupCnnStack(){
   setupNNGeMPool();
   setupNNFocalGradient();
   setupNNTemp();
+  setupSpatialPyramid();
   setupNNDepthRank();
   setupNNSpectral();
   setupReceptiveWeights(host);
@@ -24144,6 +24289,7 @@ addEventListener("resize",()=>{uiMotion.get("chapter-indicator")?.cancel();chapt
 // Stable IDs are independent of duplicate legacy DOM IDs and display text.
 // Each lab declares only parameters that can be restored without executing code.
 const nnExperiments=[
+ {key:"spp-bins",route:"cnn/stack",root:"cnn-stack",id:"spp-detail",seek:"spp-seek",opts:{size:"spp-size",peak:"spp-peak",loss:"spp-loss"},kind:"整网结构",title:"SPP：不同输入大小也能接同一个分类头",tags:"spatial pyramid pooling 空间金字塔 池化 最大 梯度 分类头 adaptive"},
  {key:"lenet-five",route:"cnn/lenet",root:"cnn-lenet",id:"le2-detail",seek:"le2-seek",opts:{lane:"le2-lane",sample:"le2-sample",layer:"le2-layer"},kind:"五轮训练",title:"LeNet 全网五轮与冻结 C1",tags:"端到端 全网 leNet 冻结 c1 梯度 误差反传"},
  {key:"lenet-s2",route:"cnn/lenet",root:"cnn-lenet",id:"lse-detail",seek:"lse-seek",opts:{coef:"lse-coeff",sample:"lse-sample"},kind:"五轮训练",title:"S2 可训练池化",tags:"s2 池化 传统 可训练 系数 偏置"},
  {key:"lenet-c3",route:"cnn/lenet",root:"cnn-lenet",id:"lc3-detail",seek:"lc3-seek",opts:{out:"lc3-out",src:"lc3-src"},kind:"结构实验",title:"C3 部分接线与反传",tags:"c3 稀疏 连接 部分连接 卷积反传"},
