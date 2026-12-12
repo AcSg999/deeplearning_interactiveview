@@ -15398,11 +15398,12 @@ function traceInceptionPoolOrder(aligned=false,weight=1){
 globalThis.NNlabInceptionPoolOrder=traceInceptionPoolOrder;
 function setupInceptionPoolOrder(){
  const host=E("in-order"),detail=host.parentElement;
+ detail.style.scrollMarginTop="64px";
  host.innerHTML=`<section class="tc-board" id="ipo-board"><header><div><span class="micro">INCEPTION v1 / ORDER OF OPERATIONS</span><h3>先找各通道最大值，还是先在同一位置混合？</h3></div><span id="ipo-stage" class="phase-tag"></span></header>
  <div class="tc-options"><label>峰值位置 <select id="ipo-site"><option value="split">两个通道错开</option><option value="aligned">两个通道在同一格</option></select></label><label>通道 2 权重 <select id="ipo-w"><option>1</option><option>0.5</option></select></label></div>
- <svg class="tc-map avp-map" viewBox="0 0 840 260" role="img" aria-label="左右对照池化和通道投影的次序；数字从来源格移动到相应的输出格"><g id="ipo-svg"></g></svg>
+ <svg class="tc-map avp-map" viewBox="0 0 840 260" role="img" aria-label="左右对照池化和通道投影的次序；数字从来源格移动到相应的输出格"><g id="ipo-svg"></g><g id="ipo-motion" aria-hidden="true"></g></svg>
  <p class="tc-calc" id="ipo-note"></p>
- <div class="tc-controls"><button id="ipo-prev" type="button">上一步</button><button id="ipo-play" type="button" class="primary">连续播放</button><button id="ipo-next" type="button">下一步</button><label>进度 <input id="ipo-seek" type="range" min="0" max="3" step=".01" value="0" aria-label="池化顺序播放进度"></label></div>
+ <div class="tc-controls"><button id="ipo-prev" type="button">上一步</button><button id="ipo-play" type="button" class="primary">连续播放</button><button id="ipo-next" type="button">下一步</button><label>进度 <input id="ipo-seek" type="range" min="0" max="4" step=".001" value="0" aria-label="池化顺序播放进度"></label></div>
  </section><details class="sim-card"><summary>PyTorch 对照 · 验证输出和两条反向路径</summary><pre><code id="ipo-code"></code></pre>
  <p>Inception v1 的池化支路用 3×3 最大池化再接 1×1 投影。这里把窗口缩成单个 2×2，并省略激活，专门比较运算次序。<a href="https://openaccess.thecvf.com/content_cvpr_2015/papers/Szegedy_Going_Deeper_With_2015_CVPR_paper.pdf#page=4">原论文图 2(b)</a></p></details>`;
  const e=k=>E("ipo-"+k), cap=x=>Math.max(0,Math.min(1,x)),smooth=x=>{x=cap(x);return x*x*(3-2*x);};
@@ -15410,12 +15411,27 @@ function setupInceptionPoolOrder(){
  const L=(x,y,X,Y,t="line")=>`<path d="M${x} ${y} L${X} ${Y}" fill="none" stroke="var(--${t})" stroke-width="1.4" stroke-dasharray="4 4"/>`;
  const S=(x,y,v,type="line",tag="")=>`<g ${tag} transform="translate(${x} ${y})"><rect x="-17" y="-13" rx="3" width="34" height="26" style="fill:color-mix(in srgb,var(--${type}) 12%,var(--surface));stroke:var(--${type});stroke-width:${type==="line"?1:1.8}"/>${T(0,4,v)}</g>`;
  const pos=(x,y,j)=>[x+39*(j%2),y+31*(j>>1)];
+ const nodes={};
+ for(const k of ["pool-0","pool-1","left-0","left-1","winner","root-b","grad-a-0","grad-a-1","grad-b-0","grad-b-1",...Array.from({length:8},(_,i)=>"mix-"+(i>>2)+"-"+(i%4))]){
+  e("motion").insertAdjacentHTML("beforeend",`<g data-ipo="${k}" visibility="hidden"><rect x="-18" y="-12" width="36" height="24" rx="4"/><text x="0" y="4" text-anchor="middle"></text></g>`);
+  nodes[k]=e("motion").lastElementChild;
+ }
+ function move(A,B,t,v,type,id,alpha=1){
+  const node=nodes[id],box=node.firstElementChild;
+  node.setAttribute("transform",`translate(${(A[0]+(B[0]-A[0])*t).toFixed(2)} ${(A[1]+(B[1]-A[1])*t).toFixed(2)})`);
+  node.setAttribute("visibility",alpha>.001?"visible":"hidden");
+  node.style.opacity=alpha;box.style.fill=({blue:"#3a6287",green:"#365f50",violet:"#744c78"})[type];box.style.stroke=box.style.fill;
+  node.lastElementChild.textContent=String(v).replace("-","−");node.lastElementChild.style.fill="#fff";node.lastElementChild.style.fontWeight="750";
+ }
+ const AOUT=[218,227],BOUT=[594,227];
+ const fmt=v=>String(v).replace("-","−");
+ const showGrad=(X,Z,v)=>T(X,Z-10,fmt(v),'style="fill:var(--violet);font-size:9px;font-weight:750"');
  let p=0,playing=false,start=0,raf=0;
  function paint(){
   const a=traceInceptionPoolOrder(e("site").value==="aligned",+e("w").value);
   const left=[83,229],right=[510,656],Y=57;
-  const z=smooth((p-.22)/.64), q=smooth((p-1.20)/.61), back=smooth((p-2.06)/.77);
-  const move=(A,B,t,v,type,id)=>S(A[0]+(B[0]-A[0])*t,A[1]+(B[1]-A[1])*t,v,type,`data-ipo="${id}"`);
+  const z=smooth((p-.12)/.76),q=smooth((p-1.10)/.78),midBack=smooth((p-2.12)/.76),back=smooth((p-3.08)/.77);
+  Object.values(nodes).forEach(n=>n.setAttribute("visibility","hidden"));
   let svg=L(419,10,419,250)+T(200,17,"A · MaxPool → 1×1", 'font-weight="700"')+T(624,17,"B · 1×1 → MaxPool",'font-weight="700"');
   for(let c=0;c<2;c++){
     svg+=T(left[c]+20,36,"通道 "+(c+1))+T(right[c]+20,36,"通道 "+(c+1));
@@ -15423,53 +15439,70 @@ function setupInceptionPoolOrder(){
     for(let j=0;j<4;j++){
       svg+=S(...pos(left[c],Y,j),a.maps[c][j],a.indices[c]===j?wire:"line");
       svg+=S(...pos(right[c],Y,j),a.maps[c][j],p>=2&&a.site===j?wire:"line");
+      if(p>=3.86){
+       svg+=showGrad(...pos(left[c],Y,j),a.poolGrad[c][j]);
+       svg+=showGrad(...pos(right[c],Y,j),a.projectGrad[c][j]);
+      }
     }
     const B=[left[c]+20,143],A=pos(left[c],Y,a.indices[c]);
     svg+=L(...A,...B,wire)+S(...B,z===1?a.maxima[c]:"·",wire);
-    if(z>0&&z<1)svg+=move(A,B,z,a.maxima[c],wire,"pool-"+c);
-    const C=[190+57*c,191];
-    if(q>0&&q<1)svg+=move(B,C,q,a.maxima[c]*a.w[c],wire,"left-"+c);
-    if(back>0&&back<1)svg+=move(B,[A[0],A[1]-15],back,"∂"+a.w[c],"violet","grad-a-"+c);
-    if(back===1)svg+=T(A[0]+11,A[1]-8,"∂"+a.w[c],'style="fill:var(--violet);font-size:10px"');
-    svg+=T(left[c]+20,167,"× "+a.w[c]);
+    if(z>0&&z<1)move(A,B,z,a.maxima[c],wire,"pool-"+c);
+    const C=[AOUT[0]+(c?1:-1)*9*Math.sin(Math.PI*q),AOUT[1]];
+    if(q>0&&q<1)move(B,C,q,a.maxima[c]*a.w[c],wire,"left-"+c,1-smooth((q-.82)/.18));
+    svg+=L(...B,...AOUT,p>=2?"violet":wire);
+    if(p>=2&&p<3.86){
+     if(p<3)move([AOUT[0]+(c?11:-11),AOUT[1]],B,midBack,a.w[c],"violet","grad-a-"+c);
+     else move(B,[A[0],A[1]-13],back,a.w[c],"violet","grad-a-"+c);
+    }
+    svg+=T(left[c]+20,169,p>=2?"∂a / ∂max = "+a.w[c]:"× "+a.w[c]);
   }
   for(let j=0;j<4;j++){
     const C=pos(574,143,j);
     svg+=S(...C,z===1?a.mixed[j]:"·",p>=1&&a.site===j?"blue":"line");
-    for(let c=0;c<2;c++)if(z>0&&z<1){const side=pos(right[c],Y,j),near=[C[0]+(c?13:-13),C[1]+(c?11:-11)];svg+=move(side,near,z,a.maps[c][j]*a.w[c],c?"green":"blue","mix-"+c+"-"+j);}
-    if(q>0&&q<1&&j===a.site)svg+=move(C,[594,227],q,a.mixed[j],"blue","winner");
-    if(back>0&&j===a.site)for(let c=0;c<2;c++){
+    for(let c=0;c<2;c++)if(z>0&&z<1){
+     const src=pos(right[c],Y,j),near=[C[0]+(c?12:-12)*Math.sin(Math.PI*z),C[1]+(c?8:-8)*Math.sin(Math.PI*z)];
+     move(src,near,z,a.maps[c][j]*a.w[c],c?"green":"blue","mix-"+c+"-"+j,1-smooth((z-.88)/.12));
+    }
+    if(j!==a.site)continue;
+    svg+=L(...C,...BOUT,p>=2?"violet":"blue");
+    if(q>0&&q<1)move(C,BOUT,q,a.mixed[j],"blue","winner");
+    if(p>=2&&p<3)move(BOUT,C,midBack,1,"violet","root-b");
+    if(p>=3&&p<3.86)for(let c=0;c<2;c++){
       const [X,Z]=pos(right[c],Y,j);
-      if(back<1)svg+=move(C,[X,Z-15],back,"∂"+a.w[c],"violet","grad-b-"+c);
-      else svg+=T(X+11,Z-8,"∂"+a.w[c],'style="fill:var(--violet);font-size:10px"');
+      svg+=L(...C,X,Z,"violet");
+      move(C,[X,Z-13],back,a.w[c],"violet","grad-b-"+c);
     }
   }
   svg+=S(218,227,q===1?a.pooled:"·","blue")+S(594,227,q===1?a.projected:"·","blue")
     +T(140,232,"输出 A")+T(517,232,"输出 B")+T(704,144,"只在同一坐标相加");
   e("svg").innerHTML=svg;
-  const label=p<1?"1 / 3 · 先做哪一步":p<2?"2 / 3 · 归并为一个输出":"3 / 3 · 梯度回到谁";
+  const label=p<1?"1 / 4 · 两种中间量":p<2?"2 / 4 · 写入输出":p<3?"3 / 4 · 先回中间层":"4 / 4 · 再回输入格";
   e("stage").textContent=label;e("seek").setAttribute("aria-valuetext",label);e("seek").value=p;
-  e("note").textContent=p<1?"A 各通道独立选峰值；B 同一坐标的两个值先按权重相加。":p<2?"A 把选出的两个峰值加权；B 从混合后的四格中选最大值。":`A = ${a.pooled}，B = ${a.projected}。${a.pooled===a.projected?"当前峰值在同一格，所以恰好相等。":"峰值不在同一格，所以不能交换顺序。"}反传：A 回到各自最高格；B 两通道都回到同一格。`;
-  e("play").textContent=playing?"暂停":p===3?"重播":p?"继续播放":"连续播放";
+  e("note").textContent=p<1?"A 各通道独立选峰值；B 只能在同一个坐标混合两个通道。":p<2?`A：${fmt(a.maxima[0])} + ${fmt(a.w[1])} × ${fmt(a.maxima[1])} = ${fmt(a.pooled)}；B：对 [${a.mixed.map(fmt).join("，")}] 取最大值 = ${fmt(a.projected)}。`:p<3?"从两边各送回 1：A 先经过 1×1，把梯度乘各自权重；B 先经过 MaxPool，梯度只回混合图的胜出格。":
+   `A 回到各通道各自的峰值；B 从同一个胜出格分回两通道。A = ${fmt(a.pooled)}，B = ${fmt(a.projected)}。${a.pooled===a.projected?"本例峰值对齐，两条路径给出相同结果。":"本例峰值错开，两种运算不可交换。"}`;
+  e("play").textContent=playing?"暂停":p===4?"重播":p?"继续播放":"连续播放";
  }
  function stop(){playing=false;cancelAnimationFrame(raf);if(activeTimeline===stop)activeTimeline=null;if(host.isConnected)paint()}
- function seek(v){stop();p=Math.max(0,Math.min(3,v));paint()}
- function frame(ms){if(!host.isConnected)return stop();if(!start)start=ms-p*1530;p=Math.min(3,(ms-start)/1530);paint();if(p===3)stop();else raf=requestAnimationFrame(frame)}
- e("play").onclick=()=>{if(playing)return stop();if(matchMedia("(prefers-reduced-motion: reduce)").matches)return seek(3);activeTimeline?.();if(p===3)p=0;start=0;playing=true;activeTimeline=stop;raf=requestAnimationFrame(frame);paint()};
+ function seek(v){stop();p=Math.max(0,Math.min(4,v));paint()}
+ function frame(ms){if(!host.isConnected||!detail.open||host.closest("[hidden]"))return stop();if(!start)start=ms-p*1530;p=Math.min(4,(ms-start)/1530);paint();if(p===4)stop();else raf=requestAnimationFrame(frame)}
+ e("play").onclick=()=>{if(playing)return stop();if(matchMedia("(prefers-reduced-motion: reduce)").matches)return seek(p===4?0:4);activeTimeline?.();if(p===4)p=0;framePlayback(detail);start=0;playing=true;activeTimeline=stop;raf=requestAnimationFrame(frame);paint()};
  e("prev").onclick=()=>seek(Math.ceil(p)-1);e("next").onclick=()=>seek(Math.floor(p)+1);e("seek").oninput=()=>seek(+e("seek").value);
- e("site").onchange=e("w").onchange=()=>seek(0);detail.addEventListener("toggle",()=>{if(!detail.open&&playing)stop()});
- e("code").textContent=`import torch
+ e("site").onchange=e("w").onchange=()=>{seek(0);snippet()};detail.addEventListener("toggle",()=>{if(!detail.open&&playing)stop()});
+ function snippet(){
+  const a=traceInceptionPoolOrder(e("site").value==="aligned",+e("w").value);
+  const input=a.maps.map(m=>[m.slice(0,2),m.slice(2)]);
+  e("code").textContent=`import torch
 from torch.nn import functional as F
 
-x = torch.tensor([[[[5., 0.], [1., 2.]],
-                   [[0., 4.], [2., 1.]]]], requires_grad=True)
-w = torch.tensor([1., 1.]).reshape(1, 2, 1, 1)
+x = torch.tensor(${JSON.stringify([input])}, dtype=torch.float64, requires_grad=True)
+w = torch.tensor(${JSON.stringify(a.w)}, dtype=x.dtype).reshape(1, 2, 1, 1)
 a = F.conv2d(F.max_pool2d(x, 2), w)
 b = F.max_pool2d(F.conv2d(x, w), 2)
-print(a.item(), b.item())  # 9.0, 5.0
+print(a.item(), b.item())
 print(torch.autograd.grad(a, x, retain_graph=True)[0])
 print(torch.autograd.grad(b, x)[0])`;
- paint();
+ }
+ paint();snippet();
 }
 
 // Two linear Inception-style reductions with the same output shape.  A fixed
