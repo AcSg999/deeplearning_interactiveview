@@ -1374,6 +1374,19 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 @media(max-width:660px){.lstm-flow{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .ra-lane{margin:7px 0 7px}.ra-lane h4{margin:0 0 6px;font-size:13px;font-weight:650}
 .ra-flow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
+#ls-player #ls-plot{display:block;width:100%;max-height:34vh;color:var(--ink);font-family:var(--mono,monospace)}
+#ls-player .ls-paper{fill:var(--surface);stroke:var(--line);stroke-width:1}
+#ls-player .ls-empty{fill:var(--wash);stroke:var(--line);stroke-width:1}
+#ls-player .ls-header,#ls-player .ls-caption,#ls-player .ls-value{fill:var(--ink);font-size:12px}
+#ls-player .ls-header{font-size:14px;font-weight:700}
+#ls-player .ls-caption{opacity:.84}
+#ls-player .ls-wire{fill:none;stroke:currentColor;stroke-width:1.5;opacity:.38}
+#ls-player .ls-origin{color:var(--blue)}#ls-player .ls-avg{color:var(--green)}
+#ls-player .ls-face{fill:var(--paper);stroke:currentColor;stroke-width:1.2}
+#ls-player .ls-value{font-weight:700}
+#ls-player .ls-c1,#ls-player .ls-sum{color:var(--forward)}
+#ls-player .ls-reverse{color:var(--backward)}
+#ls-player .in-transport label input{min-width:130px}
 .ra-sheet #ra-plot{display:block;width:100%;max-height:38vh;color:var(--ink);font-family:var(--mono,monospace)}
 .ra-sheet .ra-panel{fill:var(--surface);stroke:var(--line);stroke-width:1}
 .ra-sheet .ra-caption,.ra-sheet .ra-result,.ra-sheet .ra-gate,.ra-sheet .ra-rowname{fill:var(--ink);font-size:12px}
@@ -13918,53 +13931,120 @@ function lenetSubsample(a=.45,b=-.12){
   return {input,windows,da:windows.reduce((v,w)=>v+w.da,0),db:windows.reduce((v,w)=>v+w.db,0)};
 }
 function setupLeNetSubsample(){
-  const s=E("ls-player"),steps=["分出两个窗口","四格相加或取平均","同一个 a、b","激活并输出","两窗反传且相加"];
-  s.innerHTML='<header class="stack-head"><div><span class="micro">LeNet-5 / S2</span><h2>池化层也可以有参数</h2></div>'+
-    '<label>共享参数<select id="ls-params"><option value="normal">a = 0.45 · b = −0.12</option>'+
-    '<option value="zero">a = 0 · b = −0.12</option><option value="shift">a = 0.45 · b = +0.30</option></select></label></header>'+
-    '<p class="stack-note">只取 C1 的一个通道、两个不重叠的 2×2 窗口。两路输入相同：原版 S2 共享 a、b，现代 AvgPool2d 不学参数。S2 六个通道各有一对参数。</p>'+
-    '<div class="head-stage" id="ls-stages" role="group" aria-label="下采样步骤"></div>'+
-    '<div class="ls-work"><figure><figcaption>C1 · 同一通道的两个窗口</figcaption><div id="ls-input"></div></figure>'+
-    '<div class="ls-compare"><table><thead><tr><th scope="col">输出位置</th><th scope="col">原版 S2 · 共享 a、b</th><th scope="col">现代平均 · 无参数</th></tr></thead>'+
-    '<tbody id="ls-rows"></tbody></table><p id="ls-total"></p></div></div>'+
-    '<p id="ls-note" class="in-caption" aria-live="polite"></p>'+
-    '<div class="in-transport"><button id="ls-prev">上一步</button><button id="ls-play" class="primary">连续播放</button><button id="ls-next">下一步</button>'+timelineMarkup("ls")+'</div>'+
-    '<details class="stack-code"><summary>PyTorch 对照 · 同一小张量的两路求导</summary><pre><code id="ls-code"></code></pre></details>'+
-    '<p class="stack-note">固定上游梯度，只演示这一步的局部计算，不是训练。<a href="https://leon.bottou.org/papers/lecun-98h">LeCun 等，1998，第 II-B 节与公式 (6)</a>。</p>';
-  const stage=E("ls-stages");
-  stage.innerHTML=steps.map((t,i)=>'<button data-ls-stage="'+i+'"><b>0'+(i+1)+'</b>'+t+'</button>').join("");
-  let at=0,a=.45,b=-.12,result=lenetSubsample(a,b);
-  const n=x=>Number(x.toFixed(4)).toString().replace("-", "−");
-  function paint(j){
-    at=j;s.dataset.phase=String(at);
-    stage.querySelectorAll("button").forEach((k,i)=>k.setAttribute("aria-pressed",String(j===i)));
-    E("ls-input").innerHTML=result.input.flat().map((x,i)=>{
-      const k=(i%4)<2?0:1,d=result.windows[k];
-      return '<span data-window="'+k+'">'+n(x)+(j===4?'<small>梯度 '+n(d.dx)+'</small>':'')+'</span>';
-    }).join("");
-    E("ls-rows").innerHTML=result.windows.map((r,i)=>{
-      const original=["等窗口取值","Σ = "+n(r.sum),n(a)+" × "+n(r.sum)+" + ("+n(b)+") = "+n(r.z),
-        "1.7159 × tanh(⅔ × "+n(r.z)+") = "+n(r.y),"∂a： "+n(r.da)+"　∂b： "+n(r.db)][j];
-      const average=["等窗口取值",n(r.sum)+" ÷ 4 = "+n(r.average),
-        "没有 a、b；仍为 "+n(r.average),"没有额外激活；仍为 "+n(r.average),"每格梯度 "+n(r.up)+" ÷ 4 = "+n(r.avgDx)][j];
-      return '<tr><th scope="row">'+("AB"[i])+(j===4?'<small>上游 '+n(r.up)+'</small>':'')+'</th><td><code>'+original+'</code></td><td><code>'+average+'</code></td></tr>';
-    }).join("");
-    E("ls-total").textContent=j===4?"两个窗口合计　∂J/∂a = "+n(result.da)+"　∂J/∂b = "+n(result.db):"每个窗口各出 1 个值，属于同一通道。";
-    E("ls-note").textContent=[
-      "左两列是窗口 A，右两列是窗口 B。步幅 = 2，没有重叠。",
-      "按论文 II-B 节用求和。若先取均值而仍要得到相同 z，系数须改成 4a；现代平均池化本身不乘可学习系数。",
-      "同一个 a 与 b 用在两个窗口。只切 b 会把两边激活前的 z 一起平移。",
-      "S2 用缩放 tanh；平均池化在这里直接输出均值。相同尺寸不等于相同数值。",
-      a===0?"a = 0 令 S2 各输入梯度为 0，但 ∂J/∂a 不一定为 0；同一参数要汇总两个窗口的贡献。":
-        "原版每格梯度 = a × 本窗的 ∂J/∂z。每个窗口各给 a、b 一份梯度，两份相加；现代平均没有参数梯度。"
-    ][j];
+  const s=E("ls-player"),detail=E("ls-detail");
+  s.innerHTML=`<header class="stack-head"><div><span class="micro">LeNet-5 / S2</span><h2>四格怎么缩成一格？</h2></div>
+    <label>共享参数 <select id="ls-params"><option value="normal">a = 0.45 · b = −0.12</option>
+    <option value="zero">a = 0 · b = −0.12</option><option value="shift">a = 0.45 · b = +0.30</option></select></label></header>
+    <div class="merge-readout"><label>反传路线 <select id="ls-back-mode"><option value="learned">原版 S2</option><option value="avg">平均池化</option></select></label><span id="ls-stage" class="phase-tag"></span></div>
+    <svg id="ls-plot" viewBox="0 0 892 238" role="img" aria-labelledby="ls-desc"><desc id="ls-desc"></desc><g id="ls-paper"></g><g id="ls-moving" aria-hidden="true"></g></svg>
+    <p id="ls-note" class="in-caption"></p><p id="ls-total" class="stack-note"></p>
+    <div class="in-transport"><button id="ls-prev">上一步</button><button id="ls-play" class="primary">连续播放</button><button id="ls-next">下一步</button><label>进度 <input id="ls-seek" type="range" min="0" max="5" step=".001" value="0"></label></div>
+    <details class="stack-code"><summary>PyTorch 对照 · 同一小张量的两路求导</summary><pre><code id="ls-code"></code></pre></details>
+    <p class="stack-note">只取 C1 的一个通道、两个不重叠的 2×2 窗。S2 每通道有一对共享参数；现代 AvgPool2d 不学习参数。固定上游梯度，不做训练。<a href="https://leon.bottou.org/papers/lecun-98h">LeCun 等，II-B 节</a>。</p>`;
+  const e=id=>E("ls-"+id), clamp=t=>Math.min(1,Math.max(0,t)), ease=t=>(t=clamp(t),t*t*(3-2*t)), lerp=(a,b,t)=>a+(b-a)*t;
+  const n=v=>Number(v.toFixed(3)).toString().replace("-","−"),centres=[224,668],parts={};
+  const stages=["C1 窗口","两边各自求和","分到两种计算","得到 S2 输出","从输出送回梯度","回到原 2×2"];
+  const [y0,mid,out]=[62,138,196],dx=112,pix=(x,k)=>[x+(k%2?.5:-.5)*50,y0+(k>=2?.5:-.5)*30];
+  const tx=(x,y,txt,cls="ls-caption")=>`<text x="${x}" y="${y}" class="${cls}" text-anchor="middle">${txt}</text>`;
+  const pth=(x,y,q,z,cls="")=>`<path d="M${x} ${y}L${q} ${z}" class="ls-wire ${cls}"/>`;
+  function mk(i,k,cls){
+    e("moving").insertAdjacentHTML("beforeend",`<g data-ls-token="${i}-${k}" class="ls-token ${cls}" visibility="hidden">
+      <rect class="ls-face" x="-23.5" y="-13" width="47" height="26" rx="3"/><text class="ls-value" text-anchor="middle" y="4"></text></g>`);
+    parts[i+"-"+k]=e("moving").lastElementChild;
   }
-  const clock=connectTimeline({prefix:"ls",playId:"ls-play",prevId:"ls-prev",nextId:"ls-next",position:()=>at,end:()=>4,
-    render:paint,interval:940,label:i=>steps[i],onStart:()=>framePlayback(s)});
+  centres.forEach((_,i)=>{for(let k=0;k<4;k++)mk(i,k,"ls-c1");mk(i,"sum","ls-sum");mk(i,"original","ls-origin");mk(i,"average","ls-avg");});
+  e("paper").innerHTML=centres.map((x,i)=>`<rect x="${i*444+4}" y="3" width="436" height="231" rx="5" class="ls-paper"/>`+
+     tx(x,25,"C1 · 窗口 "+"AB"[i],"ls-header")+
+     [0,1,2,3].map(k=>{const [a,b]=pix(x,k);return `<rect x="${a-23.5}" y="${b-13}" width="47" height="26" rx="3" class="ls-empty"/>`;}).join("")+
+     pth(x,y0+31,x,mid)+pth(x,mid,x-dx,out,"ls-origin")+pth(x,mid,x+dx,out,"ls-avg")+
+     tx(x-53,mid+4,"四格求和")+tx(x-dx,out+24,"原版 S2 · aΣ + b → tanh")+tx(x+dx,out+24,"现代平均 · Σ ÷ 4")).join("");
+  let a=.45,b=-.12,r=lenetSubsample(a,b),at=0,running=false,last=null,id=0;
+  const reduce=matchMedia("(prefers-reduced-motion: reduce)");
+  function place(i,k,x,y,v,o=1,reverse=false,scale=1){
+    const p=parts[i+"-"+k];
+    p.setAttribute("visibility","visible");p.setAttribute("transform",`translate(${x.toFixed(2)} ${y.toFixed(2)}) scale(${scale.toFixed(3)})`);
+    p.style.opacity=o.toFixed(3);p.classList.toggle("ls-reverse",reverse);
+    p.querySelector("text").textContent=n(v);
+  }
+  function draw(){
+    const raw=e("back-mode").value==="learned",stage=Math.min(4,Math.floor(at)),t=at-stage;
+    Object.values(parts).forEach(p=>p.setAttribute("visibility","hidden"));
+    centres.forEach((x,i)=>{
+      const w=r.windows[i],inputs=r.input.flatMap(row=>row.slice(2*i,2*i+2));
+      const X=x+(raw?-dx:dx);
+      if(stage===0){
+        inputs.forEach((v,k)=>{
+          const [a,b]=pix(x,k),u=ease((t-k*.083)/.74);
+          place(i,k,lerp(a,x,u),lerp(b,mid,u),v,1-ease((u-.75)/.25),false,1-.20*u);
+        });
+        if(t>.62)place(i,"sum",x,mid,w.sum,ease((t-.62)/.38));
+      }else if(stage===1){
+        const q=ease(t);
+        place(i,"sum",x,mid,w.sum);
+        if(t>.07)for(const [j,k,v] of [[-1,"original",w.z],[1,"average",w.average]])
+          place(i,k,lerp(x,x+j*dx,q),lerp(mid,out,q),t>.87?v:w.sum);
+      }else if(stage===2){
+        place(i,"sum",x,mid,w.sum,.72);
+        place(i,"original",x-dx,out,t>.55?w.y:w.z,1,false,1+.12*Math.sin(Math.PI*t));
+        place(i,"average",x+dx,out,w.average);
+      }else if(stage===3){
+        const q=ease((t-.26)/.74);
+        place(i,"original",x-dx,out,w.y,raw?.35:1);
+        place(i,"average",x+dx,out,w.average,raw?1:.35);
+        place(i,"sum",lerp(X,x,q),lerp(out,mid,q),w.up,1,true);
+      }else{
+        if(at<4.31)place(i,"sum",x,mid,w.up,1-ease(t/.31),true);
+        const g=raw?w.dx:w.avgDx;
+        for(let k=0;k<4;k++){
+          const [a,b]=pix(x,k),u=ease((t-k*.083)/.74);
+          place(i,k,lerp(x,a,u),lerp(mid,b,u),g,ease((t-k*.083)/.18),true,.80+.20*u);
+        }
+      }
+    });
+    const j=Math.min(5,Math.floor(at+1e-6));
+    const words=[
+      "左边是 A，右边是 B。每个 2×2 窗独立计算；步幅为 2，原格不会重叠。",
+      "各窗只把自己的四格相加，得到不同的 Σ；A 和 B 不会混到一格。",
+      "原版把 Σ 乘 a 加 b 再过缩放 tanh；现代平均只把 Σ 除以 4。",
+      "发现输出尺寸一样，但数值不同。现在从选定路线的输出送回梯度。",
+      raw?"上游梯度经过 tanh 和乘 a 的导数，再分回之前求和的四格。":"平均池化把每窗的上游梯度除以 4，四格各拿一份。",
+      raw?(a===0?"a 为零截断输入梯度，但参数梯度仍会汇总两个窗口的贡献。":"同窗四格的输入梯度相同。共享的 a、b 要把两个窗口的贡献分别相加。"):
+        "A 和 B 的上游梯度不同，所以两个窗口分到的每格梯度也不同。没有共享参数要更新。"
+    ];
+    e("stage").textContent=(j+1)+" / 6 · "+stages[j];
+    e("note").textContent=words[j];
+    e("total").textContent=j>=4?(raw?"共享参数：∂J/∂a ＝ "+n(r.da)+"；∂J/∂b ＝ "+n(r.db)+"。":"共有 8 个输入梯度；没有 a、b。"):
+      at<1?"A 与 B 共用原版 S2 的 a、b，但两窗的输出独立。":r.windows.map((w,i)=>"AB"[i]+"  Σ "+n(w.sum)+"  /  原版 "+(at<3?"z ":"y ")+n(at<3?w.z:w.y)+"  /  平均 "+n(w.average)).join("　·　");
+    e("desc").textContent=words[j]+" "+e("total").textContent;
+    e("prev").disabled=at<=0;e("next").disabled=at>=5;
+    e("seek").value=at;e("seek").setAttribute("aria-valuetext",(j+1)+" / 6 · "+stages[j]);
+  }
+  function stop(){running=false;cancelAnimationFrame(id);if(activeTimeline===stop)activeTimeline=null;e("play").textContent=at>=5?"重播":"连续播放";}
+  function seek(v){at=Math.min(5,Math.max(0,v));stop();draw();}
+  function tick(now){
+    if(!running||!detail.open||s.closest("[hidden]")){stop();return;}
+    if(last===null)last=now;
+    at=Math.min(5,at+(now-last)/1120);last=now;draw();
+    if(at===5){stop();return;}id=requestAnimationFrame(tick);
+  }
+  e("play").onclick=()=>{
+    if(running){stop();return;}if(reduce.matches){seek(5);return;}
+    activeTimeline?.();activeTimeline=stop;if(at>=5)at=0;running=true;last=null;
+    if(e("seek").getBoundingClientRect().bottom>innerHeight)framePlayback(s);
+    e("play").textContent="暂停";id=requestAnimationFrame(tick);
+  };
+  e("seek").oninput=()=>seek(+e("seek").value);
+  e("prev").onclick=()=>seek(Math.ceil(at)-1);e("next").onclick=()=>seek(Math.floor(at)+1);
+  e("back-mode").onchange=draw;
+  e("params").onchange=()=>{
+    const m=e("params").value;
+    a=m==="zero"?0:.45;b=m==="shift"?.30:-.12;r=lenetSubsample(a,b);seek(at);snippet();
+  };
+  detail.ontoggle=()=>{if(!detail.open)stop();else if(e("seek").getBoundingClientRect().bottom>innerHeight)framePlayback(s);};
   function snippet(){
-    E("ls-code").textContent=[
+    e("code").textContent=[
       "import torch","from torch.nn import functional as F","",
-      "x = torch.tensor("+JSON.stringify(result.input)+", dtype=torch.float64, requires_grad=True)",
+      "x = torch.tensor("+JSON.stringify(r.input)+", dtype=torch.float64, requires_grad=True)",
       "a = torch.tensor("+a+", dtype=x.dtype, requires_grad=True)",
       "b = torch.tensor("+b+", dtype=x.dtype, requires_grad=True)",
       "avg = F.avg_pool2d(x[None, None], 2, stride=2).flatten()",
@@ -13975,13 +14055,7 @@ function setupLeNetSubsample(){
       "print(y, avg, original_grad, average_grad)"
     ].join("\n");
   }
-  stage.onclick=e=>{const k=e.target.closest("[data-ls-stage]");if(k)clock.seek(+k.dataset.lsStage)};
-  E("ls-params").onchange=e=>{
-    const v=e.target.value;
-    a=v==="zero"?0:.45;b=v==="shift"?.30:-.12;result=lenetSubsample(a,b);clock.seek(at);snippet();
-  };
-  E("ls-detail").ontoggle=e=>{if(!e.target.open)clock.pause()};
-  paint(0);snippet();
+  draw();snippet();
 }
 // One S2-like channel; each sample is one fixed synthetic C1 map.
 const lenetS2Training=[
