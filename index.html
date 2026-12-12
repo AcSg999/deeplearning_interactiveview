@@ -26035,8 +26035,8 @@ const nnExperiments=[
  {key:"lenet-five",route:"cnn/lenet",root:"cnn-lenet",id:"le2-detail",seek:"le2-seek",opts:{lane:"le2-lane",sample:"le2-sample",layer:"le2-layer"},kind:"五轮训练",title:"LeNet 全网五轮与冻结 C1",tags:"端到端 全网 leNet 冻结 c1 梯度 误差反传"},
  {key:"lenet-s2",route:"cnn/lenet",root:"cnn-lenet",id:"lse-detail",seek:"lse-seek",opts:{coef:"lse-coeff",sample:"lse-sample"},kind:"五轮训练",title:"S2 可训练池化",tags:"s2 池化 传统 可训练 系数 偏置"},
  {key:"lenet-c3",route:"cnn/lenet",root:"cnn-lenet",id:"lc3-detail",seek:"lc3-seek",opts:{out:"lc3-out",src:"lc3-src"},kind:"结构实验",title:"C3 部分接线与反传",tags:"c3 稀疏 连接 部分连接 卷积反传"},
- {key:"lenet-c5",route:"cnn/lenet",root:"cnn-lenet",id:"lc5-detail",seek:"lc5-seek",opts:{size:"lc5-size",channel:"lc5-channel"},kind:"结构实验",title:"C5 单窗口线性层与滑窗",tags:"c5 全连接 滑窗 参数共享"},
- {key:"lenet-prototypes",route:"cnn/lenet",root:"cnn-lenet",id:"lre-detail",seek:"lre-seek",kind:"五轮训练",title:"固定原型怎样学出特征",tags:"rbf 原型距离 固定 分类 特征"},
+ {key:"lenet-c5",route:"cnn/lenet",root:"cnn-lenet",id:"lc5-detail",seek:"lc5-seek",opts:{size:"lc5-size",channel:"lc5-channel",back:"lc5-back"},kind:"结构实验",title:"C5 单窗口线性层与滑窗",tags:"c5 全连接 滑窗 参数共享"},
+ {key:"lenet-prototypes",route:"cnn/lenet",root:"cnn-lenet",id:"lre-detail",seek:"lre-seek",opts:{sample:"lre-sample",axis:"lre-axis"},kind:"五轮训练",title:"固定原型怎样学出特征",tags:"rbf 原型距离 固定 分类 特征"},
  {key:"weight-int8",route:"cnn/stack",root:"cnn-stack",id:"wq-detail",seek:"wq-seek",opts:{size:"wq-size",pos:"wq-pos"},kind:"部署实验",title:"INT8 权重怎样让小卷积核归零",tags:"量化 权重量化 int8 quantization 逐通道 共享尺度 fake quant"},
  {key:"activation-zero-point",route:"cnn/stack",root:"cnn-stack",id:"az-detail",seek:"az-seek",opts:{range:"az-range",pos:"az-pos"},kind:"部署实验",title:"激活量化的零点与卷积补边",tags:"量化 激活量化 零点 补零 zero point padding uint8 quantization 仿射"},
  {key:"ws-shift",route:"cnn/stack",root:"cnn-stack",id:"wst-detail",seek:"wst-seek",opts:{mode:"wst-mode",input:"wst-input",filter:"wst-filter"},kind:"卷积实验",title:"WS：卷积核整体平移，输出为何不变",tags:"weight standardization 权重标准化 卷积核 梯度 标准差"},
@@ -26156,8 +26156,12 @@ function paintNNFrames(open=false){
   const title=document.createElement("strong");title.textContent=entry.title;
   const remove=document.createElement("button");remove.type="button";remove.textContent="移除";remove.setAttribute("aria-label","移除 "+entry.title+" 的第 "+params.get("at")+" 帧");
   link.append(area,title);
-  const labels={mode:"模式",site:"位置",sample:"样本",data:"数据",depth:"层数",init:"初始化",target:"目标",rate:"学习率",cut:"保存点",field:"状态"};
-  const choices=[...params].filter(([k])=>k!=="at").map(([k,v])=>(labels[k]??k)+"："+v);
+  const labels={mode:"模式",site:"位置",sample:"样本",data:"数据",depth:"层数",init:"初始化",target:"目标",rate:"学习率",cut:"保存点",field:"状态",back:"反传目标",axis:"梯度分量",size:"输入尺寸",channel:"输入通道"};
+  const valueLabels={
+   "lenet-c5":{size:{"5":"5×5","6":"6×6"},channel:{"0":"第 1 通道","15":"第 16 通道"},back:{weight:"同一个核权重",input:"重叠的输入格"}},
+   "lenet-prototypes":{sample:{"0":"A · 左下","1":"B · 右下","2":"C · 左上"},axis:{"0":"h₁","1":"h₂"}}
+  }[entry.key];
+  const choices=[...params].filter(([k])=>k!=="at").map(([k,v])=>(labels[k]??k)+"："+(valueLabels?.[k]?.[v]??v));
   if(choices.length){
    const choicesLine=document.createElement("small");
    choicesLine.className="frame-saved-context";
