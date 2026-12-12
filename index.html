@@ -15161,6 +15161,110 @@ for metric in ("IoU", "GIoU"):
  update();
 }
 
+function traceDFLDistance(example=0,seed=0){
+ const y=[2.5,1.25,4.75][example],lo=Math.floor(y),bins=[0,1,2,3,4,5],rate=1.6;
+ const target=bins.map(i=>i===lo?lo+1-y:i===lo+1?y-lo:0),init=seed?[1.2,-.2,-.45,-.45,-.2,1.2]:bins.map(()=>0);
+ const rows=[0,1].map(type=>{
+  let z=init.slice();
+  return Array.from({length:6},()=>{
+   const m=Math.max(...z),s=z.reduce((a,x)=>a+Math.exp(x-m),0),logp=z.map(x=>x-m-Math.log(s));
+   const p=logp.map(Math.exp),mu=p.reduce((a,v,i)=>a+i*v,0),near=p[lo]+p[lo+1];
+   const loss=type?-target.reduce((a,t,i)=>a+t*logp[i],0):.5*(mu-y)**2;
+   const g=p.map((v,i)=>type?v-target[i]:(mu-y)*v*(i-mu)),r={z,p,mu,near,loss,g};
+   z=z.map((v,i)=>v-rate*g[i]);return r;
+  });
+ });
+ return {y,lo,bins,rate,target,init,rows};
+}
+globalThis.NNlabDFLDistance=traceDFLDistance;
+function setupDFLTrace(){
+ const h=E('dfb-player'),fold=E('dfb-detail');if(!h||!fold)return;
+ fold.style.scrollMarginTop='65px';
+ h.innerHTML=`<header class="stack-head"><div><span class="micro">DETECTION / DISTRIBUTION FOCAL LOSS</span><h3>坐标对了，概率为什么还要重分配？</h3></div><span class="phase-tag" id="dfb-stage"></span></header>
+ <div class="epoch-control"><label>真实距离 <select id="dfb-ratio"><option value="0">2.50 · 正中</option><option value="1">1.25 · 偏左</option><option value="2">4.75 · 靠右</option></select></label><label>初始分布 <select id="dfb-mode"><option value="0">均匀</option><option value="1">远端双峰</option></select></label><span>六个整数格 · 两路同一起点</span></div>
+ <svg id="dfb-board" viewBox="0 0 880 340" role="img" aria-label="左右两路五次更新，左边只对齐期望，右边还要监督目标两侧的格点概率" style="display:block;width:100%;max-width:880px;margin:8px auto;border:1px solid var(--line);border-radius:6px"><g id="dfb-art"></g><g id="dfb-motion" aria-hidden="true"></g></svg>
+ <div class="stack-transport"><button id="dfb-prev">上一步</button><button id="dfb-play" class="primary">连续播放</button><button id="dfb-next">下一步</button><label for="dfb-seek">进度</label><input id="dfb-seek" type="range" min="0" max="6" step=".001" value="0"></div>
+ <p class="epoch-note" id="dfb-note"></p><details><summary>PyTorch 示例 · 用交叉熵核对两格监督和梯度</summary><pre><code id="dfb-code"></code></pre></details>
+ <p class="epoch-note">每路只用一个固定样本，每轮更新六个 logits 一次。仅拟合期望是对照，不表示完整检测器用这个损失；这里只隔离 DFL，不测概率校准。<a href="https://proceedings.neurips.cc/paper/2020/file/f0bda020d2470f2e74990a07a607ebd9-Paper.pdf">GFL 原论文 §3.2</a> · <a href="https://mmdetection.readthedocs.io/en/dev/_modules/mmdet/models/losses/gfocal_loss.html">MMDetection 实现</a></p>`;
+ const $=k=>E('dfb-'+k),ink='#3d2e26',muted='#67554b',line='#cdb9a7',gold='#975638',teal='#41716c';
+ const F=x=>Math.abs(x)<1e-9?'0':x.toFixed(3),pct=x=>(100*x).toFixed(1)+'%';
+ const T=(x,y,v,s=12,c=ink,a='start')=>`<text x="${x}" y="${y}" font-size="${s}" fill="${c}" text-anchor="${a}">${v}</text>`;
+ const R=(x,y,w,h,c,e='none',rad=0)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rad}" fill="${c}" stroke="${e}"/>`;
+ $('motion').innerHTML=Array.from({length:2},(_,k)=>`<g>${Array.from({length:6},(_,i)=>`<g data-dfb="${k}-${i}"><rect x="-14" width="28" rx="2"/><text y="-4" text-anchor="middle" font-size="9" fill="${ink}"></text></g>`).join('')}<g data-dfb-marker="${k}"><path d="M-5 4 L5 4 L0 -4Z" fill="${teal}"/></g></g>`).join('');
+ const nodes=Array.from($('motion').children,v=>Array.from(v.children));
+ const rm=matchMedia('(prefers-reduced-motion: reduce)');let d,p=0,run=0,t0=null,start=0;
+ function draw(f){
+  $('seek').value=p=f;
+  const n=Math.min(5,Math.max(0,Math.floor(f-1+1e-8))),t=Math.max(0,Math.min(1,f-1-n));
+  const v=Math.max(0,Math.min(1,t*1.47-.08)),u=v*v*(3-2*v),j=n+(t>0&&v===1?1:0);
+  const reveal=Math.min(1,f/.73),target=d.target,pair=[d.lo,d.lo+1],curve=(a,b)=>a+(b-a)*u;
+  let s=R(0,0,880,340,'#f6ebdd')+R(18,11,844,75,'#fcf6eb',line,4);
+  s+=T(34,35,'把连续标签拆到两格',15)+T(34,57,`真实距离 ${d.y} · ${target[pair[0]].toFixed(2)} × ${pair[0]} + ${target[pair[1]].toFixed(2)} × ${pair[1]}`,11,muted);
+  for(let i=0;i<6;i++){
+   const x=331+i*78;
+   s+=R(x-25,33,49,23,'#f0e3d6',line,3)+R(x-25,33,49*target[i]*reveal,23,'#d6ab8e','none',3)
+     +T(x,49,F(target[i]),11,gold,'middle')+T(x,72,'格 '+i,10,muted,'middle');
+  }
+  for(let k=0;k<2;k++){
+   const left=k?452:18,X=i=>left+54+i*59,base=245,top=141;
+   const r=d.rows[k][n],next=d.rows[k][Math.min(n+1,5)],display=d.rows[k][j],pos=curve(r.mu,next.mu);
+   s+=R(left,97,410,226,'#fdf7ee',line,4)+T(left+15,122,k?'相邻格监督 · DFL':'只拟合读出的坐标',15);
+   for(const z of [0,.25,.5,.75,1])s+=`<path d="M${X(0)-19} ${base-z*(base-top)}h333" fill="none" stroke="#e3d8c9"/>`;
+   for(let i=0;i<6;i++){
+    const g=nodes[k][i],pr=curve(r.p[i],next.p[i]),H=pr*(base-top);
+    g.setAttribute('transform',`translate(${X(i)} ${base-H})`);g.firstElementChild.setAttribute('height',H);
+    g.firstElementChild.setAttribute('fill',pair.includes(i)&&k?'#af7153':'#74948f');
+    g.lastElementChild.textContent=pct(pr);
+    s+=T(X(i),262,String(i),10,muted,'middle');
+   }
+   nodes[k][6].setAttribute('transform',`translate(${X(pos)} 275)`);
+   s+=`<line x1="${X(d.y)}" x2="${X(d.y)}" y1="269" y2="282" stroke="${gold}" stroke-width="2"/>`;
+   s+=T(left+15,298,`坐标 ${F(pos)}  ·  两邻格概率 ${pct(curve(r.near,next.near))}`,11)
+    +T(left+15,314,`该轮损失 ${F(display.loss)}  ·  左邻格梯度 ${F(display.g[d.lo])}`,10,muted);
+  }
+  s+=T(439,334,'青色三角：概率加权读出的坐标　　棕色竖线：真值',10,muted,'middle');
+  $('art').innerHTML=s;$('stage').textContent=f<1?'标签分配':`更新 ${n} / 5`;
+  $('note').textContent=f<1?'例如真值 2.50，把监督平分到 2 和 3，而不是四舍五入成一个整数。':f>=6?(d.y===2.5?'两路的坐标仍是 2.50，但只有 DFL 把概率集中到两邻格；坐标一致不等于分布一致。':'此例的两种目标都可能改变坐标；只有 DFL 直接指定概率该集中在哪两格。'):'每轮梯度只在取样点计算。柱高和读出位置平滑过渡，显示这次更新怎样改变概率。';
+ }
+ function stop(){if(run)cancelAnimationFrame(run);run=0;t0=null;$('play').textContent=p>=6?'重播':'连续播放';}
+ function tick(t){if(t0===null)t0=t;draw(Math.min(6,start+(t-t0)/1080));if(p>=6)stop();else run=requestAnimationFrame(tick);}
+ function update(){
+  d=traceDFLDistance(+$('ratio').value,+$('mode').value);
+  $('code').textContent=`import torch
+import torch.nn.functional as F
+y = ${d.y}
+lo = int(y)
+idx = torch.arange(6, dtype=torch.float64)
+records = {}
+for mode in ("mean", "dfl"):
+    z = torch.tensor(${JSON.stringify(d.init)}, dtype=idx.dtype, requires_grad=True)
+    seq = []
+    for step in range(6):
+        p = z.softmax(0)
+        mu = p @ idx
+        if mode == "dfl":
+            left = F.cross_entropy(z[None], torch.tensor([lo]))
+            right = F.cross_entropy(z[None], torch.tensor([lo + 1]))
+            loss = (lo + 1 - y) * left + (y - lo) * right
+        else:
+            loss = 0.5 * (mu - y) ** 2
+        g, = torch.autograd.grad(loss, z)
+        seq.append((z.tolist(), p.tolist(), mu.item(),
+                    (p[lo] + p[lo+1]).item(), loss.item(), g.tolist()))
+        if step < 5:
+            z = (z - ${d.rate} * g).detach().requires_grad_()
+    records[mode] = seq
+    print(mode, seq)`;
+  draw(0);
+ }
+ $('play').onclick=()=>{if(run){stop();return;}if(rm.matches){draw(6);stop();return;}if(p>=6)draw(0);start=p;$('play').textContent='暂停';run=requestAnimationFrame(tick);};
+ $('prev').onclick=()=>{stop();draw(Math.max(0,Math.ceil(p-1e-6)-1));stop();};
+ $('next').onclick=()=>{stop();draw(Math.min(6,Math.floor(p+1e-6)+1));stop();};
+ $('seek').oninput=()=>{stop();draw(+$('seek').value);stop();};
+ for(const n of ['ratio','mode'])$(n).onchange=()=>{stop();update();stop();};
+ update();
+}
+
 function setupCnnStack(){
   const host=E("cnn-stack");
   host.innerHTML=stackLenses("stack")+'<section class="cnn-stack-sheet" aria-labelledby="stack-title"><header class="stack-head">'+
@@ -15195,6 +15299,7 @@ function setupCnnStack(){
     '<details class="stack-code" id="hm-detail"><summary>整网进阶 · 多头注意力：分头后怎样合并？</summary><section class="epoch-panel" id="hm-player"></section></details>'+
     '<details class="stack-code" id="asc-detail"><summary>整网进阶 · 注意力缩放：为什么除以 √d？</summary><section class="epoch-panel" id="asc-player"></section></details>'+
     '<details class="stack-code" id="gix-detail"><summary>整网进阶 · 边框不相交时，梯度从哪来？</summary><section class="epoch-panel" id="gix-player"></section></details>'+
+    '<details class="stack-code" id="dfb-detail"><summary>整网进阶 · 边框距离：坐标对了，分布就对了吗？</summary><section class="epoch-panel" id="dfb-player"></section></details>'+
     '<details class="stack-code" id="fpn-detail"><summary>结构进阶 · FPN：从粗到细传递的特征金字塔</summary><section class="epoch-panel" id="fpn-player"></section></details>'+
     '<details class="stack-code" id="wnd-detail"><summary>权重实验 · Weight Norm：长度和方向如何分开更新？</summary><section class="epoch-panel" id="wnd-player"></section></details>'+
     '<details class="stack-code" id="glu-detail"><summary>门控实验 · GLU：四通道如何拆成内容与门？</summary><section class="epoch-panel" id="glu-player"></section></details>'+
@@ -15293,6 +15398,7 @@ function setupCnnStack(){
   setupNNGeMPool();
   setupNNFocalGradient();
   setupNNTemp();
+  setupDFLTrace();
   setupGIoUTrace();
   setupAttnScale();
   setupHeadMerge();
@@ -25615,6 +25721,7 @@ addEventListener("resize",()=>{uiMotion.get("chapter-indicator")?.cancel();chapt
 // Stable IDs are independent of duplicate legacy DOM IDs and display text.
 // Each lab declares only parameters that can be restored without executing code.
 const nnExperiments=[
+ {key:"dfl-distance",route:"cnn/stack",root:"cnn-stack",id:"dfb-detail",seek:"dfb-seek",opts:{ratio:"dfb-ratio",mode:"dfb-mode"},kind:"整网结构",title:"DFL：用相邻格学习连续距离",tags:"DFL GFL 分布焦点损失 软标签 边框 距离"},
  {key:"giou-gap",route:"cnn/stack",root:"cnn-stack",id:"gix-detail",seek:"gix-seek",opts:{ratio:"gix-ratio",mode:"gix-mode"},kind:"整网结构",title:"GIoU：不相交的框怎么靠近？",tags:"DETR IoU GIoU 检测框 梯度 相交"},
  {key:"attention-scale",route:"cnn/stack",root:"cnn-stack",id:"asc-detail",seek:"asc-seek",opts:{ratio:"asc-ratio",mode:"asc-mode",tile:"asc-tile"},kind:"整网结构",title:"注意力缩放：维度和得分间距",tags:"SDPA scaled dot product sqrt 注意力 缩放 饱和"},
  {key:"head-merge",route:"cnn/stack",root:"cnn-stack",id:"hm-detail",seek:"hm-seek",opts:{ratio:"hm-ratio",mode:"hm-mode",tile:"hm-tile"},kind:"整网结构",title:"多头注意力：分头和合并",tags:"multihead attention concat output projection 多头 注意力 输出投影 拼接"},
