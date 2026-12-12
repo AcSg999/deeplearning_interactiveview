@@ -5748,7 +5748,7 @@ function setupCTCBeam(){
  const ink='var(--ink)',quiet='var(--muted)',paper='var(--surface)',line='var(--line)',bcol='var(--backward)',ncol='var(--forward)';
  const T=(x,y,s,c=ink,n=13,anchor='middle')=>`<text x="${x}" y="${y}" font-size="${n}" text-anchor="${anchor}" fill="${c}">${s}</text>`;
  const rect=(x,y,w,h,c=line,fill=paper)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4" stroke="${c}" fill="${fill}"/>`;
- let pos=0,raf=0,running=false,start=0,mode=0,width=2,frames=ctcBeam(),exact=ctcBeam(beamInputs[0],0);
+ let pos=0,raf=0,running=false,start=null,fromPos=0,mode=0,width=2,frames=ctcBeam(),exact=ctcBeam(beamInputs[0],0);
  const ys=i=>112+i*35;
  function paint(){
   const end=pos===180,t=Math.min(2,Math.floor(pos/60)),u=end?1:(pos%60)/60,d=frames[t],all=exact[t];
@@ -5792,10 +5792,27 @@ function setupCTCBeam(){
   e('seek').value=pos;e('seek').setAttribute('aria-valuetext',e('phase').textContent+' · '+pos+'/180');
   e('play').textContent=running?'暂停':end?'重播':pos?'继续播放':'播放解码';
  }
- function pause(){if(!running)return;running=false;cancelAnimationFrame(raf);if(activeTimeline===pause)activeTimeline=null;paint()}
- function seek(v){pause();pos=v;paint()}
- function tick(now){if(!running)return;pos=Math.min(180,Math.floor((now-start)/35));paint();if(pos===180)pause();else raf=requestAnimationFrame(tick)}
- e('play').onclick=()=>{if(running)return pause();if(matchMedia('(prefers-reduced-motion: reduce)').matches)return seek(pos===180?0:180);activeTimeline?.();if(pos===180)pos=0;activeTimeline=pause;framePlayback(host);start=performance.now()-pos*35;running=true;paint();raf=requestAnimationFrame(tick)};
+ function bounded(v){return Number.isFinite(v)?Math.max(0,Math.min(180,Math.floor(v))):0;}
+ function pause(){
+  if(!running)return;
+  running=false;cancelAnimationFrame(raf);raf=0;start=null;
+  if(activeTimeline===pause)activeTimeline=null;
+  if(host.isConnected)paint();
+ }
+ function seek(v){pause();pos=bounded(v);paint()}
+ function tick(now){
+  if(!running)return;
+  if(!host.isConnected||!E('beam-detail')?.open){pause();return;}
+  if(start===null)start=now;
+  pos=bounded(fromPos+Math.max(0,now-start)/35);
+  if(pos===180)pause();else{paint();raf=requestAnimationFrame(tick);}
+ }
+ e('play').onclick=()=>{
+  if(running)return pause();
+  if(matchMedia('(prefers-reduced-motion: reduce)').matches)return seek(pos===180?0:180);
+  activeTimeline?.();if(pos===180)pos=0;
+  activeTimeline=pause;framePlayback(host);start=null;fromPos=pos;running=true;paint();raf=requestAnimationFrame(tick);
+ };
  const cuts=[0,60,120,180];
  e('prev').onclick=()=>seek([...cuts].reverse().find(x=>x<pos)??0);
  e('next').onclick=()=>seek(cuts.find(x=>x>pos)??180);
@@ -26153,6 +26170,13 @@ const nnLabReadingRoutes={
 };
 // Each route has one observation target, then a short self-check and optional papers/labs.
 Object.assign(nnLabReadingRoutes,{
+ "rnn/start":{root:"rnn-demo",question:"同一时间位置，为什么能读到左右两边？",model:"三个时间位置 → 正向和反向各扫一遍 → 对齐同一时间位拼接 → 预测与损失。",watch:"先用「拆解一次计算」盯住中间位置，再看五轮训练：每条序列重置状态，同一组权重则跨样本、跨轮保留。",check:"从右往左扫，就是在反向传播吗？",answer:"不是。这是双向 RNN 的第二条前向计算路径。只有得到损失以后，梯度才沿两条依赖路径各自回传。",next:"去看金字塔如何把 8 个位置变成 2 个",to:"#rnn/pyramid",core:["rnn-lens-step","rnn-lens-epochs"],series:[
+  ["时间方向与边界","先分清哪些位置可见，再看输出从哪一端读。","rnn-lens-future rnn-lens-endpoints rnn-lens-causal"],
+  ["记忆门和梯度","看状态怎么保留，再判断梯度在哪边被截断或放大。","rnn-lens-lstm rnn-lens-gru rnn-lens-gorder rnn-lens-clip rnn-lens-truncate"],
+  ["文本输入和变长","把词变成向量，再分清不计损失和不更新状态。","rnn-lens-embedding rnn-lens-mask"]
+ ]},
+ "rnn/pyramid":{root:"rnn-pyramid",question:"时间位变少以后，原来的两帧去哪了？",model:"8 个位置 → 相邻对按特征拼成 4 个 → 再拼成 2 个。",watch:"先挑一处底层输入，顺着它进入的那一对追；区分拼接造成的位置合并和下一层双向扫描扩散的信息。",check:"配对时，高一层只剩一半位置，是丢掉一半特征吗？",answer:"不是直接扔掉另一项。相邻两项在同一个新位置里分别占不同的特征通道，下一层才按自己的权重混合。",next:"去看不同长度如何安全成批",to:"#rnn/length"},
+ "rnn/length":{root:"rnn-length",question:"只是补齐长度，为什么 PAD 会影响真实序列？",model:"不同长度 → 直接补齐运行，或按每个时间位打包有效样本。",watch:"固定真实输入，只改 PAD。比较纯补齐和打包下，短序列真实位置的反向状态。",check:"只遮住 PAD 上的损失，能阻止 PAD 改变反向状态吗？",answer:"不能。反向扫描会先读到右边的 PAD，状态已经改变。打包或在循环中显式屏蔽状态更新，才阻断这条路径。",next:"去手写 RNN",to:"#rnn/coding"},
  "cnn/padding":{root:"cnn-padding",question:"卷积到了图像边缘，窗口该读哪里？",model:"4×5 输入 → 边缘填充 → 2×2 或 3×3 滑窗，步幅固定为 1。",watch:"先用 2×2 核点「看右下角」；在 SAME 和四边各补一格间切换。盯住斜纹补零和输出形状。",check:"这两种填充为什么不是一回事？",answer:"输入 4×5 用 2×2 核时，SAME 只需要每个方向总共补一格，输出还是 4×5；四边各补一格，输出会变成 5×6。",next:"看窗口叠起来能读多远",to:"#cnn/stack"},
  "cnn/groups":{root:"cnn-group",question:"分组后，改一个通道会影响谁？",model:"固定一个像素：4 个输入通道 → 1×1 权重连接图 → 4 个输出通道。",watch:"固定 X₁ 和变化量 +2，只切换 1、2、4 组。盯着输出的 Δ，不要把「未连接」当成「连着但权重为 0」。",check:"当 groups=2 时，改 X₁ 会影响几个输出？",answer:"只连接同组的 Y₁ 和 Y₂；Y₃ 和 Y₄ 没有到 X₁ 的连接。权重数也从 16 变成 8（不算偏置）。",next:"去 LeNet 看不规则的通道接线",to:"#cnn/lenet"},
  "cnn/lenet":{root:"cnn-lenet",question:"一张 32×32 图怎么走到十个类别？",model:"输入 → C1/S2 → C3/S4 → C5 → F6 → 10 个类别。",watch:"先完整播放一次前向，盯住高宽与通道数；再打开五轮训练，固定样本，对比正常训练和冻结 C1。",check:"把输入从 32 改到 36，为什么 C5 不再只有一格？",answer:"输入 32 时，C5 的 5×5 核正好盖住 S4 的 5×5；输入 36 时，S4 是 6×6，同一个核可以滑出 2×2。",next:"看另一种组织方式：四路并行",to:"#cnn/inception",required:["le2-detail"]},
@@ -26237,6 +26261,15 @@ function mountNNLabReadingRoute(key){
         for(const id of ids.split(" ")){const button=E(id);if(button)row.append(button);}
         group.append(nnLabText("h3",label),nnLabText("p",description,"nn-guide-topic-note"),row);hub.append(group);
       }
+    }
+  }
+  if(key==="rnn/start"){
+    const epoch=root.querySelector("#rnn-epoch-panel");
+    const twins=[["自回归训练与词表","训练时比较喂真值、喂预测及共享词表权重。",["tf-detail","tied-detail"]],
+                 ["CTC 对齐与解码","先看多条路径怎样合并，再对照推理的贪心和束搜索。",["ctc-detail","beam-detail"]]];
+    for(const [name,note,ids] of twins){
+      const cards=ids.map(id=>epoch?.querySelector("#"+id)).filter(Boolean);
+      if(cards.length){const fold=nnLabFold(name,note);cards[0].before(fold);fold.append(...cards);}
     }
   }
   const inline={
