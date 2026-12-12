@@ -14388,6 +14388,103 @@ assert w.grad.reshape(r*r, 2).ne(0).any(dim=1).sum() == 1`;
  configure();
 }
 
+function traceBlurDown(sample=0,phase=0,idx=1){
+ const seed=[[1,0,1,0,1,0,1,0],[0,0,0,0,1,0,0,0],[0,0,0,0,1,1,1,1]][sample];
+ const x=[seed,[seed[7],...seed.slice(0,7)]],weights=[.25,.5,.25],br=Array.from({length:4},(_,i)=>phase+2*i),c=br[idx];
+ const around=Array.from({length:3},(_,i)=>(c+i+7)%8);
+ const z=x.map(a=>a.map((v,i)=>.25*a[(i+7)%8]+.5*v+.25*a[(i+1)%8]));
+ const raw=x.map(a=>br.map(i=>a[i])),smooth=z.map(a=>br.map(i=>a[i]));
+ const grad=Array(8).fill(0);around.forEach((j,k)=>grad[j]=weights[k]);
+ const gap=q=>q[0].reduce((s,v,i)=>s+Math.abs(v-q[1][i])/4,0);
+ return {sample,phase,idx,x,z,raw,smooth,br,c,around,grad,mae:[gap(raw),gap(smooth)]};
+}
+globalThis.NNlabBlurDown=traceBlurDown;
+function setupBlurDown(){
+ const h=E('blurdown-player'),fold=E('blurdown-detail');if(!h||!fold)return;
+ fold.style.scrollMarginTop='65px';
+ h.innerHTML=`<header class="stack-head"><div><span class="micro">DOWNSAMPLING / PHASE</span><h3>细条纹平移一格，为什么会从全亮变全暗？</h3></div><span id="blurdown-stage" class="phase-tag"></span></header>
+ <div class="epoch-control"><label>输入 <select id="blurdown-ratio"><option value="0">细条纹 1 / 0</option><option value="1">单像素亮点</option><option value="2">明暗台阶</option></select></label>
+ <label>采样网格 <select id="blurdown-mode"><option value="0">偶数格 0, 2, 4, 6</option><option value="1">奇数格 1, 3, 5, 7</option></select></label>
+ <label>追踪输出 <select id="blurdown-tile"><option value="0">第 1 格</option><option value="1" selected>第 2 格</option><option value="2">第 3 格</option><option value="3">第 4 格</option></select></label></div>
+ <svg id="blurdown-board" viewBox="0 0 920 350" role="img" aria-label="低通窗口把真实输入数值加权合并，再从固定坐标隔格抽样" style="display:block;width:100%;max-width:920px;margin:8px auto;border:1px solid var(--line);border-radius:6px"><g id="blurdown-art"></g><g id="blurdown-motion" aria-hidden="true"></g></svg>
+ <div class="stack-transport"><button id="blurdown-prev">上一步</button><button id="blurdown-play" class="primary">连续播放</button><button id="blurdown-next">下一步</button><label for="blurdown-seek">进度</label><input id="blurdown-seek" type="range" min="0" max="4" step=".001" value="0"></div>
+ <p id="blurdown-note" class="epoch-note"></p><details><summary>PyTorch 结构示例 · circular pad → conv1d → 隔格抽样</summary><pre><code id="blurdown-code"></code></pre></details>
+ <p class="epoch-note">输入首尾相接，避免把边缘补值混进比较。这是 <a href="https://proceedings.mlr.press/v97/zhang19a.html">Zhang 2019</a> 的低通后再采样思想的一维小例，不是论文网络，也不保证任意输入平移后完全相同。</p>`;
+ const $=s=>E('blurdown-'+s), colors=['#884637','#376568'],paper='#fcf6eb',rule='#cabcab',ink='#352b25',muted='#685c50';
+ const R=(x,y,w,z,fill=paper,b=rule)=>`<rect x="${x}" y="${y}" width="${w}" height="${z}" rx="3" fill="${fill}" stroke="${b}"/>`;
+ const T=(x,y,s,n=12,color=ink)=>`<text x="${x}" y="${y}" text-anchor="middle" fill="${color}" font-size="${n}">${s}</text>`;
+ const fmt=x=>String(+x.toFixed(3));
+ const pos=(k,i)=>75+437*k+i*44, dst=(k,i)=>108+437*k+i*72;
+ const nodes=Array.from({length:16},(_,i)=>{
+  $('motion').insertAdjacentHTML('beforeend',`<g data-blurdown="${i}" visibility="hidden"><rect x="-17" y="-10" width="34" height="20" rx="3"/><text text-anchor="middle" y="4" fill="white" font-size="10"></text></g>`);
+  return $('motion').lastElementChild;
+ });
+ function move(i,a,b,f,val,k,arc=0){
+  const n=nodes[i],u=Math.max(0,Math.min(1,f)),t=u*u*(3-2*u);
+  n.setAttribute('visibility',f>0&&f<1?'visible':'hidden');
+  n.setAttribute('transform',`translate(${a[0]+(b[0]-a[0])*t} ${a[1]+(b[1]-a[1])*t+arc*Math.sin(Math.PI*t)})`);
+  n.firstElementChild.setAttribute('fill',colors[k]);n.lastElementChild.textContent=val;
+ }
+ const box=(x,y,s,on,c)=>R(x-19,y-13,38,26,on?'#f1deca':paper,on?c:rule)+T(x,y+4,s,11);
+ let q,p=0,job=0,begin=null,at=0,last='';
+ const reduce=matchMedia('(prefers-reduced-motion: reduce)');
+ function draw(t){
+  p=t;$('seek').value=t;
+  let s=R(0,0,920,350,'#f7efe3');
+  for(let k=0;k<2;k++){
+   const c=colors[k],left=26+k*437,mid=left+210;
+   s+=R(left,14,414,313)+T(mid,36,k?'B · 同信号向右移 1 格':'A · 原信号',15,c);
+   s+=T(mid,57,'原输入 8 格',11,muted);
+   for(let i=0;i<8;i++){
+    s+=box(pos(k,i),85,q.x[k][i],q.around.includes(i)&&t<1.97,c)+T(pos(k,i),110,i,10,muted);
+    s+=box(pos(k,i),176,t>=1.93?fmt(q.z[k][i]):'·',q.br.includes(i)&&t>=1.93,c);
+   }
+   s+=T(mid,149,'低通 [1,2,1] / 4：仍然 8 格',11,muted);
+   s+=T(mid,210,'隔格抽样：两种路径各剩 4 格',11,muted);
+   for(let i=0;i<4;i++){
+    s+=box(dst(k,i),241,t>=.98?fmt(q.raw[k][i]):'·',q.idx===i,c);
+    s+=box(dst(k,i),286,t>=2.98?fmt(q.smooth[k][i]):'·',q.idx===i,c);
+    if(i===0){s+=T(left+34,244,'直接',9,muted)+T(left+34,290,'预滤',9,muted);}
+   }
+   s+=T(mid,318,t>=3.96?`选中输出梯度 → 输入 [${q.around.join(', ')}] 按 ¼、½、¼ 分配`:'方框是固定采样坐标，随输入平移也不会动',11,c);
+   move(k*8,[pos(k,q.c),85],[dst(k,q.idx),241],(t-.06)/.87,q.raw[k][q.idx],k,-12);
+   q.around.forEach((j,i)=>{
+    move(k*8+1+i,[pos(k,j),85],[pos(k,q.c),176],(t-1.04-i*.065)/.66,fmt(q.x[k][j]*q.grad[j]),k,(i-1)*13);
+    move(k*8+5+i,[dst(k,q.idx),286],[pos(k,j),85],(t-3.06-i*.035)/.75,fmt(q.grad[j]),k,(i-1)*16);
+   });
+   move(k*8+4,[pos(k,q.c),176],[dst(k,q.idx),286],(t-2.08)/.77,fmt(q.smooth[k][q.idx]),k,-11);
+  }
+  $('art').innerHTML=s;
+  const phases=['跳格直接取样','相邻格乘权后汇合','从低通结果抽样','梯度回到相邻格','查看结果'];
+  const i=Math.min(4,Math.floor(t+1e-7));$('stage').textContent=phases[i];$('seek').setAttribute('aria-valuetext',phases[i]);
+  $('next').disabled=t>=4;$('prev').disabled=t<=0;
+  const copy=['固定坐标去采样，输入只挪一格，原来采到的格就漏掉了。','同一输出的左邻、中心、右邻进入 ¼、½、¼；飞行的是乘积，不是凭空换数字。','先抑制快变化，再走同一组采样坐标。低通也会压低真实的窄亮峰。',`A、B 平均绝对差：直接 ${fmt(q.mae[0])}；预滤后 ${fmt(q.mae[1])}。反传则按权重回到三个输入格。`,`平均绝对差 ${fmt(q.mae[0])} → ${fmt(q.mae[1])}。这个例子说明平移误差可以减小，不等于完全平移不变。`][i];
+  if(last!==copy){$('note').textContent=copy;last=copy;}
+ }
+ function stop(){cancelAnimationFrame(job);job=0;begin=null;if(activeTimeline===stop)activeTimeline=null;$('play').textContent=p>=4?'重播':'连续播放';}
+ function seek(v){stop();draw(v);$('play').textContent=v>=4?'重播':'连续播放';}
+ function tick(now){if(!h.isConnected||!fold.open){stop();return}if(begin===null)begin=now;draw(Math.min(4,at+(now-begin)/1450));if(p>=4)stop();else job=requestAnimationFrame(tick);}
+ function reset(){
+  q=traceBlurDown(+$('ratio').value,+$('mode').value,+$('tile').value);
+  $('code').textContent=`import torch
+from torch.nn import functional as F
+x = torch.tensor(${JSON.stringify(q.x)}, dtype=torch.float64)[:, None, :].requires_grad_()
+k = x.new_tensor([.25,.5,.25]).reshape(1, 1, 3)
+raw = x[..., ${q.phase}::2]
+z = F.conv1d(F.pad(x, (1, 1), mode="circular"), k)
+y = z[..., ${q.phase}::2]
+y[0, 0, ${q.idx}].backward()
+print(raw, y, x.grad[0, 0])
+`;
+  seek(0);
+ }
+ for(const s of ['ratio','mode','tile'])$(s).onchange=reset;
+ $('seek').oninput=()=>seek(+$('seek').value);
+ $('prev').onclick=()=>seek(Math.max(0,Math.ceil(p)-1));$('next').onclick=()=>seek(Math.min(4,Math.floor(p)+1));
+ $('play').onclick=()=>{if(job){stop();return}if(reduce.matches){seek(4);return}activeTimeline?.();if(p>=4)draw(0);at=p;activeTimeline=stop;$('play').textContent='暂停';job=requestAnimationFrame(tick);};
+ reset();
+}
+
 function setupCnnStack(){
   const host=E("cnn-stack");
   host.innerHTML=stackLenses("stack")+'<section class="cnn-stack-sheet" aria-labelledby="stack-title"><header class="stack-head">'+
@@ -14414,6 +14511,7 @@ function setupCnnStack(){
     '<details class="stack-code" id="vo-detail"><summary>整网进阶 · ViT 位置：Token 换了槽位，注意力会变吗？</summary><section class="epoch-panel" id="vo-player"></section></details>'+
     '<details class="stack-code" id="fire-detail"><summary>整网进阶 · SqueezeNet：Fire 模块如何省权重？</summary><section class="epoch-panel" id="fire-player"></section></details>'+
     '<details class="stack-code" id="subphase-detail"><summary>整网进阶 · 子像素卷积为何会出现棋盘纹？</summary><section class="epoch-panel" id="subphase-player"></section></details>'+
+    '<details class="stack-code" id="blurdown-detail"><summary>整网进阶 · 降采样为什么会把细条纹变成平色？</summary><section class="epoch-panel" id="blurdown-player"></section></details>'+
     '<details class="stack-code" id="fpn-detail"><summary>结构进阶 · FPN：从粗到细传递的特征金字塔</summary><section class="epoch-panel" id="fpn-player"></section></details>'+
     '<details class="stack-code" id="wnd-detail"><summary>权重实验 · Weight Norm：长度和方向如何分开更新？</summary><section class="epoch-panel" id="wnd-player"></section></details>'+
     '<details class="stack-code" id="glu-detail"><summary>门控实验 · GLU：四通道如何拆成内容与门？</summary><section class="epoch-panel" id="glu-player"></section></details>'+
@@ -14512,6 +14610,7 @@ function setupCnnStack(){
   setupNNGeMPool();
   setupNNFocalGradient();
   setupNNTemp();
+  setupBlurDown();
   setupSubpixelPhase();
   setupFireModule();
   setupViTOrder();
@@ -24826,6 +24925,7 @@ addEventListener("resize",()=>{uiMotion.get("chapter-indicator")?.cancel();chapt
 // Stable IDs are independent of duplicate legacy DOM IDs and display text.
 // Each lab declares only parameters that can be restored without executing code.
 const nnExperiments=[
+ {key:"blur-down",route:"cnn/stack",root:"cnn-stack",id:"blurdown-detail",seek:"blurdown-seek",opts:{ratio:"blurdown-ratio",mode:"blurdown-mode",tile:"blurdown-tile"},kind:"整网结构",title:"降采样：采样相位与抗锯齿",tags:"BlurPool 抗锯齿 低通 下采样 相位 shift aliasing"},
  {key:"subpixel-phase",route:"cnn/stack",root:"cnn-stack",id:"subphase-detail",seek:"subphase-seek",opts:{ratio:"subphase-ratio",mode:"subphase-mode",tile:"subphase-tile",pick:"subphase-pick"},kind:"整网结构",title:"子像素卷积：相位、棋盘纹与初始化",tags:"PixelShuffle 子像素卷积 checkerboard ICNR 相位 初始化 超分辨率"},
  {key:"fire",route:"cnn/stack",root:"cnn-stack",id:"fire-detail",seek:"fire-seek",opts:{width:"fire-width",cell:"fire-cell",branch:"fire-branch"},kind:"整网结构",title:"SqueezeNet：Fire 模块的压缩与分支",tags:"SqueezeNet Fire squeeze expand 低秩 1×1 3×3 参数 梯度"},
  {key:"vit-order",route:"cnn/stack",root:"cnn-stack",id:"vo-detail",seek:"vo-seek",opts:{mode:"vo-mode",plan:"vo-plan",query:"vo-query"},kind:"整网结构",title:"ViT：位置向量与 Token 置换",tags:"ViT position embedding attention 位置向量 token 置换等变 self attention"},
