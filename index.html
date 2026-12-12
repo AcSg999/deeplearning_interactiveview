@@ -789,6 +789,13 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 #pp-player{padding-top:10px;scroll-margin-top:66px}
 #pp-player .epoch-title{flex-wrap:wrap}
 .pyr-pair-controls{display:flex;gap:5px 12px;flex-wrap:wrap;font-size:.78rem;color:var(--muted)}
+.pf-provenance-controls{display:flex;gap:8px 10px;align-items:center;flex-wrap:wrap;font-size:.77rem}
+.pf-provenance-controls select{font:inherit;min-width:3.3rem;margin-left:3px}
+.pf-provenance-controls button{padding:5px 8px;font-size:.76rem}
+.pf-provenance-controls button[aria-pressed="true"]{background:var(--ink);color:var(--paper)}
+#pf-stage .pf-tile[data-touched="source"] rect{stroke:var(--accent);stroke-width:1.9px}
+#pf-stage .pf-tile[data-touched="delta"] rect,#pf-stage .pf-tile.pf-forward[data-touched="delta"] rect,#pf-stage .pf-tile.pf-reverse[data-touched="delta"] rect{stroke:#a16e28;stroke-width:1.65px}
+.pf-provenance{margin:.37rem 0 .13rem;color:var(--muted);font-size:.76rem;min-height:2.8em}
 .pyr-pair-board{position:relative;display:grid;gap:4px;padding:7px 0;border-block:1px solid var(--line)}
 .pp-row{display:grid;grid-template-columns:78px minmax(0,1fr);gap:7px;align-items:center}
 .pp-row b{font-size:.8rem}
@@ -3495,8 +3502,8 @@ function setupPyramidPairs(){
   E("pp-detail").ontoggle=e=>{if(!e.target.open)t.pause()};
   draw(0);
 }
-function pyramidFlow(zero=false){
-  const levels=[Array.from({length:8},(_,i)=>zero&&i===1?[0,0]:[i+1,(i+1)%3-1])];
+function pyramidFlow(zero=false,index=1){
+  const levels=[Array.from({length:8},(_,i)=>zero&&i===index?[0,0]:[i+1,(i+1)%3-1])];
   for(let l=0;l<2;l++){
     const src=levels.at(-1),input=src.filter((_,i)=>i%2===0).map((v,i)=>v.concat(src[i*2+1]));
     const out=input.map(()=>[0,0]);
@@ -3513,19 +3520,31 @@ function pyramidFlow(zero=false){
   return levels;
 }
 globalThis.NNlabPyramidFlow=pyramidFlow;
+function pyramidProvenance(index){
+  if(!Number.isInteger(index)||index<0||index>7)throw RangeError("Pyramid time index");
+  const original=pyramidFlow(),masked=pyramidFlow(true,index);
+  const delta=masked.map((row,i)=>row.map((v,j)=>v.map((x,k)=>x-original[i][j][k])));
+  return {original,masked,delta};
+}
+globalThis.NNlabPyramidProvenance=pyramidProvenance;
 function setupPyramidFlow(){
   const lab=E("pyr-flow"),names=["已有下层状态","两帧拼成一个输入","第 2 层双向递推","再次拼接","第 3 层双向递推"];
-  lab.innerHTML='<header class="epoch-title"><div><span class="micro">PYRAMID / FEATURE FLOW</span><h3>8 → 4 → 2：拼接和递推是两回事</h3></div><label><input type="checkbox" id="pf-zero"> 将首层 c₂ 置零</label></header>'+
+  lab.innerHTML='<header class="epoch-title"><div><span class="micro">PYRAMID / FEATURE FLOW</span><h3>8 → 4 → 2：拼接和递推是两回事</h3></div><div class="pf-provenance-controls"><label>追踪 <select id="pf-index" aria-label="追踪的首层时间位"><option value="0">c1</option><option value="1" selected>c2</option><option value="2">c3</option><option value="3">c4</option><option value="4">c5</option><option value="5">c6</option><option value="6">c7</option><option value="7">c8</option></select></label><label><input type="checkbox" id="pf-zero"> 置零</label><button type="button" id="pf-delta" aria-pressed="false" disabled>显示 Δ</button></div></header>'+
     '<div class="controls seq-transport"><button id="pf-prev">上一步</button><button id="pf-play" class="primary">连续播放</button><button id="pf-next">下一步</button>'+timelineMarkup("pf")+'</div>'+
     '<svg id="pf-stage" viewBox="0 0 760 260" role="img" aria-label="追踪八个下层状态、两次拼接和两次双向递推"></svg>'+
-    '<div class="pf-caption"><b id="pf-phase"></b><code id="pf-value"></code></div>'+
+    '<div class="pf-caption"><b id="pf-phase"></b><code id="pf-value"></code></div><p id="pf-provenance" class="pf-provenance" aria-live="polite"></p>'+
     '<p class="sim-note">教学用固定权重的线性 BiRNN，不是论文的 pBLSTM。两方向各输出一维，初始状态为 0；递推系数均为 ½。置零不会删除位置。</p>';
   const svg=E("pf-stage"),seek=E("pf-seek"),btn=E("pf-play"),reduce=matchMedia("(prefers-reduced-motion: reduce)");
   const labels=["已有状态","配对输入","第二层状态","配对输入","第三层状态"];
   const x=(i,n)=>131+(i+.5)*616/n,y=r=>27+r*51;
   const fmt=v=>typeof v==="number"?String(Math.round(v*1000)/1000):v;
-  const tile=(cx,cy,a,k,w=62)=>'<g class="pf-tile pf-'+k+'" transform="translate('+cx+' '+cy+')"><rect x="'+(-w/2)+'" y="-13" width="'+w+'" height="26" rx="4"/><text y="4">'+a.map(fmt).join(", ")+'</text></g>';
-  let at=0,raf=null,last=null,shown=-1,data=pyramidFlow();
+  const tile=(cx,cy,a,k,w=62,trace="")=>'<g class="pf-tile pf-'+k+'" data-touched="'+trace+'" transform="translate('+cx+' '+cy+')"><rect x="'+(-w/2)+'" y="-13" width="'+w+'" height="26" rx="4"/><text y="4">'+a.map(fmt).join(", ")+'</text></g>';
+  let at=0,raf=null,last=null,shown=-1,index=1,masked=false,diff=false;
+  let evidence=pyramidProvenance(index),data=evidence.original;
+  const nonzero=v=>v.some(x=>Math.abs(x)>1e-12);
+  const signed=v=>v===0?"0":(v>0?"+":"")+fmt(v);
+  const shownValue=(actual,d)=>diff?d.map(signed):actual;
+  const pickShape=(r,i)=>r===0&&i===index?"source":masked&&nonzero(evidence.delta[r][i])?"delta":"";
   function paint(){
     const row=Math.floor(at),next=row+1,f=at-row,p=f*f*(3-2*f);
     let html='<defs><marker id="pf-arrow" markerWidth="5" markerHeight="5" refX="4.5" refY="2.5" orient="auto"><path d="M0 0L5 2.5L0 5Z" fill="context-stroke"/></marker></defs>',moving="";
@@ -3533,31 +3552,36 @@ function setupPyramidFlow(){
       html+='<path class="pf-rule" d="M8 '+(y(r)+23)+'H749"/><text class="pf-name" x="12" y="'+(y(r)-2)+'">'+labels[r]+'</text><text class="pf-shape" x="12" y="'+(y(r)+13)+'">'+values.length+' × '+values[0].length+'</text>';
       values.forEach((v,i)=>{
         const a=x(i,values.length),b=y(r),k=r===row?"live":r<row?"seen":"wait";
-        if(v.length===2)html+=tile(a,b,r<=row?v:["·"],k,values.length>4?62:98);
+        const d=evidence.delta[r][i],decoration=r<=row?pickShape(r,i):"";
+        if(v.length===2)html+=tile(a,b,r<=row?shownValue(v,d):["·"],k,values.length>4?62:98,decoration);
         else {
           html+='<rect class="pf-outline" x="'+(a-67)+'" y="'+(b-16)+'" width="134" height="32" rx="5"/>';
-          html+=tile(a-33,b,r<=row?v.slice(0,2):["·"],k)+tile(a+33,b,r<=row?v.slice(2):["·"],k);
+          for(let q=0;q<2;q++){
+            const a0=v.slice(q*2,q*2+2),d0=d.slice(q*2,q*2+2);
+            html+=tile(a+(q?33:-33),b,r<=row?shownValue(a0,d0):["·"],k,62,r<=row&&masked&&nonzero(d0)?"delta":"");
+          }
         }
       });
     });
     if(f>0&&next<=4&&!reduce.matches){
       const values=data[row],dest=data[next];
       values.forEach((v,i)=>{
-        const sx=x(i,values.length);
+        const sx=x(i,values.length),d=evidence.delta[row][i],display=shownValue(v,d);
+        const focus=pickShape(row,i);
         if(next%2===1){
           const tx=x(i>>1,dest.length)+(i%2?33:-33);
-          moving+=tile(sx+(tx-sx)*p,y(row)+51*p,v,"move");
+          moving+=tile(sx+(tx-sx)*p,y(row)+51*p,display,"move",62,focus);
         }else if(p<.48){
-          moving+=tile(sx,y(row)+51*p/.48,v,"move",122);
+          moving+=tile(sx,y(row)+51*p/.48,display,"move",122,focus);
         }else {
           const progress=(p-.48)*values.length/.52;
           if(i<progress){
             if(i>0)moving+='<path class="pf-link pf-forward" d="M'+(x(i-1,values.length)-18)+' '+(y(next)-13)+'v-7H'+(sx-18)+'v5"/>';
-            moving+=tile(sx-18,y(next),[dest[i][0]],"forward",34);
+            moving+=tile(sx-18,y(next),shownValue([dest[i][0]],[evidence.delta[next][i][0]]),"forward",36,masked&&evidence.delta[next][i][0]!==0?"delta":"");
           }
           if(values.length-1-i<progress){
             if(i+1<values.length)moving+='<path class="pf-link pf-reverse" d="M'+(x(i+1,values.length)+18)+' '+(y(next)+13)+'v6H'+(sx+18)+'v-5"/>';
-            moving+=tile(sx+18,y(next),[dest[i][1]],"reverse",34);
+            moving+=tile(sx+18,y(next),shownValue([dest[i][1]],[evidence.delta[next][i][1]]),"reverse",36,masked&&evidence.delta[next][i][1]!==0?"delta":"");
           }
         }
       });
@@ -3568,12 +3592,18 @@ function setupPyramidFlow(){
       shown=row;
       E("pf-phase").textContent=names[row];
       E("pf-value").textContent=[
-        "c₂ = ["+data[0][1].join(", ")+"]",
-        "u₁ = ["+data[1][0].join(", ")+"]",
+        (diff?"置零后绝对值：":"")+"c"+(index+1)+" = ["+data[0][index].join(", ")+"]",
+        (diff?"置零后绝对值：":"")+"u"+(Math.floor(index/2)+1)+" = ["+data[1][Math.floor(index/2)].join(", ")+"]",
         "本格输入 [a,b,c,d]：→ fᵢ = a−b+c−d+½fᵢ₋₁；← bᵢ = a+b−c−d+½bᵢ₊₁",
-        "v₁ = ["+data[3][0].join(", ")+"]",
-        "顶层第一格 = ["+data[4][0].join(", ")+"]"
+        (diff?"置零后绝对值：":"")+"v₁ = ["+data[3][0].join(", ")+"]",
+        (diff?"置零后绝对值：":"")+"顶层第一格 = ["+data[4][0].join(", ")+"]"
       ][row];
+      const changed=evidence.delta[row].filter(nonzero).length;
+      const scope=E("pf-provenance");
+      scope.textContent=!masked?"选中时间位 c"+(index+1)+"；勾选置零，看看变化先进入哪一个槽。":
+        (diff?"Δ = 置零后 − 原值。":"金色边框表示与原值不同。")+" 本行 "+changed+" / "+data[row].length+" 个位置变化。"+
+        (row===1||row===3?" 拼接只重排，不把不同槽相加。":row===2||row===4?" 变化沿两条方向传播到其他时间位。":" 位置仍保留。");
+      scope.dataset.changed=String(masked?changed:0);
       seek.nextElementSibling.textContent=(row+1)+" / 5";
       seek.setAttribute("aria-valuetext",names[row]);
     }
@@ -3598,7 +3628,15 @@ function setupPyramidFlow(){
   };
   E("pf-prev").onclick=()=>go(Math.ceil(at)-1);
   E("pf-next").onclick=()=>go(Math.floor(at)+1);
-  E("pf-zero").onchange=e=>{pause();data=pyramidFlow(e.target.checked);shown=-1;paint()};
+  function probe(){pause();evidence=pyramidProvenance(index);data=masked?evidence.masked:evidence.original;shown=-1;paint();}
+  E("pf-index").onchange=e=>{index=Number(e.target.value);probe();};
+  E("pf-zero").onchange=e=>{
+    masked=e.target.checked;if(!masked)diff=false;
+    E("pf-delta").disabled=!masked;E("pf-delta").setAttribute("aria-pressed",String(diff));probe();
+  };
+  E("pf-delta").onclick=()=>{
+    diff=!diff;E("pf-delta").setAttribute("aria-pressed",String(diff));probe();
+  };
   btn.onclick=()=>{
     if(raf!==null){pause();return}
     activeTimeline?.();
