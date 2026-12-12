@@ -26155,7 +26155,17 @@ function paintNNFrames(open=false){
   const area=document.createElement("small");area.textContent=(chapter[entry.route.split("/")[0]]??"实验")+" · 进度 "+params.get("at");
   const title=document.createElement("strong");title.textContent=entry.title;
   const remove=document.createElement("button");remove.type="button";remove.textContent="移除";remove.setAttribute("aria-label","移除 "+entry.title+" 的第 "+params.get("at")+" 帧");
-  link.append(area,title);li.append(link,remove);list.append(li);
+  link.append(area,title);
+  const labels={mode:"模式",site:"位置",sample:"样本",data:"数据",depth:"层数",init:"初始化",target:"目标",rate:"学习率",cut:"保存点",field:"状态"};
+  const choices=[...params].filter(([k])=>k!=="at").map(([k,v])=>(labels[k]??k)+"："+v);
+  if(choices.length){
+   const choicesLine=document.createElement("small");
+   choicesLine.className="frame-saved-context";
+   choicesLine.textContent=choices.join(" · ");
+   link.append(choicesLine);
+   remove.setAttribute("aria-label",remove.getAttribute("aria-label")+"，"+choices.join("；"));
+  }
+  li.append(link,remove);list.append(li);
   link.onclick=ev=>{if(location.hash===hash&&!ev.ctrlKey&&!ev.altKey&&!ev.shiftKey&&!ev.metaKey){ev.preventDefault();openNNLab(nnLabEntry(hash))}};
   remove.onclick=()=>{
    if(!setNNFrames(loadNNFrames().filter(x=>x!==hash)))return;
