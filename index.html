@@ -20154,7 +20154,7 @@ function setupResidualNorm(el){
   const e=k=>E("rln-"+k),marks=[0,14,29,43,58,73,87,100],names=["同一输入","主路与捷径","主路变换","加法与归一化","写入输出","梯度到加法","分路求导","回到输入"];
   const fmt=x=>Number(x.toFixed(3)).toString().replace("-","−");
   const pack=v=>"["+v.map(fmt).join(", ")+"]";
-  const S=x=>Math.max(0,Math.min(1,x));let at=0,raf=0,running=false,start=0,data;
+  const S=x=>Math.max(0,Math.min(1,x));let at=0,raf=0,running=false,start=null,fromAt=0,data;
   const text=(x,y,v,c="")=>`<text x="${x}" y="${y}" text-anchor="middle" class="${c}">${v}</text>`;
   const row=(x,y,v,name,ready,style="")=>text(x-67,y+4,name)+v.map((n,i)=>`<g class="${style}" transform="translate(${x-25+i*43} ${y})"><rect x="-20" y="-11" width="40" height="22" rx="4"/>${text(0,4,ready?fmt(n):"·")}</g>`).join("");
   const tracks=(j,m)=>{
@@ -20213,11 +20213,19 @@ for pre in (True, False):
     e("note").textContent=msgs[stage];e("alt").textContent=msgs[stage]+(stage>=7?" Pre-LN "+pack(data[0].dx)+"；Post-LN "+pack(data[1].dx):"");
     e("play").textContent=running?"暂停":at>=100?"从头播放":"连续播放";e("play").setAttribute("aria-pressed",String(running));
   }
-  const pause=()=>{running=false;cancelAnimationFrame(raf);paint()};
-  const seek=p=>{running=false;cancelAnimationFrame(raf);at=p;paint()};
-  function tick(now){if(!running)return;at=Math.min(100,(now-start)/62);if(at>=100){running=false;paint();return}paint();raf=requestAnimationFrame(tick)}
+  const stop=()=>{running=false;cancelAnimationFrame(raf);raf=0;start=null;if(activeTimeline===pause)activeTimeline=null};
+  const pause=()=>{stop();if(el.isConnected&&e("seek"))paint()};
+  const seek=p=>{stop();at=Number.isFinite(p)?Math.max(0,Math.min(100,p)):0;paint()};
+  function tick(now){
+   if(!running)return;
+   if(!el.isConnected||el.hidden||E("res-norm-panel")?.hidden){stop();return;}
+   if(start===null)start=now;
+   at=Math.min(100,fromAt+Math.max(0,now-start)/62);
+   if(at>=100){pause();return}
+   paint();raf=requestAnimationFrame(tick);
+  }
   e("play").onclick=()=>{if(running)return pause();if(matchMedia("(prefers-reduced-motion: reduce)").matches)return seek(at>=100?0:100);
-   if(at>=100)at=0;running=true;activeTimeline=pause;start=performance.now()-at*62;paint();raf=requestAnimationFrame(tick)};
+   activeTimeline?.();if(at>=100)at=0;running=true;activeTimeline=pause;fromAt=at;start=null;paint();raf=requestAnimationFrame(tick)};
   e("seek").onpointerdown=pause;e("seek").oninput=()=>seek(+e("seek").value);
   e("prev").onclick=()=>seek([...marks].reverse().find(p=>p<at-.1)??0);
   e("next").onclick=()=>seek(marks.find(p=>p>at+.1)??100);
@@ -26170,6 +26178,8 @@ const nnLabReadingRoutes={
 };
 // Each route has one observation target, then a short self-check and optional papers/labs.
 Object.assign(nnLabReadingRoutes,{
+ "resnet/merge":{root:"resnet-merge",question:"两条路相加后，能不能把原值单独读回来？",model:"两路各一张 3×3 图。相加得到 1 张；沿通道拼接得到 2 张。",watch:"先追踪中心格，再给原输入加 2，切换相加与拼接。看到两路梯度之前，先区分加法的分流与拼接的拆分。",check:"拼接不修改两路的值，为什么这不等于残差加法？",answer:"加法立即把同位置的值合成一项；拼接只是把值放在不同通道。后续可以卷积混合，但此刻仍能分别读出原值。",next:"看五轮训练与梯度捷径",to:"#resnet/lab"},
+ "resnet/bn":{root:"resnet-bn",question:"为什么同一个样本，训练和推理时的输出会不同？",model:"训练用当前批次的均值和方差；通常同时更新运行统计。推理用累计运行统计，不重算当前批次。",watch:"先在运行统计里跟着一批数据走，再切换训练与推理统计。最后区分两件事：固定统计量，和冻结可学习的缩放／平移。",check:"调用 eval() 就等于把 BN 的缩放与平移永久冻结了吗？",answer:"不等于。eval() 改变训练／推理行为，并不自动把 gamma、beta 的 requires_grad 关掉。",next:"把残差块手写一遍",to:"#resnet/coding"},
  "densenet/growth":{root:"densenet-growth",question:"旧通道不被覆盖，为什么还能影响新通道？",model:"两张 3×3 特征图 → 两次各追加一张 → [A, B, x₁, x₂]。高宽保持 3×3。",watch:"播放前向并追踪一格，再把 A 置零。对照 A 自己的位置与新通道的数值。切到反向，看同一个旧通道怎样收到多路梯度。",check:"拼接后 A 和 B 仍各在一列，下一层是否只能各读各的？",answer:"不是。拼接本身不混值，后续卷积可以给多个通道赋非零权重并求和。分开存储，不等于分开计算。",next:"看 DenseNet-B 的 1×1 改了哪条路",to:"#densenet/bottleneck"},
  "densenet/bottleneck":{root:"densenet-bottleneck",question:"4k 瓶颈为什么不覆盖已保留的特征？",model:"旧通道原样旁路；计算支路 C → 4k（1×1）→ k（3×3）；最后拼成 C+k。",watch:"拖层号，对照两路乘加量，再把旧通道 C1 中心格加 1。沿上面的旁路看原值，沿下面的支路看新特征。",check:"如果 C 比 4k 小，这个 1×1 一定会省算吗？",answer:"不一定。它先扩通道且自身也要算。此例 k=12：C=24 时是 6336 对 2592 次乘加/输出位置；C=120 时是 10944 对 12960，瓶颈才更省。",next:"进入数值实验，看共享特征的梯度与训练",to:"#densenet/lab"},
  "rnn/start":{root:"rnn-demo",question:"同一时间位置，为什么能读到左右两边？",model:"三个时间位置 → 正向和反向各扫一遍 → 对齐同一时间位拼接 → 预测与损失。",watch:"先用「拆解一次计算」盯住中间位置，再看五轮训练：每条序列重置状态，同一组权重则跨样本、跨轮保留。",check:"从右往左扫，就是在反向传播吗？",answer:"不是。这是双向 RNN 的第二条前向计算路径。只有得到损失以后，梯度才沿两条依赖路径各自回传。",next:"去看金字塔如何把 8 个位置变成 2 个",to:"#rnn/pyramid",core:["rnn-lens-step","rnn-lens-epochs"],series:[
