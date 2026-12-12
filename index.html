@@ -1387,6 +1387,29 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 #ls-player .ls-c1,#ls-player .ls-sum{color:var(--forward)}
 #ls-player .ls-reverse{color:var(--backward)}
 #ls-player .in-transport label input{min-width:130px}
+#lc5-plot{display:block;width:100%;max-height:38vh;font-family:var(--mono,monospace);color:var(--ink)}
+#lc5-plot .c5-paper{fill:var(--bg,#f6f1e8);stroke:var(--line,#d5cec0)}
+#lc5-plot .c5-grid{fill:var(--card,#f9f7ef);stroke:var(--line,#d5cec0)}
+#lc5-plot .c5-window{fill:#bd725423;stroke:#ad6245;stroke-width:2.2}
+#lc5-plot .c5-input{fill:transparent;stroke:var(--line,#d5cec0)}
+#lc5-plot .c5-picked{fill:#a75e3f;stroke:#91472d}
+#lc5-plot .c5-result{fill:transparent;stroke:var(--line,#d5cec0)}
+#lc5-plot text{fill:currentColor;font-size:13px}
+#lc5-plot .c5-title{font-size:15px;font-weight:700}
+#lc5-plot .c5-equation{font-size:17px;font-weight:700}
+#lc5-plot .c5-small{opacity:.72;font-size:12px}
+#lc5-plot .c5-num{font-size:13px}
+#lc5-plot .c5-active{fill:#fff6e8;font-weight:750}
+#lc5-plot .c5-guide{fill:none;stroke:#a1735c;stroke-opacity:.44;stroke-dasharray:4 4}
+#lc5-plot .c5-guide.reverse{stroke:#47776e}
+#lc5-plot .c5-token rect{fill:#a25537;stroke:#813d26}
+#lc5-plot .c5-token.slate rect{fill:#62656a;stroke:#52545b}
+#lc5-plot .c5-token.cool rect{fill:#386a60;stroke:#244f47}
+#lc5-plot .c5-token text{fill:#fff9ec;font-weight:750}
+#lc5-plot .c5-sub{font-size:9px;opacity:.72}
+#lc5-player{scroll-margin-top:68px}
+#lc5-player .in-transport label{min-width:min(260px,100%)}
+#lc5-seek{accent-color:#9a553c;width:min(230px,30vw)}
 .ra-sheet #ra-plot{display:block;width:100%;max-height:38vh;color:var(--ink);font-family:var(--mono,monospace)}
 .ra-sheet .ra-panel{fill:var(--surface);stroke:var(--line);stroke-width:1}
 .ra-sheet .ra-caption,.ra-sheet .ra-result,.ra-sheet .ra-gate,.ra-sheet .ra-rowname{fill:var(--ink);font-size:12px}
@@ -14329,55 +14352,138 @@ function traceLeNetC5(n,channel){
 }
 globalThis.NNlabLeNetC5=Object.freeze({trace:traceLeNetC5});
 function setupLeNetC5(){
-  const d=E("lc5-detail"),host=E("lc5-player");
-  host.innerHTML='<p class="pad-subtitle">抽取 C5 的一个输出通道，真实计算 16 张输入图与一个 5×5 核组的卷积。先看卷积结果，不加 tanh。</p>'+
-    '<div class="dw-config"><label for="lc5-size">S4 空间边长 <select id="lc5-size"><option value="5">5 · 论文尺寸</option><option value="6" selected>6 · 放大对照</option></select></label>'+
-    '<label for="lc5-channel">追踪输入 <select id="lc5-channel"><option value="0">S4 第 1 通道</option><option value="15">S4 第 16 通道</option></select></label></div>'+
-    '<div class="dw-board lc5-board" id="lc5-board"></div><div class="dw-caption"><b id="lc5-step"></b><span id="lc5-note"></span></div>'+
-    '<div class="pad-transport" aria-label="C5 播放控制"><button id="lc5-prev">上一步</button><button class="primary" id="lc5-play">连续播放</button><button id="lc5-next">下一步</button>'+timelineMarkup("lc5")+'</div>'+
-    '<p class="pad-foot">所有窗口共用同一套权重。完整 C5 始终有 120 × (16 × 25 + 1) = 48,120 个参数（含偏置）。</p>'+
-    '<details class="stack-code"><summary>PyTorch 对照：卷积、单窗口线性层和反传</summary><pre><code id="lc5-code"></code></pre></details>';
-  let n=6,ch=0,at=0,trace=traceLeNetC5(n,ch);
-  const labels=i=>i===trace.windows.length?"共享参数的梯度":"前向：窗口 "+(i+1)+" / "+trace.windows.length;
-  const signed=n=>n<0?"−"+-n:String(n);
-  const cap=(title,caption,content,active=false)=>'<section class="dw-stage"'+(active?' data-current="true"':'')+'><h3>'+title+'</h3><p>'+caption+'</p>'+content+'</section>';
-  function paint(i){
-    at=i;
-    const {grid,side,windows,weight,grad}=trace,back=i===windows.length;
-    const a=windows[Math.min(i,windows.length-1)];
-    const square='<figure><table aria-label="S4 输入网格"><tbody>'+grid.map((row,r)=>'<tr>'+row.map((v,c)=>{
-      const picked=back?windows.some(p=>p.r===r&&p.c===c):a.r===r&&a.c===c;
-      const inside=!back&&r>=a.r&&r<a.r+5&&c>=a.c&&c<a.c+5;
-      return '<td'+(inside||picked?' data-changed="true"':'')+(picked?' data-center="true"':'')+'>'+signed(v)+'</td>';
-    }).join("")+'</tr>').join("")+'</tbody></table></figure>';
-    const result='<figure><table aria-label="C5 卷积输出"><tbody>'+Array.from({length:side},(_,r)=>'<tr>'+windows.slice(r*side,(r+1)*side).map((p,c)=>{
-      const j=r*side+c;return '<td'+(i===j?' data-center="true"':'')+'>'+(i>=j?signed(p.y):'·')+'</td>';
-    }).join("")+'</tr>').join("")+'</tbody></table></figure>';
-    const rows=windows.map(p=>'<li>'+ (back?'('+signed(p.g)+') × ('+signed(p.sample)+') ＝ '+signed(p.contribution):'·')+'</li>').join("");
-    E("lc5-board").innerHTML=cap("S4 输入 · 第 "+(ch+1)+" 通道",back?"描边的是各窗口左上角":"染色区域是本拍的 5×5 窗口",square,!back)+
-      cap("C5 输出 · 第 1 通道",side+"×"+side+"，每个位置是 400 项乘积加偏置",result,!back)+
-      cap("同一个权重的梯度","上游梯度 × 该窗口左上格",'<ol class="lc5-terms">'+rows+'</ol><b class="lc5-sum">合计 '+(back?signed(grad):'·')+'</b>',back);
-    E("lc5-step").textContent=labels(i);
-    E("lc5-note").textContent=back ?
-      "各窗口都用了同一个 K[第 "+(ch+1)+" 通道, 左上]（值 "+signed(weight)+"）；反传时把这些贡献相加。这里不更新权重。" :
-      "窗口左上是第 "+(a.r+1)+" 行、第 "+(a.c+1)+" 列。"+(side===1?"只有一窗，与同权重的全连接层等价。":"下一窗移动，但不另建一套权重。");
+  const detail=E("lc5-detail"),host=E("lc5-player");
+  host.innerHTML=`<header class="stack-head"><div><span class="micro">LeNet-5 / C5</span><h2>一套权重，从一格滑到四格</h2></div><label>输入尺寸 <select id="lc5-size"><option value="5">5 × 5 · 论文尺寸</option><option value="6" selected>6 × 6 · 放大对照</option></select></label></header>
+    <div class="merge-readout"><label>观察 <select id="lc5-channel"><option value="0">第 1 输入通道</option><option value="15">第 16 输入通道</option></select></label>
+    <label>反传目标 <select id="lc5-back"><option value="weight">同一个核权重</option><option value="input">重叠的输入格</option></select></label><span id="lc5-stage" class="phase-tag"></span></div>
+    <svg id="lc5-plot" viewBox="0 0 864 312" role="img" aria-labelledby="lc5-desc"><desc id="lc5-desc"></desc><g id="lc5-paper" aria-hidden="true"></g><g id="lc5-motion" aria-hidden="true"></g></svg>
+    <p id="lc5-note" class="in-caption"></p><p id="lc5-total" class="stack-note"></p>
+    <div class="in-transport"><button id="lc5-prev">上一步</button><button class="primary" id="lc5-play">连续播放</button><button id="lc5-next">下一步</button><label>进度 <input id="lc5-seek" type="range" min="0" value="0" step=".001"></label></div>
+    <details class="stack-code"><summary>PyTorch 对照 · 单窗口线性层、卷积和反传</summary><pre><code id="lc5-code"></code></pre></details>
+    <p class="stack-note">示例权重不是论文训练权重。只看 120 个输出通道中的一个、先不加 tanh；完整 C5 的参数量始终是 120 × (16 × 25 + 1) = 48,120。<a href="https://leon.bottou.org/papers/lecun-98h">LeCun 等，II-B 节</a>。</p>`;
+  const e=id=>E("lc5-"+id),s=v=>String(v).replace("-","−");
+  const clamp=(a,b,x)=>Math.max(a,Math.min(b,x)),mix=(a,b,t)=>a+t*(b-a);
+  const ease=q=>(q=clamp(0,1,q),q*q*(3-2*q)),reduced=matchMedia("(prefers-reduced-motion: reduce)");
+  const cell=25,ix=197,iy=43,outX=201,outY=238,outW=63,outH=32;
+  const tile=(x,y,w,h,k)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" class="${k}"/>`;
+  const label=(x,y,t,k="",align="start")=>`<text x="${x}" y="${y}" text-anchor="${align}" class="${k}">${t}</text>`;
+  const path=(x,y,a,b,k="")=>`<path class="c5-guide ${k}" d="M${x} ${y} L${a} ${b}"/>`;
+  let n=6,ch=0,tr=traceLeNetC5(n,ch),at=0,playing=false,raf=0,last=null;
+  const end=()=>tr.windows.length+1;
+  const out=p=>[outX+p.c*outW,outY+p.r*outH];
+  const inp=(r,c)=>[ix+c*cell,iy+r*cell];
+  const parts={};
+  for(const id of ["term","rest","value","b0","b1","b2","b3"]){
+    e("motion").insertAdjacentHTML("beforeend",`<g data-c5-token="${id}" visibility="hidden"><rect x="-22" y="-12" width="44" height="24" rx="4"/><text y="4" text-anchor="middle"></text></g>`);
+    parts[id]=e("motion").lastElementChild;
   }
+  function put(id,x,y,value,opacity=1,mode="warm"){
+    const p=parts[id];
+    p.setAttribute("visibility",opacity>.001?"visible":"hidden");
+    p.setAttribute("class","c5-token "+mode);
+    p.setAttribute("transform",`translate(${x.toFixed(2)} ${y.toFixed(2)})`);
+    p.style.opacity=opacity.toFixed(3);p.lastElementChild.textContent=s(value);
+  }
+  const destination=()=>e("back").value==="input"?[2,2]:null;
+  const inputTerms=()=>tr.windows.map(p=>p.g*((ch+2-p.r+2*(2-p.c))%5-2));
+  function paint(){
+    const w=tr.windows,count=w.length,back=at>=count,p=w[Math.min(count-1,Math.floor(at))],
+      start=Math.floor(at),f=at-start,t=back?clamp(0,1,at-count):f;
+    const inpTarget=destination(),grads=inpTarget?inputTerms():w.map(a=>a.contribution),sum=grads.reduce((a,b)=>a+b,0);
+    const [ox,oy]=out(p),[tx,ty]=back?(inpTarget?inp(...inpTarget):[497,76]):inp(p.r,p.c);
+    const [bx,by]=back||start===0?[ix,iy]:inp(w[start-1].r,w[start-1].c);
+    const pan=back?1:ease(t/.24),winX=mix(bx,ix+p.c*cell,pan),winY=mix(by,iy+p.r*cell,pan);
+    const warmLine=back?"反向 · 从 C5 回到共享来源":"前向 · 同一个核组扫过 S4";
+    let svg=tile(2,2,860,198,"c5-paper")+tile(2,207,860,101,"c5-paper");
+    svg+=label(17,27,"S4 / 输入","c5-title")+label(17,48,"16 × "+n+" × "+n,"c5-small")+
+      label(17,70,"网格只画第 "+(ch+1)+" 通道","c5-small")+
+      label(17,224,"C5 / 输出","c5-title")+label(17,248,"1 × "+tr.side+" × "+tr.side+"（节选）","c5-small");
+    const [gx,gy]=inp(0,0);
+    svg+=tile(gx-14,gy-14,n*cell+3,n*cell+3,"c5-grid");
+    if(!back)svg+=`<rect id="lc5-window" x="${winX-12}" y="${winY-12}" width="124" height="124" rx="4" class="c5-window"/>`;
+    tr.grid.forEach((row,r)=>row.forEach((v,c)=>{
+      const [x,y]=inp(r,c),active=back?inpTarget&&r===2&&c===2:r===p.r&&c===p.c;
+      svg+=tile(x-10,y-10,20,20,active?"c5-picked":"c5-input");
+      svg+=label(x,y+4,s(v),active?"c5-num c5-active":"c5-num","middle");
+    }));
+    svg+=label(365,26,warmLine,"c5-title");
+    svg+=path(344,27,344,178)+path(344,225,344,290);
+    Object.values(parts).forEach(g=>g.setAttribute("visibility","hidden"));
+    for (const [j,a] of w.entries()){
+      const [x,y]=out(a),shown=back||j<start||j===start&&t>=.89;
+      svg+=tile(x-26,y-13,52,26,j===start&&!back?"c5-picked":"c5-result");
+      svg+=label(x,y+(back?-1:4),shown?s(a.y):"·","c5-num","middle");
+      if(back)svg+=label(x,y+10,"g "+s(a.g),"c5-sub","middle");
+    }
+    if(!back){
+      const product=p.sample*tr.weight,rest=p.y-product;
+      svg+=label(366,52,"窗口 "+(start+1)+" / "+count+" · 左上 ("+(p.r+1)+","+(p.c+1)+")","c5-small");
+      svg+=label(366,100,"左上格 × 对应核权重","c5-small")+label(366,121,s(p.sample)+" × "+s(tr.weight)+" ＝ "+s(product),"c5-equation");
+      svg+=label(606,100,"其余 399 个乘积 + 偏置","c5-small")+label(606,121,s(rest),"c5-equation");
+      svg+=path(tx,ty,425,154)+path(425,154,ox,oy)+path(668,155,ox,oy);
+      svg+=label(367,232,t>=.84?"写入 C5 ("+(p.r+1)+","+(p.c+1)+")":"输出格 ("+(p.r+1)+","+(p.c+1)+") 等待加总","c5-title");
+      svg+=label(367,260,s(product)+" + ("+s(rest)+") ＝ "+s(p.y),"c5-equation");
+      const q=ease((t-.15)/.32),a=ease((t-.47)/.38),b=ease((t-.55)/.32);
+      put("term",mix(mix(tx,425,q),ox,a),mix(mix(ty,154,q),oy,a),q>.43?product:p.sample,1-ease((t-.77)/.13));
+      put("rest",mix(668,ox,b),mix(155,oy,b),rest,ease((t-.41)/.17)*(1-ease((t-.77)/.13)),"slate");
+      put("value",ox,oy,p.y,(t>.85&&t<.985)?Math.sin(Math.PI*(t-.85)/.135):0);
+    }else{
+      if(!inpTarget)svg+=tile(460,62,74,28,"c5-picked")+label(497,81,"K 左上","c5-active","middle");
+      svg+=label(366,114,inpTarget?"跨窗口累加到同一个 S4(3,3)":"跨窗口累加到同一个核权重","c5-small");
+      svg+=label(366,137,inpTarget?"每窗：上游梯度 × 覆盖此格的核元素":"每窗：上游梯度 × 该窗左上格","c5-equation");
+      svg+=label(366,224,"同一来源收到 "+count+" 份梯度","c5-title");
+      const arrived=grads.filter((_,j)=>t>=.68+j*.076);
+      svg+=label(366,259,arrived.length?arrived.map(s).join(" + ")+" ＝ "+s(arrived.reduce((a,b)=>a+b,0)):"等各份贡献抵达","c5-equation");
+      for(const [j,a] of w.entries()){
+        const [x,y]=out(a),q=ease((t-j*.076-.10)/.60);
+        svg+=path(x,y-13,tx,ty,"reverse");
+        put("b"+j,mix(x,tx,q)+16*Math.sin(Math.PI*q)*(j%2?1:-1),mix(y,ty,q),q>.20?grads[j]:a.g,q>=.99?1-ease((t-.68-j*.076)/.08):1,"cool");
+      }
+    }
+    e("paper").innerHTML=svg;
+    const phase=back?"反传 · "+(t>=1?"梯度汇总":"回到共享来源"):"窗口 "+(start+1)+" / "+count;
+    const text=back?(inpTarget?"同一输入格在不同窗口里的核坐标不同。它收到的梯度是这些路径的总和。":"同一个权重虽然被用多次，仍只存一份。所有窗口对它的梯度加在一起。"):(n===5?"5 × 5 正好盖住整个 S4。摊平成 400 个输入后，计算就是同一组权重的线性层。":"5 × 5 核组每次移动一格。输出格变了，权重没有换。");
+    const total=back?(at>=end()?(inpTarget?"∂J/∂S4(3,3)":"∂J/∂K（左上）")+" ＝ "+s(sum)+"。固定上游梯度，不更新参数。":"每个输出格的 g 是固定示例；观察它沿不同路径回流。"):"窗口用到全部 16 个通道：400 项乘积 + 1 个偏置。";
+    e("stage").textContent=phase;e("note").textContent=text;e("total").textContent=total;
+    e("desc").textContent=phase+"；"+text+" "+total;
+    e("seek").max=end();e("seek").value=at;e("seek").setAttribute("aria-valuetext",phase);
+    e("prev").disabled=at<=0;e("next").disabled=at>=end();
+  }
+  function pause(){
+    playing=false;cancelAnimationFrame(raf);last=null;
+    if(activeTimeline===pause)activeTimeline=null;
+    e("play").textContent=at>=end()?"重播":"连续播放";
+  }
+  function seek(x){pause();at=clamp(0,end(),x);paint();pause()}
+  function tick(now){
+    if(!playing||!detail.open||host.closest("[hidden]")){pause();return}
+    if(last!==null)at=Math.min(end(),at+Math.min(60,now-last)/(at>=tr.windows.length?1900:1150));
+    last=now;paint();
+    if(at>=end())pause();else raf=requestAnimationFrame(tick);
+  }
+  e("play").onclick=()=>{
+    if(playing){pause();return}
+    activeTimeline?.();framePlayback(detail);
+    if(reduced.matches){seek(at>=end()?0:end());return}
+    if(at>=end())at=0;playing=true;activeTimeline=pause;e("play").textContent="暂停";paint();raf=requestAnimationFrame(tick);
+  };
+  e("prev").onclick=()=>seek(Math.ceil(at)-1);e("next").onclick=()=>seek(Math.floor(at)+1);
+  e("seek").oninput=ev=>seek(+ev.target.value);
+  e("back").onchange=()=>seek(tr.windows.length);
+  e("size").onchange=e("channel").onchange=()=>{n=+e("size").value;ch=+e("channel").value;tr=traceLeNetC5(n,ch);seek(0);snippet()};
+  detail.querySelector("summary").onclick=()=>{if(!detail.open){activeTimeline?.();requestAnimationFrame(()=>{if(detail.open)framePlayback(detail)})}};
+  detail.ontoggle=()=>{if(!detail.open)pause()};
   function snippet(){
     E("lc5-code").textContent="import torch\nfrom torch.nn import functional as F\n\nn = "+n+"\ni = torch.arange(16)[:, None, None]\n"+
      "r = torch.arange(n)[None, :, None]\nc = torch.arange(n)[None, None, :]\n"+
-     "x = ((3*i + 2*r + 3*c) % 11 - 5).float()[None]\n"+
+     "x = ((3*i + 2*r + 3*c) % 11 - 5).float()[None].requires_grad_()\n"+
      "u = torch.arange(5)[None, :, None]\nv = torch.arange(5)[None, None, :]\n"+
      "w = ((i + u + 2*v) % 5 - 2).float()[None].requires_grad_()\nb = torch.tensor([1.])\ny = F.conv2d(x, w, b)\n"+
      "if n == 5:\n    torch.testing.assert_close(y.flatten(1), F.linear(x.flatten(1), w.flatten(1), b))\n"+
      "g = torch.tensor([1., 2., -1., 3.])[:y.numel()].reshape_as(y)\ny.backward(g)\n"+
-     "print(y, w.grad[0, "+ch+", 0, 0])";
+     "print(y, w.grad[0, "+ch+", 0, 0], x.grad[0, "+ch+", 2, 2])";
   }
-  const time=connectTimeline({prefix:"lc5",playId:"lc5-play",prevId:"lc5-prev",nextId:"lc5-next",position:()=>at,end:()=>trace.windows.length,
-    render:paint,interval:1050,label:labels,onStart:()=>framePlayback(d)});
-  E("lc5-size").onchange=E("lc5-channel").onchange=()=>{n=+E("lc5-size").value;ch=+E("lc5-channel").value;trace=traceLeNetC5(n,ch);time.seek(0);snippet()};
-  d.querySelector("summary").onclick=()=>{if(!d.open){activeTimeline?.();requestAnimationFrame(()=>{if(d.open)framePlayback(d)})}};
-  d.ontoggle=()=>{if(!d.open)time.pause()};
-  paint(0);snippet();
+  paint();snippet();
 }
 // Deterministic teaching kernels; these are not the trained LeNet-5 weights.
 function lenetActivationFlow(n=32){
