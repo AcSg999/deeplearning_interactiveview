@@ -26127,8 +26127,13 @@ function loadNNFrames(){
    if(typeof x!=="string"||x.length>240||!x.startsWith("#")||found.has(x))return false;
    const here=nnLabEntry(x);
    if(!here||!/^[0-9]{1,7}(\.[0-9]{1,4})?$/.test(here.params.get("at")??""))return false;
+   const labels=new Set();
    for(const [k,v] of here.params){
-    if(k!=="at"&&(!Object.hasOwn(here.entry.opts??{},k)||!/^[a-z0-9_.-]{1,24}$/i.test(v)))return false;
+    // Select values can be visible labels (e.g. “A → B” and “首行第 4 列”).
+    // Playback still checks each value against its actual control.
+    if(labels.has(k))return false;
+    labels.add(k);
+    if(k!=="at"&&(!Object.hasOwn(here.entry.opts??{},k)||!/^[\p{L}\p{N} _.→←×／-]{1,48}$/u.test(v)))return false;
    }
    found.add(x);return true;
   }).slice(0,nnShelfLimit);
