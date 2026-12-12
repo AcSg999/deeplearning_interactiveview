@@ -22433,6 +22433,22 @@ function setupEpochFlow(panel,trace,paintSnapshot){
   seek(0);return {seek};
 }
 
+const mlpLabReading={
+  step:["01 · 一次更新","先看反向步算出梯度，再点「应用」；梯度出现时参数还没变。","改目标 y，比较当前损失和最后一拍提议的更新。"],
+  epochs:["02 · 五次遍历","固定三条样本 A、B、C；同一组参数连续更新 15 次，轮末只重新计算平均损失。","用进度条跨过两轮交界：下一轮沿用上轮写回的权重，不从初值重来。"],
+  reduction:["损失与批次 · 归约","固定各样本误差，切换 mean 和 sum。","先对照单条样本的贡献，再看汇总梯度的尺度。"],
+  bias:["优化 · 步幅","固定初始偏置，只改学习率。","比较误差之后往哪边走、走了多远；不要只看最后的损失。"],
+  momentum:["优化 · 动量","当前梯度与累计缓冲是两条不同的量。","从相同起点比较方向和步幅，再追旧缓冲如何带到下一步。"],
+  adam:["优化 · 初值校正","动量与平方梯度的平均都从零起步。","盯住前几次更新，对比初值校正如何抵消启动时的偏小。"],
+  decay:["优化 · 权重衰减","把任务梯度和缩小参数这件事分开。","看衰减项是进入自适应统计，还是直接作用在参数上。"],
+  schedule:["优化 · 学习率曲线","固定训练总步数，比较什么时候给到更大的学习率。","标出预热何时结束，再对照下降阶段；曲线本身不是训练损失。"],
+  activation:["反传 · 激活门","先看激活前的数值，再看每种激活给出的局部导数。","同一个负输入，哪一边仍能收到梯度？"],
+  he:["初始化 · 深层信号","保持网络深度与形状，换初始权重尺度。","从第一层向后比较信号幅度，不把幅度维持误读成已经学会。"],
+  shared:["反传 · 共享参数","两条支路读的是同一个可学习参数，不是两份副本。","沿两条支路各追一份梯度，再核对写回前在哪里相加。"],
+  symmetry:["初始化 · 对称性","从相同初值出发的隐藏单元可能持续收到相同更新。","比较两个单元的数值轨迹，再看稍微打破初始对称会怎样。"],
+  checkpoint:["反传 · 保存还是重算","两条路径算的是同一张计算图，不是两个模型。","对照反传需要时从哪里拿到中间激活，以及换来了什么计算开销。"],
+  gelu:["反传 · 激活形状","先看同一个横坐标在两条函数曲线的位置。","再比较局部斜率，区别「输出很小」和「梯度为零」。"]
+};
 function setupMlpEpochs(){
   const lab=E("lab");
   const manual=lab.querySelector(".lab");
@@ -22452,7 +22468,13 @@ function setupMlpEpochs(){
     '<section id="bias-player" class="sim-card epoch-panel" aria-label="一维偏置的学习率对照" hidden></section>'+
     '<section id="mom-player" class="sim-card epoch-panel" aria-label="MLP 动量比较" hidden></section>'+
     '<section id="adam-player" class="sim-card epoch-panel" aria-label="Adam 初值校正比较" hidden></section><section id="wd-player" class="sim-card epoch-panel" aria-label="Adam 与 AdamW 比较" hidden></section><section id="sc-player" class="sim-card epoch-panel" aria-label="学习率预热与余弦下降" hidden></section><section id="rgt-player" class="sim-card epoch-panel" aria-label="激活门训练对照" hidden></section><section id="he-player" class="cnn-stack-sheet" aria-label="初始化深层信号对照" hidden></section><section id="sw-player" class="cnn-stack-sheet" aria-label="两支路共享参数对照" hidden></section><section id="sy-player" class="cnn-stack-sheet" aria-label="隐藏单元的初始化对称性对照" hidden></section><div id="ck-player" hidden></div><div id="ge-player" hidden></div>');
-  header.textContent="先拆开一次更新，再看同一组参数怎样跨轮累积。";
+  header.hidden=true;
+  const readout=nnLabText("p","","nn-guide-topic-note");
+  readout.id="mlp-reading-now";readout.style.margin=".48rem 0 .65rem";
+  readout.setAttribute("role","status");
+  const label=nnLabText("strong","");const reason=document.createTextNode("");
+  readout.append(label,reason);
+  lab.querySelector(":scope > .mlp-lenses").after(readout);
   const trace=mlpEpochTrace(), points=trace.filter(f=>f.mean!==undefined);
   const max=points[0].mean, fmt4=x=>x.toFixed(4);
   function paintEpoch(i,kind){
@@ -22483,6 +22505,10 @@ function setupMlpEpochs(){
   function select(view){
     activeTimeline?.();
     if(view!=="epochs")pauseDeadRelu();
+    const [title,why,look]=mlpLabReading[view];
+    label.textContent=title+"：";
+    reason.data=why+" "+look;
+    readout.dataset.view=view;
     panel.hidden=view!=="epochs";manual.hidden=view!=="step";reduction.hidden=view!=="reduction";bias.hidden=view!=="bias";E("mom-player").hidden=view!=="momentum";E("adam-player").hidden=view!=="adam";E("rgt-player").hidden=view!=="activation";E("wd-player").hidden=view!=="decay";E("sc-player").hidden=view!=="schedule";E("he-player").hidden=view!=="he";E("sw-player").hidden=view!=="shared";E("sy-player").hidden=view!=="symmetry";E("ck-player").hidden=view!=="checkpoint";E("ge-player").hidden=view!=="gelu";
     if(view==="gelu"&&!E("ge-board"))setupGeluLesson(E("ge-player"));
     if(view==="checkpoint"&&!E("ck-board"))setupActivationCheckpoint(E("ck-player"));
@@ -26182,7 +26208,7 @@ function bindNNLabTools(items){
 // A reading route comes before the list of experiments. Existing lesson
 // nodes are moved, not rebuilt, so callbacks and saved frame IDs are kept.
 const nnLabReadingRoutes={
-  "mlp/lab":{root:"lab",question:"一次训练，究竟改了谁？",model:"两层 Linear，中间 ReLU。",watch:"先追踪一条样本的预测、损失与梯度；再看 5 轮训练怎样沿用同一组参数。",next:"去手写两层 MLP",to:"#mlp/coding",core:["show-step","show-epochs"],series:[
+  "mlp/lab":{root:"lab",question:"一次训练，究竟改了谁？",model:"两层 Linear，中间 ReLU。",watch:"先拆一次计算，再用五轮训练看累计变化。专题按问题选，不用从左到右全做。",check:"为什么一轮有三次更新，但轮末还要再算一次损失？",answer:"训练时 A、B、C 每条各用当前参数做一次 SGD 更新。轮末固定这组三次更新后的参数，再对 A、B、C 求平均损失；评估本身不再更新。",next:"去手写两层 MLP",to:"#mlp/coding",core:["show-step","show-epochs"],series:[
     ["损失与批次","固定模型，对比损失怎样影响每条样本的梯度。","show-reduction"],
     ["学习率与优化器","固定任务，换更新规则，看步幅、动量和缓存怎样改变路径。","show-bias show-momentum show-adam show-decay show-schedule"],
     ["为什么梯度走不通","看激活、初始化和共享参数在哪一步改变反传。","show-activation show-he show-shared show-symmetry show-checkpoint show-gelu"]
