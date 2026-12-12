@@ -14690,6 +14690,104 @@ print(cost, pair, y, q.grad, a.grad)
  reset();
 }
 
+function traceCrossMemory(mode=0,row=0,axis=0){
+ const Q=[[2,0],mode===1?[2,0]:[0,2]],K=[[1,0],[.65,.65],[0,1]],V=mode===2?[[0,6],[1,2],[4,0]]:[[4,0],[1,2],[0,6]];
+ const s=Math.sqrt(2),dot=(x,y)=>x[0]*y[0]+x[1]*y[1];
+ const logits=Q.map(q=>K.map(k=>dot(q,k)/s));
+ const a=logits.map(z=>{const m=Math.max(...z),w=z.map(x=>Math.exp(x-m)),n=w.reduce((p,v)=>p+v,0);return w.map(v=>v/n);});
+ const count=(r,j)=>a[r].reduce((v,w,k)=>v+w*V[k][j],0),Y=Q.map((_,r)=>[count(r,0),count(r,1)]);
+ const dz=a[row].map((x,i)=>x*(V[i][axis]-Y[row][axis]));
+ const dV=V.map((_,i)=>[+(axis===0)*a[row][i],+(axis===1)*a[row][i]]);
+ const dK=K.map((_,i)=>Q[row].map(q=>dz[i]*q/s));
+ const dQ=Q.map((_,i)=>[0,1].map(j=>i===row?dz.reduce((v,w,k)=>v+w*K[k][j]/s,0):0));
+ return {mode,row,axis,Q,K,V,logits,a,Y,dV,dK,dQ};
+}
+globalThis.NNlabCrossMemory=traceCrossMemory;
+function setupCrossMemory(){
+ const h=E('crossmem-player'),fold=E('crossmem-detail');if(!h||!fold)return;
+ fold.style.scrollMarginTop='65px';
+ h.innerHTML=`<header class="stack-head"><div><span class="micro">CROSS-ATTENTION / SHARED MEMORY</span><h3>同一张图，为什么两个查询会读出不同的值？</h3></div><span id="crossmem-stage" class="phase-tag"></span></header>
+ <div class="epoch-control"><label>对照 <select id="crossmem-ratio"><option value="0">不同查询 · 同一记忆</option><option value="1">复制 Q₁ 到 Q₂</option><option value="2">只交换两端 V</option></select></label>
+ <label>追踪 <select id="crossmem-mode"><option value="0">Q₁</option><option value="1">Q₂</option></select></label>
+ <label>反传 <select id="crossmem-tile"><option value="0">输出第 1 维</option><option value="1">输出第 2 维</option></select></label></div>
+ <svg id="crossmem-board" viewBox="0 0 900 347" role="img" aria-label="查询和图像记忆的键计算权重，随后读取值，并将梯度沿值返回" style="display:block;width:100%;max-width:900px;margin:8px auto;border:1px solid var(--line);border-radius:6px"><g id="crossmem-art"></g><g id="crossmem-motion" aria-hidden="true"></g></svg>
+ <div class="stack-transport"><button id="crossmem-prev">上一步</button><button id="crossmem-play" class="primary">连续播放</button><button id="crossmem-next">下一步</button><label for="crossmem-seek">进度</label><input id="crossmem-seek" type="range" min="0" max="4" step=".001" value="0"></div>
+ <p id="crossmem-note" class="epoch-note"></p><details><summary>PyTorch 示例 · scaled dot-product attention 与梯度</summary><pre><code id="crossmem-code"></code></pre></details>
+ <p class="epoch-note">本例只有单头注意力、两个 Q、三个图像点，没有位置编码、残差或前馈网络。训练的 DETR 解码器更完整；这里隔离它读取图像特征的步骤。<a href="https://arxiv.org/abs/2005.12872">DETR 原论文</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.functional.scaled_dot_product_attention.html">PyTorch 算子</a>。</p>`;
+ const $=k=>E('crossmem-'+k),ink='#392c26',muted='#6c6156',line='#cfc0ae',C=['#935242','#376b6b','#615c80'];
+ const R=(x,y,w,z,f='#fcf7ed',b=line)=>`<rect x="${x}" y="${y}" width="${w}" height="${z}" rx="3" fill="${f}" stroke="${b}"/>`;
+ const L=(x,y,t,n=12,c=ink)=>`<text x="${x}" y="${y}" text-anchor="middle" font-size="${n}" fill="${c}">${t}</text>`;
+ const F=x=>String(+x.toFixed(3)),A=a=>'['+a.map(F).join(', ')+']',rows=[110,171,232];
+ const dots=Array.from({length:9},(_,i)=>{
+  $('motion').insertAdjacentHTML('beforeend',`<g data-crossmem="${i}" visibility="hidden"><rect x="-21" y="-10" width="42" height="20" rx="3"/><text y="4" text-anchor="middle" fill="white" font-size="9"></text></g>`);
+  return $('motion').lastElementChild;
+ });
+ function move(i,a,b,t,f,color,arc){
+  const n=dots[i],x=Math.min(1,Math.max(0,t)),u=x*x*(3-2*x);
+  n.setAttribute('visibility',t>0&&t<1?'visible':'hidden');n.setAttribute('transform',`translate(${a[0]+u*(b[0]-a[0])} ${a[1]+u*(b[1]-a[1])+arc*Math.sin(Math.PI*u)})`);
+  n.firstElementChild.setAttribute('fill',color);n.lastElementChild.textContent=f;
+ }
+ let d,p=0,job=0,t0=null,at=0,memo='';
+ const reduce=matchMedia('(prefers-reduced-motion: reduce)');
+ function draw(f){
+  p=f;$('seek').value=f;
+  let s=R(0,0,900,347,'#f7efe5')+R(17,16,266,316)+R(295,16,275,316)+R(582,16,301,316);
+  const {Q,K,V,a,Y,logits,row,axis,dV,dK,dQ}=d,cy=104+108*row;
+  s+=L(150,41,'01 · 共享图像 K 与 V',15)+L(431,41,'02 · 查询各算一行权重',15)+L(732,41,'03 · 用权重混合 V',15);
+  s+=L(150,66,'K 决定读多少，V 是读出的内容',11,muted)+L(431,66,'Q·K / √2 → 逐行 softmax',11,muted)+L(732,66,'每个查询得到一个 2 维向量',11,muted);
+  for(let i=0;i<3;i++){
+   const h=rows[i];
+   s+=L(40,h+4,'图 '+(i+1),10,C[i])+R(68,h-16,78,33,'#f2e3d5',C[i])+R(158,h-16,108,33);
+   s+=L(107,h+4,'K '+A(K[i]),10,C[i])+L(212,h+4,f>=3.95?'∂V '+A(dV[i]):'V '+A(V[i]),10,muted);
+   if(f>=3.95)s+=L(158,h+29,'∂K '+A(dK[i]),9,muted);
+   move(i,[108,h],[368+76*i,cy+27],(f-.10-.066*i)/.73,F(logits[row][i]),C[i],13-9*i);
+   move(3+i,[212,h],[725,cy+27],(f-1.98-.067*i)/.74,F(a[row][i]*V[i][axis]),C[i],24-11*i);
+   move(6+i,[725,cy+27],[212,h],(f-3.02-.057*i)/.77,F(dV[i][axis]),C[i],24-13*i);
+  }
+  for(let j=0;j<2;j++){
+   const b=104+j*108;
+   s+=R(311,b-14,243,81,row===j?'#f1e4d7':'#fcf7ed',row===j?C[j]:line);
+   s+=L(431,b+4,`Q${j+1}  ${A(Q[j])}`,12,C[j]);
+   for(let i=0;i<3;i++){
+    const x=337+76*i;
+    s+=R(x,b+14,62,28,'#fcf7ed')+L(x+31,b+33,f>=1.94?F(a[j][i]):f>=.96?F(logits[j][i]):'·',11,C[i]);
+   }
+   s+=L(431,b+58,f>=3.95?'∂Q = '+A(dQ[j]):f>=1.94?'这行权重之和 = 1':'三枚点积，对应同一组图像键',10,muted);
+   s+=R(606,b-14,253,81,row===j?'#e5eeeb':'#fcf7ed',row===j?C[1]:line);
+   s+=L(730,b+7,'输出 '+(j+1),11,C[1])+L(730,b+37,f>=2.93?A(Y[j]):'·',17,ink);
+   if(f>=3.95&&j===row)s+=L(730,b+58,`取第 ${axis+1} 维作损失`,10,muted);
+  }
+  s+=L(150,311,f>=3.95?'共享 K 与 V 都能收到梯度':'三个图像点供两条查询共同读取',11,muted);
+  s+=L(431,311,'查询之间不会混做一次 softmax',11,muted)+L(731,311,'只追踪一行反传，另一行 Q 梯度为零',11,muted);
+  $('art').innerHTML=s;
+  const state=['查询与键打分','每个查询单独归一化','取值并合成输出','沿取值路径反传','查看全部输入梯度'][Math.min(4,Math.floor(f+1e-7))];
+  $('stage').textContent=state;$('seek').setAttribute('aria-valuetext',state);$('prev').disabled=f<=0;$('next').disabled=f>=4;
+  const n=f<.96?'每条查询与同样的三枚 K 比相似度。飞过去的是选中行的点积分数。':f<1.96?'每行自己归一化，两行各加起来是 1。换 V 不会改权重。':f<2.96?'数值块是所选维的 aᵢ×Vᵢ。把三块加起来，才是输出的这一维。':'只对一个查询的一维输出反传。另一个 Q 不收梯度，但两条查询共用的 K 和 V 会被这次更新触及。';
+  if(n!==memo){$('note').textContent=n;memo=n;}
+ }
+ function stop(){cancelAnimationFrame(job);job=0;t0=null;if(activeTimeline===stop)activeTimeline=null;$('play').textContent=p>=4?'重播':'连续播放';}
+ function seek(v){stop();draw(v);$('play').textContent=v>=4?'重播':'连续播放';}
+ function tick(n){if(!h.isConnected||!fold.open){stop();return;}if(t0===null)t0=n;draw(Math.min(4,at+(n-t0)/1440));if(p>=4)stop();else job=requestAnimationFrame(tick);}
+ function reset(){
+  d=traceCrossMemory(+$('ratio').value,+$('mode').value,+$('tile').value);
+  $('code').textContent=`import torch
+import torch.nn.functional as F
+def t(x):
+    return torch.tensor(x, dtype=torch.float64, requires_grad=True)
+q, k, v = t(${JSON.stringify(d.Q)}), t(${JSON.stringify(d.K)}), t(${JSON.stringify(d.V)})
+a = ((q @ k.T) / (2 ** .5)).softmax(-1)
+y = F.scaled_dot_product_attention(q[None, None], k[None, None], v[None, None])[0, 0]
+y[${d.row}, ${d.axis}].backward()
+print(a, y, q.grad, k.grad, v.grad)
+`;
+  seek(0);
+ }
+ for(const k of ['ratio','mode','tile'])$(k).onchange=reset;
+ $('prev').onclick=()=>seek(Math.max(0,Math.ceil(p)-1));$('next').onclick=()=>seek(Math.min(4,Math.floor(p)+1));$('seek').oninput=()=>seek(+$('seek').value);
+ $('play').onclick=()=>{if(job){stop();return;}if(reduce.matches){seek(4);return;}activeTimeline?.();if(p>=4)draw(0);at=p;activeTimeline=stop;$('play').textContent='暂停';job=requestAnimationFrame(tick);};
+ reset();
+}
+
 function setupCnnStack(){
   const host=E("cnn-stack");
   host.innerHTML=stackLenses("stack")+'<section class="cnn-stack-sheet" aria-labelledby="stack-title"><header class="stack-head">'+
@@ -14719,6 +14817,7 @@ function setupCnnStack(){
     '<details class="stack-code" id="blurdown-detail"><summary>整网进阶 · 降采样为什么会把细条纹变成平色？</summary><section class="epoch-panel" id="blurdown-player"></section></details>'+
     '<details class="stack-code" id="softxy-detail"><summary>整网进阶 · 热图如何变成可微坐标？</summary><section class="epoch-panel" id="softxy-player"></section></details>'+
     '<details class="stack-code" id="setmatch-detail"><summary>整网进阶 · DETR：为什么同一个预测不能服务两个目标？</summary><section class="epoch-panel" id="setmatch-player"></section></details>'+
+    '<details class="stack-code" id="crossmem-detail"><summary>整网进阶 · 交叉注意力：查询怎样从同一张图读出不同信息？</summary><section class="epoch-panel" id="crossmem-player"></section></details>'+
     '<details class="stack-code" id="fpn-detail"><summary>结构进阶 · FPN：从粗到细传递的特征金字塔</summary><section class="epoch-panel" id="fpn-player"></section></details>'+
     '<details class="stack-code" id="wnd-detail"><summary>权重实验 · Weight Norm：长度和方向如何分开更新？</summary><section class="epoch-panel" id="wnd-player"></section></details>'+
     '<details class="stack-code" id="glu-detail"><summary>门控实验 · GLU：四通道如何拆成内容与门？</summary><section class="epoch-panel" id="glu-player"></section></details>'+
@@ -14817,6 +14916,7 @@ function setupCnnStack(){
   setupNNGeMPool();
   setupNNFocalGradient();
   setupNNTemp();
+  setupCrossMemory();
   setupSetMatch();
   setupSoftXY();
   setupBlurDown();
@@ -25134,6 +25234,7 @@ addEventListener("resize",()=>{uiMotion.get("chapter-indicator")?.cancel();chapt
 // Stable IDs are independent of duplicate legacy DOM IDs and display text.
 // Each lab declares only parameters that can be restored without executing code.
 const nnExperiments=[
+ {key:"cross-memory",route:"cnn/stack",root:"cnn-stack",id:"crossmem-detail",seek:"crossmem-seek",opts:{ratio:"crossmem-ratio",mode:"crossmem-mode",tile:"crossmem-tile"},kind:"整网结构",title:"交叉注意力：不同查询共享同一张图",tags:"Cross attention 交叉注意力 DETR 查询 图像 特征 梯度"},
  {key:"set-match",route:"cnn/stack",root:"cnn-stack",id:"setmatch-detail",seek:"setmatch-seek",opts:{ratio:"setmatch-ratio",mode:"setmatch-mode",tile:"setmatch-tile"},kind:"整网结构",title:"DETR：一对一配对与无目标标签",tags:"DETR 一对一 二分图 匈牙利 匹配 查询 无目标 no-object"},
  {key:"soft-xy",route:"cnn/stack",root:"cnn-stack",id:"softxy-detail",seek:"softxy-seek",opts:{ratio:"softxy-ratio",mode:"softxy-mode",tile:"softxy-tile"},kind:"整网结构",title:"热图坐标：Soft-argmax 与双峰陷阱",tags:"Soft-argmax DSNT 热图 坐标 姿态 期望 梯度"},
  {key:"blur-down",route:"cnn/stack",root:"cnn-stack",id:"blurdown-detail",seek:"blurdown-seek",opts:{ratio:"blurdown-ratio",mode:"blurdown-mode",tile:"blurdown-tile"},kind:"整网结构",title:"降采样：采样相位与抗锯齿",tags:"BlurPool 抗锯齿 低通 下采样 相位 shift aliasing"},
