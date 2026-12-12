@@ -13859,6 +13859,148 @@ print(vector, [i.flatten().tolist() for _, i in pools], x.grad)`;
  configure();
 }
 
+// ViT patch projection expressed as unfold + linear or a strided convolution.
+function tracePatchEmbedding(patch=0,feature=0,delta=0){
+ const W=[[1,0,-1,2,-1,1,0,1],[0,1,1,-1,2,0,-2,1],[-1,2,0,1,1,-1,1,-1]],bias=[1,-2,0];
+ const input=Array.from({length:32},(_,i)=>(i*7+i%4*3)%13-6);
+ function path(k){
+  const r=2*(k>>1),c=2*(k%2);
+  return Array.from({length:8},(_,i)=>(i>>2)*16+(r+(i>>1)%2)*4+c+i%2);
+ }
+ const src=Array.from({length:4},(_,k)=>path(k)),tap=src[patch][7],x=input.map((v,i)=>v+(i===tap?delta:0));
+ const patches=src.map(row=>row.map(i=>x[i])),out=patches.map(row=>W.map((w,f)=>row.reduce((s,n,j)=>s+n*w[j],bias[f])));
+ const base=src.map(p=>W.map((w,f)=>p.reduce((s,n,j)=>s+input[n]*w[j],bias[f])));
+ const active=patches[patch],products=active.map((v,i)=>v*W[feature][i]),gradient=input.map((_,i)=>{
+  const k=src[patch].indexOf(i);return k<0?0:W[feature][k];
+ });
+ return {x,W,bias,src,tap,patches,active,products,out,base,gradient,patch,feature,delta};
+}
+globalThis.NNlabPatchEmbedding=tracePatchEmbedding;
+function setupPatchEmbedding(){
+ const host=E("vp-player"),fold=E("vp-detail");
+ if(!host||!fold)return;
+ fold.style.scrollMarginTop="64px";
+ host.innerHTML=`<header class="stack-head"><div><span class="micro">CNN → VISION TRANSFORMER / PATCH PROJECTION</span><h3>卷积输出的格子，怎么变成 ViT 的 Token？</h3></div><span class="phase-tag" id="vp-phase"></span></header>
+ <div class="epoch-control"><label>查看切块 <select id="vp-patch"><option value="0">左上 P₁</option><option value="1">右上 P₂</option><option value="2">左下 P₃</option><option value="3">右下 P₄</option></select></label>
+ <label>看哪一维 <select id="vp-feature"><option value="0">第 1 维</option><option value="1">第 2 维</option><option value="2">第 3 维</option></select></label>
+ <label>切块 C₂ 右下像素 <select id="vp-delta"><option value="0">原值</option><option value="2">加 2</option><option value="-2">减 2</option></select></label></div>
+ <svg id="vp-board" viewBox="0 0 900 365" role="img" aria-labelledby="vp-title vp-desc" style="display:block;width:100%;max-width:920px;margin:8px auto;border:1px solid var(--line);border-radius:6px"><title id="vp-title">图像切块、共享线性投影、同尺寸卷积结果和梯度回传</title><desc id="vp-desc"></desc><g id="vp-art"></g><g id="vp-flow" aria-hidden="true"></g></svg>
+ <div class="stack-transport"><button id="vp-prev">上一步</button><button id="vp-play" class="primary">连续播放</button><button id="vp-next">下一步</button><label for="vp-seek">进度</label><input id="vp-seek" type="range" min="0" max="4" step=".001" value="0"></div>
+ <p id="vp-note" class="epoch-note"></p>
+ <details class="stack-code"><summary>PyTorch 对照 · unfold + linear 与 Conv2d 前向、梯度</summary><pre><code id="vp-code"></code></pre></details>
+ <p class="epoch-note">切块投影本身不混合不同 Token；这里没加位置向量、分类 Token 或 Transformer 编码器。输入通道优先展平，不能按像素交错通道后直接沿用同一组权重。<a href="https://arxiv.org/abs/2010.11929">ViT 原论文</a> · <a href="https://github.com/pytorch/vision/blob/main/torchvision/models/vision_transformer.py">TorchVision 对应实现</a>。</p>`;
+ const $=k=>E("vp-"+k),blue="#3e6385",green="#47715b",violet="#68467d",ink="#31291f",edge="#cdbfae",paper="#faf4e8";
+ const T=(x,y,v,opt="")=>`<text x="${x}" y="${y}" text-anchor="middle" font-size="13" fill="${ink}" ${opt}>${v}</text>`;
+ const R=(x,y,w,h,fill,stroke=edge,r=4)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${fill}" stroke="${stroke}"/>`;
+ const n=x=>String(x).replace("-","−"),signed=x=>x>0?"+"+x:n(x),mix=(a,b,t)=>a+(b-a)*t,
+  smooth=x=>(x=Math.max(0,Math.min(1,x)),x*x*(3-2*x));
+ const phases=["画出切块","按通道展平","同一组权重投影","两种实现逐项对上","梯度回到原像素"];
+ const pixels=Array.from({length:8},(_,i)=>{
+  $("flow").insertAdjacentHTML("beforeend",`<g data-vp-flow="${i}" visibility="hidden"><rect x="-15" y="-10" width="30" height="20" rx="4"/><text y="4" text-anchor="middle" dominant-baseline="auto" fill="white" font-size="10" font-weight="750"></text></g>`);
+  return $("flow").lastElementChild;
+ });
+ let q,p=0,frame=0,started=0,origin=0,prevNote="";
+ const reduced=matchMedia("(prefers-reduced-motion:reduce)");
+ function draw(v){
+  p=v;$("seek").value=p;
+  const st=Math.min(4,Math.floor(v+1e-7)),acc=q.out[q.patch][q.feature],at=q.src[q.patch],channels=["#deebf4","#deebe2"];
+  const source=i=>[276+227*(i>>4)+26*(i%4),54+26*((i>>2)%4)];
+  const mid=i=>[202+65*i,189],bottom=i=>[202+65*i,229],token=(r,c)=>[231+r*148+(c-1)*40,291],convPoint=r=>[740+(r%2)*34,131+(r>>1)*25];
+  let art=R(0,0,900,365,"#f5ede0",edge,0)+T(103,24,"01  /  切两通道",`font-weight="750"`)+T(104,57,"输入 1 × 2 × 4 × 4")+T(105,84,"2 × 2 的核 · 步幅 2")+T(315,25,"C₁",`fill="${blue}" font-weight="750"`)+T(542,25,"C₂",`fill="${green}" font-weight="750"`)+
+   T(755,50,"2 行 × 2 列切块")+T(755,78,"没有重叠，也没补边")+T(756,106,"卷积网格 · 第 "+(q.feature+1)+" 维",`font-weight="750"`);
+  for(let k=0;k<4;k++){
+   const [x,y]=convPoint(k);
+   art+=R(x-14,y-10,28,20,"#e1ece5",k===q.patch?green:edge)+T(x,y+4,v>=2?n(q.out[k][q.feature]):"·",`font-size="11"`);
+  }
+  for(let i=0;i<32;i++){
+   const [x,y]=source(i),a=at.includes(i),hot=i===q.tap,shown=v>=3.98?n(q.gradient[i]):n(q.x[i]);
+   art+=R(x-11.5,y-11.5,23,23,a?channels[i>>4]:paper,hot?violet:a?(i>=16?green:blue):edge,3);
+   art+=T(x,y+4,shown,`font-size="11" font-weight="${a?700:500}"`);
+  }
+  for(let k=0;k<2;k++){
+   const [x,y]=source(at[k*4]);art+=R(x-12.6,y-12.6,51,51,"none",k?green:blue,4);
+  }
+  art+=T(91,177,"02  /  按通道展平",`font-weight="750"`)+T(91,193,"先 C₁，再 C₂",`font-size="11"`)+
+   T(91,231,"03  /  乘权重",`font-weight="750"`)+T(755,194,"8 维切块向量")+T(757,233,"加上偏置 "+signed(q.bias[q.feature]));
+  for(let i=0;i<8;i++){
+   const [a,y]=mid(i),[b,z]=bottom(i);
+   art+=R(a-28,y-11,56,22,channels[i>>2])+T(a,y+4,v>=.95?n(q.active[i]):"·",`font-size="11"`)+
+    R(b-28,z-11,56,22,paper)+T(b,z+4,v>=1.93?n(q.products[i]):"× "+n(q.W[q.feature][i]),`font-size="11"`);
+  }
+  art+=T(91,292,"04  /  Token",`font-weight="750"`)+T(91,329,"卷积再展平",`font-weight="750"`);
+  for(let k=0;k<4;k++){
+   const x=231+k*148;
+   art+=T(x,270,"P"+(k+1),`font-size="11"`);
+   for(let j=0;j<3;j++){
+    const [X,Y]=token(k,j),sel=q.patch===k&&q.feature===j,d=q.out[k][j]-q.base[k][j];
+    art+=R(X-17,Y-10,34,21,sel?"#e8d9ed":paper,sel?violet:edge)+T(X,Y+4,v>=1.97?n(q.out[k][j]):"·",`font-size="11" font-weight="${sel?750:500}"`);
+    art+=R(X-17,313,34,21,d?"#e6eee7":paper,sel?violet:edge)+T(X,328,v>=2.95?n(q.out[k][j]):"·",`font-size="11"`);
+   }
+  }
+  art+=T(817,291,v>=1.97?"4 × 3 · 线性":"4 个切块")+T(817,328,v>=2.95?"4 × 3 · 相同":"1 × 3 × 2 × 2",`font-size="12"`);
+  art+=T(450,352,v>=2.94?"Conv2d 的 2×2 网格按行展平，通道变成 Token 的 3 个特征":"同一组投影权重在四块上共享；图中只拆开选中的一维",`font-size="12"`);
+  for(let i=0;i<8;i++){
+   const a=source(at[i]),b=mid(i),c=bottom(i),target=token(q.patch,q.feature),node=pixels[i];
+   let start=a,end=b,u=smooth((v-.065-.015*i)/.79),value=q.active[i],isBack=v>=3;
+   if(v>=1&&v<1.48){start=b;end=c;u=smooth((v-1.03)/.43);value=q.products[i];}
+   else if(v>=1.48&&v<2){start=c;end=target;u=smooth((v-1.50)/.46);value=q.products[i];}
+   else if(v>=2&&v<3){start=convPoint(i%4);end=[token(i%4,q.feature)[0],324];u=smooth((v-2.06-.025*i)/.75);value=q.out[i%4][q.feature];}
+   else if(v>=3&&v<3.30){start=target;end=b;u=smooth((v-3.025)/.26);value=q.W[q.feature][i];}
+   else if(v>=3.30){start=b;end=a;u=smooth((v-3.30-.015*i)/.60);value=q.W[q.feature][i];}
+   node.setAttribute("visibility",u>0&&u<1&&!(v>=2&&v<3&&i>=4)?"visible":"hidden");
+   node.setAttribute("transform",`translate(${mix(start[0],end[0],u).toFixed(2)} ${mix(start[1],end[1],u).toFixed(2)})`);
+   node.firstElementChild.setAttribute("fill",isBack?violet:i<4?blue:green);
+   node.lastElementChild.textContent=isBack?signed(value):n(value);
+  }
+  $("art").innerHTML=art;
+  const dif=q.out[q.patch].map((a,i)=>a-q.base[q.patch][i]);
+  const msg=v<.96?"沿同一个方框取值：先 C₁ 的四个格，再 C₂ 的四个格。四块用同一套权重。":
+   v<1.96?"每项乘自己的权重，再汇入被选中的 Token 维度：加上偏置后等于 "+n(acc)+"。":
+   v<3?"卷积独立读原图。右上角的 2×2 输出网格按行展开，和线性投影的四个 Token 逐项对上。":
+   v<3.98?"只对选中的一个输出求导。梯度先拆成八项，再按展平的反方向送回八个像素。":
+   "左上方现在显示像素梯度，其他切块全为 0。改动选中像素时，仅该 Token 三维变化 ["+dif.map(signed).join(", ")+"]。";
+  if(msg!==prevNote){$("note").textContent=msg;$("desc").textContent=msg;prevNote=msg;}
+  $("phase").textContent=phases[st];$("seek").setAttribute("aria-valuetext",phases[st]);$("prev").disabled=p<=0;$("next").disabled=p>=4;
+ }
+ function stop(){cancelAnimationFrame(frame);frame=0;started=0;if(activeTimeline===stop)activeTimeline=null;$("play").textContent=p>=4?"重播":"连续播放";}
+ function seek(v){stop();draw(v);$("play").textContent=v>=4?"重播":"连续播放";}
+ function step(t){
+  if(!host.isConnected||!fold.open){stop();return;}
+  if(!started)started=t;
+  draw(Math.min(4,origin+(t-started)/1350));
+  if(p>=4)stop();else frame=requestAnimationFrame(step);
+ }
+ $("play").onclick=()=>{
+  if(frame){stop();return;}
+  if(reduced.matches){seek(4);return;}
+  activeTimeline?.();if(p>=4)draw(0);
+  origin=p;activeTimeline=stop;$("play").textContent="暂停";frame=requestAnimationFrame(step);
+ };
+ $("seek").oninput=()=>seek(Number($("seek").value));$("prev").onclick=()=>seek(Math.max(0,Math.ceil(p)-1));$("next").onclick=()=>seek(Math.min(4,Math.floor(p)+1));
+ fold.addEventListener("toggle",()=>{if(!fold.open)stop();});
+ function configure(){
+  q=tracePatchEmbedding(+$("patch").value,+$("feature").value,+$("delta").value);seek(0);
+  $("code").textContent=`import torch
+import torch.nn.functional as F
+
+x = torch.tensor(${JSON.stringify(q.x)}, dtype=torch.float64)
+x = x.reshape(1, 2, 4, 4).requires_grad_()
+W = x.new_tensor(${JSON.stringify(q.W)})
+b = x.new_tensor(${JSON.stringify(q.bias)})
+patches = F.unfold(x, kernel_size=2, stride=2).transpose(1, 2)
+linear = F.linear(patches, W, b)
+conv = F.conv2d(x, W.reshape(3, 2, 2, 2), b, stride=2)
+tokens = conv.flatten(2).transpose(1, 2)
+torch.testing.assert_close(linear, tokens)
+u = torch.autograd.grad(linear[0, ${q.patch}, ${q.feature}], x, retain_graph=True)[0]
+v = torch.autograd.grad(tokens[0, ${q.patch}, ${q.feature}], x)[0]
+torch.testing.assert_close(u, v)
+print(patches, tokens, u)`;
+ }
+ for(const k of ["patch","feature","delta"])$(k).onchange=configure;
+ configure();
+}
+
 function setupCnnStack(){
   const host=E("cnn-stack");
   host.innerHTML=stackLenses("stack")+'<section class="cnn-stack-sheet" aria-labelledby="stack-title"><header class="stack-head">'+
@@ -13881,6 +14023,7 @@ function setupCnnStack(){
     '<details class="stack-code" id="aspp-detail"><summary>整网进阶 · DeepLabv3：并行空洞金字塔怎么聚合上下文</summary><section id="aspp-player"></section></details>'+
     '<details class="stack-code" id="dice-detail"><summary>分割进阶 · BCE 与 Soft Dice：一个像素如何改变另一格的梯度</summary><section id="dice-player"></section></details>'+
     '<details class="stack-code" id="spp-detail"><summary>整网进阶 · SPP：不同输入，为什么输出同样长？</summary><section class="epoch-panel" id="spp-player"></section></details>'+
+    '<details class="stack-code" id="vp-detail"><summary>整网进阶 · ViT 入口：卷积怎样得到图像 Token？</summary><section class="epoch-panel" id="vp-player"></section></details>'+
     '<details class="stack-code" id="fpn-detail"><summary>结构进阶 · FPN：从粗到细传递的特征金字塔</summary><section class="epoch-panel" id="fpn-player"></section></details>'+
     '<details class="stack-code" id="wnd-detail"><summary>权重实验 · Weight Norm：长度和方向如何分开更新？</summary><section class="epoch-panel" id="wnd-player"></section></details>'+
     '<details class="stack-code" id="glu-detail"><summary>门控实验 · GLU：四通道如何拆成内容与门？</summary><section class="epoch-panel" id="glu-player"></section></details>'+
@@ -13979,6 +14122,7 @@ function setupCnnStack(){
   setupNNGeMPool();
   setupNNFocalGradient();
   setupNNTemp();
+  setupPatchEmbedding();
   setupSpatialPyramid();
   setupNNDepthRank();
   setupNNSpectral();
@@ -24289,6 +24433,7 @@ addEventListener("resize",()=>{uiMotion.get("chapter-indicator")?.cancel();chapt
 // Stable IDs are independent of duplicate legacy DOM IDs and display text.
 // Each lab declares only parameters that can be restored without executing code.
 const nnExperiments=[
+ {key:"vit-patch",route:"cnn/stack",root:"cnn-stack",id:"vp-detail",seek:"vp-seek",opts:{patch:"vp-patch",feature:"vp-feature",delta:"vp-delta"},kind:"整网结构",title:"ViT：卷积与切块投影得到同一批 Token",tags:"ViT Patch Embedding 图像切块 token unfold linear Conv2d 共享权重"},
  {key:"spp-bins",route:"cnn/stack",root:"cnn-stack",id:"spp-detail",seek:"spp-seek",opts:{size:"spp-size",peak:"spp-peak",loss:"spp-loss"},kind:"整网结构",title:"SPP：不同输入大小也能接同一个分类头",tags:"spatial pyramid pooling 空间金字塔 池化 最大 梯度 分类头 adaptive"},
  {key:"lenet-five",route:"cnn/lenet",root:"cnn-lenet",id:"le2-detail",seek:"le2-seek",opts:{lane:"le2-lane",sample:"le2-sample",layer:"le2-layer"},kind:"五轮训练",title:"LeNet 全网五轮与冻结 C1",tags:"端到端 全网 leNet 冻结 c1 梯度 误差反传"},
  {key:"lenet-s2",route:"cnn/lenet",root:"cnn-lenet",id:"lse-detail",seek:"lse-seek",opts:{coef:"lse-coeff",sample:"lse-sample"},kind:"五轮训练",title:"S2 可训练池化",tags:"s2 池化 传统 可训练 系数 偏置"},
