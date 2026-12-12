@@ -14877,6 +14877,96 @@ print(weight.tolist(), y.item(), v.grad.flatten().tolist(), grad_score.tolist())
  update();
 }
 
+function traceHeadMerge(kind=0,query=0,axis=0){
+ const q=query?[1,2,1,2]:[2,0,0,2];
+ const K=[[2,0,2,0],[.5,.5,.5,.5],[0,2,0,2]],V=[[4,1,9,2],[2,3,5,4],[1,6,2,8]];
+ const W=kind===0?[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]]:
+ kind===1?[[1,0,.5,0],[0,1,0,-.5],[0,0,1,0],[.25,0,0,1]]:
+ [[1,0,0,0],[0,1,0,0],[1,0,0,0],[0,1,0,0]];
+ const ids=[0,1],z=ids.map(h=>K.map(k=>ids.reduce((v,i)=>v+q[h*2+i]*k[h*2+i],0)/Math.sqrt(2)));
+ const a=z.map(s=>{const m=Math.max(...s),p=s.map(x=>Math.exp(x-m)),d=p.reduce((v,u)=>v+u,0);return p.map(x=>x/d);});
+ const c=ids.map(h=>a[h].map((x,i)=>[x*V[i][2*h],x*V[i][2*h+1]]));
+ const H=c.map(s=>ids.map(i=>s.reduce((v,t)=>v+t[i],0)));
+ const joined=H.flat(),y=W.map(r=>r.reduce((s,x,i)=>s+x*joined[i],0)),g=W[axis*2];
+ const gv=V.map((_,i)=>g.map((x,j)=>x*a[j>>1][i]));
+ return {kind,query,axis,q,K,V,W,z,a,c,H,joined,y,g,gv};
+}
+globalThis.NNlabHeadMerge=traceHeadMerge;
+function setupHeadMerge(){
+ const h=E('hm-player'),fold=E('hm-detail');if(!h||!fold)return;
+ fold.style.scrollMarginTop='65px';
+ h.innerHTML=`<header class="stack-head"><div><span class="micro">MULTI-HEAD / SPLIT → CONCAT → PROJECT</span><h3>两颗注意力头怎么合成一个输出？</h3></div><span class="phase-tag" id="hm-stage"></span></header>
+ <div class="epoch-control"><label>输出投影 <select id="hm-ratio"><option value="0">直接读拼接</option><option value="1" selected>混合两个头</option><option value="2">丢弃第 2 头</option></select></label><label>查询 <select id="hm-mode"><option value="0">两头查询不同</option><option value="1">给两头相同查询</option></select></label><label>选择反传值 <select id="hm-tile"><option value="0">y 第 1 维</option><option value="1">y 第 3 维</option></select></label></div>
+ <svg id="hm-board" viewBox="0 0 900 327" role="img" aria-label="两个头独立选取权重并汇聚值，将结果拼接后由输出投影混合" style="display:block;width:100%;max-width:900px;margin:8px auto;border:1px solid var(--line);border-radius:6px"><g id="hm-art"></g><g id="hm-motion" aria-hidden="true"></g></svg>
+ <div class="stack-transport"><button id="hm-prev">上一步</button><button id="hm-play" class="primary">连续播放</button><button id="hm-next">下一步</button><label for="hm-seek">进度</label><input id="hm-seek" type="range" min="0" max="4" step=".001" value="0"></div>
+ <p class="epoch-note" id="hm-note"></p><details><summary>PyTorch 示例 · 真正的 MultiheadAttention</summary><pre><code id="hm-code"></code></pre></details>
+ <p class="epoch-note">这里把 Q/K/V 投影固定成单位矩阵，只研究分头和合并。正常模型会学习它们。<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.MultiheadAttention.html">PyTorch MultiheadAttention</a> 的 average_attn_weights 默认会对返回的权重取头平均，但不会替代用于计算的分头权重。</p>`;
+ const $=k=>E('hm-'+k),ink='#392c26',sub='#6d6156',line='#cdbdab',col=['#9a5546','#416e6b'],wash=['#f0e1d7','#e5ece5'];
+ const R=(x,y,w,k,f='#fcf6ed',c=line)=>`<rect x="${x}" y="${y}" width="${w}" height="${k}" rx="3" fill="${f}" stroke="${c}"/>`;
+ const T=(x,y,v,s=12,c=ink)=>`<text text-anchor="middle" x="${x}" y="${y}" font-size="${s}" fill="${c}">${v}</text>`;
+ const F=x=>x.toFixed(3),A=v=>'['+v.map(F).join(', ')+']',X=[263,387,511];
+ const points=Array.from({length:14},(_,i)=>{$('motion').insertAdjacentHTML('beforeend',`<g data-hm="${i}" visibility="hidden"><rect x="-43" y="-11" width="86" height="22" rx="4"/><text y="4" text-anchor="middle" fill="white" font-size="10"></text></g>`);return $('motion').lastElementChild;});
+ function move(i,a,b,t,label,c,arc=0){
+  const g=points[i],v=Math.min(Math.max(t,0),1),k=v*v*(3-2*v);
+  g.setAttribute('visibility',t>0&&t<1?'visible':'hidden');g.setAttribute('transform',`translate(${a[0]+k*(b[0]-a[0])} ${a[1]+k*(b[1]-a[1])+arc*Math.sin(Math.PI*k)})`);
+  g.firstElementChild.setAttribute('fill',c);g.lastElementChild.textContent=label;
+ }
+ let d,p=0,job=0,t0=null,start=0;
+ const rm=matchMedia('(prefers-reduced-motion: reduce)');
+ function draw(f){
+  p=f;$('seek').value=f;
+  let s=R(0,0,900,327,'#f7ecde')+R(17,15,866,202)+R(17,227,866,85);
+  s+=T(110,39,'分头读三个位置',14)+T(386,39,'每个头独立做 softmax',13)+T(691,39,'各自加权求和',14);
+  for(let h=0;h<2;h++){
+   const y=79+89*h,c=col[h];
+   s+=R(35,y-21,142,60,wash[h],c)+T(106,y+2,'头 '+(h+1)+' · Q '+d.q.slice(2*h,2*h+2).join(' / '),12,c)+T(106,y+21,'2 维查询',10,sub);
+   for(let i=0;i<3;i++){
+    const x=X[i],pre=d.V[i].slice(2*h,2*h+2);
+    s+=R(x-54,y-22,108,61)+T(x,y-5,`V${i+1}  [${pre.join(', ')}]`,10,sub);
+    s+=T(x,y+14,f>=3.95?'∂V '+A(d.gv[i].slice(h*2,h*2+2)):f>=1?'α '+F(d.a[h][i]):'分数 '+F(d.z[h][i]),10,c);
+    move(h*3+i,[x,y+10],[692,y+6],(f-1.08-i*.065)/.73,A(d.c[h][i]),c,(h?1:-1)*(8+i*5));
+   }
+   s+=R(607,y-22,168,61,wash[h],c)+T(691,y+2,f>=2?A(d.H[h]):'···',13,c)+T(691,y+22,'头 '+(h+1)+' 的 2 维输出',10,sub);
+   move(6+h,[692,y+4],[343+h*99,274],(f-2.05-h*.085)/.70,A(d.H[h]),c);
+   move(10+h,[754,274],[692,y+5],(f-3.13-h*.055)/.68,'∂头 '+A(d.g.slice(2*h,2*h+2)),c,12);
+  }
+  s+=T(108,251,'合并后仍是 4 维',12,ink)+T(107,283,'先拼接，不做平均',11,sub);
+  s+=R(281,248,230,48)+T(396,264,'拼接 H₁ | H₂',11)+T(396,284,f>=2.96?A(d.joined):'·',12);
+  s+=R(525,248,132,48)+T(591,266,'Wₒ',14)+T(591,285,f>=3?'已作用 · 4 → 4':'先等两个头到齐',10,sub);
+  s+=R(675,248,189,48,wash[1],col[1])+T(769,265,'输出 y',11,col[1])+T(769,285,f>=3.02?A(d.y):'·',12,ink);
+  move(8,[398,273],[572,273],(f-2.64)/.37,'拼接结果','#645842');
+  move(9,[601,273],[764,273],(f-2.85)/.36,'Wₒ · 拼接','#645842');
+  const k=Math.min(4,Math.floor(f+1e-7));
+  const msg=['把 4 维投影后的 Q/K/V 分给两个 2 维头。这里两头的 K 刻意一样。','每个头独立归一化；相同的查询能给出相同权重，但两个头的 V 仍可不同。','各自对 V 求和后在通道轴拼接。切换 Wₒ，不会改变头的权重和拼接值。','输出 y 第 '+(d.axis*2+1)+' 维取决于 Wₒ 的对应行。','沿 Wₒ 把梯度分回两头：当前行的两段系数是 '+A(d.g.slice(0,2))+'、'+A(d.g.slice(2))+'。'];
+  $('art').innerHTML=s;$('stage').textContent=(k+1)+' / 5';$('note').textContent=msg[k];
+ }
+ function stop(){if(job)cancelAnimationFrame(job);job=0;t0=null;$('play').textContent=p>=4?'重播':'连续播放';}
+ function tick(t){if(t0===null)t0=t;draw(Math.min(4,start+(t-t0)/1420));if(p>=4)stop();else job=requestAnimationFrame(tick);}
+ function update(){
+   d=traceHeadMerge(+$('ratio').value,+$('mode').value,+$('tile').value);
+   $('code').textContent=`import torch
+from torch import nn
+dtype = torch.float64
+q = torch.tensor([${JSON.stringify([d.q])}], dtype=dtype)
+k = torch.tensor([${JSON.stringify(d.K)}], dtype=dtype)
+v = torch.tensor([${JSON.stringify(d.V)}], dtype=dtype, requires_grad=True)
+m = nn.MultiheadAttention(4, 2, bias=False, batch_first=True, dtype=dtype)
+with torch.no_grad():
+    m.in_proj_weight.copy_(torch.eye(4, dtype=dtype).repeat(3, 1))
+    m.out_proj.weight.copy_(torch.tensor(${JSON.stringify(d.W)}, dtype=dtype))
+y, weight = m(q, k, v, average_attn_weights=False)
+y[0, 0, ${d.axis*2}].backward()
+print(y.tolist(), weight.tolist(), v.grad.tolist())`;
+   draw(0);
+ }
+ $('play').onclick=()=>{if(job){stop();return;}if(rm.matches){draw(4);stop();return;}if(p>=4)draw(0);start=p;$('play').textContent='暂停';job=requestAnimationFrame(tick);};
+ $('prev').onclick=()=>{stop();draw(Math.max(0,Math.ceil(p-1e-6)-1));stop();};
+ $('next').onclick=()=>{stop();draw(Math.min(4,Math.floor(p+1e-6)+1));stop();};
+ $('seek').oninput=()=>{stop();draw(+$('seek').value);stop();};
+ for(const n of ['ratio','mode','tile'])$(n).onchange=()=>{stop();update();stop();};
+ update();
+}
+
 function setupCnnStack(){
   const host=E("cnn-stack");
   host.innerHTML=stackLenses("stack")+'<section class="cnn-stack-sheet" aria-labelledby="stack-title"><header class="stack-head">'+
@@ -14908,6 +14998,7 @@ function setupCnnStack(){
     '<details class="stack-code" id="setmatch-detail"><summary>整网进阶 · DETR：为什么同一个预测不能服务两个目标？</summary><section class="epoch-panel" id="setmatch-player"></section></details>'+
     '<details class="stack-code" id="crossmem-detail"><summary>整网进阶 · 交叉注意力：查询怎样从同一张图读出不同信息？</summary><section class="epoch-panel" id="crossmem-player"></section></details>'+
     '<details class="stack-code" id="attnmask-detail"><summary>整网进阶 · 注意力掩码：被屏蔽的权重去哪了？</summary><section class="epoch-panel" id="attnmask-player"></section></details>'+
+    '<details class="stack-code" id="hm-detail"><summary>整网进阶 · 多头注意力：分头后怎样合并？</summary><section class="epoch-panel" id="hm-player"></section></details>'+
     '<details class="stack-code" id="fpn-detail"><summary>结构进阶 · FPN：从粗到细传递的特征金字塔</summary><section class="epoch-panel" id="fpn-player"></section></details>'+
     '<details class="stack-code" id="wnd-detail"><summary>权重实验 · Weight Norm：长度和方向如何分开更新？</summary><section class="epoch-panel" id="wnd-player"></section></details>'+
     '<details class="stack-code" id="glu-detail"><summary>门控实验 · GLU：四通道如何拆成内容与门？</summary><section class="epoch-panel" id="glu-player"></section></details>'+
@@ -15006,6 +15097,7 @@ function setupCnnStack(){
   setupNNGeMPool();
   setupNNFocalGradient();
   setupNNTemp();
+  setupHeadMerge();
   setupAttnMask();
   setupCrossMemory();
   setupSetMatch();
@@ -25325,6 +25417,7 @@ addEventListener("resize",()=>{uiMotion.get("chapter-indicator")?.cancel();chapt
 // Stable IDs are independent of duplicate legacy DOM IDs and display text.
 // Each lab declares only parameters that can be restored without executing code.
 const nnExperiments=[
+ {key:"head-merge",route:"cnn/stack",root:"cnn-stack",id:"hm-detail",seek:"hm-seek",opts:{ratio:"hm-ratio",mode:"hm-mode",tile:"hm-tile"},kind:"整网结构",title:"多头注意力：分头和合并",tags:"multihead attention concat output projection 多头 注意力 输出投影 拼接"},
  {key:"attention-mask",route:"cnn/stack",root:"cnn-stack",id:"attnmask-detail",seek:"attnmask-seek",opts:{ratio:"attnmask-ratio",mode:"attnmask-mode",tile:"attnmask-tile"},kind:"整网结构",title:"注意力掩码：因果与填充",tags:"causal mask padding softmax 注意力 因果 掩码"},
  {key:"cross-memory",route:"cnn/stack",root:"cnn-stack",id:"crossmem-detail",seek:"crossmem-seek",opts:{ratio:"crossmem-ratio",mode:"crossmem-mode",tile:"crossmem-tile"},kind:"整网结构",title:"交叉注意力：不同查询共享同一张图",tags:"Cross attention 交叉注意力 DETR 查询 图像 特征 梯度"},
  {key:"set-match",route:"cnn/stack",root:"cnn-stack",id:"setmatch-detail",seek:"setmatch-seek",opts:{ratio:"setmatch-ratio",mode:"setmatch-mode",tile:"setmatch-tile"},kind:"整网结构",title:"DETR：一对一配对与无目标标签",tags:"DETR 一对一 二分图 匈牙利 匹配 查询 无目标 no-object"},
