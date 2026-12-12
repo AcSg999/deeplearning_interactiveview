@@ -1671,6 +1671,28 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 #stack-forward-flow output{position:absolute;left:0;top:0;padding:2px 4px;border-radius:3px;background:var(--surface);color:var(--ink);border:1px solid var(--accent);font:700 .71rem var(--mono);white-space:nowrap}
 .stack-window{stroke:var(--accent);fill:none;stroke-width:1.5;stroke-dasharray:2 1}
 .stack-result-gap{fill:var(--surface);opacity:.91}
+#cnn-shape-contract{border:1px solid var(--line);background:var(--paper);border-radius:8px;padding:13px;margin:0 0 16px}
+#cnn-shape-contract h3{margin:3px 0;font-size:1.05rem}
+#cnn-shape-contract header p{margin:3px 0 10px;color:var(--muted)}
+.cnn-contract-controls,.cnn-contract-tabs,.cnn-contract-confirm,#cnn-contract-options{display:flex;flex-wrap:wrap;gap:6px}
+.cnn-contract-controls{justify-content:space-between}
+.cnn-contract-controls label{font-size:.78rem}
+.cnn-contract-controls select{border:1px solid var(--line);border-radius:4px;background:var(--surface);color:var(--ink);padding:3px}
+.cnn-contract-chain{display:block;font:700 .76rem var(--mono);padding:7px 0;margin:4px 0 6px;border-bottom:1px solid var(--line)}
+.cnn-contract-tabs [aria-pressed=true]{border-color:var(--accent);color:var(--accent);background:var(--wash)}
+.cnn-contract-slices{display:grid;grid-template-columns:1fr .7fr;gap:8px;margin:7px 0;align-items:start}
+.cnn-contract-slices figure{margin:0;min-width:0}
+.cnn-contract-slices figcaption{font-size:.75rem;margin-bottom:3px}
+.cnn-contract-grid{display:grid;grid-template-columns:repeat(var(--contract-cols),minmax(20px,1fr));gap:2px;max-width:230px}
+.cnn-contract-grid span{padding:3px 0;text-align:center;background:var(--surface);outline:1px solid var(--line);font:600 .65rem var(--mono)}
+.cnn-contract-grid span[data-box=yes]{background:var(--wash);outline-color:var(--accent)}
+.cnn-contract-math{font:.76rem var(--mono);margin:4px 0 10px}
+#cnn-shape-contract fieldset{border:0;border-top:1px solid var(--line);padding:7px 0 0;margin:0;min-width:0}
+#cnn-shape-contract legend{font-weight:700;padding-right:5px;font-size:.8rem}
+#cnn-contract-options label{padding:3px 6px 3px 3px;border:1px solid var(--line);border-radius:5px;font-size:.78rem;display:flex;align-items:center;gap:4px}
+.cnn-contract-confirm{margin-top:8px}
+#cnn-contract-feedback{margin:5px 0 0;min-height:1.3em}
+#cnn-contract-feedback[data-correct=true]{color:var(--accent)}
 #stack-formula{font:600 .76rem var(--mono);color:var(--muted);overflow-wrap:anywhere}
 #stack-forward-flow [hidden]{display:none}
 #torch-accum{margin:12px 0 18px;scroll-margin-top:73px}
@@ -15559,7 +15581,7 @@ function setupCnnStack(){
     '<div class="stack-inspect"><div><span class="micro" id="stack-read-label">当前这一层</span><p id="stack-explain"></p><div id="stack-formula" hidden></div></div>'+
     '<div><label>输出通道 <select id="stack-channel"></select></label><label>输出行 <input id="stack-row" type="range" min="1" step="1"></label><label>输出列 <input id="stack-col" type="range" min="1" step="1"></label></div></div>'+
     '<div class="stack-transport"><button id="stack-prev">上一步</button><button class="primary" id="stack-play">连续播放</button><button id="stack-next">下一步</button>'+timelineMarkup("stack")+'</div>'+
-    '<p class="stack-note">青绿色框是理论感受野：网络结构允许读取的位置。实际影响只可能沿池化选中的位置、激活的 ReLU 和非零权重传播；不是框里的格子都参与同一个输出。</p></section>'+
+    '<p class="stack-note">青绿色框是理论感受野：网络结构允许读取的位置。实际影响只可能沿池化选中的位置、激活的 ReLU 和非零权重传播；不是框里的格子都参与同一个输出。 <a href="#cnn/coding?guide=shape">从小网格到分类头：做一次形状检查 →</a></p></section>'+
     '<details class="stack-code" id="wq-detail"><summary>部署实验 · INT8 权重：共享尺度和逐通道尺度</summary><section class="epoch-panel" id="wq-player"></section></details>'+
     '<details class="stack-code" id="wst-detail"><summary>卷积核实验 · 给每个权重加同一个数，结果会变吗？</summary><section class="epoch-panel" id="wst-player"></section></details>'+
     '<details class="stack-code" id="cxb-detail"><summary>结构进阶 · ConvNeXt：从逐通道卷积到残差相加</summary><section class="epoch-panel" id="cxb-player"></section></details>'+
@@ -25205,6 +25227,70 @@ class DenseBlock(nn.Module):
         # 保留最早的通道，再逐层追加新特征
         pass
 `;
+// The walkthrough is a teaching variant, separate from the grader and editor.
+function cnnContractTrace(caseId,channel=0){
+ const sizes=[[2,6,8],[3,8,6]],dims=sizes[caseId];
+ if(!dims||![0,1].includes(channel))throw RangeError("teaching case");
+ const [N,H,W]=dims,V=H-2,T=W-2,weights=stackKernel(2,1,1);
+ const x=Array.from({length:N},(_,n)=>Array.from({length:H},(_,r)=>Array.from({length:W},(_,c)=>((n*7+3*r+5*c+(c<r?4:0))%11)-4)));
+ const a=x.map(im=>weights.map(row=>Array.from({length:V},(_,r)=>Array.from({length:T},(_,c)=>
+  Math.max(0,row[0].reduce((p,k,u)=>p+k.reduce((z,w,v)=>z+w*im[r+u][c+v],0),0))))));
+ const m=a.map(sample=>sample.map(g=>Array.from({length:Math.floor(V/2)},(_,r)=>Array.from({length:Math.floor(T/2)},(_,c)=>
+  Math.max(g[2*r][2*c],g[2*r+1][2*c],g[2*r][2*c+1],g[2*r+1][2*c+1])))));
+ const mean=a.map(sample=>sample.map(g=>g.flat().reduce((p,q)=>p+q,0)/(V*T)));
+ return {input:[N,1,H,W],features:[N,2,V,T],local:[N,2,Math.floor(V/2),Math.floor(T/2)],global:[N,2],output:[N,3],
+   x,a,m,mean,channel};
+}
+globalThis.NNlabCnnContractTrace=cnnContractTrace;
+function mountCnnContract(){
+ const e=E("cnn-shape-contract");if(!e)return;
+ const slot=id=>e.querySelector("#cnn-contract-"+id),arr=q=>"["+q.join(", ")+"]";
+ let samples=0,channel=0,mode="local",prediction=null,tested=false;
+ e.innerHTML=`<header><span class="micro">从动画到代码 / SHAPE CHECK</span><h3 id="cnn-contract-heading" tabindex="-1">分类头要的是几维？</h3>
+ <p>上一页的最大池化保留小网格。换到这次的分类头，要把整张特征图变成每通道一个值。下方是独立算例，不读取或改写草稿。</p></header>
+ <div class="cnn-contract-controls"><label>换一组长方形输入 <select id="cnn-contract-input"><option value="0">2 张 · 6 × 8</option><option value="1">3 张 · 8 × 6</option></select></label>
+ <label>看第 1 张图的 <select id="cnn-contract-channel"><option value="0">通道 1</option><option value="1">通道 2</option></select></label></div>
+ <output id="cnn-contract-shapes" class="cnn-contract-chain" aria-label="输入和卷积后形状"></output>
+ <div class="cnn-contract-tabs" role="group" aria-label="选择聚合范围"><button type="button" data-contract-mode="local">2×2 最大池化</button><button type="button" data-contract-mode="global">整图均值</button></div>
+ <div class="cnn-contract-slices"><figure><figcaption>卷积＋ReLU 后 · 这一通道</figcaption><div id="cnn-contract-grid"></div></figure>
+ <figure><figcaption id="cnn-contract-result-label"></figcaption><div id="cnn-contract-result"></div></figure></div>
+ <p id="cnn-contract-math" class="cnn-contract-math"></p>
+ <fieldset><legend>写代码前，先选 Linear 收到的形状</legend><div id="cnn-contract-options"></div>
+ <div class="cnn-contract-confirm"><button type="button" class="primary" id="cnn-contract-check" disabled>检查形状</button><button type="button" id="cnn-contract-editor">回到手写编辑器</button></div>
+ <p id="cnn-contract-feedback" role="status"></p></fieldset>`;
+ const surface=(g,marked=null)=>`<div role="img" aria-label="${g.length} 行 ${g[0].length} 列" class="cnn-contract-grid" style="--contract-cols:${g[0].length}">${g.map((r,y)=>r.map((v,x)=>`<span data-box="${marked===null||marked(x,y)?'yes':'no'}">${+v.toFixed(3)}</span>`).join("")).join("")}</div>`;
+ const options=()=>{const q=cnnContractTrace(samples);return [q.local,[q.input[0],q.features[1]*q.features[2]*q.features[3]],q.global,[q.input[0],1]];};
+ function paintResult(){
+  const q=cnnContractTrace(samples,channel),g=q.a[0][channel],s=q.mean[0][channel],win=[g[0][0],g[0][1],g[1][0],g[1][1]],local=mode==="local",grid=q.m[0][channel];
+  slot("shapes").textContent="输入 "+arr(q.input)+" → 卷积 + ReLU "+arr(q.features);
+  for(const b of e.querySelectorAll("[data-contract-mode]"))b.setAttribute("aria-pressed",String(b.dataset.contractMode===mode));
+  slot("grid").innerHTML=surface(g,(x,y)=>!local||x<2&&y<2);
+  slot("result-label").textContent=local?"空间仍是一张小图":"整个通道变成一个数";
+  slot("result").innerHTML=surface(local?grid:[[s]],(x,y)=>!local||x===0&&y===0);
+  slot("math").textContent=local?`左上窗口 max(${win.map(v=>+v.toFixed(3)).join(", ")}) = ${+grid[0][0].toFixed(3)}。`:
+    `这一通道的 ${g.length*g[0].length} 格取均值 = ${+s.toFixed(3)}；另一个通道独立求值。`;
+ }
+ function choices(){
+  const list=slot("options");
+  list.innerHTML=options().map((q,j)=>`<label><input type="radio" name="cnn-contract-shape" value="${j}"><code>${arr(q)}</code></label>`).join("");
+  list.onchange=ev=>{prediction=+ev.target.value;tested=false;slot("check").disabled=false;slot("feedback").textContent="";};
+  prediction=null;tested=false;slot("check").disabled=true;slot("feedback").textContent="";
+ }
+ slot("check").onclick=()=>{
+  if(prediction===null||tested)return;
+  const q=cnnContractTrace(samples),yes=prediction===2;
+  slot("feedback").dataset.correct=String(yes);
+  slot("feedback").textContent=yes?`对，保留批次和两个通道：${arr(q.global)}。分类头随后给每张图三个分数：${arr(q.output)}。`:
+   ["这是局部最大池化的四维结果，H、W 仍在。分类头前要让 H、W 都消失。","这是展平后的宽度，改输入的高宽就会变。这个分类头每通道只要一个数。","","批次保住了，但两个通道被合成了一个。每通道要单独汇聚。"][prediction];
+  tested=true;
+ };
+ slot("input").onchange=ev=>{samples=+ev.target.value;choices();paintResult();};
+ slot("channel").onchange=ev=>{channel=+ev.target.value;paintResult();};
+ for(const b of e.querySelectorAll("[data-contract-mode]"))b.onclick=()=>{mode=b.dataset.contractMode;paintResult();};
+ slot("editor").onclick=()=>E("show-source").click();
+ paintResult();choices();
+}
+
 function setupCoding(lesson){
   workbenchModel=lesson;
   const cnn=lesson==="cnn",resnet=lesson==="resnet",dense=lesson==="densenet",rnn=lesson==="rnn",file=lesson+".py",draft="nnlab-"+lesson+"-code";
@@ -25272,6 +25358,10 @@ function setupCoding(lesson){
   const current=()=>E("code-cell")===input;
   input.value=saved(draft,rnn?rnnCell:dense?denseCell:resnet?resnetCell:cnn?cnnCell:mlpCell);
   if(guide)E("ide-guide").innerHTML=guide;
+  if(cnn){
+    E("ide-guide").insertAdjacentHTML("afterbegin",'<section id="cnn-shape-contract" aria-labelledby="cnn-contract-heading"></section>');
+    mountCnnContract();
+  }
   const safe=s=>s.replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
   function highlight(code){
     const re=/(#[^\n]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\b(?:import|from|class|def|return|pass|as|None|self|super)\b|\b\d+(?:\.\d+)?\b)/g;
@@ -26782,6 +26872,10 @@ function route(){
   E("overview").hidden=routePage!=="start"&&routePage!=="pyramid"&&routePage!=="length"&&routePage!=="xor"&&routePage!=="examples";E("lab").hidden=routePage!=="lab"||routeModel!=="mlp";E("coding").hidden=routePage!=="coding";
   E("cnn-lab").hidden=routePage!=="lab"||routeModel!=="cnn";
   if(routePage==="coding"&&workbenchModel!==routeModel)setupCoding(routeModel);
+  if(routePage==="coding"&&routeModel==="cnn"&&new URLSearchParams(location.hash.split("?")[1]||"").get("guide")==="shape"){
+    E("show-guide").click();
+    requestAnimationFrame(()=>{const h=E("cnn-contract-heading");if(h&&!E("coding").hidden){h.focus({preventScroll:true});h.scrollIntoView({block:"nearest",behavior:"instant"});}});
+  }
   if(!E("lab").hidden)paint();
   if(!E("cnn-lab").hidden)setupConvLab();
   E("cnn-padding").hidden=routePage!=="padding"||routeModel!=="cnn";
