@@ -15365,6 +15365,93 @@ for init in inits:
  update();
 }
 
+function traceLoRARank(ratio=0,mode=0,probe=1){
+ const angle=([a,b])=>[a,b].map(v=>v*Math.PI/180);
+ const [ua,va]=angle([[32,-26],[-35,52]][mode]);
+ const rot=a=>[[Math.cos(a),-Math.sin(a)],[Math.sin(a),Math.cos(a)]],U=rot(ua),V=rot(va);
+ const vt=[[V[0][0],V[1][0]],[V[0][1],V[1][1]]],S=[1.25,[.82,.28,0][ratio]];
+ const mat=(r)=>U.map((row)=>V.map((v)=>row.reduce((acc,u,i)=>acc+(i<r?u*S[i]*v[i]:0),0)));
+ const states=(x,r)=>{
+  const calc=(M,v)=>M.map(row=>row.reduce((a,e,i)=>a+e*v[i],0));
+  const z=calc(vt,x),scaled=z.map((v,i)=>i<r?v*S[i]:0),out=calc(U,scaled);
+  return [x,z,scaled,out];
+ };
+ const basis=probe===0?[1,0]:probe===1?[0,1]:[Math.SQRT1_2,Math.SQRT1_2];
+ const x=V.map(row=>row[0]*basis[0]+row[1]*basis[1]);
+ const circle=Array.from({length:32},(_,i)=>[Math.cos(Math.PI*i/16),Math.sin(Math.PI*i/16)]);
+ return {x,U,V,S,rows:[1,2].map(rank=>({rank,M:mat(rank),rings:circle.map(p=>states(p,rank)),p:states(x,rank),norm:rank===1?S[1]:0}))};
+}
+globalThis.NNlabLoRARank=traceLoRARank;
+function setupLoRARank(){
+ const h=E('lrp-player'),fold=E('lrp-detail');if(!h||!fold)return;fold.style.scrollMarginTop='65px';
+ h.innerHTML=`<header class="stack-head"><div><span class="micro">LINEAR ADAPTER / RANK & REPRESENTATION</span><h3>预算只够秩一，会丢掉哪个方向？</h3></div><span class="phase-tag" id="lrp-stage"></span></header>
+ <div class="epoch-control"><label>第二方向 <select id="lrp-ratio"><option value="0">强 σ₂ = 0.82</option><option value="1">弱 σ₂ = 0.28</option><option value="2">无 σ₂ = 0</option></select></label><label>坐标系 <select id="lrp-mode"><option value="0">两组旋转轴 A</option><option value="1">两组旋转轴 B</option></select></label><label>追踪输入 <select id="lrp-probe"><option value="0">主方向 v₁</option><option value="1" selected>次方向 v₂</option><option value="2">两个方向各一半能量</option></select></label></div>
+ <svg id="lrp-board" viewBox="0 0 880 342" role="img" aria-label="两路输入点从圆形连续变为直线或椭圆，同时追踪选择的向量" style="display:block;width:100%;max-width:880px;margin:8px auto;border:1px solid var(--line);border-radius:6px"><g id="lrp-art"></g><g id="lrp-motion" aria-hidden="true"></g></svg>
+ <div class="stack-transport"><button id="lrp-prev">上一步</button><button id="lrp-play" class="primary">连续播放</button><button id="lrp-next">下一步</button><label for="lrp-seek">进度</label><input id="lrp-seek" type="range" min="0" max="4" step=".001" value="0"></div>
+ <p class="epoch-note" id="lrp-note"></p><details><summary>PyTorch 示例 · 用 SVD 求最佳秩一修正</summary><pre><code id="lrp-code"></code></pre></details>
+ <p class="epoch-note">只显示修正 ΔW 对输入的作用，不是原模型 W + ΔW。这里已知目标矩阵，用 SVD 求表示能力上限，不训练适配器。<a href="https://docs.pytorch.org/docs/stable/generated/torch.linalg.svd.html">PyTorch SVD</a> · <a href="https://arxiv.org/abs/2106.09685">LoRA 原论文</a></p>`;
+ const $=k=>E('lrp-'+k),ink='#3b2e26',weak='#68574b',line='#cdbaaa',teal='#47776e',rust='#a85c42';
+ const F=x=>Math.abs(x)<.0005?'0':x.toFixed(3);
+ const V=v=>'('+v.map(F).join(', ')+')';
+ const T=(x,y,v,s=12,c=ink,a='start')=>`<text x="${x}" y="${y}" font-size="${s}" fill="${c}" text-anchor="${a}">${v}</text>`;
+ const R=(x,y,w,h,c,e='none',r=0)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${c}" stroke="${e}"/>`;
+ const parts=Array.from({length:2},(_,k)=>{
+  $('motion').insertAdjacentHTML('beforeend',`<g data-lrp="${k}"><polygon fill="${k?'#d5e6d9':'#edd8ca'}" fill-opacity=".62" stroke="${k?teal:rust}" stroke-width="1.7"/>${Array.from({length:32},(_,i)=>`<circle r="${i%8===0?3.5:1.8}" fill="${k?teal:rust}"/>`).join('')}<line stroke="#332a22" stroke-width="2.5"/><circle r="4.3" fill="#332a22"/><line stroke="${rust}" stroke-dasharray="4 3" stroke-width="2.1"/><circle r="6" fill="none" stroke="${rust}" stroke-width="1.5"/></g>`);
+  return Array.from($('motion').lastElementChild.children);
+ });
+ let d,p=0,run=0,t0=null,start=0;const rm=matchMedia('(prefers-reduced-motion: reduce)');
+ const attr=(el,d)=>Object.entries(d).forEach(([a,v])=>el.setAttribute(a,v));
+ function draw(f){
+  $('seek').value=p=f;
+  const j=Math.min(3,Math.floor(f)),v=Math.max(0,Math.min(1,(f-j)*1.45-.12)),t=v*v*(3-2*v),q=Math.min(3,j+1);
+  const at=z=>z[j].map((c,i)=>c+(z[q][i]-c)*t);
+  let s=R(0,0,880,342,'#f6ebdd');
+  const label=['同一圈输入 · x','转到输入奇异向量坐标 · Vᵀx','各方向缩放 · ΣVᵀx','转到输出方向 · UΣVᵀx','查看修正与误差'][Math.min(4,Math.floor(f+1e-8))];
+  for(let k=0;k<2;k++){
+   const a=k?452:18,cx=a+205,cy=164,scale=72,X=x=>cx+x*scale,Y=y=>cy-y*scale,row=d.rows[k],el=parts[k];
+   s+=R(a,13,410,310,'#fdf7ed',line,4)+T(a+15,39,k?'秩 2 容量 · 两个方向':'秩 1 容量 · 只保留第一方向',15);
+   for(const u of [-1,-.5,0,.5,1]){
+    const st=u===0?'#bca894':'#eadfd2';
+    s+=`<path d="M${X(-1.3)} ${Y(u)}H${X(1.3)}M${X(u)} ${Y(-1.3)}V${Y(1.3)}" stroke="${st}"/>`;
+   }
+   const points=row.rings.map(z=>at(z)).map(([x,y])=>[X(x),Y(y)]);
+   attr(el[0],{points:points.map(q=>q.join(',')).join(' ')});
+   points.forEach(([x,y],i)=>attr(el[i+1],{cx:x,cy:y}));
+   const cur=at(row.p),xx=X(cur[0]),yy=Y(cur[1]),target=d.rows[1].p[3],Tx=X(target[0]),Ty=Y(target[1]),vis=f>=3.1&&k===0?'visible':'hidden';
+   attr(el[33],{x1:cx,x2:xx,y1:cy,y2:yy});attr(el[34],{cx:xx,cy:yy});
+   attr(el[35],{x1:xx,x2:Tx,y1:yy,y2:Ty,visibility:vis});attr(el[36],{cx:Tx,cy:Ty,visibility:vis});
+   s+=T(a+15,281,`跟踪点坐标 ${V(cur)}`,11)+T(a+15,305,`矩阵误差 ‖ΔW* − BA‖F = ${F(row.norm)}`,11,weak);
+  }
+  s+=T(440,336,'实点：当前追踪输入的像　　虚线：秩一修正缺的向量',10,weak,'middle');
+  $('art').innerHTML=s;$('stage').textContent=label;
+  $('note').textContent=['圆上每个点都是同一个单位输入；点的身份和坐标系刻度始终保留。','Vᵀ 把输入拆到两个方向。两路此时完全相同。','右路保留两方向强度；左路把第二方向变成 0。两组点分别落到椭圆和一条线（σ₂ = 0 时两路都是线）。','U 只旋转输出方向，不能把丢掉的方向补回来。','虚线是当前输入的误差；底部数值是整个矩阵的最小秩一近似误差，不是只查这一个点。'][Math.min(4,Math.floor(f+1e-8))];
+ }
+ function stop(){if(run)cancelAnimationFrame(run);run=0;t0=null;$('play').textContent=p>=4?'重播':'连续播放';}
+ function tick(t){if(t0===null)t0=t;draw(Math.min(4,start+(t-t0)/1450));if(p>=4)stop();else run=requestAnimationFrame(tick);}
+ function update(){
+  d=traceLoRARank(+$('ratio').value,+$('mode').value,+$('probe').value);
+  $('code').textContent=`import torch
+target = torch.tensor(${JSON.stringify(d.rows[1].M)}, dtype=torch.float64)
+x = target.new_tensor(${JSON.stringify(d.x)})
+U, S, Vh = torch.linalg.svd(target)
+records = []
+for r in (1, 2):
+    B = U[:, :r] * S[:r]
+    A = Vh[:r]
+    delta = B @ A
+    error = (target - delta).norm()
+    records.append((delta.tolist(), (delta @ x).tolist(), error.item()))
+    print(r, delta, delta @ x, error)`;
+  draw(0);
+ }
+ $('play').onclick=()=>{if(run){stop();return;}if(rm.matches){draw(4);stop();return;}if(p>=4)draw(0);start=p;$('play').textContent='暂停';run=requestAnimationFrame(tick);};
+ $('prev').onclick=()=>{stop();draw(Math.max(0,Math.ceil(p-1e-6)-1));stop();};
+ $('next').onclick=()=>{stop();draw(Math.min(4,Math.floor(p+1e-6)+1));stop();};
+ $('seek').oninput=()=>{stop();draw(+$('seek').value);stop();};
+ for(const n of ['ratio','mode','probe'])$(n).onchange=()=>{stop();update();stop();};
+ update();
+}
+
 function setupCnnStack(){
   const host=E("cnn-stack");
   host.innerHTML=stackLenses("stack")+'<section class="cnn-stack-sheet" aria-labelledby="stack-title"><header class="stack-head">'+
@@ -15401,6 +15488,7 @@ function setupCnnStack(){
     '<details class="stack-code" id="gix-detail"><summary>整网进阶 · 边框不相交时，梯度从哪来？</summary><section class="epoch-panel" id="gix-player"></section></details>'+
     '<details class="stack-code" id="dfb-detail"><summary>整网进阶 · 边框距离：坐标对了，分布就对了吗？</summary><section class="epoch-panel" id="dfb-player"></section></details>'+
     '<details class="stack-code" id="lrz-detail"><summary>整网进阶 · LoRA：为什么只把一侧初始化为零？</summary><section class="epoch-panel" id="lrz-player"></section></details>'+
+    '<details class="stack-code" id="lrp-detail"><summary>整网进阶 · LoRA：秩一修正会丢掉什么方向？</summary><section class="epoch-panel" id="lrp-player"></section></details>'+
     '<details class="stack-code" id="fpn-detail"><summary>结构进阶 · FPN：从粗到细传递的特征金字塔</summary><section class="epoch-panel" id="fpn-player"></section></details>'+
     '<details class="stack-code" id="wnd-detail"><summary>权重实验 · Weight Norm：长度和方向如何分开更新？</summary><section class="epoch-panel" id="wnd-player"></section></details>'+
     '<details class="stack-code" id="glu-detail"><summary>门控实验 · GLU：四通道如何拆成内容与门？</summary><section class="epoch-panel" id="glu-player"></section></details>'+
@@ -15499,6 +15587,7 @@ function setupCnnStack(){
   setupNNGeMPool();
   setupNNFocalGradient();
   setupNNTemp();
+  setupLoRARank();
   setupLoRAZero();
   setupDFLTrace();
   setupGIoUTrace();
@@ -25823,6 +25912,7 @@ addEventListener("resize",()=>{uiMotion.get("chapter-indicator")?.cancel();chapt
 // Stable IDs are independent of duplicate legacy DOM IDs and display text.
 // Each lab declares only parameters that can be restored without executing code.
 const nnExperiments=[
+ {key:"lora-rank",route:"cnn/stack",root:"cnn-stack",id:"lrp-detail",seek:"lrp-seek",opts:{ratio:"lrp-ratio",mode:"lrp-mode",probe:"lrp-probe"},kind:"整网结构",title:"LoRA：秩一与秩二的几何差别",tags:"LoRA SVD Eckart Young 低秩 方向"},
  {key:"lora-zero",route:"cnn/stack",root:"cnn-stack",id:"lrz-detail",seek:"lrz-seek",opts:{ratio:"lrz-ratio",mode:"lrz-mode"},kind:"整网结构",title:"LoRA 的两侧梯度与零初始化",tags:"LoRA low rank adapter 初始化 冻结 梯度"},
  {key:"dfl-distance",route:"cnn/stack",root:"cnn-stack",id:"dfb-detail",seek:"dfb-seek",opts:{ratio:"dfb-ratio",mode:"dfb-mode"},kind:"整网结构",title:"DFL：用相邻格学习连续距离",tags:"DFL GFL 分布焦点损失 软标签 边框 距离"},
  {key:"giou-gap",route:"cnn/stack",root:"cnn-stack",id:"gix-detail",seek:"gix-seek",opts:{ratio:"gix-ratio",mode:"gix-mode"},kind:"整网结构",title:"GIoU：不相交的框怎么靠近？",tags:"DETR IoU GIoU 检测框 梯度 相交"},
