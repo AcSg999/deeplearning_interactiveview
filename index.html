@@ -1693,6 +1693,10 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .cnn-contract-confirm{margin-top:8px}
 #cnn-contract-feedback{margin:5px 0 0;min-height:1.3em}
 #cnn-contract-feedback[data-correct=true]{color:var(--accent)}
+.lc3-compare{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem .8rem;padding:.46rem .65rem;margin:.5rem 0 .7rem;border-block:1px solid var(--line);background:var(--wash);font:.75rem var(--mono)}
+.lc3-compare label{font-family:var(--sans);font-weight:600}
+.lc3-compare span b{font-weight:600;color:var(--muted)}
+.lc3-compare strong{margin-inline-start:auto;color:var(--accent)}
 #stack-formula{font:600 .76rem var(--mono);color:var(--muted);overflow-wrap:anywhere}
 #stack-forward-flow [hidden]{display:none}
 #torch-accum{margin:12px 0 18px;scroll-margin-top:73px}
@@ -16264,8 +16268,8 @@ function setupLeNetProtoEpochs(){
   paint(0);
 }
 // C3 partial channel wiring at a single spatial output; no nonlinearity or update.
-function lenetC3Local(output,source){
-  const connected=lenetC3[output],bias=.06+output*.005,shift=.25;
+function lenetC3Local(output,source,wiring="original"){
+  const dense=wiring==="dense",connected=dense?[0,1,2,3,4,5]:lenetC3[output],bias=.06+output*.005,shift=.25;
   const inputs=Array.from({length:6},(_,c)=>Array.from({length:25},(_,k)=>((c*7+k*3)%19-9)*.10));
   const kernels=inputs.map((_,c)=>connected.includes(c)?Array.from({length:25},(_,k)=>((output*3+c*5+k*7)%17+1)*.013*((k+c)%2?1:-1)):null);
   const partial=inputs.map((plane,c)=>plane.reduce((a,x,k)=>a+x*(kernels[c]?.[k]??0),0));
@@ -16275,19 +16279,27 @@ function lenetC3Local(output,source){
   return {connected:connected.slice(),bias,shift,inputs,kernels,partial,before,after,
     gradient:kernels.map(w=>w?.[12]??0),count:25*connected.length+1};
 }
+globalThis.NNlabC3Wiring=Object.freeze({trace:lenetC3Local,mask:()=>lenetC3.map(row=>row.slice())});
 function setupLeNetC3Local(){
   const detail=E("lc3-detail"),el=E("lc3-player"),steps=["看接线","算卷积和","改一个输入点","沿接线反传"];
-  let at=0,out=0,src=4;
-  el.innerHTML=`<header class="epoch-title"><div><span class="micro">LENET-5 / C3</span><h3>没有接线，改输入会怎样？</h3></div><span class="phase-tag" id="lc3-badge"></span></header>
+  let at=0,out=0,src=4,wiring="original";
+  el.innerHTML=`<header class="epoch-title"><div><span class="micro">LENET-5 / C3</span><h3>同样的输出形状，接线一样吗？</h3></div><span class="phase-tag" id="lc3-badge"></span></header>
+    <div class="lc3-compare" aria-label="C3 接线方式与网络形状">
+      <label>接线 <select id="lc3-wiring"><option value="original">论文 C3 · 部分接线</option><option value="dense">教学变体 · 全接线</option></select></label>
+      <span><b>输入</b> 6 × 14 × 14</span><span aria-hidden="true">→</span><span><b>输出</b> 16 × 10 × 10</span>
+      <strong id="lc3-total-count"></strong>
+    </div>
     <div class="lc3-grid"><div><div class="lc3-choices"><label>输出 <select id="lc3-out">${lenetC3.map((_,i)=>'<option value="'+i+'">C3 · '+(i+1)+'</option>').join("")}</select></label>
     <label>改动 <select id="lc3-src">${Array.from({length:6},(_,i)=>'<option value="'+i+'"'+(i===4?' selected':'')+'>S2 · '+(i+1)+'</option>').join("")}</select></label></div>
     <table class="lc3-table"><thead><tr><th>S2 通道</th><th>5×5 核</th><th>卷积贡献</th><th>中心梯度</th></tr></thead><tbody id="lc3-rows"></tbody></table></div>
     <div class="lc3-read"><h3 id="lc3-title"></h3><p id="lc3-copy"></p><output id="lc3-value" aria-live="polite"></output><p id="lc3-count"></p></div></div>
     <div class="epoch-control"><button id="lc3-prev">上一步</button><button id="lc3-play" class="primary">连续播放</button><button id="lc3-next">下一步</button>${timelineMarkup("lc3")}</div>
-    <p class="epoch-note">按 LeNet-5 的实际接线，只取同一空间位置的六个 5×5 输入窗。数值为教学权重；看激活前 z，反向令上游 ∂L/∂z = 1。不训练。<a href="https://leon.bottou.org/papers/lecun-98h">原论文 §II-B、表 I →</a></p>`;
+    <p class="epoch-note">两路只换 C3 的接线。共享边的核和偏置相同；全接线一侧还为新增边分配了核。固定同一个空间位置的六个 5×5 窗口，数值是教学权重。反向令 ∂L/∂z = 1，不训练。</p>
+    <p class="epoch-note">普通 <code>Conv2d(6, 16, 5)</code> 是全接线变体。<code>groups</code> 会把通道分成不相交的等长组；原版中第 1 张输出读 1/2/3，第 2 张读 2/3/4，既重叠又不相同，不能用一个固定分组表示。 <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Conv2d.html">PyTorch groups</a> · <a href="https://leon.bottou.org/papers/lecun-98h">原论文 §II-B、表 I →</a></p>`;
   const n=v=>String(Number(v.toFixed(4))).replace("-","−");
   function paint(i){
-    at=i;const q=lenetC3Local(out,src),on=q.connected.includes(src),g=q.gradient[src];
+    at=i;const q=lenetC3Local(out,src,wiring),on=q.connected.includes(src),g=q.gradient[src];
+    E("lc3-total-count").textContent=(wiring==="dense"?2416:lenetC3.reduce((sum,row)=>sum+25*row.length+1,0)).toLocaleString("en-US")+" 个参数";
     E("lc3-badge").textContent="0"+(i+1)+" / 04";
     E("lc3-rows").innerHTML=q.kernels.map((k,c)=>'<tr'+(src===c?' class="measured"':'')+'><th scope="row">S2 · '+(c+1)+'</th><td>'+
       (k?"连接":"未接")+'</td><td>'+(i<1?"—":n(q.partial[c]))+'</td><td>'+(i<3?"—":n(q.gradient[c]))+'</td></tr>').join("");
@@ -16304,12 +16316,16 @@ function setupLeNetC3Local(){
       "z： "+n(q.before)+" → "+n(q.after)+"，Δ = "+n(q.after-q.before),
       "所选中心 ∂z/∂x = "+n(g)+"，验证：Δz = 0.25 × "+n(g)+" = "+n(q.after-q.before)
     ][i];
-    E("lc3-count").textContent="本输出 "+q.count+" 个参数；整个 C3 为 1,516 个，全连接通道则是 2,416 个。";
+    const original=lenetC3Local(out,src,"original"),full=lenetC3Local(out,src,"dense");
+    E("lc3-count").textContent="当前输出使用 "+q.count+" 个参数。"+
+      (i<2?"保持所选通道不变，切换接线再看。":
+       "同样 +0.25：论文 Δ = "+n(original.after-original.before)+"，全接线 Δ = "+n(full.after-full.before)+"。");
   }
   const clock=connectTimeline({prefix:"lc3",playId:"lc3-play",prevId:"lc3-prev",nextId:"lc3-next",
     position:()=>at,end:()=>3,render:paint,interval:1250,label:i=>steps[i],onStart:()=>framePlayback(detail)});
   E("lc3-out").onchange=e=>{out=+e.target.value;clock.seek(at)};
   E("lc3-src").onchange=e=>{src=+e.target.value;clock.seek(at)};
+  E("lc3-wiring").onchange=e=>{wiring=e.target.value;clock.seek(at)};
   detail.querySelector("summary").onclick=()=>{if(!detail.open){activeTimeline?.();requestAnimationFrame(()=>{
     if(detail.open&&detail.getBoundingClientRect().bottom>innerHeight)framePlayback(detail);
   })}};
@@ -26265,7 +26281,7 @@ const nnExperiments=[
  {key:"spp-bins",route:"cnn/stack",root:"cnn-stack",id:"spp-detail",seek:"spp-seek",opts:{size:"spp-size",peak:"spp-peak",loss:"spp-loss"},kind:"整网结构",title:"SPP：不同输入大小也能接同一个分类头",tags:"spatial pyramid pooling 空间金字塔 池化 最大 梯度 分类头 adaptive"},
  {key:"lenet-five",route:"cnn/lenet",root:"cnn-lenet",id:"le2-detail",seek:"le2-seek",opts:{lane:"le2-lane",sample:"le2-sample",layer:"le2-layer"},kind:"五轮训练",title:"LeNet 全网五轮与冻结 C1",tags:"端到端 全网 leNet 冻结 c1 梯度 误差反传"},
  {key:"lenet-s2",route:"cnn/lenet",root:"cnn-lenet",id:"lse-detail",seek:"lse-seek",opts:{coef:"lse-coeff",sample:"lse-sample"},kind:"五轮训练",title:"S2 可训练池化",tags:"s2 池化 传统 可训练 系数 偏置"},
- {key:"lenet-c3",route:"cnn/lenet",root:"cnn-lenet",id:"lc3-detail",seek:"lc3-seek",opts:{out:"lc3-out",src:"lc3-src"},kind:"结构实验",title:"C3 部分接线与反传",tags:"c3 稀疏 连接 部分连接 卷积反传"},
+ {key:"lenet-c3",route:"cnn/lenet",root:"cnn-lenet",id:"lc3-detail",seek:"lc3-seek",opts:{out:"lc3-out",src:"lc3-src",wire:"lc3-wiring"},kind:"结构实验",title:"C3 部分接线与反传",tags:"c3 稀疏 连接 部分连接 卷积反传"},
  {key:"lenet-c5",route:"cnn/lenet",root:"cnn-lenet",id:"lc5-detail",seek:"lc5-seek",opts:{size:"lc5-size",channel:"lc5-channel",back:"lc5-back"},kind:"结构实验",title:"C5 单窗口线性层与滑窗",tags:"c5 全连接 滑窗 参数共享"},
  {key:"lenet-prototypes",route:"cnn/lenet",root:"cnn-lenet",id:"lre-detail",seek:"lre-seek",opts:{sample:"lre-sample",axis:"lre-axis"},kind:"五轮训练",title:"固定原型怎样学出特征",tags:"rbf 原型距离 固定 分类 特征"},
  {key:"weight-int8",route:"cnn/stack",root:"cnn-stack",id:"wq-detail",seek:"wq-seek",opts:{size:"wq-size",pos:"wq-pos"},kind:"部署实验",title:"INT8 权重怎样让小卷积核归零",tags:"量化 权重量化 int8 quantization 逐通道 共享尺度 fake quant"},
@@ -26539,8 +26555,8 @@ const nnInceptionComparisons=[
   "inception-train",[["仅主头 · 五轮后",{at:250,lane:0,channel:2}],["加辅助 · 五轮后",{at:250,lane:1,channel:2}]]],
 ];
 const nnLeNetComparisons=[
- ["01 · C3 的接线","固定 C3 的第 1 张输出图和同一个输入格改变量 +0.25，只换 S2 通道。对照 Δ，找出不接线时为什么是零。","lenet-c3",[
-   ["S2 第 1 通道：已接",{at:2,out:0,src:0}],["S2 第 5 通道：未接",{at:2,out:0,src:4}]]],
+ ["01 · C3 的接线","固定第 1 张输出图与 S2 第 5 通道。两路都给同一个输入格加 0.25，只切换接线。比较输出形状、参数量和 Δ。","lenet-c3",[
+   ["论文：这条边不存在",{at:2,out:0,src:4,wire:"original"}],["教学版：这条边接上了",{at:2,out:0,src:4,wire:"dense"}]]],
  ["02 · C5 的滑窗","固定 5×5 核和第 16 个输入通道，把 S4 的高宽从 5 改到 6。对照输出是 1 格还是 4 格，核参数不变。","lenet-c5",[
    ["5×5 输入：单窗口",{at:0,size:5,channel:15,back:"weight"}],["6×6 输入：四个窗口",{at:0,size:6,channel:15,back:"weight"}]]],
  ["03 · C1 的更新","同样的初值、样本 A 和第 1 轮更新。对照 C1 权重首项，再继续播放后续四轮；冻结 C1 不等于冻结整网。","lenet-five",[
@@ -26726,7 +26742,7 @@ function openNNLab(address){
   const {card,seek,root}=nodes;
   if(!card||!seek)return;
   for(const [key,id] of Object.entries(q.opts??{})){
-    const el=card.querySelector("#"+id),value=params.get(key);
+    const el=card.querySelector("#"+id),value=params.get(key)??(q.key==="lenet-c3"&&key==="wire"?"original":null);
     if(el?.tagName==="SELECT"&&Array.from(el.options).some(o=>o.value===value)){
       el.value=value;el.dispatchEvent(new Event("change",{bubbles:true}));
     }else if(((q.key==="future-flow"&&key==="x")||(q.key==="bottleneck-morph"&&key==="layer"&&/^\d{1,2}$/.test(value??"")))&&el?.type==="range"&&value!==null&&
