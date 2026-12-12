@@ -2059,6 +2059,17 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .nn-guide-hub h2{font-size:1.1rem}
 .nn-guide-hub > .nn-guide-fold .stack-code{margin:6px 0}
 @media(max-width:680px){.nn-guide{grid-template-columns:1fr;gap:6px}}
+
+.nn-find{display:grid;grid-template-columns:minmax(15em,1fr) auto;gap:9px 12px;margin:1px 12px 8px;padding:12px;border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:5px;background:var(--wash)}
+.nn-find label{display:grid;gap:4px;font-weight:650;font-size:.77rem}
+.nn-find input,.nn-find select{width:100%;box-sizing:border-box;min-height:34px;padding:5px 8px;border:1px solid var(--line);border-radius:4px;background:var(--surface);color:var(--ink);font:inherit}
+.nn-find :is(input,select):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.nn-find output{grid-column:1/-1;margin:0;color:var(--ink-2);font-size:.73rem}
+.nn-find-empty{margin:12px 24px;color:var(--ink-2);font-size:.82rem}
+.lab-index-list a{min-width:0}
+.lab-index-list a small{text-align:right}
+.lab-index-list[hidden],.nn-index-topic[hidden],.lab-index-list li[hidden],.nn-find-empty[hidden]{display:none}
+@media(max-width:550px){.nn-find{grid-template-columns:1fr}}
 .nn-index-topic h3{margin:2px 12px 4px;padding:6px 0 0;border-top:1px solid var(--line);font-size:.83rem}
   .nn-guide-check{margin:.23rem 0 .32rem;font-size:.87rem;color:var(--ink)}
   .nn-guide-check summary{cursor:pointer;color:var(--accent);font-weight:650;}
@@ -26810,28 +26821,80 @@ function mountNNLabReadingRoute(key){
   }
 }
 
+
+const nnFindCnnOrder=["cnn/lab","cnn/padding","cnn/groups","cnn/stack","cnn/lenet","cnn/inception"];
+const nnFindCnnNames={"cnn/lab":"滑窗与训练","cnn/padding":"边界、坐标与采样","cnn/groups":"分组卷积","cnn/stack":"层叠与视觉专题","cnn/lenet":"LeNet-5","cnn/inception":"GoogLeNet / Inception"};
+function nnLabIndexTopic(q){
+  const topics=q.route==="cnn/stack"?nnStackTopics:nnChapterTopics[q.route];
+  if(!topics)return "";
+  if(nnLabReadingRoutes[q.route]?.required?.includes(q.id))return "主线";
+  return topics.find(x=>x[3].includes(q.id.replace(/-detail$/,"")))?.[1]??"其他实验";
+}
 function mountNNLabIndex(routeKey){
   const box=E("nnlab-lab-index"),items=nnExperiments.filter(q=>q.route===routeKey);
   box.hidden=items.length===0;box.open=false;box.replaceChildren();
   if(!items.length)return;
-  const summary=document.createElement("summary"),label=document.createElement("small"),list=document.createElement("ul"),groups=new Map();
-  summary.textContent="本章实验索引";label.textContent=items.length+" 项 · 可定位到具体画面";summary.append(label);
-  list.className="lab-index-list";
-  for(const q of items){
-    const li=document.createElement("li"),link=document.createElement("a"),kind=document.createElement("small");
-    link.href=nnLabPath(q);link.textContent=q.title;kind.textContent=q.kind;link.append(kind);li.append(link);
-    const topics=routeKey==="cnn/stack"?nnStackTopics:nnChapterTopics[routeKey];
-    const groupTitle=topics?(nnLabReadingRoutes[routeKey]?.required?.includes(q.id)?"主线":topics.find(x=>x[3].includes(q.id.replace(/-detail$/,"")))?.[1]??"其他实验"):"";
-    if(groupTitle&&!groups.has(groupTitle)){
-      const section=document.createElement("section"),inner=document.createElement("ul");inner.className="lab-index-list";
-      section.className="nn-index-topic";section.append(nnLabText("h3",groupTitle),inner);groups.set(groupTitle,{section,inner});
+  const isCnn=nnFindCnnOrder.includes(routeKey);
+  const pool=isCnn?nnFindCnnOrder.flatMap(route=>nnExperiments.filter(q=>q.route===route)):items;
+  const summary=nnLabText("summary",isCnn?"查找 CNN 实验":"本章实验索引"),label=nnLabText("small",items.length+" 项 · 本章");
+  box.append(summary);summary.append(label);
+  const groups=new Map();
+  const results=[];
+  const list=document.createElement("ul");list.className="lab-index-list";
+  const normalize=x=>x.normalize("NFKC").toLowerCase();
+  let query,scope,status,empty;
+  if(isCnn){
+    const find=document.createElement("div");find.className="nn-find";
+    const searchLabel=nnLabText("label","按问题或关键词找");
+    query=document.createElement("input");query.type="search";query.placeholder="例如：边界 梯度、C3、辅助头";query.autocomplete="off";query.setAttribute("aria-describedby","nn-find-status");
+    const scopeLabel=nnLabText("label","查找范围");
+    scope=document.createElement("select");
+    for(const [value,title] of [["auto","输入时查全部 CNN"],["chapter","只查本章"]]){
+      const option=nnLabText("option",title);option.value=value;scope.append(option);
     }
-    (groups.get(groupTitle)?.inner??list).append(li);
+    status=nnLabText("output","");status.id="nn-find-status";status.setAttribute("role","status");status.setAttribute("aria-atomic","true");
+    searchLabel.append(query);scopeLabel.append(scope);find.append(searchLabel,scopeLabel,status);
+    empty=nnLabText("div","没有找到匹配的实验。可试试「池化」「梯度」或放宽查找范围。","nn-find-empty");
+    box.append(find,empty);
+  }
+  for(const q of pool){
+    const li=document.createElement("li"),link=nnLabText("a",q.title),topic=nnLabIndexTopic(q),chapter=nnFindCnnNames[q.route]??"";
+    link.href=nnLabPath(q);link.append(nnLabText("small",q.kind));li.append(link);
+    const groupTitle=topic||chapter,groupKey=q.route+"|"+groupTitle;
+    if(groupTitle&&!groups.has(groupKey)){
+      const section=document.createElement("section"),inner=document.createElement("ul");
+      const heading=nnLabText("h3",topic||chapter);
+      inner.className="lab-index-list";section.className="nn-index-topic";section.append(heading,inner);
+      groups.set(groupKey,{section,inner,heading,topic,chapter});
+    }
+    (groups.get(groupKey)?.inner??list).append(li);
+    results.push({q,li,groupKey,search:normalize([q.title,q.tags,q.kind,topic,chapter].filter(Boolean).join(" "))});
     link.onclick=ev=>{if(location.hash===link.hash&&!ev.metaKey&&!ev.ctrlKey&&!ev.shiftKey&&!ev.altKey){ev.preventDefault();openNNLab(nnLabEntry());}};
   }
-  box.append(summary,...Array.from(groups.values(),g=>g.section));if(list.children.length)box.append(list);markNNLabIndex();bindNNLabTools(items);
-  // A few older lenses rebuild only their own chapter content, not the route.
-  // Handle that known entry click, rather than watching all SVG changes while playing.
+  box.append(...Array.from(groups.values(),g=>g.section));
+  if(list.children.length)box.append(list);
+  if(isCnn){
+    const render=()=>{
+      const tokens=normalize(query.value.trim()).split(/\s+/).filter(Boolean);
+      const global=!!tokens.length&&scope.value==="auto";
+      let count=0;
+      const visible=new Set();
+      for(const {q,li,groupKey,search} of results){
+        const show=(global||q.route===routeKey)&&tokens.every(token=>search.includes(token));
+        li.hidden=!show;
+        if(show){count++;visible.add(groupKey);}
+      }
+      for(const [key,g] of groups){
+        g.section.hidden=!visible.has(key);
+        g.heading.textContent=(global&&g.topic)?g.chapter+" / "+g.topic:g.topic||g.chapter;
+      }
+      list.hidden=!Array.from(list.children).some(li=>!li.hidden);
+      status.textContent=tokens.length?(global?"全部 CNN":"本章")+" · "+count+" 项匹配":items.length+" 项本章实验。输入关键词可查其它 CNN 章节。";
+      empty.hidden=count!==0;
+    };
+    query.addEventListener("input",render);scope.addEventListener("change",render);render();
+  }
+  markNNLabIndex();bindNNLabTools(items);
 }
 function openNNLab(address){
   if(!address)return;
