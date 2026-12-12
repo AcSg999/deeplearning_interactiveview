@@ -1989,6 +1989,11 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .nn-guide-hub > .nn-guide-fold .stack-code{margin:6px 0}
 @media(max-width:680px){.nn-guide{grid-template-columns:1fr;gap:6px}}
 .nn-index-topic h3{margin:2px 12px 4px;padding:6px 0 0;border-top:1px solid var(--line);font-size:.83rem}
+  .nn-guide-check{margin:.23rem 0 .32rem;font-size:.87rem;color:var(--ink)}
+  .nn-guide-check summary{cursor:pointer;color:var(--accent);font-weight:650;}
+  .nn-guide-check p{padding-inline-start:1em;margin:.24rem 0 0}
+  .nn-guide-step{margin:.85rem 0 .32rem}
+  .nn-guide-step-number{color:var(--accent);font-size:.81em;letter-spacing:.015em}
 </style>
 </head>
 <body>
@@ -26146,6 +26151,27 @@ const nnLabReadingRoutes={
   "densenet/transition":{root:"densenet-transition",question:"通道和高宽，分别在哪一步变小？",model:"4×4×4 → 1×1 混合通道 → 2×2 平均池化 → 2×2×2。",watch:"前向跟一个窗口看数值。反向从一格的梯度 1 开始，看它怎样分成四个 ¼，再按权重传回输入通道。",next:"去手写 DenseNet",to:"#densenet/coding"},
   "cnn/stack":{root:"cnn-stack",question:"卷积层叠起来，特征图最后怎样变成分类结果？",model:"卷积与下采样 → 多层特征图 → 分类头。",watch:"先在主线里看高宽、通道和感受野怎样变化，再对照 Flatten 与全局平均池化。下方专题不必按顺序全看。",next:"去读一遍 LeNet-5",to:"#cnn/lenet"}
 };
+// Each route has one observation target, then a short self-check and optional papers/labs.
+Object.assign(nnLabReadingRoutes,{
+ "cnn/padding":{root:"cnn-padding",question:"卷积到了图像边缘，窗口该读哪里？",model:"4×5 输入 → 边缘填充 → 2×2 或 3×3 滑窗，步幅固定为 1。",watch:"先用 2×2 核点「看右下角」；在 SAME 和四边各补一格间切换。盯住斜纹补零和输出形状。",check:"这两种填充为什么不是一回事？",answer:"输入 4×5 用 2×2 核时，SAME 只需要每个方向总共补一格，输出还是 4×5；四边各补一格，输出会变成 5×6。",next:"看窗口叠起来能读多远",to:"#cnn/stack"},
+ "cnn/groups":{root:"cnn-group",question:"分组后，改一个通道会影响谁？",model:"固定一个像素：4 个输入通道 → 1×1 权重连接图 → 4 个输出通道。",watch:"固定 X₁ 和变化量 +2，只切换 1、2、4 组。盯着输出的 Δ，不要把「未连接」当成「连着但权重为 0」。",check:"当 groups=2 时，改 X₁ 会影响几个输出？",answer:"只连接同组的 Y₁ 和 Y₂；Y₃ 和 Y₄ 没有到 X₁ 的连接。权重数也从 16 变成 8（不算偏置）。",next:"去 LeNet 看不规则的通道接线",to:"#cnn/lenet"},
+ "cnn/lenet":{root:"cnn-lenet",question:"一张 32×32 图怎么走到十个类别？",model:"输入 → C1/S2 → C3/S4 → C5 → F6 → 10 个类别。",watch:"先完整播放一次前向，盯住高宽与通道数；再打开五轮训练，固定样本，对比正常训练和冻结 C1。",check:"把输入从 32 改到 36，为什么 C5 不再只有一格？",answer:"输入 32 时，C5 的 5×5 核正好盖住 S4 的 5×5；输入 36 时，S4 是 6×6，同一个核可以滑出 2×2。",next:"看另一种组织方式：四路并行",to:"#cnn/inception",required:["le2-detail"]},
+ "cnn/inception":{root:"cnn-inception",question:"同一张特征图走四条路，最后怎么合起来？",model:"同一输入 → 1×1、3×3、5×5、池化四路 → 沿通道拼接。",watch:"先跟一个输入格分到四路；在论文规格对照中切换 1×1 降维，只比较计算规模，不把相同形状当成相同数值。",check:"四路拼接后，为什么高和宽不变？",answer:"四路用步幅和填充对齐了空间尺寸，拼接只增加通道。反向时，输出梯度按同样的通道切片分回各路。",next:"去手写卷积网络",to:"#cnn/coding",required:["in-back-detail","ia-detail"]}
+});
+const nnChapterTopics={
+ "cnn/padding":[
+  ["pad-edges","边界和窗口","先弄清填进了什么、窗口读了哪里，再检查梯度怎样回到原图。",["wf","cm","cg","sa","padj","pdc","pz"]],
+  ["pad-sampling","坐标和插值","比较整数格、亚像素坐标和可学习偏移，不和边界填充混为一谈。",["gdc","afp","roi","df"]],
+  ["pad-context","可见范围和位置","对照可见区域、位置线索，以及训练数据怎样改变预测。",["pb","rc","cc","st","pm"]],
+  ["pad-other","不同维度的窗口","空间核能否拆开，以及加入时间轴会发生什么。",["srk","d3"]]],
+ "cnn/lenet":[
+  ["lenet-s2-group","S2：池化也可以学参数","用同一张图先看前向，再看系数和偏置五轮怎么变。",["ls","lse"]],
+  ["lenet-c3-group","C3：哪些通道真的接线","先追一个输入到输出的路径，再检查未连接和权重为零的区别。",["lc3","cm"]],
+  ["lenet-head-group","C5 和输出：从格子到类别","区别滑窗、原型距离，以及训练后特征怎样靠近原型。",["lc5","lr","lre"]]],
+ "cnn/inception":[
+  ["in-order-group","分支内部：投影、池化和方向","先固定输入，比较顺序或投影怎样改变保留的信息。",["in-order","ipd"]],
+  ["in-aux-group","训练专用：辅助头","先区分主损失与辅助损失，再看加上辅助项的五轮对照。",["in-aux","in-aux-epochs"]]]
+};
 const nnStackTopics=[
  ["cnn-blocks","卷积骨干与通道连接","换一种卷积块，会改变通道间的信息流还是计算量？",["cxb","mv3","ghost","fire","dwr","cbam"]],
  ["cnn-spatial","空间尺度与特征融合","缩放、上采样与跨层跳接，会保留哪些位置信息？",["blurdown","subphase","spp","gmp","fpn","aspp","usg","fb","erw"]],
@@ -26177,7 +26203,21 @@ function mountNNLabReadingRoute(key){
   left.append(nnLabText("span","先看主线","micro"),nnLabText("h2",spec.question));
   right.append(nnLabText("p","结构："+spec.model),nnLabText("p","看点："+spec.watch));
   const next=nnLabText("a",spec.next+" →");next.href=spec.to;right.append(next);guide.append(left,right);
-  root.prepend(guide);
+  const lead=root.firstElementChild;
+  if(lead?.classList.contains("stack-lens"))lead.after(guide);
+  else if(lead?.matches("nav"))lead.after(guide);
+  else root.prepend(guide);
+  if(spec.check){
+    const check=document.createElement("details");check.className="nn-guide-check";
+    check.append(nnLabText("summary","自测："+spec.check),nnLabText("p",spec.answer));
+    right.insertBefore(check,next);
+  }
+  if(spec.required){
+    const main=nnLabText("h2","主线下一步","nn-guide-hub-title nn-guide-step");
+    const cards=spec.required.map(id=>root.querySelector("#"+id)).filter(Boolean);
+    if(cards.length)cards[0].before(main);
+    cards.forEach((card,i)=>{card.querySelector("summary")?.prepend(nnLabText("span",String(i+2).padStart(2,"0")+" · ","nn-guide-step-number"));});
+  }
   const lens=root.querySelector(":scope > .mlp-lenses");
   if(lens&&spec.core){
     const [detail,epochs]=spec.core.map(E);
@@ -26209,13 +26249,14 @@ function mountNNLabReadingRoute(key){
     const [name,note,ids]=inline,cards=ids.map(E).filter(Boolean);
     if(cards.length){const fold=nnLabFold(name,note);cards[0].before(fold);fold.append(...cards);}
   }
-  if(key==="cnn/stack"&&E("lens-stack")?.getAttribute("aria-pressed")==="true"){
-    const cards=Array.from(root.querySelectorAll(":scope > details.stack-code"));
+  const topics=nnChapterTopics[key]??(key==="cnn/stack"&&E("lens-stack")?.getAttribute("aria-pressed")==="true"?nnStackTopics:null);
+  if(topics){
+    const cards=Array.from(root.querySelectorAll(":scope > details.stack-code")).filter(card=>!spec.required?.includes(card.id));
     if(!cards.length)return;
     const hub=document.createElement("section");hub.className="nn-guide-hub";
     hub.append(nnLabText("h2","专题实验","nn-guide-hub-title"),nnLabText("p","下面是补充，不是后续必修。先选要弄懂的问题，每个专题内按概念顺序排列。","nn-guide-topic-note"));
     root.append(hub);
-    const groups=nnStackTopics.map(([id,title,note,ids])=>{
+    const groups=topics.map(([id,title,note,ids])=>{
       const group=nnLabFold(title,note);group.id=id;
       const set=ids.map(id=>cards.find(c=>c.id===id+"-detail")).filter(Boolean);
       group.querySelector("summary").append(nnLabText("small",set.length+" 项"));
@@ -26237,7 +26278,8 @@ function mountNNLabIndex(routeKey){
   for(const q of items){
     const li=document.createElement("li"),link=document.createElement("a"),kind=document.createElement("small");
     link.href=nnLabPath(q);link.textContent=q.title;kind.textContent=q.kind;link.append(kind);li.append(link);
-    const groupTitle=routeKey==="cnn/stack"?(nnStackTopics.find(x=>x[3].some(id=>id+"-detail"===q.id))?.[1]??"采样、分类头及其它专题"):"";
+    const topics=routeKey==="cnn/stack"?nnStackTopics:nnChapterTopics[routeKey];
+    const groupTitle=topics?(nnLabReadingRoutes[routeKey]?.required?.includes(q.id)?"主线":topics.find(x=>x[3].includes(q.id.replace(/-detail$/,"")))?.[1]??"其他实验"):"";
     if(groupTitle&&!groups.has(groupTitle)){
       const section=document.createElement("section"),inner=document.createElement("ul");inner.className="lab-index-list";
       section.className="nn-index-topic";section.append(nnLabText("h3",groupTitle),inner);groups.set(groupTitle,{section,inner});
