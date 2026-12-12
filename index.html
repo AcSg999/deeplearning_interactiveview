@@ -1155,6 +1155,17 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 @media(max-width:670px){.hint-compare{grid-template-columns:repeat(2,minmax(0,1fr))}.hint-compare button{justify-self:start}}
 #cnn-lab [hidden]{display:none!important}
 .conv-epoch-body{grid-template-columns:minmax(0,1.1fr) minmax(245px,1fr)}
+.epoch-gradient{border-top:1px dashed var(--line);margin-top:3px;padding-top:6px}
+.epoch-gradient b{font-size:.76rem}
+.epoch-gradient svg{width:100%;display:block;max-height:128px}
+.epoch-gradient .eg-tile{fill:var(--paper);stroke:var(--line)}
+.epoch-gradient .eg-dest{fill:var(--wash);stroke:var(--accent)}
+.epoch-gradient .eg-path{stroke:var(--line);stroke-dasharray:3 3;fill:none}
+.epoch-gradient text{fill:var(--ink);text-anchor:middle;font:11px var(--mono)}
+.epoch-gradient .eg-dest-text{fill:var(--accent)}
+.epoch-gradient .eg-packet rect{fill:var(--accent)}
+.epoch-gradient .eg-packet text{fill:var(--surface)}
+.epoch-gradient p{font-size:.72rem;color:var(--muted);margin:3px 0;min-height:2.5em;line-height:1.35}
 #conv-epoch-kernel{max-width:290px}
 #conv-epoch-kernel button{padding:2px;font-size:.72rem}
 #conv-epoch-cell{min-height:1.7em}
@@ -17929,7 +17940,7 @@ function setupConvEpochs(wrap){
     '<section id="conv-epoch-panel" class="sim-card epoch-panel" hidden aria-label="CNN 五轮训练">'+
     '<div class="epoch-title"><div><span class="micro">训练实验 / CONV2D</span><h3>同一个核如何从两张图学习？</h3></div><span id="conv-epoch-badge" class="phase-tag"></span></div>'+
     '<p class="epoch-intro">每轮依次看 A、B 两张 5×5 图。一个 3×3 卷积核在每张图的九个窗口间共享。每图计算梯度后做一次 SGD，轮末只评估。</p>'+
-    '<div class="epoch-body conv-epoch-body"><figure><figcaption>训练集平均损失 · 轮末评估</figcaption><div id="conv-epoch-chart"></div></figure>'+
+    '<div class="epoch-body conv-epoch-body"><figure><figcaption>训练集平均损失 · 轮末评估</figcaption><div id="conv-epoch-chart"></div><div class="epoch-gradient"><b>从 9 个输出位置，汇入 1 个共享权重</b><svg id="conv-epoch-flow" viewBox="0 0 394 120" role="img" aria-label="共享权重的梯度来源"></svg><p id="conv-epoch-flow-note"></p></div></figure>'+
     '<div class="epoch-readout"><p class="micro" id="conv-epoch-counter"></p><strong id="conv-epoch-action"></strong><p id="conv-epoch-explain"></p>'+
     '<div id="conv-epoch-kernel" class="conv-grid" style="--n:3" role="group" aria-label="选择要跟踪的核权重"></div><select hidden aria-hidden="true" id="conv-epoch-choice"><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option></select>'+
     '<p id="conv-epoch-cell"></p></div></div>'+
@@ -17939,8 +17950,54 @@ function setupConvEpochs(wrap){
   const kernel=E("conv-epoch-kernel");
   kernel.innerHTML=Array.from({length:9},(_,i)=>'<button type="button" data-epoch-weight="'+i+'" class="conv-cell"></button>').join("");
   let at=0,k=4,timeline;
-  const d=n=>n.toFixed(5);
-  function paint(i){
+  const d=n=>n.toFixed(5),flow=E("conv-epoch-flow");
+  const flowPoints=cnnRange.map(j=>[39+68*(j%3),29+32*Math.floor(j/3)]);
+  const target=[317,60],motion=matchMedia("(prefers-reduced-motion: reduce)");
+  flow.innerHTML=flowPoints.map(([x,y])=>`<path class="eg-path" d="M${x+30} ${y} L250 60 H265"/>`).join("")+
+    flowPoints.map(([x,y],j)=>`<g><rect class="eg-tile" x="${x-28}" y="${y-12}" width="56" height="24" rx="4"/><text data-eg-term="${j}" x="${x}" y="${y+4}"></text><title data-eg-detail="${j}"></title></g>`).join("")+
+    '<rect class="eg-dest" x="265" y="37" width="104" height="46" rx="5"/><text class="eg-dest-text" id="eg-label" x="317" y="54"></text><text id="eg-sum" x="317" y="71"></text>'+
+    cnnRange.map(j=>`<g class="eg-packet" data-eg-packet="${j}" aria-hidden="true" visibility="hidden"><rect x="-28" y="-10" width="56" height="20" rx="4"/><text y="4"></text></g>`).join("");
+  const terms=[...flow.querySelectorAll("[data-eg-term]")],details=[...flow.querySelectorAll("[data-eg-detail]")],packets=[...flow.querySelectorAll("[data-eg-packet]")];
+  let frame=0,settle=()=>{};
+  function paintFlow(f,animate){
+    cancelAnimationFrame(frame);
+    const [r,c]=cnnCoord(k),isStep=f.phase==="step",values=f.trace?.contributions[k];
+    const caption=E("conv-epoch-flow-note");
+    E("eg-label").textContent=values?"∂L/∂w["+r+","+c+"]":"w["+r+","+c+"]";
+    terms.forEach((n,j)=>{
+      n.textContent=values?d(values[j]):"·";
+      const [rr,cc]=cnnCoord(j);
+      details[j].textContent=values?`输出 [${rr},${cc}]：输入 ${d(f.trace.tiles[j][k].value)} × 局部梯度 ${d(f.trace.dz[j])} = ${d(values[j])}`:"本帧只评估";
+      packets[j].lastElementChild.textContent=values?d(values[j]):"";
+    });
+    settle=()=>{cancelAnimationFrame(frame);packets.forEach(n=>n.setAttribute("visibility","hidden"));
+      E("eg-sum").textContent=d(values?f.trace.grad[k]:f.weights[k]);};
+    settle();
+    caption.textContent=!values?"轮末只读当前核，不重新合计梯度。":isStep?
+      `把同一个和用于更新：${d(f.prior[k])} − 0.15 × (${d(f.trace.grad[k])}) → ${d(f.weights[k])}。`:
+      "左边每格是对应输入值 × 该输出的局部梯度。正负贡献会相抵。";
+    flow.setAttribute("aria-label",values?`图 ${f.sample.id} 的九项梯度贡献，合计 ${d(f.trace.grad[k])}`:"评估帧不更新权重");
+    if(!animate||motion.matches||f.phase!=="gradient"||!values)return;
+    let start=null;
+    E("eg-sum").textContent=d(0);
+    function tick(now){
+      if(!flow.isConnected||flow.closest("[hidden]")||motion.matches){settle();return;}
+      if(start===null)start=now;
+      let sum=0,count=0;
+      packets.forEach((n,j)=>{
+        const t=(now-start-j*32)/240;
+        n.setAttribute("visibility",t>=0&&t<1?"visible":"hidden");
+        if(t>=1){sum+=values[j];count++;return;}
+        if(t<0)return;
+        const e=t*t*(3-2*t),[x,y]=flowPoints[j];
+        n.setAttribute("transform",`translate(${x+(target[0]-x)*e} ${y+(target[1]-y)*e})`);
+      });
+      E("eg-sum").textContent=d(sum);
+      if(count<9)frame=requestAnimationFrame(tick);
+    }
+    frame=requestAnimationFrame(tick);
+  }
+  function paint(i,animate=false){
     at=i;
     const f=trace[i],phase=f.phase,isEval=phase==="eval",isStep=phase==="step";
     E("conv-epoch-badge").textContent=i===0?"训练前":"EPOCH "+f.epoch+" / 5";
@@ -17959,6 +18016,7 @@ function setupConvEpochs(wrap){
       b.setAttribute("aria-pressed",String(k===j));
       b.textContent=d(f.weights[j]);
     });
+    paintFlow(f,animate);
     const xy=points.map((v,j)=>[45+62*j,113-83*v.mean/scale]);
     const seen=xy.slice(0,1+Math.floor(i/5));
     E("conv-epoch-chart").innerHTML='<svg viewBox="0 0 394 141" role="img" aria-label="横轴为 epoch，纵轴为平均损失"><line x1="45" y1="113" x2="355" y2="113"/><line x1="45" y1="30" x2="45" y2="113"/><text x="2" y="32">'+d(scale)+'</text><text x="30" y="116">0</text>'+
@@ -17967,7 +18025,7 @@ function setupConvEpochs(wrap){
       seen.map(([x,y],j)=>'<circle cx="'+x+'" cy="'+y+'" r="3.6"><title>'+d(points[j].mean)+'</title></circle>').join("")+'</svg>';
   }
   timeline=connectTimeline({prefix:"conv-epoch",playId:"conv-epoch-play",prevId:"conv-epoch-prev",nextId:"conv-epoch-next",
-    position:()=>at,end:()=>trace.length-1,render:paint,interval:650,label:i=>{
+    position:()=>at,end:()=>trace.length-1,render:paint,advance:i=>paint(i,true),onPause:()=>settle(),interval:650,label:i=>{
       const f=trace[i];return f.epoch?"第 "+f.epoch+" 轮，"+(f.phase==="eval"?"轮末评估":f.sample.id+(f.phase==="step"?" 更新":" 求梯度")):"训练前";
     }});
   const position=E("conv-epoch-choice");position.value=String(k);
