@@ -14138,6 +14138,136 @@ print(ya, aligned, aligned - ya)`;
  configure();
 }
 
+// A Fire block with native PyTorch cross-correlation conventions and no bias.
+function traceFire(width=1,cell=4,branch=1){
+ const grid=(n,f)=>Array.from({length:n},(_,i)=>f(i));
+ const x=grid(4,c=>grid(9,i=>((1+i*5+c*7)%17-6)/4));
+ const ws=grid(width,s=>grid(4,c=>((s*3+c*5+5)%9-3)/4));
+ const weights=[1,3].map(k=>grid(2,o=>grid(width,s=>grid(k*k,j=>((o*3+s*5+j*2+4)%9-3)/8))));
+ const raw=ws.map(w=>grid(9,i=>w.reduce((v,a,c)=>v+a*x[c][i],0)));
+ const z=raw.map(row=>row.map(a=>Math.max(0,a)));
+ const src=(i,k,j)=>{const y=Math.floor(i/3)+Math.floor(j/k)-(k>>1),u=i%3+j%k-(k>>1);return y>=0&&y<3&&u>=0&&u<3?3*y+u:-1;};
+ const rawOut=weights.map((ww,b)=>ww.map(row=>grid(9,i=>row.reduce((v,w,s)=>v+w.reduce((a,e,j)=>{const t=src(i,b?3:1,j);return a+(t<0?0:e*z[s][t]);},0),0))));
+ const y=rawOut.flat().map(row=>row.map(a=>Math.max(0,a)));
+ const dz=grid(width,()=>grid(9,()=>0)),k=branch?3:1,gate=rawOut[branch][0][cell]>0?1:0;
+ weights[branch][0].forEach((w,s)=>w.forEach((a,j)=>{const i=src(cell,k,j);if(i>=0)dz[s][i]+=gate*a;}));
+ const dx=x.map((_,c)=>grid(9,i=>dz.reduce((a,row,s)=>a+(raw[s][i]>0?row[i]*ws[s][c]:0),0)));
+ return {width,cell,branch,x,ws,weights,raw,z,rawOut,y,dz,dx,gate,taps:grid(k*k,j=>src(cell,k,j)),fire:24*width,direct:80};
+}
+globalThis.NNlabFire=traceFire;
+function setupFireModule(){
+ const host=E("fire-player"),fold=E("fire-detail");if(!host||!fold)return;
+ fold.style.scrollMarginTop="64px";
+ host.innerHTML=`<header class="stack-head"><div><span class="micro">SQUEEZENET / FIRE MODULE</span><h3>先减少通道，再让两种卷积扩张</h3></div><span class="phase-tag" id="fire-phase"></span></header>
+ <div class="epoch-control"><label>压缩通道 <select id="fire-width"><option value="1">4 → 1</option><option value="2">4 → 2</option><option value="4">4 → 4（不压缩）</option></select></label>
+ <label>输出位置 <select id="fire-cell"><option value="4">中心</option><option value="0">左上角（补零）</option><option value="8">右下角（补零）</option></select></label>
+ <label>追踪哪一支 <select id="fire-branch"><option value="1">3×3 邻域</option><option value="0">1×1 同一格</option></select></label></div>
+ <svg id="fire-board" viewBox="0 0 900 350" role="img" aria-labelledby="fire-title fire-desc" style="display:block;width:100%;max-width:920px;margin:8px auto;border:1px solid var(--line);border-radius:6px"><title id="fire-title">Fire 通道压缩、空间分支、拼接及梯度回流</title><desc id="fire-desc"></desc><g id="fire-art"></g><g id="fire-motion" aria-hidden="true"></g></svg>
+ <div class="stack-transport"><button id="fire-prev">上一步</button><button class="primary" id="fire-play">连续播放</button><button id="fire-next">下一步</button><label for="fire-seek">进度</label><input id="fire-seek" type="range" min="0" max="5" step=".001" value="0"></div>
+ <p class="epoch-note" id="fire-note"></p><details class="stack-code"><summary>PyTorch 结构示例 · 两支分开卷积，再沿通道拼接</summary><pre><code id="fire-code"></code></pre></details>
+ <p class="epoch-note">教学权重，保留三处 ReLU，省略 bias；对照是相同输出通道布局、从原输入直接扩张的两支，不是等价模型。压窄可能丢失特征；参数少不等于延迟一定低。<a href="https://arxiv.org/abs/1602.07360">SqueezeNet 原论文</a> · <a href="https://github.com/pytorch/vision/blob/main/torchvision/models/squeezenet.py">TorchVision Fire 实现</a>。</p>`;
+ const $=k=>E("fire-"+k),ink="#30291f",line="#cdbfae",cream="#fffaf1",red="#994b39",blue="#2e5e7d",gold="#846638",muted="#685d50";
+ const T=(x,y,t,size=13,color=ink,props="")=>`<text x="${x}" y="${y}" text-anchor="middle" font-size="${size}" fill="${color}" ${props}>${t}</text>`;
+ const R=(x,y,w,h,fill=cream,stroke=line,rad=3)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}" stroke="${stroke}" rx="${rad}"/>`;
+ const L=(x,y,u,v,c=line)=>`<line x1="${x}" y1="${y}" x2="${u}" y2="${v}" stroke="${c}" stroke-dasharray="3 3"/>`;
+ const fmt=x=>Math.abs(x)<1e-10?"0":(+x.toFixed(2)).toString().replace("-","−");
+ const weight=(u)=>{u=Math.min(1,Math.max(0,u));return u*u*(3-2*u);};
+ const nodes=Array.from({length:40},(_,i)=>{
+  $("motion").insertAdjacentHTML("beforeend",`<g data-fire="${i}" visibility="hidden"><rect x="-15" y="-8" width="30" height="16" rx="3"/><text y="4" fill="white" text-anchor="middle" font-size="9" font-weight="700"></text></g>`);
+  return $("motion").lastElementChild;
+ });
+ function move(id,A,B,u,label,color,bend=0){
+  const t=weight(u),n=nodes[id];
+  n.setAttribute("transform",`translate(${(A[0]+(B[0]-A[0])*t).toFixed(2)} ${(A[1]+(B[1]-A[1])*t+bend*Math.sin(Math.PI*t)).toFixed(2)})`);
+  n.setAttribute("visibility",u>0&&u<1?"visible":"hidden");
+  n.firstElementChild.setAttribute("fill",color);n.lastElementChild.textContent=label;
+ }
+ let q,p=0,frame=0,start=0,at=0,memo="";
+ const reduced=matchMedia("(prefers-reduced-motion: reduce)");
+ function draw(v){
+  p=v;$("seek").value=v;
+  const a=[53,115,177,239],z=q.width===1?[419]:q.width===2?[382,454]:[310,382,454,526];
+  const xY=102,zY=143,outY=260,C=19;
+  const pt=(x,y,i)=>[x+C*(i%3-1),y+C*(Math.floor(i/3)-1)];
+  const c=q.branch?red:blue;
+  function map(x,y,data,select,color,reveal=true){
+   return data.map((d,i)=>{const [u,w]=pt(x,y,i),s=select.includes(i);
+    return R(u-9.5,w-9.5,C,C,s?(color===red?"#f1dbd1":color===blue?"#dbe8f0":"#f0e3c8"):cream,s?color:line,1)+T(u,w+3,reveal?fmt(d):"·",8,s?color:muted);
+   }).join("");
+  }
+  let g=R(0,0,900,350,"#f9f1e6",line,0)+R(15,20,563,311,"#fcf7ef")+R(592,20,292,311,"#fcf7ef");
+  g+=T(295,41,"01   压缩：同一格的 4 个通道合到一处",14,ink,'font-weight="700"')
+    +T(738,41,"02   扩张：并行卷积，再拼接",14,ink,'font-weight="700"')
+    +T(290,310,`只算卷积核：24 × ${q.width} = ${q.fire}   /   直接扩张：80`,13,q.fire<q.direct?gold:red,'font-weight="700"')
+    +T(290,327,"4s + 2s + (3×3)·2s；不计 bias",10,muted)
+    +T(738,320,"输出始终是 4 × 3 × 3",11,muted);
+  g+=T(146,67,"输入 X  ·  4 × 3 × 3",11,muted)+T(419,95,`Squeeze + ReLU  ·  ${q.width} × 3 × 3`,11,gold);
+  q.x.forEach((row,i)=>{g+=map(a[i],xY,v>4.9?q.dx[i]:row,v>4.9?q.dx[i].flatMap((k,j)=>k!==0?[j]:[]):[q.cell],c);});
+  q.z.forEach((row,i)=>{g+=map(z[i],zY,v>4.9?q.dz[i]:row,v>=1?q.taps.filter(t=>t>=0):[q.cell],c,v>=.9);});
+  g+=T(660,69,"1×1",12,blue,'font-weight="700"')+T(803,69,"3×3",12,red,'font-weight="700"');
+  g+=L(628,123,628,184,blue)+L(804,123,804,184,red);
+  const out=[624,698,772,846],extra=[623,697,773,847];
+  q.y.forEach((row,i)=>{
+   const bb=i<2?0:1,tone=bb?red:blue;
+   g+=map(extra[i],104,row,bb===q.branch&&i%2===0?[q.cell]:[],tone,v>=1.97);
+   g+=map(out[i],outY,row,bb===q.branch&&i%2===0?[q.cell]:[],tone,v>=2.96);
+   g+=T(out[i],302,`Y${i+1} · ${bb?"3×3":"1×1"}`,10,tone);
+  });
+  g+=T(738,158,"两支都保持 3 × 3；先按各支计算",11,muted)+T(738,203,"concat(dim=1)：直接排列，不相加",11,muted);
+  g+=T(293,222,v>4.9?"左侧及中间改显示输入 / 压缩层梯度":"追踪一个输出位置；两支各用独立卷积核",11,muted);
+  if(v>=1&&v<2&&q.branch)g+=T(417,188,`有效邻格 ${q.taps.filter(t=>t>=0).length}/9，越界补 0`,10,red);
+  q.x.forEach((row,i)=>move(i,pt(a[i],xY,q.cell),pt(z[0],zY,q.cell),(v-.03-i*.09)/.61,fmt(row[q.cell]),gold,21+i*7));
+  q.taps.forEach((i,j)=>{if(i<0){nodes[4+j].setAttribute("visibility","hidden");return;}
+   move(4+j,pt(z[0],zY,i),pt(extra[q.branch*2],104,q.cell),(v-1.02-j*.051)/.52,fmt(q.z[0][i]),c,18+j*3);
+  });
+  for(let j=q.taps.length;j<9;j++)nodes[4+j].setAttribute("visibility","hidden");
+  q.y.forEach((row,i)=>move(13+i,pt(extra[i],104,q.cell),pt(out[i],outY,q.cell),(v-2.02-i*.075)/.67,fmt(row[q.cell]),i<2?blue:red,i%2?13:-13));
+  move(17,pt(out[q.branch*2],outY,q.cell),pt(extra[q.branch*2],104,q.cell),(v-3.10)/.78,fmt(q.gate),c,15);
+  q.dz[0].forEach((d,i)=>move(18+i,pt(extra[q.branch*2],104,q.cell),pt(z[0],zY,i),(v-4.02-i*.031)/.57,fmt(d),c,d?22:0));
+  q.dx.forEach((row,i)=>move(27+i,pt(z[0],zY,q.cell),pt(a[i],xY,q.cell),(v-4.38-i*.03)/.40,fmt(row[q.cell]),gold,27+i*5));
+  $("art").innerHTML=g;
+  const grad=q.dz[0].filter(a=>a!==0).length,states=["压缩通道","分支取样","拼接通道","梯度拆回","梯度返回","比较开销"];
+  const note=v<.98?"同位置的四个输入值进入 squeeze；1×1 在通道间混合，不扩大空间视野。":
+   v<1.98?`追踪 ${q.branch?"3×3":"1×1"} 分支：有 ${q.taps.filter(i=>i>=0).length} 个有效位置。动起来的是第一个压缩通道；算子也会汇总其余压缩通道。`:
+   v<2.98?"上面两个来自 1×1 的通道放在前面，3×3 的两个放在后面。拼接不混合数值。":
+   v<3.98?`只对所选通道和格子设损失 L = Y；未选分支没有梯度。本格 ReLU 门值 = ${q.gate}。`:
+   v<4.95?"梯度经所选卷积核回到 squeeze 图；用当前所选位置示范如何再经 ReLU 和 1×1 权重返回输入通道。":
+   `第一个压缩通道收到 ${grad} 格非零梯度。Fire 为 ${q.fire} 个权重，直接扩张为 80 个。${q.fire<80?"省下 "+(80-q.fire)+" 个，不代表输出等价。":"通道没变窄，额外的 squeeze 反而增加 16 个权重。"}`;
+  if(note!==memo){$("note").textContent=note;$("desc").textContent=note;memo=note;}
+  const state=states[Math.min(5,Math.floor(v+1e-7))];$("phase").textContent=state;$("seek").setAttribute("aria-valuetext",state);
+  $("prev").disabled=v<=0;$("next").disabled=v>=5;
+ }
+ function stop(){cancelAnimationFrame(frame);frame=0;start=0;if(activeTimeline===stop)activeTimeline=null;$("play").textContent=p>=5?"重播":"连续播放";}
+ function seek(v){stop();draw(v);$("play").textContent=v>=5?"重播":"连续播放";}
+ function tick(t){if(!host.isConnected||!fold.open){stop();return;}if(!start)start=t;draw(Math.min(5,at+(t-start)/1330));if(p>=5)stop();else frame=requestAnimationFrame(tick);}
+ $("play").onclick=()=>{if(frame){stop();return;}if(reduced.matches){seek(5);return;}activeTimeline?.();if(p>=5)draw(0);at=p;activeTimeline=stop;$("play").textContent="暂停";frame=requestAnimationFrame(tick);};
+ $("seek").oninput=()=>seek(+$("seek").value);$("prev").onclick=()=>seek(Math.max(0,Math.ceil(p)-1));$("next").onclick=()=>seek(Math.min(5,Math.floor(p)+1));
+ fold.addEventListener("toggle",()=>{if(!fold.open)stop();});
+ function configure(){
+  q=traceFire(+$("width").value,+$("cell").value,+$("branch").value);seek(0);
+  $("code").textContent=`import torch
+import torch.nn as nn
+
+class Fire(nn.Module):
+    def __init__(self, squeeze=${q.width}):
+        super().__init__()
+        self.squeeze = nn.Conv2d(4, squeeze, 1, bias=False)
+        self.expand1 = nn.Conv2d(squeeze, 2, 1, bias=False)
+        self.expand3 = nn.Conv2d(squeeze, 2, 3, padding=1, bias=False)
+
+    def forward(self, x):
+        z = self.squeeze(x).relu()
+        return torch.cat((self.expand1(z).relu(), self.expand3(z).relu()), dim=1)
+
+fire = Fire()
+y = fire(torch.ones(1, 4, 3, 3))
+assert tuple(y.shape) == (1, 4, 3, 3)
+assert sum(p.numel() for p in fire.parameters()) == ${q.fire}`;
+ }
+ for(const n of ["width","cell","branch"])$(n).onchange=configure;
+ configure();
+}
+
 function setupCnnStack(){
   const host=E("cnn-stack");
   host.innerHTML=stackLenses("stack")+'<section class="cnn-stack-sheet" aria-labelledby="stack-title"><header class="stack-head">'+
@@ -14162,6 +14292,7 @@ function setupCnnStack(){
     '<details class="stack-code" id="spp-detail"><summary>整网进阶 · SPP：不同输入，为什么输出同样长？</summary><section class="epoch-panel" id="spp-player"></section></details>'+
     '<details class="stack-code" id="vp-detail"><summary>整网进阶 · ViT 入口：卷积怎样得到图像 Token？</summary><section class="epoch-panel" id="vp-player"></section></details>'+
     '<details class="stack-code" id="vo-detail"><summary>整网进阶 · ViT 位置：Token 换了槽位，注意力会变吗？</summary><section class="epoch-panel" id="vo-player"></section></details>'+
+    '<details class="stack-code" id="fire-detail"><summary>整网进阶 · SqueezeNet：Fire 模块如何省权重？</summary><section class="epoch-panel" id="fire-player"></section></details>'+
     '<details class="stack-code" id="fpn-detail"><summary>结构进阶 · FPN：从粗到细传递的特征金字塔</summary><section class="epoch-panel" id="fpn-player"></section></details>'+
     '<details class="stack-code" id="wnd-detail"><summary>权重实验 · Weight Norm：长度和方向如何分开更新？</summary><section class="epoch-panel" id="wnd-player"></section></details>'+
     '<details class="stack-code" id="glu-detail"><summary>门控实验 · GLU：四通道如何拆成内容与门？</summary><section class="epoch-panel" id="glu-player"></section></details>'+
@@ -14260,6 +14391,7 @@ function setupCnnStack(){
   setupNNGeMPool();
   setupNNFocalGradient();
   setupNNTemp();
+  setupFireModule();
   setupViTOrder();
   setupPatchEmbedding();
   setupSpatialPyramid();
@@ -24572,6 +24704,7 @@ addEventListener("resize",()=>{uiMotion.get("chapter-indicator")?.cancel();chapt
 // Stable IDs are independent of duplicate legacy DOM IDs and display text.
 // Each lab declares only parameters that can be restored without executing code.
 const nnExperiments=[
+ {key:"fire",route:"cnn/stack",root:"cnn-stack",id:"fire-detail",seek:"fire-seek",opts:{width:"fire-width",cell:"fire-cell",branch:"fire-branch"},kind:"整网结构",title:"SqueezeNet：Fire 模块的压缩与分支",tags:"SqueezeNet Fire squeeze expand 低秩 1×1 3×3 参数 梯度"},
  {key:"vit-order",route:"cnn/stack",root:"cnn-stack",id:"vo-detail",seek:"vo-seek",opts:{mode:"vo-mode",plan:"vo-plan",query:"vo-query"},kind:"整网结构",title:"ViT：位置向量与 Token 置换",tags:"ViT position embedding attention 位置向量 token 置换等变 self attention"},
  {key:"vit-patch",route:"cnn/stack",root:"cnn-stack",id:"vp-detail",seek:"vp-seek",opts:{patch:"vp-patch",feature:"vp-feature",delta:"vp-delta"},kind:"整网结构",title:"ViT：卷积与切块投影得到同一批 Token",tags:"ViT Patch Embedding 图像切块 token unfold linear Conv2d 共享权重"},
  {key:"spp-bins",route:"cnn/stack",root:"cnn-stack",id:"spp-detail",seek:"spp-seek",opts:{size:"spp-size",peak:"spp-peak",loss:"spp-loss"},kind:"整网结构",title:"SPP：不同输入大小也能接同一个分类头",tags:"spatial pyramid pooling 空间金字塔 池化 最大 梯度 分类头 adaptive"},
