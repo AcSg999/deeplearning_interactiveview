@@ -26170,6 +26170,8 @@ const nnLabReadingRoutes={
 };
 // Each route has one observation target, then a short self-check and optional papers/labs.
 Object.assign(nnLabReadingRoutes,{
+ "densenet/growth":{root:"densenet-growth",question:"旧通道不被覆盖，为什么还能影响新通道？",model:"两张 3×3 特征图 → 两次各追加一张 → [A, B, x₁, x₂]。高宽保持 3×3。",watch:"播放前向并追踪一格，再把 A 置零。对照 A 自己的位置与新通道的数值。切到反向，看同一个旧通道怎样收到多路梯度。",check:"拼接后 A 和 B 仍各在一列，下一层是否只能各读各的？",answer:"不是。拼接本身不混值，后续卷积可以给多个通道赋非零权重并求和。分开存储，不等于分开计算。",next:"看 DenseNet-B 的 1×1 改了哪条路",to:"#densenet/bottleneck"},
+ "densenet/bottleneck":{root:"densenet-bottleneck",question:"4k 瓶颈为什么不覆盖已保留的特征？",model:"旧通道原样旁路；计算支路 C → 4k（1×1）→ k（3×3）；最后拼成 C+k。",watch:"拖层号，对照两路乘加量，再把旧通道 C1 中心格加 1。沿上面的旁路看原值，沿下面的支路看新特征。",check:"如果 C 比 4k 小，这个 1×1 一定会省算吗？",answer:"不一定。它先扩通道且自身也要算。此例 k=12：C=24 时是 6336 对 2592 次乘加/输出位置；C=120 时是 10944 对 12960，瓶颈才更省。",next:"进入数值实验，看共享特征的梯度与训练",to:"#densenet/lab"},
  "rnn/start":{root:"rnn-demo",question:"同一时间位置，为什么能读到左右两边？",model:"三个时间位置 → 正向和反向各扫一遍 → 对齐同一时间位拼接 → 预测与损失。",watch:"先用「拆解一次计算」盯住中间位置，再看五轮训练：每条序列重置状态，同一组权重则跨样本、跨轮保留。",check:"从右往左扫，就是在反向传播吗？",answer:"不是。这是双向 RNN 的第二条前向计算路径。只有得到损失以后，梯度才沿两条依赖路径各自回传。",next:"去看金字塔如何把 8 个位置变成 2 个",to:"#rnn/pyramid",core:["rnn-lens-step","rnn-lens-epochs"],series:[
   ["时间方向与边界","先分清哪些位置可见，再看输出从哪一端读。","rnn-lens-future rnn-lens-endpoints rnn-lens-causal"],
   ["记忆门和梯度","看状态怎么保留，再判断梯度在哪边被截断或放大。","rnn-lens-lstm rnn-lens-gru rnn-lens-gorder rnn-lens-clip rnn-lens-truncate"],
