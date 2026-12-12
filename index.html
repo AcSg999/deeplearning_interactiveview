@@ -1664,6 +1664,15 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .stack-map-stage{position:relative}#stack-packets{position:absolute;inset:0;pointer-events:none}
 #stack-packets i{position:absolute;left:-4px;top:-4px;width:8px;height:8px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 1px var(--surface);opacity:0}
 #stack-packets i.negative{background:var(--violet)}
+#stack-forward-flow{position:absolute;inset:0;pointer-events:none}
+#stack-forward-flow b{position:absolute;left:0;top:0;width:8px;height:8px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 1px var(--surface)}
+#stack-forward-flow b[data-sign="-1"]{background:var(--violet)}
+#stack-forward-flow b[data-sign="0"]{background:var(--muted)}
+#stack-forward-flow output{position:absolute;left:0;top:0;padding:2px 4px;border-radius:3px;background:var(--surface);color:var(--ink);border:1px solid var(--accent);font:700 .71rem var(--mono);white-space:nowrap}
+.stack-window{stroke:var(--accent);fill:none;stroke-width:1.5;stroke-dasharray:2 1}
+.stack-result-gap{fill:var(--surface);opacity:.91}
+#stack-formula{font:600 .76rem var(--mono);color:var(--muted);overflow-wrap:anywhere}
+#stack-forward-flow [hidden]{display:none}
 #torch-accum{margin:12px 0 18px;scroll-margin-top:73px}
 #torch-accum h2{margin:4px 0}#ta-epoch{font:700 .78rem var(--mono);color:var(--accent)}
 #ta-stage{display:block;width:100%;max-height:280px;border:1px solid var(--line);border-radius:7px;background:var(--wash)}
@@ -9701,6 +9710,27 @@ function stackRun(poolStride=2){
   });
 }
 globalThis.NNlabStackRun=stackRun;
+function stackForwardTerms(stages,l,c,y,x,stride){
+  const v=stages[l].values[c]?.[y]?.[x];
+  if(l<1||l>3||v===undefined)throw RangeError("stack forward cell");
+  const before=stages[l-1].values,terms=[];
+  let winner=-1;
+  if(l===2){
+    for(let a=0;a<2;a++)for(let b=0;b<2;b++){
+      const r=y*stride+a,j=x*stride+b,value=before[c][r][j];
+      if(winner<0||value>terms[winner].value)winner=terms.length;
+      terms.push({c,r,j,value,term:value});
+    }
+  }else{
+    const weights=stackKernel(l===1?2:3,l===1?1:2,l===1?1:2)[c];
+    weights.forEach((grid,k)=>grid.forEach((rw,i)=>rw.forEach((w,j)=>{
+      const value=before[k][y+i][x+j];terms.push({c:k,r:y+i,j:x+j,value,w,term:value*w});
+    })));
+  }
+  const sums=before.map((_,k)=>terms.filter(t=>t.c===k).reduce((p,q)=>p+q.term,0));
+  return {terms,sums,winner,raw:winner<0?sums.reduce((p,q)=>p+q,0):terms[winner].value,v};
+}
+globalThis.NNlabStackForwardTerms=(stride,layer,c,r,x)=>stackForwardTerms(stackRun(stride),layer,c,r,x,stride);
 // Reverse one selected scalar, retaining signed values and the actual paths.
 function stackBackward(stride,c,r,x){
   const stages=stackRun(stride),last=stages[3];
@@ -15524,9 +15554,9 @@ function setupCnnStack(){
     '<div><span class="micro">空间实验 / FEATURE FLOW</span><h2 id="stack-title">从一个窗口，到三层特征</h2></div>'+
     '<label>池化步幅 <select id="stack-stride"><option value="2">2 · 减小特征图</option><option value="1">1 · 窗口重叠</option></select></label></header>'+
     '<div class="controls stack-direction" aria-label="查看方向"><button id="stack-fwd" aria-pressed="true">前向特征</button><button id="stack-rev" aria-pressed="false">反向追踪一个输出</button><label id="stack-middle-label" hidden>中间显示 <select id="stack-middle"><option value="0">通道 1</option><option value="1">通道 2</option></select></label></div>'+
-    '<p class="stack-note" id="stack-intro">播放整段前向。图上同时看输入、两次卷积和池化，再移动选中的输出像素，看它能读到原图的哪一块。</p>'+
-    '<div class="stack-map-stage"><div class="stack-grid" id="stack-grid" aria-label="网络各层"></div><div id="stack-packets" aria-hidden="true"></div></div>'+
-    '<div class="stack-inspect"><div><span class="micro" id="stack-read-label">当前这一层</span><p id="stack-explain"></p></div>'+
+    '<p class="stack-note" id="stack-intro">播放一次，看选中窗口的乘积、最大值和双通道小计怎样填到下一层。拖动进度条可停在两层之间。</p>'+
+    '<div class="stack-map-stage"><div class="stack-grid" id="stack-grid" aria-label="网络各层"></div><div id="stack-packets" aria-hidden="true"></div><div id="stack-forward-flow" aria-hidden="true"></div></div>'+
+    '<div class="stack-inspect"><div><span class="micro" id="stack-read-label">当前这一层</span><p id="stack-explain"></p><div id="stack-formula" hidden></div></div>'+
     '<div><label>输出通道 <select id="stack-channel"></select></label><label>输出行 <input id="stack-row" type="range" min="1" step="1"></label><label>输出列 <input id="stack-col" type="range" min="1" step="1"></label></div></div>'+
     '<div class="stack-transport"><button id="stack-prev">上一步</button><button class="primary" id="stack-play">连续播放</button><button id="stack-next">下一步</button>'+timelineMarkup("stack")+'</div>'+
     '<p class="stack-note">青绿色框是理论感受野：网络结构允许读取的位置。实际影响只可能沿池化选中的位置、激活的 ReLU 和非零权重传播；不是框里的格子都参与同一个输出。</p></section>'+
@@ -15574,16 +15604,20 @@ function setupCnnStack(){
   const size=115;
   function sampleSvg(f,i,focus){
     const w=f.size,d=size/w,layer=reverse?3-at:at,shown=reverse?(i===3?ch:i===0?0:midChannel):(i===at?ch:0);
-    const grid=reverse?back.grad[i][shown]:f.values[shown<f.channels?shown:0];
+    const src=at===2?ch:at===3?midChannel:0;
+    const visibleChannel=!reverse&&at>0&&i===at-1?src:shown;
+    const grid=reverse?back.grad[i][shown]:f.values[visibleChannel<f.channels?visibleChannel:0];
     const max=Math.max(reverse?.00001:1,...grid.flat().map(Math.abs));
     const bound=reverse?trace[3]:focus;
     const inBox=i===0&&(at>0||reverse)
       ? '<rect x="'+(col*bound.jump*d)+'" y="'+(row*bound.jump*d)+'" width="'+(bound.side*d)+'" height="'+(bound.side*d)+'" class="stack-target"/>' : '';
     const target=(reverse?i===3:i===at)?'<rect x="'+(col*d)+'" y="'+(row*d)+'" width="'+d+'" height="'+d+'" class="stack-target"/>' : '';
     const seen=!reverse||i>=layer;
+    const win=!reverse&&at>0&&i===at-1?'<rect class="stack-window" x="'+(col*(at===2?stride:1)*d)+'" y="'+(row*(at===2?stride:1)*d)+'" width="'+((at===2?2:3)*d)+'" height="'+((at===2?2:3)*d)+'"/>':'';
+    const empty=!reverse&&at>0&&i===at?'<rect class="stack-result-gap" x="'+(col*d+.45)+'" y="'+(row*d+.45)+'" width="'+Math.max(1,d-.9)+'" height="'+Math.max(1,d-.9)+'"/>':'';
     return '<svg viewBox="-2 -2 119 119" aria-hidden="true">'+grid.flatMap((r,y)=>r.map((v,x)=>
       '<rect x="'+(x*d)+'" y="'+(y*d)+'" width="'+(d-.45)+'" height="'+(d-.45)+'" class="'+(v<0?(reverse?'stack-back-neg':'stack-neg'):'stack-cell')+
-      '" opacity="'+(seen?.12+.82*Math.abs(v)/max:.09)+'"/>')).join("")+inBox+target+'</svg>';
+      '" opacity="'+(seen?.12+.82*Math.abs(v)/max:.09)+'"/>')).join("")+inBox+win+empty+target+'</svg>';
   }
   function movePackets(i){
     const stage=E("stack-packets"),origin=stage.getBoundingClientRect();stage.replaceChildren();
@@ -15604,6 +15638,39 @@ function setupCnnStack(){
       dot.animate([{transform:at(x,y),opacity:.20},{offset:.2,transform:at(x+(X-x)*.20,y+(Y-y)*.20),opacity:.96},{transform:at(X,Y),opacity:0}],
         {duration:780,easing:"cubic-bezier(.25,.1,.34,1)"}).finished.then(()=>dot.remove(),()=>dot.remove());
     }
+  }
+  const forwardLayer=E("stack-forward-flow"),formula=E("stack-formula");
+  forwardLayer.innerHTML=Array.from({length:9},(_,i)=>'<b data-stack-term="'+i+'" hidden></b>').join("")+'<output hidden></output>';
+  const forwardDots=[...forwardLayer.querySelectorAll("b")], resultDot=forwardLayer.querySelector("output");
+  let forwardTime=0,progress=1,measure=null,measureWidth=0,packet=null;
+  function forwardGeometry(){
+    const base=forwardLayer.getBoundingClientRect(),p=[];
+    for(const b of grids.children){
+      const q=b.querySelector("svg").getBoundingClientRect(),scale=Math.min(q.width,q.height)/119;
+      p.push([(q.left-base.left)+(q.width-119*scale)*.5+2*scale,(q.top-base.top)+(q.height-119*scale)*.5+2*scale,size*scale]);
+    }
+    return p;
+  }
+  function paintPackets(t){
+    for(const n of forwardDots)n.hidden=true;
+    resultDot.hidden=true;
+    if(!packet||reverse||!at)return;
+    const width=forwardLayer.clientWidth;
+    if(!measure||measureWidth!==width){measureWidth=width;measure=forwardGeometry();}
+    const source=measure[at-1],target=measure[at],meta=packet;
+    const tx=target[0]+(col+.5)*target[2]/trace[at].size,ty=target[1]+(row+.5)*target[2]/trace[at].size;
+    const u=Math.max(0,Math.min(1,(t-.13)/.68)),e=u*u*(3-2*u);
+    const surface=grids.children[at].querySelector(".stack-result-gap");
+    surface?.setAttribute("visibility",t<.82?"visible":"hidden");
+    const place=(el,x,y)=>el.style.transform=`translate3d(${x.toFixed(2)}px,${y.toFixed(2)}px,0) translate(-50%,-50%)`;
+    if(t>=.82){resultDot.hidden=false;resultDot.textContent=fmt(meta.v);place(resultDot,tx,ty);return;}
+    if(t<.12||reducedMotion.matches)return;
+    const terms=at===2?[meta.terms[meta.winner]]:meta.terms.filter(q=>q.c===(at===3?midChannel:0));
+    terms.forEach((z,i)=>{
+      const n=forwardDots[i],x=source[0]+(z.j+.5)*source[2]/trace[at-1].size,y=source[1]+(z.r+.5)*source[2]/trace[at-1].size;
+      n.hidden=false;n.dataset.sign=Math.sign(z.term);n.dataset.value=z.term;
+      place(n,x+(tx-x)*e,y+(ty-y)*e+((i%3)-1)*8*Math.sin(Math.PI*e));
+    });
   }
   function paint(i){
     let swapped=at!==i;
@@ -15632,12 +15699,69 @@ function setupCnnStack(){
       "第一层 ReLU 截断不激活的位置，卷积再把剩余贡献加回原图。"];
     E("stack-explain").textContent=reverse?notes[i]+" 所有通道合计 "+total+" 个非零格。":f.hint+" 第 "+(row+1)+" 行、第 "+(col+1)+" 列的值为 "+fmt(f.values[ch][row][col])+
       (at?"；与相邻输出在原图上相隔 "+f.jump+" 格。":"。");
+    packet=(!reverse&&i)?stackForwardTerms(trace,i,ch,row,col,stride):null;measure=null;
+    E("stack-middle-label").hidden=!reverse&&i!==3;
+    formula.hidden=!packet;
+    if(packet){
+      const max=packet.winner>=0;
+      const nums=max?packet.terms.map(t=>fmt(t.value)):[];
+      formula.textContent=max?`max(${nums.join(", ")}) = ${fmt(packet.v)} · 只移动胜出格`:
+        `ReLU(${packet.sums.map(v=>fmt(v)).join(" + ")}) = ${fmt(packet.v)}`+(i===3?` · 图上移动的是通道 ${midChannel+1} 的乘积，结算读两通道。`:" · 点的颜色表示乘积正负。");
+    }
     if(reverse&&swapped)movePackets(i);else E("stack-packets").replaceChildren();
+    paintPackets(progress);
   }
   grids.innerHTML=stackLayers.map((_,i)=>'<button type="button" data-stack-stage="'+i+'"></button>').join("");
   grids.onclick=e=>{const b=e.target.closest("[data-stack-stage]");if(b)timeline.seek(reverse?3-(+b.dataset.stackStage):+b.dataset.stackStage)};
-  timeline=connectTimeline({prefix:"stack",playId:"stack-play",prevId:"stack-prev",nextId:"stack-next",position:()=>at,end:()=>trace.length-1,
-    render:paint,label:i=>stackLayers[reverse?3-i:i].name,interval:1350,onStart:()=>framePlayback(host.querySelector(".cnn-stack-sheet")),onPause:()=>E("stack-packets").replaceChildren()});
+  const seekRange=E("stack-seek"),play=E("stack-play");
+  let raf=0,running=false,from=0,clockOrigin=null;
+  function sync(){
+    const value=reverse?at:forwardTime;
+    seekRange.max=3;seekRange.step=reverse?"1":".01";seekRange.value=value;
+    seekRange.nextElementSibling.textContent=(at+1)+" / 4";
+    seekRange.setAttribute("aria-valuetext","第 "+(at+1)+" 步："+stackLayers[reverse?3-at:at].name);
+    play.textContent=running?"暂停":value>=3?"重播":"连续播放";
+    E("stack-prev").disabled=value<=0;E("stack-next").disabled=value>=3;
+  }
+  function pause(){
+    if(raf)cancelAnimationFrame(raf);
+    raf=0;running=false;clockOrigin=null;
+    if(activeTimeline===pause)activeTimeline=null;
+    sync();
+  }
+  function readTime(t){
+    const r=Math.max(0,Math.min(3,t));
+    if(reverse){paint(Math.round(r));return;}
+    forwardTime=r;
+    const step=Math.ceil(r-1e-7);
+    progress=step===0?1:r-step+1;
+    if(step!==at)paint(step);else paintPackets(progress);
+  }
+  function seek(t){pause();readTime(t);sync();}
+  function tick(ts){
+    if(!seekRange.isConnected||seekRange.closest("[hidden]")){pause();return;}
+    if(clockOrigin===null)clockOrigin=ts;
+    const t=Math.min(3,from+(ts-clockOrigin)/(reverse?1350:1550));
+    if(!reverse)readTime(t);
+    else if(Math.floor(t)!==at)paint(Math.floor(t));
+    if(t>=3){pause();return;}
+    sync();raf=requestAnimationFrame(tick);
+  }
+  timeline={seek,pause,sync};
+  play.onclick=()=>{
+    if(running){pause();if(reverse)E("stack-packets").replaceChildren();return;}
+    activeTimeline?.();
+    if(reducedMotion.matches&&!reverse){seek(3);return;}
+    if((reverse?at:forwardTime)>=3)readTime(0);
+    from=reverse?at:forwardTime;clockOrigin=null;
+    framePlayback(host.querySelector(".cnn-stack-sheet"));
+    measure=null;running=true;activeTimeline=pause;sync();raf=requestAnimationFrame(tick);
+  };
+  seekRange.onpointerdown=pause;seekRange.oninput=()=>seek(+seekRange.value);
+  E("stack-prev").onclick=()=>seek(Math.ceil((reverse?at:forwardTime)-1e-7)-1);
+  E("stack-next").onclick=()=>seek(Math.floor((reverse?at:forwardTime)+1e-7)+1);
+  grids.addEventListener("pointerenter",()=>{measure=null;});
+  sync();
   const dropout=setupDropoutGate(),weightQuant=setupWeightQuant(),activationZero=setupActivationZero(),fusionBoundary=setupFusionBoundary();
   setupNNWS();
   setupNNConvNeXtBlock();
@@ -15682,7 +15806,7 @@ function setupCnnStack(){
     E("stack-read-label").textContent=mode?"这个输出的梯度":"当前这一层";
     E("stack-intro").textContent=mode?"先选最右侧输出的通道和位置。青绿为正、紫色为负。移动的点示范部分可见路径，格子则显示本通道的全部累加。":initial;
     const target=trace[mode?3:0];row=col=Math.floor(target.size/2);ch=0;at=0;
-    E("stack-packets").replaceChildren();timeline.seek(0);
+    E("stack-packets").replaceChildren();timeline.seek(0);paint(0);
   }
   E("stack-fwd").onclick=()=>setDirection(false);E("stack-rev").onclick=()=>setDirection(true);
   E("stack-stride").onchange=e=>{stride=+e.target.value;trace=stackRun(stride);setDirection(reverse)};
