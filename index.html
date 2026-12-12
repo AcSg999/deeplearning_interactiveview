@@ -14788,6 +14788,95 @@ print(a, y, q.grad, k.grad, v.grad)
  reset();
 }
 
+function traceAttnMask(kind=0,row=1,variant=0){
+ const Q=[[1],[.5],[1.5]],K=[[0],[1],[variant?6:3]],V=[[2],[4],[variant?18:12]];
+ const allowed=K.map((_,i)=>kind===0||(kind===1?i<=row:i!==2));
+ const z=K.map(k=>Q[row][0]*k[0]),max=Math.max(...z.filter((_,i)=>allowed[i]));
+ const exp=z.map((x,i)=>allowed[i]?Math.exp(x-max):0),den=exp.reduce((a,b)=>a+b,0);
+ const w=exp.map(x=>x/den),contrib=w.map((x,i)=>x*V[i][0]),y=contrib.reduce((a,b)=>a+b,0);
+ const dz=w.map((x,i)=>x*(V[i][0]-y)),wrong=w.map((_,i)=>Math.exp(z[i]-Math.max(...z)));
+ const full=wrong.reduce((a,b)=>a+b,0),dropSum=wrong.reduce((a,b,i)=>a+(allowed[i]?b/full:0),0);
+ return {kind,row,variant,Q,K,V,allowed,z,max,exp,den,w,contrib,y,dz,dropSum};
+}
+globalThis.NNlabAttnMask=traceAttnMask;
+function setupAttnMask(){
+ const H=E('attnmask-player'),fold=E('attnmask-detail');if(!H||!fold)return;
+ fold.style.scrollMarginTop='65px';
+ H.innerHTML=`<header class="stack-head"><div><span class="micro">ATTENTION / MASK BEFORE SOFTMAX</span><h3>把未来屏蔽后，权重去了哪里？</h3></div><span class="phase-tag" id="attnmask-stage"></span></header>
+ <div class="epoch-control"><label>掩码 <select id="attnmask-ratio"><option value="0">无遮罩</option><option value="1" selected>因果 · 不看未来</option><option value="2">填充 · 跳过末位</option></select></label>
+ <label>追踪 <select id="attnmask-mode"><option value="0">第 1 个查询</option><option value="1" selected>第 2 个查询</option><option value="2">第 3 个查询</option></select></label>
+ <label>末位输入 <select id="attnmask-tile"><option value="0">原始</option><option value="1">分数和值一起增大</option></select></label></div>
+ <svg id="attnmask-board" viewBox="0 0 900 331" role="img" aria-label="三枚得分通过掩码闸门，下层只用保留的得分计算 softmax 与加权输出" style="display:block;width:100%;max-width:900px;margin:8px auto;border:1px solid var(--line);border-radius:6px"><g id="attnmask-art"></g><g id="attnmask-motion" aria-hidden="true"></g></svg>
+ <div class="stack-transport"><button id="attnmask-prev">上一步</button><button id="attnmask-play" class="primary">连续播放</button><button id="attnmask-next">下一步</button><label for="attnmask-seek">进度</label><input id="attnmask-seek" type="range" min="0" max="4" step=".001" value="0"></div>
+ <p class="epoch-note" id="attnmask-note"></p><details><summary>PyTorch 示例 · 布尔遮罩与梯度</summary><pre><code id="attnmask-code"></code></pre></details>
+ <p class="epoch-note">本例是单头、单维，未用 dropout；每行至少保留一个位置。<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.functional.scaled_dot_product_attention.html">PyTorch SDPA</a> 的布尔 mask 里 True 表示保留，别与 nn.MultiheadAttention 的 key_padding_mask 反用。</p>`;
+ const $=k=>E('attnmask-'+k),ink='#392c26',muted='#68594f',line='#cbb9a7',cs=['#a65e47','#386866','#625777'];
+ const R=(x,y,w,h,f='#fcf5e9',b=line)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" fill="${f}" stroke="${b}"/>`;
+ const T=(x,y,t,n=12,c=ink)=>`<text text-anchor="middle" x="${x}" y="${y}" font-size="${n}" fill="${c}">${t}</text>`;
+ const F=x=>x.toFixed(3),X=[279,432,585];
+ const nodes=Array.from({length:9},(_,i)=>{
+  $('motion').insertAdjacentHTML('beforeend',`<g data-maskp="${i}" visibility="hidden"><rect x="-29" y="-11" width="58" height="22" rx="4"/><text y="4" text-anchor="middle" fill="white" font-size="11"></text></g>`);
+  return $('motion').lastElementChild;
+ });
+ function move(i,a,b,t,label,color,drop=false){
+  const el=nodes[i],x=Math.min(1,Math.max(0,t)),u=x*x*(3-2*x);
+  el.setAttribute('visibility',t>0&&t<1?'visible':'hidden');
+  el.setAttribute('opacity',drop?1-.85*u:1);
+  el.setAttribute('transform',`translate(${a[0]+(b[0]-a[0])*u} ${a[1]+(b[1]-a[1])*u})`);
+  el.firstElementChild.setAttribute('fill',color);el.lastElementChild.textContent=label;
+ }
+ let d,pos=0,job=0,at=null,start=0,memo='';const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+ function draw(f){
+  pos=f;$('seek').value=f;
+  const {row,allowed,z,max,exp,den,w,contrib,y,dz,dropSum}=d;
+  let s=R(0,0,900,331,'#f8efe1')+R(18,16,864,114)+R(18,151,864,164)+T(109,43,'01 · 得分',16)+T(109,173,'02 · 重新归一化',15);
+  s+=T(109,71,'本行查询 Q'+(row+1),13)+T(109,93,'先决定能看谁',12,muted)+T(109,198,'分母只加保留项',12,muted);
+  s+=R(713,52,148,66,'#f6eadc')+T(787,72,'错误对照：算完才清零',11,muted)+T(787,99,f>=2?`剩余权重和 ${F(dropSum)}`:'权重可能不满 1',12,ink);
+  s+=R(713,187,148,106,'#e6ede6','#a7b9ac')+T(787,211,'∑ αᵢ Vᵢ',16)+T(787,252,f>=3?F(y):'·',27,'#315a57')+T(787,278,f>=3.95?'输出的梯度已返回':'只汇总有效位置',11,muted);
+  for(let i=0;i<3;i++){
+   const x=X[i],a=allowed[i],c=cs[i];
+   s+=T(x,40,`位置 ${i+1} · V=${d.V[i][0]}`,12,c)+R(x-51,55,102,32,'#f1e3d4',c)+T(x,76,'得分 '+F(z[i]),12,c);
+   s+=R(x-45,103,90,25,a?'#e6ede5':'#eee2e0',a?'#a5b8ac':'#c6a6a0')+T(x,120,a?'通过':'拦下 · −∞',11,a?'#315e56':'#8a493d');
+   s+=R(x-60,184,120,106,a?'#fcf5e9':'#eee8e1',a?c:line);
+   s+=T(x,207,f>=1?'指数 '+F(exp[i]):'指数 ·',12,a?c:muted)+T(x,235,f>=2?'α = '+F(w[i]):'α ·',16,a?c:muted);
+   s+=T(x,264,f>=3.95?'∂得分 '+F(dz[i]):f>=2?'αV = '+F(contrib[i]):'等待归一化',11,muted);
+   move(i,[x,72],a?[x,201]:[x+48,116],(f-.10-.044*i)/.72,a?F(z[i]):'拦下',a?c:'#846f68',!a);
+   move(3+i,[x,205],[x,229],a?(f-1.07-.04*i)/.72:-1,F(w[i]),c);
+   move(6+i,f<3?[x,259]:[787,244],f<3?[787,244]:[x,258],a?(f-(f<3?2.05:3.04)-.051*i)/.70:-1,F(f<3?contrib[i]:dz[i]),c);
+  }
+  s+=T(435,307,f>=2?`指数和 ${F(den)}（先减有效最大值 ${F(max)}）；权重和 1.000`:'屏蔽的位置不会进入 softmax 的分母',12,muted);
+  $('art').innerHTML=s;
+  const msg=['三个位置先计算得分；因果遮罩随查询位置改变，填充遮罩不随查询移动。','被拦下的位置视作 −∞，指数为 0。','剩下的权重重新分配，归一化后总和仍然是 1。','每个有效位置送出 αV；结果相加，而不是把最大得分直接当输出。','反传完成：被拦位置的得分和 V 都收不到这行输出的梯度。'];
+  const k=Math.min(4,Math.floor(f+1e-7));$('note').textContent=msg[k];$('stage').textContent=(k+1)+' / 5';
+ }
+ function update(){
+  d=traceAttnMask(+$('ratio').value,+$('mode').value,+$('tile').value);
+  const {Q,K,V,row,allowed}=d;
+  $('code').textContent=`import torch
+import torch.nn.functional as F
+dtype = torch.float64
+q = torch.tensor(${JSON.stringify(Q[row])}, dtype=dtype).reshape(1, 1, 1)
+k = torch.tensor(${JSON.stringify(K)}, dtype=dtype).reshape(1, 3, 1)
+v = torch.tensor(${JSON.stringify(V)}, dtype=dtype, requires_grad=True)
+keep = torch.tensor(${JSON.stringify(allowed).replaceAll('true','True').replaceAll('false','False')})
+raw = (q @ k.transpose(-1, -2)).reshape(3).requires_grad_()
+weight = raw.masked_fill(~keep, -torch.inf).softmax(0)
+y = F.scaled_dot_product_attention(q, k, v.unsqueeze(0), attn_mask=keep.reshape(1, 3))
+y.sum().backward()
+grad_score, = torch.autograd.grad(weight @ v.detach(), raw)
+print(weight.tolist(), y.item(), v.grad.flatten().tolist(), grad_score.tolist())`;
+  draw(0);
+ }
+ function stop(){if(job)cancelAnimationFrame(job);job=0;at=null;$('play').textContent=pos>=4?'重播':'连续播放';}
+ function tick(t){if(at===null)at=t;draw(Math.min(4,start+(t-at)/1420));if(pos>=4)stop();else job=requestAnimationFrame(tick);}
+ $('play').onclick=()=>{if(job){stop();return;}if(reduced.matches){draw(4);stop();return;}if(pos>=4)draw(0);start=pos;$('play').textContent='暂停';job=requestAnimationFrame(tick);};
+ $('prev').onclick=()=>{stop();draw(Math.max(0,Math.ceil(pos-1e-6)-1));stop();};
+ $('next').onclick=()=>{stop();draw(Math.min(4,Math.floor(pos+1e-6)+1));stop();};
+ $('seek').oninput=()=>{stop();draw(+$('seek').value);stop();};
+ for(const n of ['ratio','mode','tile'])$(n).onchange=()=>{stop();update();stop();};
+ update();
+}
+
 function setupCnnStack(){
   const host=E("cnn-stack");
   host.innerHTML=stackLenses("stack")+'<section class="cnn-stack-sheet" aria-labelledby="stack-title"><header class="stack-head">'+
@@ -14818,6 +14907,7 @@ function setupCnnStack(){
     '<details class="stack-code" id="softxy-detail"><summary>整网进阶 · 热图如何变成可微坐标？</summary><section class="epoch-panel" id="softxy-player"></section></details>'+
     '<details class="stack-code" id="setmatch-detail"><summary>整网进阶 · DETR：为什么同一个预测不能服务两个目标？</summary><section class="epoch-panel" id="setmatch-player"></section></details>'+
     '<details class="stack-code" id="crossmem-detail"><summary>整网进阶 · 交叉注意力：查询怎样从同一张图读出不同信息？</summary><section class="epoch-panel" id="crossmem-player"></section></details>'+
+    '<details class="stack-code" id="attnmask-detail"><summary>整网进阶 · 注意力掩码：被屏蔽的权重去哪了？</summary><section class="epoch-panel" id="attnmask-player"></section></details>'+
     '<details class="stack-code" id="fpn-detail"><summary>结构进阶 · FPN：从粗到细传递的特征金字塔</summary><section class="epoch-panel" id="fpn-player"></section></details>'+
     '<details class="stack-code" id="wnd-detail"><summary>权重实验 · Weight Norm：长度和方向如何分开更新？</summary><section class="epoch-panel" id="wnd-player"></section></details>'+
     '<details class="stack-code" id="glu-detail"><summary>门控实验 · GLU：四通道如何拆成内容与门？</summary><section class="epoch-panel" id="glu-player"></section></details>'+
@@ -14916,6 +15006,7 @@ function setupCnnStack(){
   setupNNGeMPool();
   setupNNFocalGradient();
   setupNNTemp();
+  setupAttnMask();
   setupCrossMemory();
   setupSetMatch();
   setupSoftXY();
@@ -25234,6 +25325,7 @@ addEventListener("resize",()=>{uiMotion.get("chapter-indicator")?.cancel();chapt
 // Stable IDs are independent of duplicate legacy DOM IDs and display text.
 // Each lab declares only parameters that can be restored without executing code.
 const nnExperiments=[
+ {key:"attention-mask",route:"cnn/stack",root:"cnn-stack",id:"attnmask-detail",seek:"attnmask-seek",opts:{ratio:"attnmask-ratio",mode:"attnmask-mode",tile:"attnmask-tile"},kind:"整网结构",title:"注意力掩码：因果与填充",tags:"causal mask padding softmax 注意力 因果 掩码"},
  {key:"cross-memory",route:"cnn/stack",root:"cnn-stack",id:"crossmem-detail",seek:"crossmem-seek",opts:{ratio:"crossmem-ratio",mode:"crossmem-mode",tile:"crossmem-tile"},kind:"整网结构",title:"交叉注意力：不同查询共享同一张图",tags:"Cross attention 交叉注意力 DETR 查询 图像 特征 梯度"},
  {key:"set-match",route:"cnn/stack",root:"cnn-stack",id:"setmatch-detail",seek:"setmatch-seek",opts:{ratio:"setmatch-ratio",mode:"setmatch-mode",tile:"setmatch-tile"},kind:"整网结构",title:"DETR：一对一配对与无目标标签",tags:"DETR 一对一 二分图 匈牙利 匹配 查询 无目标 no-object"},
  {key:"soft-xy",route:"cnn/stack",root:"cnn-stack",id:"softxy-detail",seek:"softxy-seek",opts:{ratio:"softxy-ratio",mode:"softxy-mode",tile:"softxy-tile"},kind:"整网结构",title:"热图坐标：Soft-argmax 与双峰陷阱",tags:"Soft-argmax DSNT 热图 坐标 姿态 期望 梯度"},
