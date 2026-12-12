@@ -215,6 +215,16 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .seq-transport .timeline{flex:1 1 230px}
 .rnn-board{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:12px;align-items:start}
 .rnn-board .seq-graph,.rnn-board .rnn-lanes{margin:0}
+/* Keep numerical readings and the abstract diagram synchronized without reflow. */
+.birnn-packets{pointer-events:none}
+.birnn-guide{fill:none;stroke:none}
+.birnn-packet{--packet:var(--accent);fill:var(--packet)}
+.birnn-packet[data-direction="h"]{--packet:var(--teal)}
+.birnn-packet[data-direction="g"]{--packet:var(--violet)}
+.birnn-packet[data-direction^="grad"]{--packet:var(--backward)}
+.birnn-ring{fill:var(--paper);stroke:var(--packet);stroke-width:2.5}
+#rnn-packet-note{margin:.35rem 0 0;font-size:.77rem;color:var(--muted);min-height:2.4em}
+
 .rnn-board .seq-reference{min-width:0;height:auto;max-height:min(24dvh,204px)}
 .rnn-board .seq-layer-head{margin:0 0 2px;font-size:.78rem;padding-inline:4px}
 .rnn-board .seq-layer-head:not(:first-child){margin-top:3px}
@@ -5835,6 +5845,71 @@ function setupRecurrentEpochs(el){
   E("rnn-epoch-reset").onclick=()=>timeline.seek(0);
   paint(0);
 }
+// Links in bowed order are drawn in the same coordinates as referenceBiRNN.
+// These packets show dependency routing; the value table remains the numerical trace.
+function moveBiRNNPackets(host,{depth,frame,end,animate=false}){
+  const drawings=[...host.querySelectorAll(".seq-reference")];
+  const still=!animate||matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const tag=(name,attrs={})=>{
+    const el=document.createElementNS("http://www.w3.org/2000/svg",name);
+    Object.entries(attrs).forEach(([k,v])=>el.setAttribute(k,v));return el;
+  };
+  const x=t=>171+204*(t-1);
+  const groups=drawings.map(svg=>svg.appendChild(tag("g",{"aria-hidden":"true",class:"birnn-packets"})));
+  function send(layer,type,d,route,delay=0,duration=320){
+    const g=groups[layer],svg=drawings[layer],line=g.appendChild(tag("path",{d:route,class:"birnn-guide","data-band":type}));
+    const node=g.appendChild(tag("g",{class:"birnn-packet","data-stage":type,"data-direction":d}));
+    node.appendChild(tag("circle",{class:"birnn-ring",r:10}));
+    node.appendChild(tag("circle",{r:5}));
+    const len=line.getTotalLength();
+    const point=u=>line.getPointAtLength(len*u);
+    const go=u=>{const p=point(u);node.setAttribute("transform","translate("+p.x+" "+p.y+")")};
+    if(still){go(.82);return}
+    go(0);node.style.opacity=delay?"0":"1";
+    const start=performance.now()+delay; 
+    function tick(now){
+      if(!node.isConnected||!svg.isConnected)return;
+      if(now<start){requestAnimationFrame(tick);return}
+      node.style.opacity="1";
+      const t=Math.min(1,(now-start)/duration);
+      go(t*t*(3-2*t));
+      if(t<1)requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+  }
+  if(frame>0&&frame<=end){
+    const l=Math.floor((frame-1)/3),s=(frame-1)%3+1, f=x(s),b=x(4-s);
+    // The old state first enters the cell, then the new state and output leave.
+    send(l,"scan","h","M "+(f-102)+" 292 H "+(f+102));
+    send(l,"scan","g","M "+(b+102)+" 81 H "+(b-102));
+    send(l,"output","h","M "+f+" 283 V 239",235,165);
+    send(l,"output","g","M "+b+" 92 V 135",235,165);
+    // c is the lower layer's feature pair at exactly this time position.
+    // The repeated upper-layer input ports display the points where each scan reads it.
+    send(l,l?"relay":"input","h","M "+f+" 345 V 310",20,225);
+    send(l,l?"relay":"input","g","M "+b+" 28 V 63",20,225);
+    const ready=s===2?[2]:s===3?[1,3]:[];
+    ready.forEach(t=>{
+      const cx=x(t);
+      send(l,"join","h","M "+cx+" 238 L "+(cx-8)+" 190",430,225);
+      send(l,"join","g","M "+cx+" 135 L "+(cx+8)+" 184",430,225);
+      if(l<depth-1)send(l,"joined","both","M "+cx+" 187 H "+(cx+79),650,210);
+    });
+  }else if(frame===end+1){
+    [1,2,3].forEach(t=>send(depth-1,"readout","both","M "+x(t)+" 187 H "+(x(t)+79),37*t,450));
+  }else if(frame===end+3){
+    // A gradient front marks dependency order, not gradient magnitudes or all branches.
+    // Training is still computed by rnnSample; forward/backwards each receive local readout derivatives.
+    for(let l=depth-1;l>=0;l--){
+      const gap=(depth-1-l)*355;
+      if(l===depth-1)[1,2,3].forEach(t=>send(l,"seed","grad","M "+(x(t)+79)+" 187 H "+x(t),0,165));
+      const f=x(3),b=x(1);
+      send(l,"bptt","grad-h","M "+f+" 187 V 292 H "+(x(1)-90),gap+145,345);
+      send(l,"bptt","grad-g","M "+b+" 187 V 81 H "+(x(3)+90),gap+145,345);
+    }
+  }
+}
+
 function recurrentDemo(){
   const el=E("rnn-demo");if(!el)return;
   el.innerHTML='<div id="rnn-player" class="seq-player"><div class="seq-topline"><div class="sim-heading"><div><span class="micro">TRAINING TRACE / 训练时间线</span><h2>同一条序列，两种深度</h2></div><span class="phase-tag" id="rnn-count"></span></div>'+
@@ -5842,7 +5917,7 @@ function recurrentDemo(){
     '<div class="controls seq-transport" aria-label="时间线播放控制"><button id="rnn-prev">上一步</button><button id="rnn-play" class="primary">播放</button><button id="rnn-next">下一步</button><button id="rnn-reset">回到输入</button>'+timelineMarkup("rnn")+'</div>'+
     '<div class="rnn-board"><div id="rnn-scheme" class="seq-graph"></div>'+
     '<div class="rnn-trace"><div id="rnn-lanes" class="rnn-lanes" aria-label="按层和时间显示状态"></div>'+
-    '<div id="rnn-caption" class="step" aria-live="polite"></div></div></div></div>'+
+    '<div id="rnn-caption" class="step" aria-live="polite"></div><p id="rnn-packet-note"></p></div></div></div>'+
     '<div class="meter" id="rnn-film" aria-label="跳转训练阶段"></div>'+
     '<details class="rnn-details"><summary>符号、箭头与本步解释</summary>'+
     '<div class="seq-notation"><span><var>h</var><sup>t</sup>, <var>y</var><sup>t</sup> = <var>f</var><sub>1</sub>(<var>h</var><sup>t−1</sup>, <var>x</var><sup>t</sup>)</span><span><var>g</var><sup>t−1</sup>, <var>z</var><sup>t</sup> = <var>f</var><sub>2</sub>(<var>g</var><sup>t</sup>, <var>x</var><sup>t</sup>)</span><span><var>p</var><sup>t</sup> = <var>f</var><sub>3</sub>(<var>y</var><sup>t</sup>, <var>z</var><sup>t</sup>)</span></div>'+
@@ -5850,7 +5925,7 @@ function recurrentDemo(){
     '<p class="seq-note">数值例简化为 y 直接读对应的 h，z 直接读对应的 g；f 的下标是函数编号，状态的上标是时间位置。</p></details>';
   let depth=1,frame=0;
   const labelsForDepth=()=>["输入",...recurrentLayers.slice(0,depth).flatMap((_,i)=>[1,2,3].map(t=>"层 "+(i+1)+" · "+t)),"预测","损失","反传","更新"];
-  function redraw(){
+  function redraw(animate=false){
     const layers=recurrentLayers.slice(0,depth),a=rnnSample(layers);
     const updated=rnnUpdate(layers,readout,a),b=rnnSample(updated.layers,updated.head);
     const end=depth*3, total=end+5;
@@ -5877,6 +5952,14 @@ function recurrentDemo(){
     E("rnn-lanes").innerHTML=grid;
     const widths=layers.map(()=>3),shown=Math.min(end,frame),symbolic=symbolicNew(sequenceBeats(widths,shown));
     E("rnn-scheme").innerHTML=referenceBiRNN(depth,frame,back?"back":"forward");
+    moveBiRNNPackets(E("rnn-scheme"),{depth,frame,end,animate});
+    const note=frame===0?"下行青色 h 向右，上行紫色 g 向左。连续播放看数据沿线移动；拖动可看定格。":
+      frame<=end?(frame%3===1?(frame===1?"两边从各自的边界状态出发。先算当前单元，再送出它的状态与输出。":"第二层开始：两路分别读取下层同一位置的 c；时间位仍是三个。"):
+        frame%3===2?"只有中间位置的 y、z 先到齐；两端还各缺一路。":"等两端的另一份输出也到齐，再各自拼接。"):
+      frame===end+1?"顶层才做 f₃ 读出：三个同位置的 y、z 分别形成三个预测。":
+      frame===end+3?"橙色前沿只标反传顺序：h 链向左、g 链向右，从顶层再到下层。右侧表格列出各位置对共享权重的实际贡献。":
+      frame===end+2?"用三个预测各自对照标签，再平均平方误差（乘 ½）。":"应用汇总梯度后，用新参数重算整条序列。这是一个训练步，不是五轮训练。";
+    E("rnn-packet-note").textContent=note;
     const sup=["⁰","¹","²","³"],tick=t=>sup[t];
     const outputs=symbolic?.joined.map(t=>"[y"+tick(t)+"; z"+tick(t)+"]").join("、");
     const got=symbolic?"f₁ 得到 h"+tick(symbolic.i)+" 和 y"+tick(symbolic.i)+"；f₂ 得到 g"+tick(symbolic.j-1)+" 和 z"+tick(symbolic.j)+"。":"";
@@ -5886,7 +5969,7 @@ function recurrentDemo(){
       frame===end+1?"顶层三个位置的 y、z 都已就绪。f₃ 读取同位置的一对，得到 p¹、p²、p³。":
       after?"新参数已应用；用同一序列重新计算全部状态和预测。":"p₁、p₂、p₃ 与对应标签比较 → 得到损失 L。";
     const values=a.grads.at(-1)[0];
-    let expl=["输入到位","整条序列可见。两个方向的边界状态都初始化为 0。","h₀→ = 0；末端 h← = 0"];
+    let expl=["输入到位","整条序列可见。两个方向的边界状态都初始化为 0。","h⁰ = 0；g³ = 0"];
     if(frame>0&&frame<=end){
       const l=Math.floor((frame-1)/3),t=(frame-1)%3;
       expl=["第 "+(l+1)+" 层 · 扫描第 "+(t+1)+" 拍",
@@ -5895,7 +5978,7 @@ function recurrentDemo(){
     }else if(frame===end+1)expl=["读出每个位置的预测","把顶层同一时刻的两路状态交给线性读出头。","pₜ = 0.7 hₜ→ − 0.5 hₜ←"];
     else if(frame===end+2)expl=["预测和标签比较","先算每个位置的平方误差，再平均（乘 ½）。","L = "+fmt(a.loss)+"；标签 "+vec(labels)];
     else if(back)expl=["沿计算图反传","从损失出发，先过读出头，再沿两条递推链各自倒着走。前向的 → 链此时按 t=3、2、1 反传；← 链则按 t=1、2、3。每条链的共享参数要汇总三个位置的贡献。","顶层 → 的 ∂L/∂w = "+values.dw.map(v=>v<0?"("+v.toFixed(5)+")":v.toFixed(5)).join(" + ")+" = "+values.w.toFixed(5)];
-    else if(after)expl=["更新参数，再跑一次前向","先用刚才的所有梯度更新参数，然后用同一样本重新算一次。回看步骤不会多更新一次。","θ′ = θ − 0.1∇L；L: "+fmt(a.loss)+" → "+fmt(b.loss)];
+    else if(after)expl=["更新参数，再跑一次前向","先用刚才的所有梯度更新参数，然后用同一样本重新算一次。回看步骤不会多更新一次。","θ′ = θ − 0.1∇L；L: "+a.loss.toFixed(6)+" → "+b.loss.toFixed(6)];
     E("rnn-caption").innerHTML='<h3>'+expl[0]+'</h3><code class="formula">'+(back?"∂L/∂w（顶层 →）= "+values.w.toFixed(5):expl[2])+'</code>';
     E("rnn-explanation").textContent=expl[1]+(back?" "+expl[2]:"");
     E("rnn-count").textContent=String(frame+1).padStart(2,"0")+" / "+String(total).padStart(2,"0");
@@ -5904,6 +5987,7 @@ function recurrentDemo(){
   }
   const timeline=connectTimeline({prefix:"rnn",playId:"rnn-play",prevId:"rnn-prev",nextId:"rnn-next",
     position:()=>frame,end:()=>3*depth+4,render:i=>{frame=i;redraw()},interval:1050,label:i=>labelsForDepth()[i],
+    advance:i=>{frame=i;redraw(true)},holdLast:true,
     onStart:()=>framePlayback(E("rnn-player"))});
   E("rnn-reset").onclick=()=>timeline.seek(0);
   E("rnn-film").onclick=e=>{
