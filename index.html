@@ -14485,6 +14485,100 @@ print(raw, y, x.grad[0, 0])
  reset();
 }
 
+// A heatmap can be converted to a coordinate by spatial expectation.
+function traceSoftXY(mode=1,T=1,axis=0){
+ const q=[[-2,-1,-2,-2,-2,-1,1.6,4,.2,-1,-2,.8,2,.4,-2],
+          [-2,-1,-2,-1,-2,4,1,-2,1,4,-2,-1,-2,-1,-2],
+          [-2,-2,-2,-2,-2,4,1,-2,1,3,-2,-1,-2,-1,-2]][mode];
+ const m=Math.max(...q),ex=q.map(v=>Math.exp((v-m)/T)),Z=ex.reduce((a,b)=>a+b,0);
+ const p=ex.map(a=>a/Z),xy=p.map((_,i)=>[i%5,Math.floor(i/5)]);
+ const pos=[0,1].map(j=>p.reduce((s,v,i)=>s+v*xy[i][j],0));
+ const grad=p.map((v,i)=>v*(xy[i][axis]-pos[axis])/T);
+ return {mode,T,axis,q,p,xy,pos,grad,hard:xy[q.indexOf(m)],top:q.filter(z=>z===m).length};
+}
+globalThis.NNlabSoftXY=traceSoftXY;
+function setupSoftXY(){
+ const h=E('softxy-player'),fold=E('softxy-detail');if(!h||!fold)return;
+ fold.style.scrollMarginTop='65px';
+ h.innerHTML=`<header class="stack-head"><div><span class="micro">KEYPOINT HEAD / SOFT-ARGMAX</span><h3>一个热图有两个峰，坐标会落在哪里？</h3></div><span id="softxy-stage" class="phase-tag"></span></header>
+ <div class="epoch-control"><label>热图 <select id="softxy-ratio"><option value="0">单峰</option><option value="1" selected>两个等高峰</option><option value="2">左峰略高</option></select></label>
+ <label>温度 <select id="softxy-mode"><option>.25</option><option selected>1</option><option>2</option></select></label>
+ <label>对哪个坐标求导 <select id="softxy-tile"><option value="0">预测 x</option><option value="1">预测 y</option></select></label></div>
+ <svg id="softxy-board" viewBox="0 0 900 347" role="img" aria-label="热图各位置的概率汇成平均坐标；单位梯度逆向返回热图" style="display:block;width:100%;max-width:900px;margin:8px auto;border:1px solid var(--line);border-radius:6px"><g id="softxy-art"></g><g id="softxy-motion" aria-hidden="true"></g></svg>
+ <div class="stack-transport"><button id="softxy-prev">上一步</button><button id="softxy-play" class="primary">连续播放</button><button id="softxy-next">下一步</button><label for="softxy-seek">进度</label><input id="softxy-seek" type="range" min="0" max="4" step=".001" value="0"></div>
+ <p id="softxy-note" class="epoch-note"></p><details><summary>PyTorch 结构示例 · spatial softmax → 概率加权坐标</summary><pre><code id="softxy-code"></code></pre></details>
+ <p class="epoch-note">横轴 x 向右，纵轴 y 向下。坐标单位为输入格索引，并非归一化姿态输出；这里只演示 <a href="https://openaccess.thecvf.com/content_ECCV_2018/papers/Xiao_Sun_Integral_Human_Pose_ECCV_2018_paper.pdf">Integral Human Pose Regression</a> 所用的概率期望思路。</p>`;
+ const $=s=>E('softxy-'+s),A='#814533',B='#2e6669',ink='#352b25',muted='#6f6254',line='#cdbfae';
+ const R=(x,y,w,z,f='#fcf7ee',s=line)=>`<rect x="${x}" y="${y}" width="${w}" height="${z}" rx="2" fill="${f}" stroke="${s}"/>`;
+ const L=(x,y,s,n=12,c=ink)=>`<text x="${x}" y="${y}" text-anchor="middle" font-size="${n}" fill="${c}">${s}</text>`;
+ const F=v=>String(+v.toFixed(3)),g=(x,y)=>[95+x*39,119+y*43],o=(x,y)=>[531+x*54,118+y*50];
+ const nodes=Array.from({length:15},(_,i)=>{
+  $('motion').insertAdjacentHTML('beforeend',`<g data-softxy="${i}" visibility="hidden"><rect x="-15" y="-8" width="30" height="16" rx="3"/><text text-anchor="middle" y="4" fill="white" font-size="9"></text></g>`);
+  return $('motion').lastElementChild;
+ });
+ function place(i,a,b,f,w,color,arc){
+  const n=nodes[i],s=Math.min(1,Math.max(0,f)),u=s*s*(3-2*s);
+  n.setAttribute('visibility',f>0&&f<1?'visible':'hidden');n.setAttribute('transform',`translate(${a[0]+u*(b[0]-a[0])} ${a[1]+u*(b[1]-a[1])+arc*Math.sin(Math.PI*u)})`);
+  n.firstElementChild.setAttribute('fill',color);n.lastElementChild.textContent=w;
+ }
+ function heat(p){p=Math.min(1,p);return `rgb(${[252-51*p,244-139*p,230-150*p].map(Math.round).join(',')})`}
+ let p=0,d,job=0,t0=null,at=0,memo='';
+ const reduce=matchMedia('(prefers-reduced-motion: reduce)');
+ function draw(f){
+  p=f;$('seek').value=f;
+  let s=R(0,0,900,347,'#f7efe3')+R(17,16,342,313)+R(374,16,509,313);
+  const [hx,hy]=o(...d.hard),[sx,sy]=o(...d.pos),pmax=Math.max(...d.p);
+  s+=L(188,43,f>=3.95?'01 · 反传到每个 logit':f>=.95?'01 · 全图 softmax 概率':'01 · 原始热图 logits',15);
+  s+=L(188,66,`3 × 5  ·  温度 T = ${d.T}`,11,muted)+L(625,43,'02 · 从网格读坐标',15);
+  s+=L(625,66,'红框：最大格      青色圆点：概率重心',11,muted);
+  for(let i=0;i<15;i++){
+   const [u,v]=d.xy[i],[x,y]=g(u,v),[a,b]=o(u,v),q=d.p[i];
+   const fill=f>=3.95?(d.grad[i]>0?'#dbeae8':d.grad[i]<0?'#f3e0d6':'#fcf7ee'):heat((f>=.95?q/pmax:(d.q[i]+2)/6)*.64);
+   s+=R(x-18,y-17,36,34,fill)+L(x,y+4,f>=3.95?F(d.grad[i]):f>=.95?F(q):d.q[i],11);
+   s+=R(a-24,b-21,48,42,f>=1.92?heat(Math.min(1,q/pmax)*.61):'#fcf7ee',a===hx&&b===hy&&f>=.95?A:line);
+   if(f>=1.92)s+=L(a,b+4,F(q),11);
+   if(f<1.95)place(i,[x,y],[a,b],(f-1.03-(i%5)*.064)/.60,F(q),i%5<2?A:B,(i%3-1)*16);
+   else if(f<3){
+    if(q/pmax>.07){
+     s+=`<line x1="${a}" y1="${b}" x2="${sx}" y2="${sy}" stroke="${B}" stroke-width="${.6+3*q/pmax}" opacity=".28"/>`;
+     place(i,[a,b],[sx,sy],(f-1.98-(i%5)*.021)/.70,F(q),B,(i%3-1)*11);
+    }else nodes[i].setAttribute('visibility','hidden');
+   }else place(i,[a,b],[x,y],(f-3.06-(i%5)*.038)/.69,F(d.grad[i]),d.grad[i]>=0?B:A,(i%3-1)*13);
+  }
+  if(f>=.95)s+=`<circle cx="${hx}" cy="${hy}" r="6" fill="none" stroke="${A}" stroke-width="2"/>`;
+  if(f>=2.74)s+=`<circle cx="${sx}" cy="${sy}" r="9" fill="${B}" stroke="white" stroke-width="2"/>`;
+  s+=L(188,270,f>=3.95?`∂ ${d.axis?'y':'x'} / ∂ logit(i) = pᵢ · (${d.axis?'yᵢ':'xᵢ'} − μ) / T`:'全图 15 格一起归一化',12,muted);
+  s+=L(188,296,f>=.95?'所有格的概率加起来 = 1':'硬 argmax 只留下最大格索引',11,muted);
+  s+=L(625,269,f>=.95?`硬坐标 (${d.hard.join(', ')})${d.top>1?' · 并列时取先遇到的格':''}`:'红框和青点将对照出现',12,A);
+  s+=L(625,296,f>=2.74?`软坐标 (${d.pos.map(F).join(', ')})`:'把坐标乘概率后加和，不挑赢家',13,B);
+  $('art').innerHTML=s;
+  const stage=['读取热图','概率留在各格','聚合成坐标','权重梯度回传','对比坐标与梯度'][Math.min(4,Math.floor(f+1e-7))];
+  $('stage').textContent=stage;$('seek').setAttribute('aria-valuetext',stage);
+  $('prev').disabled=f<=0;$('next').disabled=f>=4;
+  const note=f<.95?'颜色表示 logit，不是坐标。':f<1.92?'每个格子的概率沿原坐标搬到右图，位置索引不变。':f<2.96?(d.mode===1?'等高的两个峰把重心拉到冷区；降温不会打破完全对称。':'重心可以落在网格之间，不必等于任何格子的中心。'):`对预测 ${d.axis?'y':'x'} 求梯度。比平均位置更${d.axis?'下':'右'}的格给正梯度，另一侧给负梯度；这是坐标的导数，不是训练损失。`;
+  if(note!==memo){$('note').textContent=note;memo=note;}
+ }
+ function stop(){cancelAnimationFrame(job);job=0;t0=null;if(activeTimeline===stop)activeTimeline=null;$('play').textContent=p>=4?'重播':'连续播放';}
+ function seek(v){stop();draw(v);$('play').textContent=v>=4?'重播':'连续播放';}
+ function tick(n){if(!h.isConnected||!fold.open){stop();return;}if(t0===null)t0=n;draw(Math.min(4,at+(n-t0)/1420));if(p>=4)stop();else job=requestAnimationFrame(tick);}
+ function reset(){
+  d=traceSoftXY(+$('ratio').value,+$('mode').value,+$('tile').value);
+  $('code').textContent=`import torch
+z = torch.tensor(${JSON.stringify(d.q)}, dtype=torch.float64).requires_grad_()
+grid = torch.tensor(${JSON.stringify(d.xy)}, dtype=z.dtype)
+p = (z / ${d.T}).softmax(0)
+coord = p @ grid
+coord[${d.axis}].backward()
+print(z.argmax(), coord, z.grad.reshape(3, 5))
+`;
+  seek(0);
+ }
+ for(const k of ['ratio','mode','tile'])$(k).onchange=reset;
+ $('prev').onclick=()=>seek(Math.max(0,Math.ceil(p)-1));$('next').onclick=()=>seek(Math.min(4,Math.floor(p)+1));$('seek').oninput=()=>seek(+$('seek').value);
+ $('play').onclick=()=>{if(job){stop();return;}if(reduce.matches){seek(4);return;}activeTimeline?.();if(p>=4)draw(0);at=p;activeTimeline=stop;$('play').textContent='暂停';job=requestAnimationFrame(tick);};
+ reset();
+}
+
 function setupCnnStack(){
   const host=E("cnn-stack");
   host.innerHTML=stackLenses("stack")+'<section class="cnn-stack-sheet" aria-labelledby="stack-title"><header class="stack-head">'+
@@ -14512,6 +14606,7 @@ function setupCnnStack(){
     '<details class="stack-code" id="fire-detail"><summary>整网进阶 · SqueezeNet：Fire 模块如何省权重？</summary><section class="epoch-panel" id="fire-player"></section></details>'+
     '<details class="stack-code" id="subphase-detail"><summary>整网进阶 · 子像素卷积为何会出现棋盘纹？</summary><section class="epoch-panel" id="subphase-player"></section></details>'+
     '<details class="stack-code" id="blurdown-detail"><summary>整网进阶 · 降采样为什么会把细条纹变成平色？</summary><section class="epoch-panel" id="blurdown-player"></section></details>'+
+    '<details class="stack-code" id="softxy-detail"><summary>整网进阶 · 热图如何变成可微坐标？</summary><section class="epoch-panel" id="softxy-player"></section></details>'+
     '<details class="stack-code" id="fpn-detail"><summary>结构进阶 · FPN：从粗到细传递的特征金字塔</summary><section class="epoch-panel" id="fpn-player"></section></details>'+
     '<details class="stack-code" id="wnd-detail"><summary>权重实验 · Weight Norm：长度和方向如何分开更新？</summary><section class="epoch-panel" id="wnd-player"></section></details>'+
     '<details class="stack-code" id="glu-detail"><summary>门控实验 · GLU：四通道如何拆成内容与门？</summary><section class="epoch-panel" id="glu-player"></section></details>'+
@@ -14610,6 +14705,7 @@ function setupCnnStack(){
   setupNNGeMPool();
   setupNNFocalGradient();
   setupNNTemp();
+  setupSoftXY();
   setupBlurDown();
   setupSubpixelPhase();
   setupFireModule();
@@ -24925,6 +25021,7 @@ addEventListener("resize",()=>{uiMotion.get("chapter-indicator")?.cancel();chapt
 // Stable IDs are independent of duplicate legacy DOM IDs and display text.
 // Each lab declares only parameters that can be restored without executing code.
 const nnExperiments=[
+ {key:"soft-xy",route:"cnn/stack",root:"cnn-stack",id:"softxy-detail",seek:"softxy-seek",opts:{ratio:"softxy-ratio",mode:"softxy-mode",tile:"softxy-tile"},kind:"整网结构",title:"热图坐标：Soft-argmax 与双峰陷阱",tags:"Soft-argmax DSNT 热图 坐标 姿态 期望 梯度"},
  {key:"blur-down",route:"cnn/stack",root:"cnn-stack",id:"blurdown-detail",seek:"blurdown-seek",opts:{ratio:"blurdown-ratio",mode:"blurdown-mode",tile:"blurdown-tile"},kind:"整网结构",title:"降采样：采样相位与抗锯齿",tags:"BlurPool 抗锯齿 低通 下采样 相位 shift aliasing"},
  {key:"subpixel-phase",route:"cnn/stack",root:"cnn-stack",id:"subphase-detail",seek:"subphase-seek",opts:{ratio:"subphase-ratio",mode:"subphase-mode",tile:"subphase-tile",pick:"subphase-pick"},kind:"整网结构",title:"子像素卷积：相位、棋盘纹与初始化",tags:"PixelShuffle 子像素卷积 checkerboard ICNR 相位 初始化 超分辨率"},
  {key:"fire",route:"cnn/stack",root:"cnn-stack",id:"fire-detail",seek:"fire-seek",opts:{width:"fire-width",cell:"fire-cell",branch:"fire-branch"},kind:"整网结构",title:"SqueezeNet：Fire 模块的压缩与分支",tags:"SqueezeNet Fire squeeze expand 低秩 1×1 3×3 参数 梯度"},
