@@ -27317,6 +27317,17 @@ const nnInceptionComparisons=[
   "用上一组相同的两条训练路线，直接到第 5 次更新之后。比较首层卷积权重和主损失。删掉推理辅助头，并不会撤掉它对训练权重的影响。",
   "inception-train",[["仅主头 · 五轮后",{at:250,lane:0,channel:2}],["加辅助 · 五轮后",{at:250,lane:1,channel:2}]]],
 ];
+const nnS2ReadingStops=[
+ ["01 · 同样四格进一格，数值为什么不同？",
+  "只看左边 A 窗：四格之和是 1.4，平均池化输出 0.35；原版 S2 用共享系数、偏置和 tanh，输出约 0.56。点下方到分流结束，再按下一步看梯度从哪一边回去。",
+  "lenet-s2-compare",[["同一输入 · 看两路输出",{at:3,params:"normal",back:"learned"}]]],
+ ["02 · 输入梯度为零，参数还能学吗？",
+  "固定两个窗口与上游梯度，把原版 S2 的 a 置零。八个输入梯度都为零，但 ∂J/∂a 不为零。再切到平均池化：梯度均分，且那里根本没有 a、b。",
+  "lenet-s2-compare",[["a = 0 · 原版 S2",{at:5,params:"zero",back:"learned"}],["同一上游梯度 · 平均池化",{at:5,params:"zero",back:"avg"}]]],
+ ["03 · 六个窗口怎样更新同一对参数？",
+  "换到训练实验：样本 A 沿用刚才那张 2×4 图，再加入 B、C，并用训练损失求上游梯度。看第一轮六项如何汇到 a；从这里继续播放到第 5 轮，看更新怎样累积。",
+  "lenet-s2",[["第 1 轮 · a 的六项梯度",{at:1,coef:"a",sample:"0"}],["第 5 轮 · b 的六项梯度",{at:5,coef:"b",sample:"0"}]]],
+];
 const nnLeNetComparisons=[
  ["01 · C3 的接线","固定第 1 张输出图与 S2 第 5 通道。两路都给同一个输入格加 0.25，只切换接线。比较输出形状、参数量和 Δ。","lenet-c3",[
    ["论文：这条边不存在",{at:2,out:0,src:4,wire:"original"}],["教学版：这条边接上了",{at:2,out:0,src:4,wire:"dense"}]]],
@@ -27421,7 +27432,10 @@ function mountNNLabReadingRoute(key){
     ["固定核的中心格","第 1 轮先对图 A 求梯度、再更新同一份核；五轮后读的是轮末评估，不是第 5 次 SGD。","conv-five",[
       ["第 1 轮 · A 的梯度",{at:1,weight:4}],["第 1 轮 · A 更新后",{at:2,weight:4}],["第 5 轮 · 轮末评估",{at:25,weight:4}]]]
   ]);
-  if(key==="cnn/lenet")nnLabMountComparisons(right,next,key,"LeNet 对照：接线与相消 → 滑窗 → 更新",nnLeNetComparisons);
+  if(key==="cnn/lenet"){
+    nnLabMountComparisons(right,next,key,"先看 S2：输出 → 谁收到梯度 → 五轮更新",nnS2ReadingStops);
+    nnLabMountComparisons(right,next,key,"再看 C3 接线、C5 滑窗和 C1 更新",nnLeNetComparisons);
+  }
   if(key==="cnn/inception")nnLabMountComparisons(right,next,key,"三个对照：通道投影 → 辅助梯度 → 五轮结果",nnInceptionComparisons);
   if(spec.required){
     const main=nnLabText("h2","主线下一步","nn-guide-hub-title nn-guide-step");
