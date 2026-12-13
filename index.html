@@ -16352,6 +16352,34 @@ function lenetC3Local(output,source,wiring="original"){
     gradient:kernels.map(w=>w?.[12]??0),count:25*connected.length+1};
 }
 globalThis.NNlabC3Wiring=Object.freeze({trace:lenetC3Local,mask:()=>lenetC3.map(row=>row.slice())});
+function lenetC3TorchProbe(out,src,wiring){
+ const q=lenetC3Local(out,src,wiring),ids=q.connected,raw=JSON.stringify;
+ return [
+  "# NNlab LeNet-5 C3: verify this exact single output and 5×5 patch.",
+  "# Teaching weights, no training. UI channel numbers are one-based.",
+  "import torch",
+  "from torch.nn import functional as F",
+  "torch.set_default_dtype(torch.float64)",
+  "x = torch.tensor("+raw(q.inputs)+").reshape(1, 6, 5, 5).requires_grad_()",
+  "ids = "+raw(ids),
+  "w = torch.tensor("+raw(ids.map(i=>q.kernels[i]))+").reshape(1, len(ids), 5, 5)",
+  "b = torch.tensor(["+q.bias+"])",
+  "source = "+src,
+  "z = F.conv2d(x[:, ids], w, b).squeeze()",
+  "grad, = torch.autograd.grad(z, x)",
+  "perturbed = x.detach().clone()",
+  "perturbed[0, source, 2, 2] += "+q.shift,
+  "z_next = F.conv2d(perturbed[:, ids], w, b).squeeze()",
+  "delta = z_next - z.detach()",
+  "assert torch.allclose(z.detach(), torch.tensor("+q.before+"), atol=1e-12, rtol=0)",
+  "assert torch.allclose(z_next, torch.tensor("+q.after+"), atol=1e-12, rtol=0)",
+  "assert torch.allclose(grad[0, :, 2, 2], torch.tensor("+raw(q.gradient)+"), atol=1e-12, rtol=0)",
+  "assert torch.allclose(delta, "+q.shift+" * grad[0, source, 2, 2], atol=1e-12, rtol=0)",
+  "print('C3 UI output', "+(out+1)+", 'S2 UI input', "+(src+1)+", '"+wiring+"')",
+  "print(f'before={z.item():.6f}, after={z_next.item():.6f}, delta={delta.item():.6f}')",
+  "print('Center gradients for S2 channels 1–6:', [round(g, 6) for g in grad[0, :, 2, 2].tolist()])",
+ ].join("\n")+"\n";
+}
 function setupLeNetC3Local(){
   const detail=E("lc3-detail"),el=E("lc3-player"),steps=["看接线","算卷积和","改一个输入点","沿接线反传"];
   let at=0,out=0,src=4,wiring="original";
@@ -16367,7 +16395,7 @@ function setupLeNetC3Local(){
     <div class="lc3-read"><h3 id="lc3-title"></h3><p id="lc3-copy"></p><output id="lc3-value" aria-live="polite"></output><p id="lc3-count"></p></div></div>
     <div class="epoch-control"><button id="lc3-prev">上一步</button><button id="lc3-play" class="primary">连续播放</button><button id="lc3-next">下一步</button>${timelineMarkup("lc3")}</div>
     <p class="epoch-note">两路只换 C3 的接线。共享边的核和偏置相同；全接线一侧还为新增边分配了核。固定同一个空间位置的六个 5×5 窗口，数值是教学权重。反向令 ∂L/∂z = 1，不训练。</p>
-    <p class="epoch-note"><a href="#cnn/coding?examples=lenet">把这组接线写成 PyTorch →</a></p>
+    <p class="epoch-note"><button type="button" id="lc3-export">下载当前算例 · PyTorch</button>：核对你刚选的通道、卷积和与中心梯度。浏览器不运行 Python。<br><a href="#cnn/coding?examples=lenet">看多张输出如何写成模块 →</a></p>
     <p class="epoch-note">普通 <code>Conv2d(6, 16, 5)</code> 是全接线变体。<code>groups</code> 会把通道分成不相交的等长组；原版中第 1 张输出读 1/2/3，第 2 张读 2/3/4，既重叠又不相同，不能用一个固定分组表示。 <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Conv2d.html">PyTorch groups</a> · <a href="https://leon.bottou.org/papers/lecun-98h">原论文 §II-B、表 I →</a></p>`;
   const n=v=>String(Number(v.toFixed(4))).replace("-","−");
   function paint(i){
@@ -16399,6 +16427,12 @@ function setupLeNetC3Local(){
   E("lc3-out").onchange=e=>{out=+e.target.value;clock.seek(at)};
   E("lc3-src").onchange=e=>{src=+e.target.value;clock.seek(at)};
   E("lc3-wiring").onchange=e=>{wiring=e.target.value;clock.seek(at)};
+  E("lc3-export").onclick=()=>{
+    const blob=new Blob([lenetC3TorchProbe(out,src,wiring)],{type:"text/plain;charset=utf-8"});
+    const url=URL.createObjectURL(blob),link=document.createElement("a");
+    link.href=url;link.download="nnlab_lenet_c3_probe.py";link.click();
+    setTimeout(()=>URL.revokeObjectURL(url),3000);
+  };
   detail.querySelector("summary").onclick=()=>{if(!detail.open){activeTimeline?.();requestAnimationFrame(()=>{
     if(detail.open&&detail.getBoundingClientRect().bottom>innerHeight)framePlayback(detail);
   })}};
