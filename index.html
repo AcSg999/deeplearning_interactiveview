@@ -2083,6 +2083,10 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 @media(max-width:850px){:is(#cnn-study-path,#resnet-study-path,#densenet-study-path) ol{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .nn-guide{display:grid;grid-template-columns:minmax(12rem,.8fr) minmax(0,1.2fr);gap:12px 24px;padding:15px 17px;margin:0 0 12px;border:1px solid var(--line);border-radius:9px;background:var(--surface)}
 .nn-guide h2{margin:4px 0 0;font-size:clamp(1rem,1.6vw,1.32rem);line-height:1.35}
+.mlp-checkpoints{margin:.45rem 0 .65rem;display:flex;flex-wrap:wrap;align-items:center;gap:.28rem .45rem}
+.mlp-checkpoints .micro{color:var(--ink-2)}
+.mlp-checkpoints button{border:1px solid var(--line);border-radius:4px;background:var(--surface);color:var(--accent);font:inherit;font-weight:650;font-size:.77rem;padding:.25rem .44rem;cursor:pointer}
+.mlp-checkpoints button:hover,.mlp-checkpoints button:focus-visible{border-color:var(--accent)}
 .nn-guide p,.nn-guide-topic-note{margin:0 0 4px;color:var(--ink-2);font-size:.83rem;line-height:1.5}
 .nn-guide a{font-size:.83rem;font-weight:700;color:var(--accent)}
 .nn-lenet-comp ol{list-style:none;margin:8px 0;padding:0}
@@ -23315,6 +23319,7 @@ function setupMlpEpochs(){
     '<section id="epoch-panel" class="sim-card epoch-panel" aria-label="MLP 五轮训练">'+
     '<div class="epoch-title"><div><span class="micro">训练实验 / MLP</span><h3>同一组参数，五次遍历</h3></div><span class="phase-tag" id="epoch-badge"></span></div>'+
     '<p class="epoch-intro">每轮按 A → B → C 遍历三条样本。每条样本更新一次；轮末用同一组参数对三条样本重新求平均损失，不更新。</p>'+
+    '<div class="mlp-checkpoints" role="group" aria-label="五轮训练的观察入口"><span class="micro">看懂三件事</span><button type="button" data-epoch-check="update">01 · 第一次参数更新</button><button type="button" data-epoch-check="samples">02 · 平均下降，谁在变差？</button><button type="button" data-epoch-check="order">03 · 只交换样本顺序</button></div>'+
     '<div id="epoch-motion"></div><p class="em-caption" id="epoch-motion-caption"></p>'+
     '<div class="epoch-body"><figure><figcaption>每轮训练后的平均损失</figcaption><div id="epoch-chart"></div><label style="font-size:.79rem"><input id="epoch-compare" type="checkbox"> 同时看 A、B、C</label> <label style="font-size:.79rem"><input id="epoch-order" type="checkbox"> 对照 C → B → A</label><p id="epoch-samples" class="epoch-note" hidden></p><p id="epoch-order-note" class="epoch-note" hidden></p></figure>'+
     '<div class="epoch-readout"><span class="micro" id="epoch-counter"></span><strong id="epoch-action"></strong><p id="epoch-detail"></p>'+
@@ -23378,6 +23383,23 @@ function setupMlpEpochs(){
   }
   const panel=E("epoch-panel");
   const epochTimeline=setupEpochFlow(panel,trace,paintEpoch);
+  const epochBeats=expandMlpEpochs(trace);
+  const divergentSlot=points.findIndex((f,k)=>k>0&&f.mean<points[k-1].mean&&losses[k].some((v,j)=>v>losses[k-1][j]+1e-10));
+  const checkFrames={
+    update:epochBeats.findIndex(q=>q.kind==="update"&&q.f.n===1),
+    samples:epochBeats.findIndex(q=>q.kind==="eval"&&q.f===points[divergentSlot]),
+    order:epochBeats.findIndex(q=>q.kind==="eval"&&q.f.epoch===1)
+  };
+  for(const btn of panel.querySelectorAll("[data-epoch-check]")){
+    const key=btn.dataset.epochCheck,frame=checkFrames[key];
+    btn.disabled=frame<0;
+    btn.onclick=()=>{
+      E("epoch-compare").checked=key==="samples";
+      E("epoch-order").checked=key==="order";
+      epochTimeline.seek(frame);
+      paintEpoch(lastEpochIndex,lastEpochPhase);
+    };
+  }
   E("epoch-compare").onchange=E("epoch-order").onchange=()=>paintEpoch(lastEpochIndex,lastEpochPhase);
   setupGradClip();
   const pauseDeadRelu=setupDeadRelu();
