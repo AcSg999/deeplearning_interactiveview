@@ -10772,7 +10772,7 @@ function setupPoolGrad(){
     '<div class="head-controls"><label>算子<select id="pool-kind"><option value="max">最大池化</option><option value="avg">平均池化</option></select></label><label>步幅<select id="pool-stride"><option>1</option><option>2</option></select></label>'+
     '<label>输入<select id="pool-tie"><option value="0">原始特征图</option><option value="1">加一个并列最大值</option></select></label></div></header>'+
     '<p class="stack-note">同一特征图、同一组上游梯度。最大池化选一格；平均池化把梯度平分给四格。连续播放可看到数值移动；暂停或拖动可查看本拍结果。</p>'+
-    '<div class="pool-phase" role="group" aria-label="跳到阶段"><button id="pool-start">01 前向计算池化值</button><button id="pool-back">02 反向累加梯度</button></div>'+
+    '<div class="pool-phase" role="group" aria-label="跳到阶段"><button id="pool-start">01 前向计算池化值</button><button id="pool-back">02 反向累加梯度</button><button id="pool-probe" type="button">追踪输入 (1, 1)</button></div>'+
     '<div class="pad-flow pool-arc"><figure><figcaption><span>输入 x</span><b>3 × 4</b></figcaption><div id="pool-x"></div></figure>'+
     '<figure><figcaption><span>输出 y / 上游梯度</span><b id="pool-output-shape"></b></figcaption><div id="pool-y"></div></figure>'+
     '<figure><figcaption><span>输入梯度 ∂L/∂x</span><b>3 × 4</b></figcaption><div id="pool-dx"></div></figure><div class="pool-transfers" aria-hidden="true"></div></div>'+
@@ -10792,14 +10792,19 @@ function setupPoolGrad(){
     '<p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.MaxPool2d.html">MaxPool2d</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.AvgPool2d.html">AvgPool2d</a> · <a href="#cnn/coding">去手写 CNN →</a></p></details>';
   let frame=0,stride=1,tie=false,kind="max",data=tracePoolGrad(stride,tie,kind);
   const n=v=>String(v).replace("-","−"),pair=(a,b)=>"("+a+", "+b+")";
+  const probe=[1,1];
+  function receipts(){
+    return data.passes.flatMap((p,idx)=>p.back&&data.ops[p.i].hits.some(([r,c])=>r===probe[0]&&c===probe[1])?[{idx,op:data.ops[p.i]}]:[]);
+  }
   function grid(rows,cols,name,cell,subLabel="g "){
     const d=35, ox=(187-cols*d)/2,oy=(126-rows*d)/2;
     return '<svg viewBox="0 0 187 126" role="img" aria-label="'+name+'"><g transform="translate('+ox+' '+oy+')">'+
       Array.from({length:rows},(_,r)=>Array.from({length:cols},(_,c)=>{
-        const [value,style,sub]=cell(r,c),x=c*d,y=r*d;
+        const [value,style,sub,mark]=cell(r,c),x=c*d,y=r*d;
         return '<g data-cell="'+r+','+c+'"><rect class="'+style+'" x="'+(x+1)+'" y="'+(y+1)+'" width="33" height="33" rx="3"/>'+
           '<text x="'+(x+17.5)+'" y="'+(y+(sub!=null?13:17.5))+'" dominant-baseline="central" text-anchor="middle"'+(value.length>=4?' style="font-size:11px"':'')+'>'+value+'</text>'+
-          (sub!=null?'<text x="'+(x+17.5)+'" y="'+(y+26)+'" style="font-size:8px" text-anchor="middle">'+subLabel+n(sub)+'</text>':'')+'</g>';
+          (sub!=null?'<text x="'+(x+17.5)+'" y="'+(y+26)+'" style="font-size:8px" text-anchor="middle">'+subLabel+n(sub)+'</text>':'')+
+          (mark?'<rect x="'+(x+2.75)+'" y="'+(y+2.75)+'" width="29.5" height="29.5" rx="2" fill="none" style="stroke:currentColor;stroke-width:1;stroke-dasharray:2 2" aria-hidden="true"/>':'')+'</g>';
       }).join("")).join("")+'</g></svg>';
   }
   const transfers=E("cnn-pool-player").querySelector(".pool-transfers");
@@ -10857,11 +10862,18 @@ function setupPoolGrad(){
       const j=r*cols+c,d=ops[j];
       return [back||j<=p.i?n(d.value):"·",j===p.i?"pool-hit":"pad-cell",back?d.grad:null];
     });
-    E("pool-dx").innerHTML=grid(3,4,"已累加的输入梯度",(r,c)=>[back?n(p.dx[r][c]):"·",back&&hit(r,c)?"pool-hit":"pad-cell",avg&&back&&hit(r,c)?q.delta:null],"Δ ");
+    E("pool-dx").innerHTML=grid(3,4,"已累加的输入梯度；虚线框追踪输入 (1, 1)",(r,c)=>[back?n(p.dx[r][c]):"·",back&&hit(r,c)?"pool-hit":"pad-cell",avg&&back&&hit(r,c)?q.delta:null,back&&r===probe[0]&&c===probe[1]],"Δ ");
     const pos=pair(q.r,q.c),out=pair(q.row,q.col);
     E("pool-kind-note").textContent=avg?
       "这里无 padding，窗口固定 2 × 2，每个值的权重都是 ¼。同一格收到几个窗口的贡献就加几次，不再除以窗口数。":
-      "虚框是并列但未被选中的格。这里验证了 PyTorch CPU 的选择，不把它当作跨框架保证。";
+      "输入图中的虚框是并列但未选中的格；PyTorch CPU 的选择不代表所有框架。";
+    if(back){
+      const all=receipts(),done=all.filter(r=>r.idx<=at),[r,c]=probe;
+      const equation=done.map(({op},i)=>i===0?n(op.delta):op.delta<0?" − "+n(-op.delta):" + "+n(op.delta)).join("");
+      E("pool-kind-note").textContent="追踪虚线框 x"+pair(r,c)+"：已收到 "+done.length+" / "+all.length+" 个窗口的梯度"+
+        (equation?"，"+equation+" = "+n(p.dx[r][c])+"。":"，累计为 0。")+
+        (done.length===all.length?(all.length===0?" 最大值并列时，本窗选择了别处。":stride===2?" 步幅 2 的窗口不重叠。":" 步幅 1 的窗口可重叠，但只加实际送到这里的梯度。"):"");
+    }
     if(moving)animateTransfer(q,p,avg);
     if(avg){
       const i=Math.max(0,q.hits.findIndex(([r,c])=>r===1&&c===1)),[r,c]=q.hits[i];
@@ -10892,6 +10904,7 @@ function setupPoolGrad(){
       render(frame,true);
     }});
   E("pool-start").onclick=()=>t.seek(0);E("pool-back").onclick=()=>t.seek(data.ops.length);
+  E("pool-probe").onclick=()=>t.seek(receipts().at(-1)?.idx??data.passes.length-1);
   E("pool-stride").onchange=E("pool-tie").onchange=()=>{
     stride=+E("pool-stride").value;tie=E("pool-tie").value==="1";
     data=tracePoolGrad(stride,tie,kind);frame=0;t.seek(0);snippet();
