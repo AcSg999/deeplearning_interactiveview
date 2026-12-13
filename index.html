@@ -2084,6 +2084,8 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .nn-guide{display:grid;grid-template-columns:minmax(12rem,.8fr) minmax(0,1.2fr);gap:12px 24px;padding:15px 17px;margin:0 0 12px;border:1px solid var(--line);border-radius:9px;background:var(--surface)}
 .nn-guide h2{margin:4px 0 0;font-size:clamp(1rem,1.6vw,1.32rem);line-height:1.35}
 .mlp-checkpoints{margin:.45rem 0 .65rem;display:flex;flex-wrap:wrap;align-items:center;gap:.28rem .45rem}
+#stack-rf-controls[hidden]{display:none}
+#stack-rf-summary{padding:.45rem .65rem;border-left:2px solid var(--accent);background:var(--wash)}
 .mlp-checkpoints .micro{color:var(--ink-2)}
 .mlp-checkpoints button{border:1px solid var(--line);border-radius:4px;background:var(--surface);color:var(--accent);font:inherit;font-weight:650;font-size:.77rem;padding:.25rem .44rem;cursor:pointer}
 .mlp-checkpoints button:hover,.mlp-checkpoints button:focus-visible{border-color:var(--accent)}
@@ -15665,10 +15667,12 @@ function setupCnnStack(){
     '<div><span class="micro">空间实验 / FEATURE FLOW</span><h2 id="stack-title">从一个窗口，到三层特征</h2></div>'+
     '<label>池化步幅 <select id="stack-stride"><option value="2">2 · 减小特征图</option><option value="1">1 · 窗口重叠</option></select></label></header>'+
     '<div class="controls stack-direction" aria-label="查看方向"><button id="stack-fwd" aria-pressed="true">前向特征</button><button id="stack-rev" aria-pressed="false">反向追踪一个输出</button><label id="stack-middle-label" hidden>中间显示 <select id="stack-middle"><option value="0">通道 1</option><option value="1">通道 2</option></select></label></div>'+
+    '<div id="stack-rf-controls" class="mlp-checkpoints" role="group" aria-label="比较输出格的感受野" hidden><span class="micro">同一通道，对照两个输出位置</span><button type="button" id="stack-rf-blocked">ReLU 截断的格</button><button type="button" id="stack-rf-active">有输入梯度的格</button></div>'+
     '<p class="stack-note" id="stack-intro">播放一次，看选中窗口的乘积、最大值和双通道小计怎样填到下一层。拖动进度条可停在两层之间。</p>'+
     '<div class="stack-map-stage"><div class="stack-grid" id="stack-grid" aria-label="网络各层"></div><div id="stack-packets" aria-hidden="true"></div><div id="stack-forward-flow" aria-hidden="true"></div></div>'+
     '<div class="stack-inspect"><div><span class="micro" id="stack-read-label">当前这一层</span><p id="stack-explain"></p><div id="stack-formula" hidden></div></div>'+
     '<div><label>输出通道 <select id="stack-channel"></select></label><label>输出行 <input id="stack-row" type="range" min="1" step="1"></label><label>输出列 <input id="stack-col" type="range" min="1" step="1"></label></div></div>'+
+    '<p class="stack-note" id="stack-rf-summary" hidden></p>'+
     '<div class="stack-transport"><button id="stack-prev">上一步</button><button class="primary" id="stack-play">连续播放</button><button id="stack-next">下一步</button>'+timelineMarkup("stack")+'</div>'+
     '<p class="stack-note">青绿色框是理论感受野：网络结构允许读取的位置。实际影响只可能沿池化选中的位置、激活的 ReLU 和非零权重传播；不是框里的格子都参与同一个输出。 <a href="#cnn/coding?guide=shape">从小网格到分类头：做一次形状检查 →</a></p></section>'+
     '<details class="stack-code" id="wq-detail"><summary>部署实验 · INT8 权重：共享尺度和逐通道尺度</summary><section class="epoch-panel" id="wq-player"></section></details>'+
@@ -15819,6 +15823,13 @@ function setupCnnStack(){
       formula.textContent=max?`max(${nums.join(", ")}) = ${fmt(packet.v)} · 只移动胜出格`:
         `ReLU(${packet.sums.map(v=>fmt(v)).join(" + ")}) = ${fmt(packet.v)}`+(i===3?` · 图上移动的是通道 ${midChannel+1} 的乘积，结算读两通道。`:" · 点的颜色表示乘积正负。");
     }
+    const report=E("stack-rf-summary");
+    report.hidden=!reverse||i!==3;
+    if(!report.hidden){
+      const {side,jump}=trace[3],r0=row*jump,c0=col*jump;
+      report.textContent="原图第 "+(r0+1)+"–"+(r0+side)+" 行、第 "+(c0+1)+"–"+(c0+side)+" 列；结构允许 "+(side*side)+" 格，当前输入下实际有非零梯度 "+total+" 格。"+
+        (f.values[ch][row][col]===0?"这个输出被 ReLU 截为 0，仍有理论感受野。":"非零格只表示当前点的局部梯度，不代表改变输入后区域也不变。");
+    }
     if(reverse&&swapped)movePackets(i);else E("stack-packets").replaceChildren();
     paintPackets(progress);
   }
@@ -15914,11 +15925,28 @@ function setupCnnStack(){
   function setDirection(mode){
     reverse=mode;E("stack-fwd").setAttribute("aria-pressed",String(!mode));E("stack-rev").setAttribute("aria-pressed",String(mode));
     E("stack-middle-label").hidden=!mode;
+    E("stack-rf-controls").hidden=!mode;
     E("stack-read-label").textContent=mode?"这个输出的梯度":"当前这一层";
     E("stack-intro").textContent=mode?"先选最右侧输出的通道和位置。青绿为正、紫色为负。移动的点示范部分可见路径，格子则显示本通道的全部累加。":initial;
     const target=trace[mode?3:0];row=col=Math.floor(target.size/2);ch=0;at=0;
     E("stack-packets").replaceChildren();timeline.seek(0);paint(0);
   }
+  function chooseField(blocked){
+    const stage=trace[3],cc=Math.floor(stage.size/2);
+    const cells=stage.values.flatMap((grid,k)=>grid.flatMap((rr,y)=>rr.map((v,x)=>({k,y,x,v}))));
+    // Hold the output channel fixed; only the spatial coordinates differ.
+    const dist=(a,b)=>Math.abs(a.y-b.y)+Math.abs(a.x-b.x);
+    const center={y:cc,x:cc};
+    const active=cells.filter(a=>a.v>0);
+    const pairs=cells.filter(a=>a.v===0).flatMap(a=>active.filter(b=>a.k===b.k).map(b=>[a,b]));
+    pairs.sort(([a,b],[c,d])=>dist(a,b)-dist(c,d)||dist(a,center)+dist(b,center)-dist(c,center)-dist(d,center)||a.k-c.k);
+    const pick=pairs.find(([,b])=>stackBackward(stride,b.k,b.y,b.x).grad[0].flat(2).some(Boolean));
+    if(!pick)return;
+    ({k:ch,y:row,x:col}=pick[blocked?0:1]);
+    timeline.seek(3);
+  }
+  E("stack-rf-blocked").onclick=()=>chooseField(true);
+  E("stack-rf-active").onclick=()=>chooseField(false);
   E("stack-fwd").onclick=()=>setDirection(false);E("stack-rev").onclick=()=>setDirection(true);
   E("stack-stride").onchange=e=>{stride=+e.target.value;trace=stackRun(stride);setDirection(reverse)};
   E("stack-middle").onchange=e=>{timeline.pause();midChannel=+e.target.value;paint(at)};
