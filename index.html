@@ -18346,11 +18346,12 @@ function setupInceptionHandoff(){
   '<div class="ih-pairs"><div><b>只改中心一格</b><div id="ih-window" aria-label="当前通道的三乘三邻域"></div></div>'+
   '<table><thead><tr><th scope="col">3b 的第一步</th><th scope="col">本槽读到的值</th><th scope="col">一个投影值的 Δ</th></tr></thead><tbody id="ih-rows"></tbody></table></div>'+
   '<p class="stack-note">保留论文的通道边界。数值用 3a 的教学输出，在一个位置只看 3b 每路的首个投影，不是整块输出，也不是预训练权重。池化路先在各通道读 3×3 最大值，再做 1×1。</p>'+
-  '<p class="stack-note"><a href="https://arxiv.org/abs/1409.4842">GoogLeNet · 表 1</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.cat.html">torch.cat：除拼接轴外的尺寸必须一样</a> · <button type="button" id="ih-back">回到特征流</button></p></div>';
+  '<p class="stack-note"><a href="https://arxiv.org/abs/1409.4842">GoogLeNet · 表 1</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.cat.html">torch.cat：除拼接轴外的尺寸必须一样</a> · <a id="ih-code">看这一格的 PyTorch 代码 →</a> · <button type="button" id="ih-back">回到特征流</button></p></div>';
  const names=['1×1','3×3 前的 1×1','5×5 前的 1×1','最大池化后的 1×1'];
  const fmt=v=>Number(v.toFixed(4)).toString().replace('-','−');
  function update(){
   const s=+e('slot').value,delta=+e('amount').value,t=inHandoffTrace(s,delta),w=traceInception(28,'3a');
+  e('code').href=nnInceptionLink({slot:s,amount:delta},true);
   e('origin').innerHTML=w.map((l,i)=>'<span data-picked="'+(i===t.owner)+'" style="flex:'+l.out+'"><b>'+inHandoffNames[i]+'</b><small>'+l.start+'…'+(l.end-1)+'</small></span>').join('');
   e('read').textContent='3a '+inHandoffNames[t.owner]+' 路的第 '+(t.local+1)+' 张图 → y[:, '+s+', :, :] → 3b 四路共用。切换下标不会改变拼接后的 [1, 256, 28, 28]。';
   e('window').innerHTML=t.window.map((v,j)=>'<span '+(j===4?'data-center title="中心格"':'')+'>'+fmt(v+(j===4?delta:0))+'</span>').join('');
@@ -18358,6 +18359,11 @@ function setupInceptionHandoff(){
  }
  E('im-handoff').onclick=ev=>{if(!ev.ctrlKey&&!ev.altKey&&!ev.shiftKey&&!ev.metaKey){ev.preventDefault();openInceptionHandoff()}};
  e('back').onclick=()=>{const n=E('im-handoff');n.focus({preventScroll:true});E('in-morph-root').scrollIntoView({block:'start',behavior:'instant'});};
+ const q=new URLSearchParams(location.hash.split("?")[1]||"");
+ if(q.get("guide")==="handoff"&&q.has("slot")){
+  const ctx=nnInceptionParams(q);
+  e("slot").value=ctx.slot;e("amount").value=ctx.amount;
+ }
  e('slot').onchange=e('amount').onchange=update;update();
 }
 
@@ -26040,10 +26046,56 @@ function nnLenetC5Return(hash=location.hash){
 const lenetC5Code=()=>["# NNlab · C5 before tanh, one output channel; requires PyTorch.",
  ...lenetC5Example.flatMap(([name,,,code])=>[code,""])].join("\n");
 
+const inCodeDefault={slot:64,amount:2};
+function nnInceptionParams(q){
+ const slot=q.get("slot"),amount=q.get("amount");
+ return inHandoffSlots.includes(+slot)&&/^\d+$/.test(slot??"")&&["0","0.25","2","-2"].includes(amount)?{slot:+slot,amount:+amount}:inCodeDefault;
+}
+function nnInceptionLink(ctx,code){
+ return (code?"#cnn/coding?examples=inception&step=pool&":"#cnn/inception?guide=handoff&")+new URLSearchParams(ctx);
+}
+function inceptionCodeExample({slot,amount}){
+ return [
+ ["拼接通道","[1, 64+128+32+32, 3, 3] → [1, 256, 3, 3]","用 3a 输出的一小块。先从四个切片拼回同一个张量；空间轴不变，通道下标有唯一出处。",
+`import torch
+from torch.nn import functional as F
+
+slot, amount = ${slot}, ${amount}
+c = torch.arange(256, dtype=torch.int64).reshape(256, 1)
+j = torch.arange(9)
+raw = (((13*c + 17*j + 7*((c//8) % 7)) % 41) - 20) / 16.0
+parts = raw.reshape(1, 256, 3, 3).double().split((64, 128, 32, 32), dim=1)
+x = torch.cat(parts, dim=1)
+x2 = x.clone()
+x2[0, slot, 1, 1] += amount`],
+ ["共享输入","[1, 256, 1, 1] → [1, 3, 1, 1]","三个 1×1 投影都能读到所选通道。为便于对照，把三个投影写成三个输出；这里不执行后续 3×3、5×5。",
+`ch = c.flatten()
+b = torch.arange(4).reshape(4, 1)
+w = (((11*ch + 7*b) % 19 + 1) * (1 - 2*(ch % 2))).double().reshape(4, 256, 1, 1) / 64
+def direct(a):
+    return F.conv2d(a[:, :, 1:2, 1:2], w[:3]).flatten()`],
+ ["先池化，再投影","[1, 256, 3, 3] → [1, 256, 1, 1] → [1, 1, 1, 1]","第四路先逐通道取九格最大值，再做 1×1。中心格变了，如果窗口最大值不变，第四路的输出也不变。",
+`def pool_then_project(a):
+    per_channel = F.max_pool2d(a, kernel_size=3)
+    return F.conv2d(per_channel, w[3:4]).flatten()
+
+def observed(a):
+    return torch.cat((direct(a), pool_then_project(a)))`],
+ ["核对一格的变化","4 个 Δ = 4 个权重 × 4 路各自读到的变化","用两次实际卷积的输出差，核对只改变一个通道的一格时，每路如何传递这个差值。",
+`delta = observed(x2) - observed(x)
+p0, p1 = x[0, slot].max(), x2[0, slot].max()
+effect = torch.tensor([amount, amount, amount, p1-p0], dtype=x.dtype)
+torch.testing.assert_close(delta, w[:, slot, 0, 0] * effect)
+print("3a slot:", slot, "; center change:", amount)
+print("3b projection deltas:", delta.tolist())`]
+ ];
+}
+const inceptionCodeDownload=ctx=>["# NNlab · one 3a→3b neighbourhood, not the trained module.","", ...inceptionCodeExample(ctx).flatMap(([, , ,code])=>[code,""])].join("\n");
+
 function structureExamples(el,key,workbench=false){
  const variant=key==="cnn"&&workbench;
  let steps=examples[key];
- const switcher=variant?'<div class="cnn-example-source" role="group" aria-label="选择 CNN 结构示例"><button type="button" data-cnn-example="tiny" aria-pressed="true">小型 CNN</button><button type="button" id="cnn-example-lenet" data-cnn-example="lenet" aria-pressed="false">LeNet · C3 → S4</button><button type="button" id="cnn-example-c5" data-cnn-example="c5" aria-pressed="false">LeNet · C5 滑窗</button></div><p class="cnn-example-scope" id="cnn-example-scope"></p>':"";
+ const switcher=variant?'<div class="cnn-example-source" role="group" aria-label="选择 CNN 结构示例"><button type="button" data-cnn-example="tiny" aria-pressed="true">小型 CNN</button><button type="button" id="cnn-example-lenet" data-cnn-example="lenet" aria-pressed="false">LeNet · C3 → S4</button><button type="button" id="cnn-example-c5" data-cnn-example="c5" aria-pressed="false">LeNet · C5 滑窗</button><button type="button" id="cnn-example-inception" data-cnn-example="inception" aria-pressed="false">Inception · 3a → 3b</button></div><p class="cnn-example-scope" id="cnn-example-scope"></p>':"";
  el.innerHTML='<section class="structure-code"><header><span class="micro">STRUCTURE → CODE</span><h3>按框看示例</h3><p>先选一个结构块，读几行代码并猜一下形状，再收起示例自己写。片段按顺序衔接，不会填进练习编辑器。</p></header>'+
  switcher+'<div class="examples-nav" role="group" aria-label="结构块"></div>'+
  '<div class="examples-panel" aria-live="polite"><code class="example-shape"></code><p class="example-why"></p><pre><code class="example-snippet"></code></pre></div>'+
@@ -26068,11 +26120,25 @@ function structureExamples(el,key,workbench=false){
   const pick=(which)=>{
    const lenet=which==="lenet";
    const c5=which==="c5";
-   steps=c5?lenetC5Example:lenet?lenetCodeExample:examples.cnn;
+   const inc=which==="inception",query=new URLSearchParams(location.hash.split("?")[1]||"");
+   const ctx=query.get("examples")==="inception"?nnInceptionParams(query):inCodeDefault;
+   steps=inc?inceptionCodeExample(ctx):c5?lenetC5Example:lenet?lenetCodeExample:examples.cnn;
    for(const b of el.querySelectorAll("[data-cnn-example]"))b.setAttribute("aria-pressed",String(which===b.dataset.cnnExample));
    const scope=E("cnn-example-scope");
-   scope.textContent=c5?"用动画一样的数值，先看一个窗口，再比四个窗口怎样共用权重。不修改编辑器。":lenet?"只读代码演示论文 C3 的前两张图，使用独立教学数据；不会搬用刚才选的数值或改动 TinyCNN 草稿。":"这个小型示例与 TinyCNN 练习相似，但通道数和具体层配置不同。";
-   if(lenet||c5){
+   scope.textContent=inc?"对应 3a 通道 "+ctx.slot+"，中心格变化 "+ctx.amount+"。仅核对一个位置和四个首投影，不是完整 Inception，也不会修改编辑器。":c5?"用动画一样的数值，先看一个窗口，再比四个窗口怎样共用权重。不修改编辑器。":lenet?"只读代码演示论文 C3 的前两张图，使用独立教学数据；不会搬用刚才选的数值或改动 TinyCNN 草稿。":"这个小型示例与 TinyCNN 练习相似，但通道数和具体层配置不同。";
+   if(inc){
+    const a=document.createElement("a");
+    a.href=nnInceptionLink(ctx,false);a.textContent="返回当前通道的数值对照 →";
+    const download=document.createElement("a");
+    download.href="#";download.download="nnlab_inception_3a_3b.py";download.textContent="下载 PyTorch 验证脚本 ↓";
+    download.onclick=e=>{
+     e.preventDefault();
+     const url=URL.createObjectURL(new Blob([inceptionCodeDownload(ctx)],{type:"text/plain;charset=utf-8"}));
+     const save=document.createElement("a");save.href=url;save.download=download.download;save.click();
+     setTimeout(()=>URL.revokeObjectURL(url),3000);
+    };
+    scope.append(" ",a," · ",download);
+   }else if(lenet||c5){
     const from=c5?nnLenetC5Return():nnLenetC3Return(),a=document.createElement("a");
     a.href=from??(c5?nnLenetC5Frame(1,6,15,"weight"):nnLenetC3Frame(2,0,4,"original"));
     a.textContent=from?"返回刚才的通道和进度 →":c5?"回到 C5 滑窗动画 →":"回到 C3 数值对照 →";
@@ -28022,6 +28088,13 @@ function route(){
   E("cnn-lab").hidden=routePage!=="lab"||routeModel!=="cnn";
   if(routePage==="coding"&&workbenchModel!==routeModel)setupCoding(routeModel);
   const codeSource=routePage==="coding"&&routeModel==="cnn"?new URLSearchParams(location.hash.split("?")[1]||"").get("examples"):null;
+  if(codeSource==="inception"){
+    E("show-examples").click();const source=E("cnn-example-inception");source.click();
+    const pool=new URLSearchParams(location.hash.split("?")[1]||"").get("step")==="pool";
+    const button=pool?E("ide-examples").querySelector('[data-example="2"]'):source;
+    if(pool)button.click();
+    requestAnimationFrame(()=>{if(button?.isConnected&&!E("coding").hidden){button.focus({preventScroll:true});button.scrollIntoView({block:"nearest",behavior:"instant"});}});
+  }
   if(codeSource==="lenet"||codeSource==="c5"){
     const option=new URLSearchParams(location.hash.split("?")[1]||"").get("step"), source=E(codeSource==="c5"?"cnn-example-c5":"cnn-example-lenet");
     E("show-examples").click();source.click();
