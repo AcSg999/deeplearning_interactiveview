@@ -17041,12 +17041,12 @@ function setupLeNetFullTraining(){
    <label>追踪层<select id="le2-layer">${trace.names.map((n,i)=>`<option value="${i}">${n}</option>`).join("")}</select></label></div></header>
   <p class="stack-note">现代教学版，保留 LeNet-5 的空间尺寸。用 8 张合成条纹图做二分类；每轮全批前向、反传、SGD 各一次。以下是 PyTorch CPU 离线实跑记录，不是浏览器现场训练。</p>
   <div class="stack-stage" id="le2-board" style="padding:6px 10px">
-    <svg id="le2-map" viewBox="0 0 900 288" role="img" aria-labelledby="le2-title le2-note" style="display:block;width:100%;max-height:286px;background:var(--surface)"></svg>
+    <svg id="le2-map" viewBox="0 0 900 306" role="img" aria-labelledby="le2-title le2-note" style="display:block;width:100%;max-height:306px;background:var(--surface)"></svg>
     <p id="le2-note" class="stack-note" style="min-height:2.7em;margin:4px 0"></p>
     <div class="pad-transport"><button id="le2-prev">上一步</button><button class="primary" id="le2-play">连续播放五轮</button><button id="le2-next">下一步</button>${timelineMarkup("le2")}</div>
   </div>
   <details class="stack-code"><summary>复现实验 · 同一初值，两条训练路线</summary><pre><code id="le2-code"></code></pre>
-    <p>与 <a href="https://bottou.org/papers/lecun-98h">LeNet-5 原论文</a> 的区别：C3 是稠密卷积，池化不学习参数，头部是两类线性 logits。这个小批次只用来解释梯度与冻结，不比较泛化。</p></details>`;
+    <p>与 <a href="https://bottou.org/papers/lecun-98h">LeNet-5 原论文</a> 的区别：C3 是稠密卷积，池化不学习参数，头部是两类线性 logits。这个小批次只用来解释梯度与冻结，不比较泛化。更新用无动量、无权重衰减的 <a href="https://docs.pytorch.org/docs/stable/generated/torch.optim.SGD">PyTorch SGD</a>。</p></details>`;
   e("code").textContent="import torch\nfrom torch import nn\nfrom torch.nn import functional as F\n\ntorch.set_num_threads(1)\ntorch.manual_seed(19)\nz = torch.zeros(8, 1, 32, 32, dtype=torch.float64)\nfor i in range(8):\n    # Displacement varies within each class. Task: horizontal vs vertical.\n    a, b = 12 + ((i * 3) % 8), 7 + ((i * 5) % 10)\n    if i % 2: z[i, 0, b:b+14, a:a+3] = 1\n    else: z[i, 0, a:a+3, b:b+14] = 1\ntarget = torch.arange(8) % 2\n\nclass StripeLeNet(nn.Module):\n    def __init__(self):\n        super().__init__()\n        self.layers = nn.Sequential(nn.Conv2d(1,6,5), nn.Tanh(), nn.AvgPool2d(2),\n            nn.Conv2d(6,16,5), nn.Tanh(), nn.AvgPool2d(2),\n            nn.Conv2d(16,120,5), nn.Tanh(), nn.Flatten(),\n            nn.Linear(120,84), nn.Tanh(), nn.Linear(84,2))\n    def forward(self,x):\n        parts=[]\n        for layer in self.layers:\n            x=layer(x)\n            parts.append(x)\n        return parts\n\nmodel = StripeLeNet().double()\ninitial = {k:v.clone() for k,v in model.state_dict().items()}\npicks = [0,3,6,9,11]\nnames = ['C1','C3','C5','F6','Head']\neta = .50\nrounded=lambda data: torch.as_tensor(data).detach().tolist()\nq = dict(names=names, eta=eta, seed=19, samples=z[:2,0].to(torch.int64).tolist(), lanes=[])\nfor freeze in (False,True):\n    model.load_state_dict(initial)\n    for p in model.parameters():p.requires_grad_(True)\n    model.layers[0].requires_grad_(not freeze)\n    optim=torch.optim.SGD((p for p in model.parameters() if p.requires_grad),lr=eta)\n    log=[]\n    for ep in range(6):\n        optim.zero_grad(set_to_none=True)\n        h=model(z)\n        for i in picks:\n            if h[i].requires_grad:h[i].retain_grad()\n        loss=F.cross_entropy(h[-1],target)\n        if ep<5:loss.backward()\n        row=dict(loss=loss.item(),accuracy=(h[-1].argmax(1)==target).double().mean().item(),\n                 weights=[model.layers[i].weight.flatten()[0].item() for i in picks],\n                 weightGrad=[None if model.layers[i].weight.grad is None else model.layers[i].weight.grad.flatten()[0].item() for i in picks],\n                 actGrad=[None if h[i].grad is None else h[i].grad.norm().item() for i in picks],\n                 logits=rounded(h[-1][:2]), c1=rounded(F.adaptive_avg_pool2d(h[1][:2,0:1],(7,7))[:,0]),\n                 kernel=rounded(model.layers[0].weight[0,0]),\n                 local=rounded(h[0][:2,0,10,13]), bias=model.layers[0].bias[0].item())\n        log.append(row)\n        if ep<5:optim.step()\n    q['lanes'].append(log)\n\nfor lane in q[\"lanes\"]:\n    print([round(r[\"loss\"], 6) for r in lane])\n";
   let at=0;
   const reduced=matchMedia("(prefers-reduced-motion: reduce)");
@@ -17110,12 +17110,30 @@ function setupLeNetFullTraining(){
       const end=lane?xx[1]:xx[0],f0=track(t,17,30),x=xx[4]+(end-xx[4])*f0;
       h+=ln(end,168,486,168,rust,"3 3")+rect(x-11,163,22,9,rust,rust);
     }
-    if(updating){
-      const v=track(t,32,39),x=xx[j],y=251-26*v;
-      if(A.weightGrad[j]!==null)h+=rect(x-11,y,22,8,green,green);
+    const w0=A.weights[j], w1=B.weights[j], grad=A.weightGrad[j],
+      delta=grad===null?null:-trace.eta*grad, signed=v=>v===0?"0":Math.abs(v)<.00001?v.toExponential(2):(v>0?"+":"")+v.toFixed(6);
+    // A stable token carries the actual chosen scalar gradient to the
+    // update row. The weight only changes at the logged SGD step, never
+    // at an intermediate visual position.
+    h+=ln(16,270,562,270,line);
+    h+=label(20,283,`${trace.names[j]} · 更新前`,muted,10)+label(20,300,f(w0,6),ink,15);
+    h+=label(137,300,grad===null?"":"+",muted,13);
+    h+=label(166,283,grad===null?"冻结参数":"Δw = −η × 梯度",muted,10);
+    const deltaInk=grad===null?muted:grad===0?ink:delta>0?green:rust;
+    if(grad===null&&t>=32)h+=label(166,300,"跳过 · 冻结",rust,14);
+    else if(complete)h+=`<g class="le2-delta" data-value="${delta}">${label(166,300,signed(delta),deltaInk,15)}</g>`;
+    else if(!updating||grad===null)h+=label(166,300,"待更新",muted,12);
+    if(updating&&grad!==null&&!complete){
+      const u=track(t,32,39),sx=xx[j],x=sx+(225-sx)*u,y=249+10*u;
+      if(!reduced.matches)h+=ln(sx,249,225,259,line,"3 3");
+      h+=`<g class="le2-update-token" data-gradient="${grad}" data-delta="${delta}" transform="translate(${x} ${y})">`+
+        rect(-58,-9,116,18,delta>0?"#dcece6":delta<0?"#efe0d5":paper,deltaInk)+
+        label(0,4,"梯度 "+signed(grad),deltaInk,11,"middle")+"</g>";
     }
-    h+=label(21,264,`${trace.names[j]} · 权重首项   ${f(A.weights[j])}  →  ${complete?f(B.weights[j]):"待更新"}`,ink,13);
-    h+=label(330,264,"本轮梯度 "+(t<23?"待反传":A.weightGrad[j]===null?"未计算":f(A.weightGrad[j])),muted,12);
+    h+=label(298,300,grad===null?"→":"=",muted,13)+label(326,283,"更新后",muted,10);
+    h+=`<g class="le2-weight-after"${complete?` data-value="${w1}"`:""}>${label(326,300,complete?f(w1,6):"待更新",complete?ink:muted,complete?15:12)}</g>`;
+    const readGrad=t<23?"待反传":grad===null?"没有梯度记录":signed(grad);
+    h+=label(450,283,`梯度 · η = ${trace.eta}`,muted,10)+label(450,300,readGrad,muted,11);
     h+=ln(597,27,597,271,line);
     const gx=k=>632+k*46,gy=v=>175-(v-min)*112/Math.max(.001,max-min);
     h+=ln(632,175,864,175,line);
@@ -17133,7 +17151,7 @@ function setupLeNetFullTraining(){
     e("map").innerHTML=h;
     const note=forward?`同一批 8 张图计算预测；图中展示样本 ${sample?"B":"A"} 的首个 C1 核、首张特征图与分类分数。当前损失 ${f(A.loss,4)}。`:
       backward?(lane?"后面的层照常收到梯度；C1 已冻结且输入无需梯度，所以这条路径不记录 C1 梯度。":"从分类损失沿实际计算图反传。屏幕上是各层激活前输出的梯度范数；不是同一梯度在各层原样复制。"):
-      updating?(A.weightGrad[j]===null?"该层没进入 SGD 更新名单，权重不变。":`用这一轮的梯度更新：w ← w − ${trace.eta} × 梯度。只展示 ${trace.names[j]} 权重张量的第一个元素。`):
+      updating?(grad===null?"该层被冻结，没有梯度记录，也不进入 SGD。不是算出一个零梯度。":`把当前梯度乘以 −${trace.eta}，得到带符号的更新量 Δw，再把它加到 ${trace.names[j]} 权重张量的首项上。数值在更新步才改变。`):
       `更新后用同一批数据重新前向，损失 ${f(A.loss,4)} → ${f(B.loss,4)}。`+(i===220?"五轮结束；曲线只报告训练集。":"");
     e("note").textContent=note;
   }
