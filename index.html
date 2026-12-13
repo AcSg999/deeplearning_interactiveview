@@ -2043,6 +2043,18 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .lab-frame-tools .frame-save{margin-left:auto}
 .lab-frame-tools .frame-copy{margin-left:0}
 .lab-frame-target>summary{scroll-margin-top:66px}
+#im-code{margin:7px 0;border-top:1px solid var(--line);font-size:.82rem}
+#im-code summary{padding:7px 0;color:var(--ink);cursor:pointer}
+#im-code summary b{font-weight:620}
+.im-code-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;padding:8px 0 5px;align-items:start}
+.im-code-split label{color:var(--ink-2)}
+.im-code-split select{max-width:100%;padding:4px;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:4px}
+.im-code-split pre{margin:0;padding:6px 8px;line-height:1.48;overflow:auto;background:var(--wash);color:var(--ink);border-radius:4px}
+.im-code-split pre span{display:block;padding-inline:4px}
+.im-code-split pre [data-code-phase="true"]{border-left:2px solid var(--accent);font-weight:650;background:var(--surface)}
+#im-code-probe{overflow-wrap:anywhere;line-height:1.45}
+#im-copy-model{margin-top:4px}
+@media(max-width:820px){.im-code-split{grid-template-columns:1fr}}
 #cnn-study-path{padding:13px 16px;margin:0 0 12px;border:1px solid var(--line);border-radius:9px;background:var(--surface)}
 #cnn-study-path header{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:9px}
 #cnn-study-path header span{color:var(--ink-2);font-size:.77rem}
@@ -17316,6 +17328,35 @@ function inceptionFeatureFlow(shift=0){
   return {n,x,reduce3,reduce5,pool,operations,result};
 }
 globalThis.NNlabInceptionFlow=Object.freeze({trace:inceptionFeatureFlow});
+// Read the exact branch and local channel behind a displayed concatenated slot.
+function inceptionCodeProbe(data,slot,cell){
+ const count=[2,2,2,1],starts=[0,2,4,6],branch=starts.findLastIndex(start=>slot>=start),
+   local=slot-starts[branch],op=data.operations[branch],row=Math.floor(cell/7),col=cell%7,pad=op.k>>1;
+ let sum=op.b[local], used=0;
+ for(let c=0;c<op.src.length;c++)for(let k=0;k<op.k*op.k;k++){
+  const rr=row+Math.floor(k/op.k)-pad,cc=col+k%op.k-pad;
+  if(rr>=0&&rr<7&&cc>=0&&cc<7){sum+=op.w[local][c][k]*op.src[c][rr*7+cc];used++}
+ }
+ return {branch,local,row,col,used,total:op.src.length*op.k*op.k,sum,
+  value:op.maps[local][cell],joined:data.result[slot][cell],width:count[branch],src:op.src.length};
+}
+function inceptionCodeScript(data,slot,cell){
+ const arr=(v)=>JSON.stringify(v),weight=(op)=>arr(op.w);
+ const trace=inceptionCodeProbe(data,slot,cell), specs=[data.reduce3,data.reduce5,...data.operations];
+ return [
+  "import torch", "from torch.nn import functional as F", "",
+  "x = torch.tensor("+arr(data.x)+", dtype=torch.float64).reshape(1, 2, 7, 7)",
+  ...specs.map((op,i)=>"w"+i+" = torch.tensor("+weight(op)+", dtype=x.dtype).reshape("+op.w.length+", "+op.src.length+", "+op.k+", "+op.k+")"),
+  ...specs.map((op,i)=>"b"+i+" = torch.tensor("+arr(op.b)+", dtype=x.dtype)"),
+  "", "p = F.max_pool2d(x, 3, stride=1, padding=1)",
+  "z = F.conv2d(x, w0, b0).relu()", "t = F.conv2d(x, w1, b1).relu()",
+  "a = F.conv2d(x, w2, b2).relu()", "b = F.conv2d(z, w3, b3, padding=1).relu()",
+  "c = F.conv2d(t, w4, b4, padding=2).relu()", "d = F.conv2d(p, w5, b5).relu()",
+  "y = torch.cat((a, b, c, d), dim=1)", "",
+  "print(tuple(y.shape))", "print(y[0, "+slot+", "+trace.row+", "+trace.col+"].item())"
+ ].join("\n");
+}
+globalThis.NNlabInceptionCode=Object.freeze({probe:inceptionCodeProbe,script:inceptionCodeScript});
 function setupInceptionFeatureFlow(){
   const host=E("in-morph-root");
   host.innerHTML='<div class="in-morph-head"><div><span class="micro">INCEPTION v1 / FEATURE FLOW</span><h2>同一个输入，四套不同特征</h2></div>'+
@@ -17323,11 +17364,16 @@ function setupInceptionFeatureFlow(){
     '<canvas id="im-canvas" width="940" height="339" role="img" aria-label="两个输入通道分发给四条支路，每路生成不同特征图。特征图沿原通道顺序移动到拼接结果。"></canvas>'+
     '<div class="in-transport"><button id="im-play" class="primary" type="button">播放</button><button id="im-step" type="button">下一段</button>'+
     '<label class="timeline"><span>播放进度</span><input id="im-seek" type="range" min="0" max="100" step="1" value="0"><span id="im-time"></span></label></div>'+
+    '<details id="im-code"><summary><b>动画 ↔ PyTorch</b> · 追同一个输出格</summary><div class="im-code-split">'+
+    '<div><label>拼接后下标 <select id="im-code-slot" aria-label="拼接后的通道下标">'+
+    ['1×1 · 图 1','1×1 · 图 2','3×3 · 图 1','3×3 · 图 2','5×5 · 图 1','5×5 · 图 2','池化 · 图 1'].map((n,i)=>'<option value="'+i+'">'+i+' · '+n+'</option>').join('')+
+    '</select></label><p id="im-code-probe"></p><button type="button" id="im-copy-model">下载此输入的 PyTorch 验证脚本</button></div>'+
+    '<pre id="im-code-lines" aria-label="与画面同步的代码片段"></pre></div></details>'+
     '<p class="stack-note" id="im-note"></p>'+
     '<p class="stack-note"><a href="#cnn/inception?guide=handoff" id="im-handoff">看过四路拼接，再追 3a 的一个通道进 3b →</a></p>'+
     '<p class="stack-note">这里用 2×7×7 的教学输入和原创示例权重；结构对应 <a href="https://openaccess.thecvf.com/content_cvpr_2015/papers/Szegedy_Going_Deeper_With_2015_CVPR_paper.pdf#page=4">原论文图 2(b)</a>，非论文训练结果。选「论文宽度对照」可查看实际 3a/3b。</p>';
   const cv=E("im-canvas"),ctx=cv.getContext("2d"),range=E("im-seek"),play=E("im-play"),note=E("im-note");
-  const tune=E("im-perturb"),probe=E("im-probe");
+  const tune=E("im-perturb"),probe=E("im-probe"),code=E("im-code"),slot=E("im-code-slot"),codeLines=E("im-code-lines");
   const lines=["四路都读这两张输入通道，不是把输入沿通道切成四份。",
     "1×1 先混合通道；3×3 和 5×5 用不同大小的窗口，池化先在各通道找最大值。",
     "同一坐标在四路得到不同值。每张输出特征图将移到自己对应的通道位置。",
@@ -17336,7 +17382,24 @@ function setupInceptionFeatureFlow(){
   const cs=()=>getComputedStyle(host),pieces=[[.11,.40,.33],[.69,.39,.23],[.20,.42,.66],[.47,.32,.55]];
   const mix=(a,b,t)=>a+(b-a)*t,cap=x=>Math.max(0,Math.min(1,x)),smooth=x=>x*x*(3-2*x);
   const geom={tx:[401,476],lx:[105,299,493,687],outX:215,top:22,mid:145,bot:255};
-  let step=0,playing=false,raf=0,t0=0,data=inceptionFeatureFlow(),phase=-1;
+  let step=0,playing=false,raf=0,t0=0,data=inceptionFeatureFlow(),phase=-1,codeState="";
+  function updateCode(k){
+    if(!code.open)return;
+    const index=+slot.value,cell=+probe.value,v=inceptionCodeProbe(data,index,cell),
+      state=[index,cell,tune.checked,k].join("/");
+    if(codeState===state)return;
+    codeState=state;
+    const before=[[],["z = F.conv2d(x, w0, b0).relu()"],["t = F.conv2d(x, w1, b1).relu()"],["p = F.max_pool2d(x, 3, stride=1, padding=1)"]][v.branch],
+      names=["a","b","c","d"], params=["x, w2, b2","z, w3, b3, padding=1","t, w4, b4, padding=2","p, w5, b5"],
+      line=(text,at)=>{const node=document.createElement("span");node.textContent=text;node.dataset.codePhase=String(at===k);return node;};
+    codeLines.replaceChildren(line("x.shape  # (1, 2, 7, 7)",0),...before.map(x=>line(x,1)),
+      line(names[v.branch]+" = F.conv2d("+params[v.branch]+").relu()",1),
+      line("y = torch.cat((a, b, c, d), dim=1)",2),
+      line("y[0, "+index+", "+v.row+", "+v.col+"]",3));
+    const fmt=x=>Number(x.toFixed(6)).toString();
+    E("im-code-probe").textContent="输出格 ("+v.row+", "+v.col+")：读取 "+v.used+" / "+v.total+" 个在图内的乘加项，卷积加偏置 = "+fmt(v.sum)+
+      "，ReLU → "+fmt(v.value)+"；拼接到通道 "+index+" 后仍是 "+fmt(v.joined)+"。上方取样从 1 编号；这里和代码从 0 编号。";
+  }
   function draw(){
     const g=geom,style=cs(),color=k=>style.getPropertyValue("--"+k).trim();
     const ink=color("ink"),muted=color("muted"),line=color("line"),wash=color("wash"),paper=color("surface");
@@ -17399,6 +17462,10 @@ function setupInceptionFeatureFlow(){
         const q=smooth(cap((arrived-(i*.045))/(1-i*.045)));
         const x=mix(g.lx[i]+j*51,g.outX+(pos+j)*75,q),y=mix(g.mid+3,g.bot,q);
         if(gain>0)tile(a,x,y,44,i,gain,1);
+        if(code.open&&pos+j===+slot.value&&gain>.08){
+          ctx.strokeStyle=ink;ctx.lineWidth=2;ctx.strokeRect(x-2,y-2,48,48);ctx.lineWidth=1;
+          ctx.fillStyle=ink;ctx.beginPath();ctx.arc(x+(col+.5)*44/7,y+(row+.5)*44/7,2,0,Math.PI*2);ctx.fill();
+        }
         if(step>=40&&step<68)text(a[cell].toFixed(3),g.lx[i]+2+j*51,g.mid+59,branch(i));
         if(step>=94)text(a[cell].toFixed(3),g.outX+(pos+j)*75,g.bot+56,branch(i));
       });
@@ -17411,6 +17478,7 @@ function setupInceptionFeatureFlow(){
     range.value=Math.round(step);
     const k=step<24?0:step<53?1:step<92?2:3;
     if(k!==phase){phase=k;note.textContent=lines[k];}
+    updateCode(k);
     E("im-time").textContent=Math.round(step)+"%";
     play.textContent=playing?"暂停":step===100?"重播":"播放";
     E("im-step").disabled=step===100;
@@ -17433,7 +17501,13 @@ function setupInceptionFeatureFlow(){
   };
   range.oninput=()=>{stop();step=+range.value;sync()};
   E("im-step").onclick=()=>{stop();step=stops.find(x=>x>step)??100;sync()};
-  probe.onchange=sync;
+  probe.onchange=slot.onchange=sync;
+  code.ontoggle=sync;
+  E("im-copy-model").onclick=()=>{
+    const uri=URL.createObjectURL(new Blob([inceptionCodeScript(data,+slot.value,+probe.value)+"\n"],{type:"text/plain"}));
+    const a=document.createElement("a");a.href=uri;a.download="nnlab_inception_probe.py";a.click();
+    setTimeout(()=>URL.revokeObjectURL(uri),3000);
+  };
   tune.onchange=()=>{stop();data=inceptionFeatureFlow(tune.checked?.65:0);sync()};
   sync();
 }
@@ -26727,7 +26801,7 @@ Object.assign(nnLabReadingRoutes,{
  "rnn/length":{root:"rnn-length",question:"只是补齐长度，为什么 PAD 会影响真实序列？",model:"不同长度 → 直接补齐运行，或按每个时间位打包有效样本。",watch:"固定真实输入，只改 PAD。比较纯补齐和打包下，短序列真实位置的反向状态。",check:"只遮住 PAD 上的损失，能阻止 PAD 改变反向状态吗？",answer:"不能。反向扫描会先读到右边的 PAD，状态已经改变。打包或在循环中显式屏蔽状态更新，才阻断这条路径。",next:"去手写 RNN",to:"#rnn/coding"},
  "cnn/padding":{root:"cnn-padding",question:"卷积到了图像边缘，窗口该读哪里？",model:"4×5 输入 → 边缘填充 → 2×2 或 3×3 滑窗，步幅固定为 1。",watch:"先用 2×2 核点「看右下角」；在 SAME 和四边各补一格间切换。盯住斜纹补零和输出形状。",check:"这两种填充为什么不是一回事？",answer:"输入 4×5 用 2×2 核时，SAME 只需要每个方向总共补一格，输出还是 4×5；四边各补一格，输出会变成 5×6。",next:"看窗口叠起来能读多远",to:"#cnn/stack"},
  "cnn/groups":{root:"cnn-group",question:"分组后，改一个通道会影响谁？",model:"固定一个像素：4 个输入通道 → 1×1 权重连接图 → 4 个输出通道。",watch:"固定 X₁ 和变化量 +2，只切换 1、2、4 组。盯着输出的 Δ，不要把「未连接」当成「连着但权重为 0」。",check:"当 groups=2 时，改 X₁ 会影响几个输出？",answer:"只连接同组的 Y₁ 和 Y₂；Y₃ 和 Y₄ 没有到 X₁ 的连接。权重数也从 16 变成 8（不算偏置）。",next:"去 LeNet 看不规则的通道接线",to:"#cnn/lenet"},
- "cnn/lenet":{root:"cnn-lenet",question:"一张 32×32 图怎么走到十个类别？",model:"输入 → C1/S2 → C3/S4 → C5 → F6 → 10 个类别。",watch:"先完整播放一次前向，盯住高宽与通道数；再打开五轮训练，固定样本，对比正常训练和冻结 C1。",check:"把输入从 32 改到 36，为什么 C5 不再只有一格？",answer:"输入 32 时，C5 的 5×5 核正好盖住 S4 的 5×5；输入 36 时，S4 是 6×6，同一个核可以滑出 2×2。",next:"看另一种组织方式：四路并行",to:"#cnn/inception",required:["le2-detail"]},
+ "cnn/lenet":{root:"cnn-lenet",question:"一张 32×32 图怎么走到十个类别？",model:"输入 → C1/S2 → C3/S4 → C5 → F6 → 10 个类别。",watch:"先完整播放一次前向，盯住高宽与通道数；再打开五轮训练，固定样本，对比正常训练和冻结 C1。",check:"把输入从 32 改到 36，为什么 C5 不再只有一格？",answer:"输入 32 时，C5 的 5×5 核正好盖住 S4 的 5×5；输入 36 时，S4 是 6×6，同一个核可以滑出 2×2。",next:"带着同一问题去看 Inception：特征通道怎么接到下一层",to:"#cnn/inception",required:["le2-detail"]},
  "cnn/inception":{root:"cnn-inception",question:"同一张特征图走四条路，最后怎么合起来？",model:"同一输入 → 1×1、3×3、5×5、池化四路 → 沿通道拼接。",watch:"先跟一个输入格分到四路；在论文规格对照中切换 1×1 降维，只比较计算规模，不把相同形状当成相同数值。",check:"四路拼接后，为什么高和宽不变？",answer:"四路用步幅和填充对齐了空间尺寸，拼接只增加通道。反向时，输出梯度按同样的通道切片分回各路。",next:"去手写卷积网络",to:"#cnn/coding",required:["in-back-detail","ia-detail"]}
 });
 const nnChapterTopics={
