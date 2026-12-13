@@ -27198,6 +27198,7 @@ const nnExperiments=[
  {key:"ctc-paths",route:"rnn/start",root:"rnn-demo",id:"ctc-detail",seek:"ctc-seek",open:"rnn-lens-epochs",opts:{target:"ctc-target"},kind:"序列实验",title:"CTC 如何给重复字母对齐",tags:"CTC blank 空白 语音 对齐 转写 logsumexp 路径概率 梯度"},
  {key:"teacher-feedback",route:"rnn/start",root:"rnn-demo",id:"tf-detail",seek:"tf-seek",open:"rnn-lens-epochs",opts:{mode:"tf-mode",sample:"tf-sample"},kind:"五轮训练",title:"RNN 喂真值或自己预测",tags:"teacher forcing 自回归 GRU 解码 预测反馈"},
  {key:"repvgg-fuse",route:"resnet/merge",root:"resnet-merge",id:"rp-detail",seek:"rp-seek",opts:{stride:"rp-stride",input:"rp-in",output:"rp-out",site:"rp-site"},kind:"卷积实验",title:"RepVGG：三路卷积重参数化",tags:"RepVGG 结构重参数化 卷积合并 identity BN 部署 推理 1x1 3x3"},
+ {key:"resnet-activation-order",route:"resnet/lab",root:"resnet-lab",id:"res-order-panel",seek:"ra-seek",open:"res-lens-order",focus:"#ra-title",opts:{input:"ra-input",axis:"ra-axis"},kind:"结构实验",title:"末端 ReLU 何时截断恒等捷径？",tags:"残差 预激活 梯度 ReLU 原始 ResNet 恒等 捷径"},
  {key:"resnet-stack-real",route:"resnet/lab",root:"resnet-lab",id:"rv-detail",seek:"rv-seek",open:"res-lens-epochs",opts:{lane:"rv-lane",block:"rv-block"},kind:"五轮训练",title:"真实卷积栈有无恒等捷径",tags:"resnet 反传 深层 梯度 六块 shortcut PyTorch"},
  {key:"resnet-eca",route:"resnet/lab",root:"resnet-lab",id:"eca-detail",seek:"eca-seek",open:"res-lens-se",opts:{k:"eca-k",delta:"eca-delta"},kind:"机制演示",title:"ECA 通道位置与局部窗",tags:"ECA Conv1d 通道注意力 换位 门控 局部 梯度"},
  {key:"resnet-fixup",route:"resnet/lab",root:"resnet-lab",id:"fx-detail",seek:"fx-seek",open:"res-lens-norm",opts:{depth:"fx-depth"},kind:"五轮训练",title:"Fixup 残差缩放与梯度按层打开",tags:"Fixup ResNet 零初始化 非归一化 学习率 梯度 深度 缩放"},
@@ -27355,7 +27356,7 @@ const nnLabReadingRoutes={
     ["为什么梯度走不通","看激活、初始化和共享参数在哪一步改变反传。","show-activation show-he show-shared show-symmetry show-checkpoint show-gelu"]
   ]},
   "cnn/lab":{root:"cnn-lab",question:"同一个卷积核，怎么从九个窗口一起学习？",model:"5×5 输入 → 一个 3×3 卷积核 → 3×3 输出。",watch:"先盯住输出的一格，看九个乘积相加；反向时反过来盯住一个权重，看九个位置的贡献怎样汇总。",next:"去看卷积层叠",to:"#cnn/stack",core:["conv-view-step","conv-view-epochs"]},
-  "resnet/lab":{root:"resnet-lab",question:"捷径能让梯度绕过哪些计算？",model:"同一个 x 分给 F(x) 和捷径，两路逐项相加。",watch:"先跟一份梯度走过加法分支；再看五轮对照。注意相加后如果还有 ReLU，它可以同时截断两路。",next:"去手写残差块",to:"#resnet/coding",core:["res-lens-step","res-lens-epochs"],series:[
+  "resnet/lab":{root:"resnet-lab",question:"捷径能让梯度绕过哪些计算？",model:"同一个 x 分给 F(x) 和捷径，两路逐项相加。",watch:"先跟一份梯度走过加法分支。下面的对照先看末端 ReLU 能否挡住梯度，再进入另一个六块卷积算例看五轮训练。",next:"去手写残差块",to:"#resnet/coding",core:["res-lens-step","res-lens-epochs"],series:[
     ["形状与层顺序","先解决能不能相加，再看步幅与激活放在哪一侧。","res-lens-spatial res-lens-bottleneck res-lens-order"],
     ["深层的梯度和门控","把块堆起来，观察归一化、通道门和捷径的作用。","res-lens-stack res-lens-norm res-lens-se"]
   ]},
@@ -27628,10 +27629,16 @@ function mountNNLabReadingRoute(key){
     ["固定核的中心格","第 1 轮先对图 A 求梯度、再更新同一份核；五轮后读的是轮末评估，不是第 5 次 SGD。","conv-five",[
       ["第 1 轮 · A 的梯度",{at:1,weight:4}],["第 1 轮 · A 更新后",{at:2,weight:4}],["第 5 轮 · 轮末评估",{at:25,weight:4}]]]
   ]);
-  if(key==="resnet/lab")nnLabMountComparisons(right,next,key,"六个卷积块：固定同一格，只切换恒等捷径",[
-    ["01 · 第 1 轮反传到第一块","两组卷积从同样权重出发。对照第一块中心格的三项：卷积分支贡献、恒等分支贡献、输入收到的和。无捷径时第二项为 0；两组经过的前向已不同，不要把它们的卷积支路梯度当作同一个数。","resnet-stack-real",[
+  if(key==="resnet/lab")nnLabMountComparisons(right,next,key,"先看一块的 ReLU 门，再走六块的五轮训练",[
+    ["01 · 加法之后的 ReLU 卡在哪？",
+      "固定输入 [−1, 0.8]。把输出梯度 1 送给第一个通道：原始块要先过和之后的 ReLU，完整预激活块不经过这道末端门。停在第六拍，看梯度有没有到达加法。",
+      "resnet-activation-order",[["第 1 通道 · 梯度到加法之前",{at:5,input:0,axis:0}]]],
+    ["02 · 同一个输入，只换读取的输出通道",
+      "分别读取两个输出的梯度。第一个通道在原始块被门截住，第二个不被截住。最后一拍看的是输入总梯度，不是单独的捷径贡献。",
+      "resnet-activation-order",[["第 1 通道 · 输入梯度",{at:7,input:0,axis:0}],["第 2 通道 · 输入梯度",{at:7,input:0,axis:1}]]],
+    ["03 · 六块对照：第 1 轮反传到第一块","两组卷积从同样权重出发。对照第一块中心格的三项：卷积分支贡献、恒等分支贡献、输入收到的和。无捷径时第二项为 0；两组经过的前向已不同，不要把它们的卷积支路梯度当作同一个数。","resnet-stack-real",[
       ["有捷径 · 第 1 块反传",{at:55,lane:0,block:0}],["无捷径 · 第 1 块反传",{at:55,lane:1,block:0}]]],
-    ["02 · 看一次写回，再去五轮末","第 1 轮把四条样本作为一批，只更新一次。最后一帧重新计算梯度与损失，便于复核，但不会再更新成第 6 轮。这个接近输入的目标是教学对照，不代表任何任务都更适合恒等捷径。","resnet-stack-real",[
+    ["04 · 看一次写回，再去五轮末","第 1 轮把四条样本作为一批，只更新一次。最后一帧重新计算梯度与损失，便于复核，但不会再更新成第 6 轮。这个接近输入的目标是教学对照，不代表任何任务都更适合恒等捷径。","resnet-stack-real",[
       ["第 1 轮 · 写回首层权重",{at:60,lane:0,block:0}],["第 5 轮后 · 只读结果",{at:350,lane:0,block:0}]]]
   ]);
   if(key==="cnn/stack"&&!poolLens)nnLabMountComparisons(right,next,key,"分类头：先看尺寸，再追分数从哪来",[
