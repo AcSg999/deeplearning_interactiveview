@@ -2920,7 +2920,7 @@ function setupDenseLab(){
   let step=0,p=structuredClone(denseInitial),updates=0,last=null,muted=false;
   el.innerHTML='<p class="lab-lead">只看一张特征图上的同一个空间位置。初始有 2 个通道，每层生成 1 个（k = 1）。这里用 1×1 卷积与 ReLU 把通道间计算单独显示，不是完整的 DenseNet 层。'+
     ' <a href="#densenet/start">看 Concat 与 Add 的结构对照</a> · <a href="#densenet/coding">手写同结构 DenseBlock →</a></p>'+
-    '<div class="lab"><section><div class="sim-card dense-motion-card"><div class="sim-heading"><div><span class="micro">LIVE TRACE / DENSE BLOCK</span><h3>2 → 3 → 4：新通道放在末尾</h3></div></div>'+
+    '<div class="lab" id="dense-manual-panel"><section><div class="sim-card dense-motion-card"><div class="sim-heading"><div><span class="micro">LIVE TRACE / DENSE BLOCK</span><h3>2 → 3 → 4：新通道放在末尾</h3></div></div>'+
     '<div id="dense-block-lanes" class="dense-block-lanes" aria-label="逐层保留通道"></div>'+
     '<p class="df-note">每列追踪一个通道。下一层可以读旧值，但只把新通道追加到末尾。</p></div>'+
     '<div class="sim-card sim-controls"><button id="dense-prev">上一步</button><button id="dense-play" class="primary">连续播放</button><button id="dense-next">下一步</button><button id="dense-reset">复位</button>'+timelineMarkup("dense")+'</div>'+
@@ -27187,6 +27187,8 @@ const nnExperiments=[
  {key:"coordconv",route:"cnn/padding",root:"cnn-padding",id:"cc-detail",seek:"cc-seek",opts:{sample:"cc-sample",p:"cc-pick"},kind:"5 轮训练",title:"坐标卷积为什么能知道位置",tags:"CoordConv coordinate coordinates 坐标 图片 位置 通道共享"},
  {key:"partial-convolution",route:"cnn/padding",root:"cnn-padding",id:"pm-detail",seek:"pm-seek",opts:{fill:"pm-fill",pixel:"pm-pick"},kind:"三层动画",title:"部分卷积与动态掩码",tags:"图像修复 inpainting mask partial conv 填洞 归一化"},
  {key:"bottleneck-morph",route:"densenet/bottleneck",root:"densenet-bottleneck",id:"dbm-detail",seek:"db-seek",opts:{layer:"db-layer",add:"dbm-pert"},kind:"机制演示",title:"DenseNet-B：4k 瓶颈只改变计算支路",tags:"DenseNet 1×1 3×3 4k concat 瓶颈 拼接 卷积权重"},
+ {key:"dense-paths",route:"densenet/lab",root:"densenet-lab",id:"dense-manual-panel",seek:"dense-seek",open:"dense-lens-step",focus:"#dense-manual-panel .sim-heading h3",opts:{gate:"dense-gate"},toggles:["gate"],kind:"机制演示",title:"DenseNet：旧通道的位置与三条梯度路径",tags:"DenseNet 拼接 通道梯度 ReLU 门 追加 反向 三份"},
+ {key:"dense-five",route:"densenet/lab",root:"densenet-lab",id:"dense-epoch-panel",seek:"dense-epoch-seek",open:"dense-lens-epochs",focus:"#dense-epoch-panel h3",kind:"五轮训练",title:"DenseNet：从样本 A 的反向到五轮更新",tags:"DenseNet 训练 epoch SGD 五轮 权重 损失"},
  {key:"dense-recompute",route:"densenet/lab",root:"densenet-lab",id:"dc-detail",seek:"dc-seek",open:"dense-lens-epochs",opts:{layer:"dc-layer"},kind:"五轮训练",title:"DenseNet 保存与重算拼接",tags:"checkpoint 激活 显存 内存 反向 重算"},
  {key:"packed-reverse",route:"rnn/length",root:"rnn-length",id:"packed-morph-stage",seek:"packed-seek",opts:{length:"packed-length",pad:"packed-pad"},kind:"序列实验",title:"变长双向 RNN：PAD 会改变真实状态",tags:"变长 打包 PackedSequence padding 补位 batch_sizes 双向 RNN"},
  {key:"future-flow",route:"rnn/start",root:"rnn-demo",id:"future-stage",seek:"future-seek",open:"rnn-lens-future",opts:{d:"future-depth",x:"future-x",f:"future-freeze"},kind:"序列实验",title:"未来输入如何进入第二层 →",tags:"双向 RNN 未来 泄漏 时间方向 冻结 深层 信息路径"},
@@ -27224,7 +27226,7 @@ function nnLabBookmark(q,card,seek){
   params.set("at",seek.value);
   for(const [key,id] of Object.entries(q.opts??{})){
     const input=card.querySelector("#"+id);
-    if(input)params.set(key,q.checks?.includes(key)?(input.checked?"1":"0"):input.value);
+    if(input)params.set(key,q.toggles?.includes(key)?(input.getAttribute("aria-pressed")==="true"?"1":"0"):q.checks?.includes(key)?(input.checked?"1":"0"):input.value);
   }
   return nnLabPath(q)+"?"+params.toString();
 }
@@ -27303,7 +27305,7 @@ function markNNLabIndex(){
 function bindNNLabTools(items){
   for(const q of items){
     const {card,seek}=nnLabNodes(q);
-    if(!card||!seek||card.querySelector(".lab-frame-tools"))continue;
+    if(!card||!seek||card.querySelector(":scope > .lab-frame-tools, :scope > .nn-lesson-frame-fold > .lab-frame-tools"))continue;
     card.classList.add("lab-frame-target");
     const row=document.createElement("div");row.className="lab-frame-tools";
     const desc=document.createElement("small");desc.textContent="保存进度和本实验选项";
@@ -27436,6 +27438,17 @@ const nnS2ReadingStops=[
  ["03 · 六个窗口怎样更新同一对参数？",
   "换到训练实验：样本 A 沿用刚才那张 2×4 图，再加入 B、C，并用训练损失求上游梯度。看第一轮六项如何汇到 a；从这里继续播放到第 5 轮，看更新怎样累积。",
   "lenet-s2",[["第 1 轮 · a 的六项梯度",{at:1,coef:"a",sample:"0"}],["第 5 轮 · b 的六项梯度",{at:5,coef:"b",sample:"0"}]]],
+];
+const nnDenseReadingStops=[
+ ["01 · 前向：旧值有没有被盖掉？",
+  "固定样本 A。先看第一层追加 x₁，再看同一对旧通道仍占前两列；第二层读这三列，自己只追加 x₂。",
+  "dense-paths",[["追加 x₁",{at:1,gate:0}],["再追加 x₂",{at:2,gate:0}]]],
+ ["02 · 反向：哪一条路会被 ReLU 挡住？",
+  "比较同一输入的两组初始偏置：第二层的 ReLU 关闭时，经第二层的贡献为零，读出直达和经第一层的路径仍在。比较的是路是否通，不是其余数值必须相同。",
+  "dense-paths",[["初始偏置",{at:5,gate:0}],["关闭第二层的门",{at:5,gate:1}]]],
+ ["03 · 训练：什么时候权重才会变？",
+  "回到默认初值。样本 A 先算梯度，再更新一次；接着每轮遍历三条样本。最后一拍只评估轮末损失，不再更新。",
+  "dense-five",[["样本 A · 梯度",{at:1}],["样本 A · 首次更新",{at:2}],["第 5 轮 · 评估",{at:35}]]]
 ];
 const nnLeNetComparisons=[
  ["01 · C3 的接线","固定第 1 张输出图与 S2 第 5 通道。两路都给同一个输入格加 0.25，只切换接线。比较输出形状、参数量和 Δ。","lenet-c3",[
@@ -27616,6 +27629,7 @@ function mountNNLabReadingRoute(key){
     ["02 · 固定特征图，只换一道 ReLU 门","固定两张特征图，把第一道门关上。先在第 2 拍看哪些梯度断了，再到末拍对照两张热图。不是所有梯度都清零，因为还存在第二道门和空间旁路。","grad-cam",[
       ["门开 · 梯度",{at:1,gate:"open"}],["门关 · 梯度",{at:1,gate:"closed"}],["门开 · 热图",{at:4,gate:"open"}],["门关 · 热图",{at:4,gate:"closed"}]]]
   ]);
+  if(key==="densenet/lab")nnLabMountComparisons(right,next,key,"三站主线：留住旧通道 → 回传 → 五轮更新",nnDenseReadingStops);
   if(key==="cnn/lenet"){
     nnLabMountComparisons(right,next,key,"先看 S2：输出 → 谁收到梯度 → 五轮更新",nnS2ReadingStops);
     nnLabMountComparisons(right,next,key,"再看 C3 接线、C5 滑窗和 C1 更新",nnLeNetComparisons);
@@ -27787,6 +27801,8 @@ function openNNLab(address){
       el.value=value;el.dispatchEvent(new Event("input",{bubbles:true}));
     }else if(((q.key==="future-flow"&&key==="f")||q.checks?.includes(key))&&el?.type==="checkbox"&&!el.disabled&&(value==="0"||value==="1")){
       el.checked=value==="1";el.dispatchEvent(new Event("change",{bubbles:true}));
+    }else if(q.toggles?.includes(key)&&el?.tagName==="BUTTON"&&el.hasAttribute("aria-pressed")&&!el.disabled&&(value==="0"||value==="1")){
+      if(el.getAttribute("aria-pressed")!==String(value==="1"))el.click();
     }
   }
   const n=params.get("at");
