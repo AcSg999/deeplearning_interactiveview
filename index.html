@@ -26981,6 +26981,7 @@ const nnExperiments=[
  {key:"resnet-eca",route:"resnet/lab",root:"resnet-lab",id:"eca-detail",seek:"eca-seek",open:"res-lens-se",opts:{k:"eca-k",delta:"eca-delta"},kind:"机制演示",title:"ECA 通道位置与局部窗",tags:"ECA Conv1d 通道注意力 换位 门控 局部 梯度"},
  {key:"resnet-fixup",route:"resnet/lab",root:"resnet-lab",id:"fx-detail",seek:"fx-seek",open:"res-lens-norm",opts:{depth:"fx-depth"},kind:"五轮训练",title:"Fixup 残差缩放与梯度按层打开",tags:"Fixup ResNet 零初始化 非归一化 学习率 梯度 深度 缩放"},
  {key:"resnet-zero-gamma",route:"resnet/lab",root:"resnet-lab",id:"zg-detail",seek:"zg-seek",open:"res-lens-norm",opts:{init:"zg-init",target:"zg-target"},kind:"五轮训练",title:"零 γ 残差支路怎样启动",tags:"resnet zero gamma 缩放 零初始化 残差 恒等"},
+ {key:"mlp-five",route:"mlp/lab",root:"lab",id:"epoch-panel",seek:"epoch-seek",open:"show-epochs",focus:"#epoch-panel h3",opts:{examples:"epoch-compare",order:"epoch-order"},checks:["examples","order"],kind:"五轮训练",title:"五轮 SGD：轮末损失、单样本与更新顺序",tags:"SGD epoch 轮末 训练损失 样本顺序"},
  {key:"dead-relu",route:"mlp/lab",root:"lab",id:"dr-detail",seek:"dr-seek",open:"show-epochs",opts:{sample:"dr-sample"},kind:"5 轮训练",title:"损失在降，为什么还有神经元学不动",tags:"Dying ReLU LeakyReLU 梯度 激活 SGD 死亡神经元"},
  {key:"clip-geometry",route:"mlp/lab",root:"lab",id:"gc-detail",seek:"gc-seek",open:"show-epochs",kind:"五轮训练",title:"梯度裁剪的长度与方向",tags:"范数 逐元素 clip_grad_norm clip_grad_value SGD"},
  {key:"nesterov-sgd",route:"mlp/lab",root:"lab",id:"nv-detail",seek:"nv-seek",open:"show-momentum",opts:{rate:"nv-rate"},kind:"五轮训练",title:"普通动量与 Nesterov：五轮优化轨迹",tags:"nesterov sgd 动量 缓冲 更新 梯度 凸 等高线"},
@@ -27005,7 +27006,7 @@ function nnLabBookmark(q,card,seek){
   params.set("at",seek.value);
   for(const [key,id] of Object.entries(q.opts??{})){
     const input=card.querySelector("#"+id);
-    if(input)params.set(key,input.value);
+    if(input)params.set(key,q.checks?.includes(key)?(input.checked?"1":"0"):input.value);
   }
   return nnLabPath(q)+"?"+params.toString();
 }
@@ -27048,8 +27049,9 @@ function paintNNFrames(open=false){
   const title=document.createElement("strong");title.textContent=entry.title;
   const remove=document.createElement("button");remove.type="button";remove.textContent="移除";remove.setAttribute("aria-label","移除 "+entry.title+" 的第 "+params.get("at")+" 帧");
   link.append(area,title);
-  const labels={mode:"模式",site:"位置",sample:"样本",data:"数据",depth:"层数",init:"初始化",target:"目标",rate:"学习率",cut:"保存点",field:"状态",back:"反传目标",axis:"梯度分量",size:"输入尺寸",channel:"输入通道"};
+  const labels={mode:"模式",site:"位置",sample:"样本",data:"数据",depth:"层数",init:"初始化",target:"目标",rate:"学习率",cut:"保存点",field:"状态",examples:"单样本",order:"次序对照",back:"反传目标",axis:"梯度分量",size:"输入尺寸",channel:"输入通道"};
   const valueLabels={
+   "mlp-five":{examples:{"0":"不显示","1":"显示 A、B、C"},order:{"0":"不显示","1":"显示 C → B → A"}},
    "lenet-c5":{size:{"5":"5×5","6":"6×6"},channel:{"0":"第 1 通道","15":"第 16 通道"},back:{weight:"同一个核权重",input:"重叠的输入格"}},
    "lenet-prototypes":{sample:{"0":"A · 左下","1":"B · 右下","2":"C · 左上"},axis:{"0":"h₁","1":"h₂"}}
   }[entry.key];
@@ -27295,6 +27297,10 @@ function mountNNLabReadingRoute(key){
     check.append(nnLabText("summary","自测："+spec.check),nnLabText("p",spec.answer));
     right.insertBefore(check,next);
   }
+  if(key==="mlp/lab")nnLabMountComparisons(right,next,key,"三个停点：一个 epoch 不等于一次更新",[
+    ["先分清轮和步","在同一条时间线上看：一次 SGD 写回权重，三条样本遍历完才有一轮的平均损失。","mlp-five",[
+      ["第 1 次 · 写回权重",{at:3,examples:0,order:0}],["第 1 轮 · 比较三条样本",{at:10,examples:1,order:0}],["第 5 轮 · 对照样本次序",{at:50,examples:0,order:1}]]]
+  ]);
   if(key==="cnn/groups")nnLabMountComparisons(right,next,key,"对照：同一个输入变化，三种接线",[
     ["只改分组数","保持 X₁+2、观察 Y₃；判断哪条边存在，不要把「不连接」当成数值为 0。","group-routing",[
       ["普通 · 1 组",{at:2,groups:1,input:0,delta:2}],["分组 · 2 组",{at:2,groups:2,input:0,delta:2}],["逐通道 · 4 组",{at:2,groups:4,input:0,delta:2}]]]
@@ -27462,7 +27468,7 @@ function openNNLab(address){
     }else if(((q.key==="future-flow"&&key==="x")||(q.key==="bottleneck-morph"&&key==="layer"&&/^\d{1,2}$/.test(value??""))||q.ranges?.includes(key))&&el?.type==="range"&&value!==null&&
        /^-?\d{1,2}(\.\d{1,2})?$/.test(value)&&+value>=+el.min&&+value<=+el.max){
       el.value=value;el.dispatchEvent(new Event("input",{bubbles:true}));
-    }else if(q.key==="future-flow"&&key==="f"&&el?.type==="checkbox"&&!el.disabled&&(value==="0"||value==="1")){
+    }else if(((q.key==="future-flow"&&key==="f")||q.checks?.includes(key))&&el?.type==="checkbox"&&!el.disabled&&(value==="0"||value==="1")){
       el.checked=value==="1";el.dispatchEvent(new Event("change",{bubbles:true}));
     }
   }
