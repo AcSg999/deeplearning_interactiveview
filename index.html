@@ -20537,6 +20537,67 @@ const bnLessonTopics=[
     ["fold","fold","推理折叠"],["repvgg","repvgg","RepVGG · 分支融合"]
   ]]
 ];
+function bnRunningCode(step,ch,momentum,track,affine){
+  const header=[
+    "import json",
+    "import torch",
+    "from torch import nn",
+    "",
+    "torch.set_num_threads(1)",
+    "C, MOMENTUM = "+ch+", "+momentum,
+    "bn = nn.BatchNorm2d(2, eps=1e-5, momentum=MOMENTUM,",
+    "                    track_running_stats="+(track?"True":"False")+", dtype=torch.float64)",
+    "with torch.no_grad():",
+    "    f64 = torch.float64",
+    "    bn.weight.copy_(torch.tensor("+JSON.stringify(affine.map(a=>a[0]))+", dtype=f64))",
+    "    bn.bias.copy_(torch.tensor("+JSON.stringify(affine.map(a=>a[1]))+", dtype=f64))",
+    "",
+    "# Convert channel-major lists to [N=2, C=2, H=1, W=2].",
+    "def tensor(rows):",
+    "    channels = torch.tensor(rows, dtype=torch.float64)",
+    "    return channels.reshape(2, 2, 1, 2).transpose(0, 1)",
+    "",
+    "def buffers():",
+    "    if bn.running_mean is None:",
+    "        return None",
+    "    return [bn.running_mean[C].item(), bn.running_var[C].item()]",
+    ""
+  ];
+  if(step===0)return header.concat([
+    "affine = [bn.weight[C].item(), bn.bias[C].item()]",
+    'print(json.dumps(dict(before=buffers(), affine=affine)))',""
+  ]).join("\n");
+  const body=[
+    "# Replay the exact prefix, starting with fresh buffers.",
+    "batches = [",
+    ...bnBatches.slice(0,Math.min(step,5)).map(a=>"    "+JSON.stringify(a)+","),
+    "]",
+    "bn.train()",
+    "with torch.no_grad():",
+    "    for raw in batches:",
+    "        prev = buffers()",
+    "        x = tensor(raw)",
+    "        y = bn(x)",
+    "    values = x[:, C].reshape(-1)",
+    "    pop_var = values.var(unbiased=False).item()",
+    "    sample_var = values.var(unbiased=True).item()",
+    "    train_stats = [values.mean().item(), pop_var, sample_var]",
+    "    train_a = y[0, C].reshape(-1).tolist()",
+    "    result = dict(before=prev, after=buffers(),",
+    "                  train_stats=train_stats, train_a=train_a)"
+  ];
+  if(step===6)body.push("    bn.eval()",
+    "    pairs = [",
+    ...bnEvalInputs.map(a=>"        "+JSON.stringify(a)+","),
+    "    ]",
+    "    result['eval_a'] = [",
+    "        bn(tensor(raw))[0, C].reshape(-1).tolist()",
+    "        for raw in pairs",
+    "    ]",
+    "    result['after_eval'] = buffers()");
+  return header.concat(body,["print(json.dumps(result))",""]).join("\n");
+}
+
 function setupBatchNorm(mode="running",openTopics=[],showExtras=false){
   const root=E("resnet-bn");
   activeTimeline?.();
@@ -20575,7 +20636,8 @@ function setupBatchNorm(mode="running",openTopics=[],showExtras=false){
   el.innerHTML='<div class="lab"><section><div class="sim-card transition-board"><div class="sim-heading"><div><span class="micro">BATCHNORM / TRAIN → EVAL</span><h3>同一个样本，换个同批伙伴</h3></div><span id="bn-state" class="phase-tag"></span></div>'+
     '<div class="res-mode res-ablation controls"><span role="group" aria-label="通道"><button data-bn-ch="0">C1</button><button data-bn-ch="1">C2</button></span><label>momentum <select id="bn-momentum"><option value=".1">0.1</option><option value=".5">0.5</option></select></label><label><input id="bn-track" type="checkbox" checked> 跟踪统计量</label></div>'+
     '<div class="transition-panels" id="bn-panels"><div><h3 id="bn-left-title">本批输入</h3><div id="bn-left" class="res-summary"></div></div><div><h3 id="bn-mid-title">归一化</h3><div id="bn-mid" class="res-summary"></div></div><div><h3 id="bn-right-title">缓冲区</h3><div id="bn-right" class="res-summary"></div></div></div></div>'+
-    '<div class="sim-card sim-controls"><button id="bn-prev">上一步</button><button id="bn-play" class="primary">连续播放</button><button id="bn-next">下一步</button><button id="bn-reset">复位</button>'+timelineMarkup("bn")+'</div></section>'+
+    '<div class="sim-card sim-controls"><button id="bn-prev">上一步</button><button id="bn-play" class="primary">连续播放</button><button id="bn-next">下一步</button><button id="bn-reset">复位</button>'+timelineMarkup("bn")+'</div>'+
+    '<details class="stack-code" id="bn-code-fold"><summary>对应代码 · 用 PyTorch 重跑当前步</summary><p id="bn-code-context" class="sim-note"></p><button type="button" id="bn-code-save">下载 .py</button><pre class="ide-pre"><code id="bn-code-source"></code></pre></details></section>'+
     '<aside><div class="sim-card sim-caption"><span class="micro">THIS STEP</span><div class="step" id="bn-note" aria-live="polite"></div></div>'+
     '<p class="sim-note">γ、β 固定；连续 5 批只演示前向与统计量更新，不做 SGD，也不是 5 个 epoch。 <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.BatchNorm2d.html">PyTorch BatchNorm2d</a></p></aside></div>';
   const num=v=>Number(v.toFixed(3)).toString();
@@ -20616,7 +20678,19 @@ function setupBatchNorm(mode="running",openTopics=[],showExtras=false){
         ["同一个 A，结果变了","没有保存的统计量，eval 也会从当前批算均值和方差。同批的 B 变了，A 的标准化结果也跟着变。",channel+"：eval 不等于总用固定统计量。"];
     }
     E("bn-note").innerHTML='<h3>'+guide[0]+'</h3><p>'+guide[1]+'</p><code class="formula">'+guide[2]+'</code>';
+    if(E("bn-code-fold").open)paintBNCode();
   }
+  function paintBNCode(){
+    const code=bnRunningCode(step,ch,momentum,track,trace.affine);
+    E("bn-code-context").textContent=labels[step]+" · C"+(ch+1)+" · "+(track?"momentum "+momentum:"不跟踪；momentum 不影响结果")+"。页面只展示代码；下载后用本地 PyTorch 执行。";
+    E("bn-code-source").textContent=code;
+  }
+  E("bn-code-fold").addEventListener("toggle",()=>{if(E("bn-code-fold").open)paintBNCode()});
+  E("bn-code-save").onclick=()=>{
+    const url=URL.createObjectURL(new Blob([bnRunningCode(step,ch,momentum,track,trace.affine)],{type:"text/x-python;charset=utf-8"}));
+    const a=document.createElement("a");a.href=url;a.download="nnlab-batchnorm-step-"+step+"-c"+(ch+1)+".py";a.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  };
   const timeline=connectTimeline({prefix:"bn",playId:"bn-play",prevId:"bn-prev",nextId:"bn-next",
     position:()=>step,end:()=>6,render:i=>{step=i;paint()},interval:1150,label:i=>labels[i]});
   const recompute=()=>{trace=bnDemoTrace(momentum,track);timeline.seek(step)};
