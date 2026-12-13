@@ -10788,7 +10788,7 @@ function setupPoolGrad(){
     '<details class="stack-code" id="am-detail"><summary>进阶 · 自适应最大池化：一个像素收几路梯度？</summary><section id="am-panel" class="epoch-panel"></section></details>'+
     '<details class="stack-code" id="sp-detail"><summary>进阶 · 平移一格，步幅为什么改了整行？</summary><section id="sp-panel" class="cnn-stack-sheet"></section></details>'+
     '<details class="stack-code" id="ap-detail"><summary>进阶 · 自适应平均池化为什么会重叠？</summary><section id="ap-player" class="epoch-panel"></section></details>'+
-    '<details class="stack-code"><summary>PyTorch 对照：复现当前算子和 backward</summary><pre><code id="pool-demo-code"></code></pre>'+
+    '<details class="stack-code" id="pool-code"><summary>PyTorch 对照：复现当前算子和 backward</summary><pre><code id="pool-demo-code"></code></pre>'+
     '<p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.MaxPool2d.html">MaxPool2d</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.AvgPool2d.html">AvgPool2d</a> · <a href="#cnn/coding">去手写 CNN →</a></p></details>';
   let frame=0,stride=1,tie=false,kind="max",data=tracePoolGrad(stride,tie,kind);
   const n=v=>String(v).replace("-","−"),pair=(a,b)=>"("+a+", "+b+")";
@@ -27139,6 +27139,12 @@ const nnExperiments=[
  {key:"max-tie-gradient",route:"cnn/stack",root:"cnn-stack",id:"mt-detail",seek:"mt-seek",open:"lens-pool",opts:{mode:"mt-mode",up:"mt-up"},kind:"池化实验",title:"并列最大值：MaxPool2d 与 amax 的反向",tags:"并列 梯度 最大值 最大池化 amax maxpool backward tie"},
  {key:"grad-cam",route:"cnn/stack",root:"cnn-stack",id:"gcam-detail",seek:"gcam-seek",open:"lens-head",opts:{gate:"gcam-gate"},kind:"定位实验",title:"Grad-CAM：ReLU 门如何改变通道权重？",tags:"Grad CAM 热图 分类头 通道梯度 定位 解释 梯度平均"},
  {key:"gap-transfer",route:"cnn/stack",root:"cnn-stack",id:"gt-detail",seek:"gt-seek",open:"lens-head",opts:{size:"gt-size",sample:"gt-sample"},kind:"5 轮训练",title:"只用一种尺寸训练，换尺寸还能分类吗",tags:"全局平均池化 分辨率 可变尺寸 GAP flatten Linear transfer 分类头"},
+ {key:"pool-adaptive-max",route:"cnn/stack",root:"cnn-stack",id:"am-detail",seek:"am-seek",open:"lens-pool",opts:{spike:"am-spike"},kind:"池化实验",title:"自适应最大池化：同一像素收几路梯度？",tags:"自适应 最大池化 重叠 输出 网格 梯度"},
+ {key:"pool-adaptive-avg",route:"cnn/stack",root:"cnn-stack",id:"ap-detail",seek:"ap-seek",open:"lens-pool",opts:{shape:"ap-shape",site:"ap-focus"},kind:"池化实验",title:"自适应平均池化：为什么输出窗口会重叠？",tags:"自适应 平均池化 重叠 固定输出 输入大小"},
+ {key:"pool-ceil",route:"cnn/stack",root:"cnn-stack",id:"ceilp-detail",seek:"ceilp-seek",open:"lens-pool",opts:{mode:"ceilp-mode"},kind:"池化实验",title:"池化：奇数边缘怎样决定输出大小？",tags:"池化 ceil mode 边缘 奇数尺寸 滑窗"},
+ {key:"pool-average-padding",route:"cnn/stack",root:"cnn-stack",id:"avp-detail",seek:"avp-seek",open:"lens-pool",opts:{mode:"avp-mode",probe:"avp-probe"},kind:"池化实验",title:"平均池化：补零是否计入分母？",tags:"平均池化 补零 分母 count include pad"},
+ {key:"pool-average-tail",route:"cnn/stack",root:"cnn-stack",id:"avt-detail",seek:"avt-seek",open:"lens-pool",opts:{pad:"avt-pad",probe:"avt-probe"},kind:"池化实验",title:"平均池化：ceil 尾窗的空位算吗？",tags:"平均池化 尾窗 分母 ceil 空位 补零"},
+ {key:"pool-unpool",route:"cnn/stack",root:"cnn-stack",id:"maxu-detail",seek:"maxu-seek",open:"lens-pool",opts:{input:"maxu-input"},kind:"池化实验",title:"最大反池化：能不能恢复原图？",tags:"反池化 unpool 索引 恢复 丢失 信息"},
  {key:"stride-phase",route:"cnn/stack",root:"cnn-stack",id:"sp-detail",seek:"sp-seek",open:"lens-pool",opts:{pattern:"sp-pattern",shift:"sp-shift"},kind:"采样实验",title:"步幅取样与平移混叠",tags:"抗混叠 步幅 stride blurpool 条纹 平移 取样"},
  {key:"padding-position",route:"cnn/padding",root:"cnn-padding",id:"pz-detail",seek:"pz-seek",opts:{kernel:"pz-k",pixel:"pz-pick"},kind:"采样实验",title:"边界补零怎样传到第五层",tags:"位置 泄露 padding 边界 补零 卷积 层叠 循环"},
  {key:"inception-direction",route:"cnn/inception",root:"cnn-inception",id:"ipd-detail",seek:"ipd-seek",opts:{direction:"ipd-direction",pixel:"ipd-site"},kind:"结构实验",title:"1×1 投影保留了哪种变化",tags:"inception googlenet 方向 瓶颈 通道 投影 降维"},
@@ -27528,8 +27534,10 @@ function mountNNLabStudyPath(model,page){
   else root.prepend(nav);
 }
 function mountNNLabReadingRoute(key){
-  const spec=nnLabReadingRoutes[key],root=spec&&E(spec.root);
+  const base=nnLabReadingRoutes[key],root=base&&E(base.root);
   if(!root||root.querySelector(":scope > .nn-guide"))return;
+  const poolLens=key==="cnn/stack"&&E("lens-pool")?.getAttribute("aria-pressed")==="true";
+  const spec=poolLens?{...base,question:"池化时，哪些格会收到梯度？",model:"固定 3×4 输入，比较最大池化和平均池化。",watch:"先播放一次，再追输入 (1, 1)。把步幅从 1 改为 2，核对梯度贡献是怎么变少的。",next:"去看 LeNet-5 的 S2 下采样"}:base;
   const guide=document.createElement("section");guide.className="nn-guide";guide.setAttribute("aria-label","本章学习路线");
   const left=document.createElement("div"),right=document.createElement("div");
   left.append(nnLabText("span","先看主线","micro"),nnLabText("h2",spec.question));
@@ -27578,7 +27586,7 @@ function mountNNLabReadingRoute(key){
     ["02 · 看一次写回，再去五轮末","第 1 轮把四条样本作为一批，只更新一次。最后一帧重新计算梯度与损失，便于复核，但不会再更新成第 6 轮。这个接近输入的目标是教学对照，不代表任何任务都更适合恒等捷径。","resnet-stack-real",[
       ["第 1 轮 · 写回首层权重",{at:60,lane:0,block:0}],["第 5 轮后 · 只读结果",{at:350,lane:0,block:0}]]]
   ]);
-  if(key==="cnn/stack")nnLabMountComparisons(right,next,key,"分类头：先看尺寸，再追分数从哪来",[
+  if(key==="cnn/stack"&&!poolLens)nnLabMountComparisons(right,next,key,"分类头：先看尺寸，再追分数从哪来",[
     ["01 · 固定权重，只换图像尺寸","两路都在 9×9 上训练五轮。固定中央横线样本，把图换到 13×13：卷积仍能算；展平从 162 变成 338 个数，原线性层接不上。全局平均仍送出 2 个数，但均值和分数都会变。","gap-transfer",[
       ["9×9 · 两路都有分数",{at:500,size:0,sample:0}],["13×13 · 只剩均值路线能接",{at:500,size:1,sample:0}]]],
     ["02 · 固定特征图，只换一道 ReLU 门","固定两张特征图，把第一道门关上。先在第 2 拍看哪些梯度断了，再到末拍对照两张热图。不是所有梯度都清零，因为还存在第二道门和空间旁路。","grad-cam",[
@@ -27635,12 +27643,14 @@ function mountNNLabReadingRoute(key){
     const [name,note,ids]=inline,cards=ids.map(E).filter(Boolean);
     if(cards.length){const fold=nnLabFold(name,note);cards[0].before(fold);fold.append(...cards);}
   }
-  const topics=nnChapterTopics[key]??(key==="cnn/stack"&&E("lens-stack")?.getAttribute("aria-pressed")==="true"?nnStackTopics:null);
+  const topics=nnChapterTopics[key]??(poolLens?nnPoolTopics:key==="cnn/stack"&&E("lens-stack")?.getAttribute("aria-pressed")==="true"?nnStackTopics:null);
   if(topics){
-    const cards=Array.from(root.querySelectorAll(":scope > details.stack-code")).filter(card=>!spec.required?.includes(card.id));
+    const cards=Array.from(root.querySelectorAll(":scope > details.stack-code")).filter(card=>!spec.required?.includes(card.id)&&!(poolLens&&card.id==="pool-code"));
     if(!cards.length)return;
     const hub=document.createElement("section");hub.className="nn-guide-hub";
-    hub.append(nnLabText("h2","专题实验","nn-guide-hub-title"),nnLabText("p","下面是补充，不是后续必修。先选要弄懂的问题，每个专题内按概念顺序排列。","nn-guide-topic-note"));
+    hub.append(nnLabText("h2",poolLens?"池化专题":"专题实验","nn-guide-hub-title"),nnLabText("p",poolLens?
+      "先做上方的单格追踪。下面按问题选，不必把九个实验都做一遍。":
+      "下面是补充，不是后续必修。先选要弄懂的问题，每个专题内按概念顺序排列。","nn-guide-topic-note"));
     root.append(hub);
     const groups=topics.map(([id,title,note,ids])=>{
       const group=nnLabFold(title,note);group.id=id;
@@ -27657,8 +27667,13 @@ function mountNNLabReadingRoute(key){
 
 const nnFindCnnOrder=["cnn/lab","cnn/padding","cnn/groups","cnn/stack","cnn/lenet","cnn/inception"];
 const nnFindCnnNames={"cnn/lab":"滑窗与训练","cnn/padding":"边界、坐标与采样","cnn/groups":"分组卷积","cnn/stack":"层叠与视觉专题","cnn/lenet":"LeNet-5","cnn/inception":"GoogLeNet / Inception"};
+const nnPoolTopics=[
+  ["pool-routing-topic","反向：梯度流向谁？","先追一个并列最大值，再看窗口尺寸不固定时为什么会有多路贡献。",["mt","am","ap"]],
+  ["pool-windows-topic","前向：窗口会读到哪些格？","从边缘窗口到补零，再比较步幅采样为什么让同一张图产生不同输出。",["ceilp","avp","avt","sp"]],
+  ["pool-contrast-topic","对照：能恢复输入吗？","反池化只能搬回已选的值；另看 LRN 为什么是跨通道归一化，不是池化。",["maxu","lrn"]]
+];
 function nnLabIndexTopic(q){
-  const topics=q.route==="cnn/stack"?nnStackTopics:nnChapterTopics[q.route];
+  const topics=q.route==="cnn/stack"?(q.open==="lens-pool"?nnPoolTopics:nnStackTopics):nnChapterTopics[q.route];
   if(!topics)return "";
   if(nnLabReadingRoutes[q.route]?.required?.includes(q.id))return "主线";
   return topics.find(x=>x[3].includes(q.id.replace(/-detail$/,"")))?.[1]??"其他实验";
