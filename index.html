@@ -17378,7 +17378,7 @@ function inceptionInputGradient(data,slot,cell){
      const j=y*7+x,z=src[j];
      if(z>best){best=z;winner=j;ties=1;}else if(z===best)ties++;
     }
-   dx[c][winner]+=up;poolWinners.push({c,winner,ties});
+   dx[c][winner]+=up;poolWinners.push({c,winner,ties,up});
   }));
  }
  const peak=dx.map(g=>g.reduce((m,z,i)=>Math.abs(z)>Math.abs(g[m])?i:m,0));
@@ -17393,13 +17393,15 @@ function inceptionCodeScript(data,slot,cell,reverse=false){
   "x = torch.tensor("+arr(data.x)+", dtype=torch.float64).reshape(1, 2, 7, 7)"+(reverse?".requires_grad_()":""),
   ...specs.map((op,i)=>"w"+i+" = torch.tensor("+weight(op)+", dtype=x.dtype).reshape("+op.w.length+", "+op.src.length+", "+op.k+", "+op.k+")"),
   ...specs.map((op,i)=>"b"+i+" = torch.tensor("+arr(op.b)+", dtype=x.dtype)"),
-  "", "p = F.max_pool2d(x, 3, stride=1, padding=1)",
+  "", reverse&&trace.branch===3?"p, indices = F.max_pool2d(x, 3, stride=1, padding=1, return_indices=True)":"p = F.max_pool2d(x, 3, stride=1, padding=1)",
   "z = F.conv2d(x, w0, b0).relu()", "t = F.conv2d(x, w1, b1).relu()",
   "a = F.conv2d(x, w2, b2).relu()", "b = F.conv2d(z, w3, b3, padding=1).relu()",
   "c = F.conv2d(t, w4, b4, padding=2).relu()", "d = F.conv2d(p, w5, b5).relu()",
   "y = torch.cat((a, b, c, d), dim=1)", "",
   "print(tuple(y.shape))", "print(y[0, "+slot+", "+trace.row+", "+trace.col+"].item())",
-  ...(reverse?["", "dx, = torch.autograd.grad(y[0, "+slot+", "+trace.row+", "+trace.col+"], x)","print(dx)"]:[])
+  ...(reverse?["", "dx, = torch.autograd.grad(y[0, "+slot+", "+trace.row+", "+trace.col+"], x)","print(dx)"]:[]),
+  ...(reverse&&trace.branch===3?["", "# Per-channel flattened (row * 7 + col) indices of the saved maxima.",
+   "pool_route = indices[0, :, "+trace.row+", "+trace.col+"].tolist()", "print('pool_route:', pool_route)"]:[])
  ].join("\n");
 }
 globalThis.NNlabInceptionCode=Object.freeze({probe:inceptionCodeProbe,script:inceptionCodeScript});
@@ -17493,6 +17495,8 @@ function setupInceptionFeatureFlow(){
       const g=gradient();
       codeLines.replaceChildren(line("y = torch.cat((a, b, c, d), dim=1)",0),
         line("target = y[0, "+index+", "+v.row+", "+v.col+"]",1),
+        ...(v.branch===3?[line("p, indices = F.max_pool2d(x, 3, stride=1, padding=1, return_indices=True)",2),
+          line("indices[0, :, "+v.row+", "+v.col+"]  # input index: row * 7 + col",2)]:[]),
         line("dx, = torch.autograd.grad(target, x)",2),line("dx.shape  # (1, 2, 7, 7)",3));
       E("im-code-probe").textContent="只求一个输出格对输入的梯度。ReLU "+(g.value>0?"导通":"截断")+"；"+g.nonzero+
         " 个输入格非零。下载的脚本可用真实 PyTorch 验证，并非网页在运行 Python。";
@@ -17542,6 +17546,17 @@ function setupInceptionFeatureFlow(){
       const short=x=>Math.abs(x)<.001?x.toExponential(1):Number(x.toPrecision(3)).toString();
       text("输入梯度 · ∂目标 / ∂x",65,49,muted);
       text("冷色 ＋　暖色 −",65,72,muted);
+      if(i===3&&step>=57){
+        if(v.poolWinners.length){
+          text("原窗 argmax",741,34,branch(i));
+          for(const p of v.poolWinners){
+            const y=Math.floor(p.winner/7),x=p.winner%7;
+            text("C"+p.c+" → ("+y+", "+x+")"+(p.ties>1?" · "+p.ties+" 格并列":""),741,54+p.c*19,ink);
+            const [a,b]=at(g.tx[p.c],g.top,p.winner,46);
+            ctx.strokeStyle=branch(i);ctx.lineWidth=1.4;ctx.strokeRect(a-3.4,b-3.4,6.8,6.8);ctx.lineWidth=1;
+          }
+        }else text("ReLU 截断：没有梯度送到池化输入",741,54,muted);
+      }
       for(let j=0;j<2;j++){
         const amount=cap((step-87)/12);
         tile(v.dx[j].map(x=>x*.85*amount/scale),g.tx[j],g.top,46,2,1,0);
@@ -17652,7 +17667,7 @@ function setupInceptionFeatureFlow(){
       caption.textContent=step<38?"目标值 "+fmt(v.value)+" · 向选中格注入梯度 1":step<92?
         "分给 "+names[v.branch]+" 支路的第 "+v.local+" 通道；另三路为 0。":
         (v.value>0?"ReLU 导通":"ReLU 截断")+" · "+v.nonzero+" 个输入格梯度非零"+
-        (v.poolWinners.length?"；最大池化回到每通道保存的 argmax（并列取首个）":"")+"。";
+        (v.poolWinners.length?"；"+v.poolWinners.map(p=>"C"+p.c+" → x[0, "+p.c+", "+Math.floor(p.winner/7)+", "+p.winner%7+"]"+(p.ties>1?"（"+p.ties+" 格并列，取首格）":"")).join("；"):"")+"。";
     }
     updateCode(k);
     E("im-time").textContent=Math.round(step)+"%";
