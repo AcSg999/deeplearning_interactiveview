@@ -27171,6 +27171,7 @@ const nnExperiments=[
  {key:"pool-unpool",route:"cnn/stack",root:"cnn-stack",id:"maxu-detail",seek:"maxu-seek",open:"lens-pool",opts:{input:"maxu-input"},kind:"池化实验",title:"最大反池化：能不能恢复原图？",tags:"反池化 unpool 索引 恢复 丢失 信息"},
  {key:"stride-phase",route:"cnn/stack",root:"cnn-stack",id:"sp-detail",seek:"sp-seek",open:"lens-pool",opts:{pattern:"sp-pattern",shift:"sp-shift"},kind:"采样实验",title:"步幅取样与平移混叠",tags:"抗混叠 步幅 stride blurpool 条纹 平移 取样"},
  {key:"padding-position",route:"cnn/padding",root:"cnn-padding",id:"pz-detail",seek:"pz-seek",opts:{kernel:"pz-k",pixel:"pz-pick"},kind:"采样实验",title:"边界补零怎样传到第五层",tags:"位置 泄露 padding 边界 补零 卷积 层叠 循环"},
+ {key:"inception-pool-order",route:"cnn/inception",root:"cnn-inception",id:"in-order-detail",seek:"ipo-seek",opts:{site:"ipo-site",weight:"ipo-w"},kind:"结构实验",title:"池化和 1×1 投影能换顺序吗",tags:"googlenet inception maxpool 最大池化 运算次序 投影"},
  {key:"inception-direction",route:"cnn/inception",root:"cnn-inception",id:"ipd-detail",seek:"ipd-seek",opts:{direction:"ipd-direction",pixel:"ipd-site"},kind:"结构实验",title:"1×1 投影保留了哪种变化",tags:"inception googlenet 方向 瓶颈 通道 投影 降维"},
  {key:"inception-train",route:"cnn/inception",root:"cnn-inception",id:"ix-detail",seek:"ix-seek",opts:{lane:"ix-lane",channel:"ix-channel"},kind:"五轮训练",title:"Inception 四分支与辅助梯度",tags:"googlenet 拼接 PyTorch 梯度"},
  {key:"inception-aux",route:"cnn/inception",root:"cnn-inception",id:"in-aux-epochs-detail",seek:"aep-seek",kind:"五轮训练",title:"辅助头怎样改变主头的学习",tags:"googlenet inception 辅助头 辅助损失 4a 4d"},
@@ -27378,7 +27379,7 @@ Object.assign(nnLabReadingRoutes,{
  "cnn/padding":{root:"cnn-padding",question:"卷积到了图像边缘，窗口该读哪里？",model:"4×5 输入 → 边缘填充 → 2×2 或 3×3 滑窗，步幅固定为 1。",watch:"先用 2×2 核点「看右下角」；在 SAME 和四边各补一格间切换。盯住斜纹补零和输出形状。",check:"这两种填充为什么不是一回事？",answer:"输入 4×5 用 2×2 核时，SAME 只需要每个方向总共补一格，输出还是 4×5；四边各补一格，输出会变成 5×6。",next:"看窗口叠起来能读多远",to:"#cnn/stack"},
  "cnn/groups":{root:"cnn-group",question:"分组后，改一个通道会影响谁？",model:"固定一个像素：4 个输入通道 → 1×1 权重连接图 → 4 个输出通道。",watch:"固定 X₁ 和变化量 +2，只切换 1、2、4 组。盯着输出的 Δ，不要把「未连接」当成「连着但权重为 0」。",check:"当 groups=2 时，改 X₁ 会影响几个输出？",answer:"只连接同组的 Y₁ 和 Y₂；Y₃ 和 Y₄ 没有到 X₁ 的连接。权重数也从 16 变成 8（不算偏置）。",next:"去 LeNet 看不规则的通道接线",to:"#cnn/lenet"},
  "cnn/lenet":{root:"cnn-lenet",question:"一张 32×32 图怎么走到十个类别？",model:"输入 → C1/S2 → C3/S4 → C5 → F6 → 10 个类别。",watch:"先完整播放一次前向，盯住高宽与通道数；再打开五轮训练，固定样本，对比正常训练和冻结 C1。",check:"把输入从 32 改到 36，为什么 C5 不再只有一格？",answer:"输入 32 时，C5 的 5×5 核正好盖住 S4 的 5×5；输入 36 时，S4 是 6×6，同一个核可以滑出 2×2。",next:"带着同一问题去看 Inception：特征通道怎么接到下一层",to:"#cnn/inception",required:["le2-detail"]},
- "cnn/inception":{root:"cnn-inception",question:"同一张特征图走四条路，最后怎么合起来？",model:"同一输入 → 1×1、3×3、5×5、池化四路 → 沿通道拼接。",watch:"先跟一个输入格分到四路；在论文规格对照中切换 1×1 降维，只比较计算规模，不把相同形状当成相同数值。",check:"四路拼接后，为什么高和宽不变？",answer:"四路用步幅和填充对齐了空间尺寸，拼接只增加通道。反向时，输出梯度按同样的通道切片分回各路。",next:"去手写卷积网络",to:"#cnn/coding",required:["in-back-detail","ix-detail"]}
+ "cnn/inception":{root:"cnn-inception",question:"同一张特征图走四条路，最后怎么合起来？",model:"同一输入 → 1×1、3×3、5×5、池化四路 → 沿通道拼接。",watch:"先跟同一输入格到四路并拼接，再追一个通道从 3a 进入 3b。想查池化顺序、1×1 降维或辅助头，在下方四个对照中跳到对应步骤。",check:"四路拼接后，为什么高和宽不变？",answer:"四路用步幅和填充对齐了空间尺寸，拼接只增加通道。反向时，输出梯度按同样的通道切片分回各路。",next:"去手写卷积网络",to:"#cnn/coding",required:["in-back-detail","ix-detail"]}
 });
 const nnChapterTopics={
  "cnn/padding":[
@@ -27418,13 +27419,16 @@ function nnLabReveal(node){
   for(let p=node?.parentElement;p;p=p.parentElement)if(p.matches("details.nn-guide-fold"))p.open=true;
 }
 const nnInceptionComparisons=[
- ["01 · 先看一格：1×1 留下哪种信息？",
+ ["01 · 池化路：先找最大值，还是先混合通道？",
+  "固定两个通道的 1×1 权重都为 1。峰值错位时，先池化可以挑中两格，先混合只能在同一格相加；把峰值对齐再比较。最后一拍能看到两种顺序把梯度送回哪格。",
+  "inception-pool-order",[["峰值错开 · 看反传",{at:4,site:"split",weight:"1"}],["峰值对齐 · 看反传",{at:4,site:"aligned",weight:"1"}]]],
+ ["02 · 投影路：1×1 留下哪种信息？",
   "固定中央像素和后续 3×3 核。只换两个输入通道是同向还是反向变化，比较 A+B 与 A−B 的输出差。",
   "inception-direction",[["A +2、B −2",{at:100,direction:0,pixel:4}],["A +2、B +2",{at:100,direction:1,pixel:4}]]],
- ["02 · 再看片段：辅助头改变前向还是反向？",
+ ["03 · 加入辅助头：更新前，哪些梯度不同？",
   "固定第 1 轮、同一张条纹图、第 3 通道第 3 行第 4 列。切换辅助损失，比较同一格收到的两路梯度；更新前的特征图和主损失相同。",
   "inception-train",[["只回传主损失",{at:42,lane:0,channel:2}],["加回 0.3 × 辅助损失",{at:42,lane:1,channel:2}]]],
- ["03 · 最后看五轮：更新之后还一样吗？",
+ ["04 · 连续训练：五次更新后还一样吗？",
   "用上一组相同的两条训练路线，直接到第 5 次更新之后。比较首层卷积权重和主损失。删掉推理辅助头，并不会撤掉它对训练权重的影响。",
   "inception-train",[["仅主头 · 五轮后",{at:250,lane:0,channel:2}],["加辅助 · 五轮后",{at:250,lane:1,channel:2}]]],
 ];
@@ -27642,7 +27646,7 @@ function mountNNLabReadingRoute(key){
     nnLabMountComparisons(right,next,key,"先看 S2：输出 → 谁收到梯度 → 五轮更新",nnS2ReadingStops);
     nnLabMountComparisons(right,next,key,"再看 C3 接线、C5 滑窗和 C1 更新",nnLeNetComparisons);
   }
-  if(key==="cnn/inception")nnLabMountComparisons(right,next,key,"三个对照：通道投影 → 辅助梯度 → 五轮结果",nnInceptionComparisons);
+  if(key==="cnn/inception")nnLabMountComparisons(right,next,key,"四个对照：先拆分支，再看梯度与训练",nnInceptionComparisons);
   if(spec.required){
     const main=nnLabText("h2","主线下一步","nn-guide-hub-title nn-guide-step");
     const cards=spec.required.map(id=>root.querySelector("#"+id)).filter(Boolean);
