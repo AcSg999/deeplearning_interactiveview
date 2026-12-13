@@ -2069,18 +2069,18 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 #im-code-probe{overflow-wrap:anywhere;line-height:1.45}
 #im-copy-model{margin-top:4px}
 @media(max-width:820px){.im-code-split{grid-template-columns:1fr}}
-:is(#cnn-study-path,#resnet-study-path){padding:13px 16px;margin:0 0 12px;border:1px solid var(--line);border-radius:9px;background:var(--surface)}
-:is(#cnn-study-path,#resnet-study-path) header{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:9px}
-:is(#cnn-study-path,#resnet-study-path) header span{color:var(--ink-2);font-size:.77rem}
-:is(#cnn-study-path,#resnet-study-path) ol{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:0;padding:0;list-style:none}
-:is(#cnn-study-path,#resnet-study-path) li{min-width:0;padding:7px 9px;border-left:2px solid var(--line);border-radius:2px}
-:is(#cnn-study-path,#resnet-study-path) li[data-current="yes"]{background:var(--wash);border-color:var(--accent)}
-:is(#cnn-study-path,#resnet-study-path) li b{font-size:.8rem}
-:is(#cnn-study-path,#resnet-study-path) li p{margin:.26rem 0 .46rem;font-size:.73rem;line-height:1.5;color:var(--ink-2)}
-:is(#cnn-study-path,#resnet-study-path) li div{display:flex;flex-wrap:wrap;gap:2px 9px}
-:is(#cnn-study-path,#resnet-study-path) a{font-size:.73rem;text-underline-offset:.15em}
-:is(#cnn-study-path,#resnet-study-path) a[aria-current]{font-weight:700;text-decoration:underline}
-@media(max-width:850px){:is(#cnn-study-path,#resnet-study-path) ol{grid-template-columns:repeat(2,minmax(0,1fr))}}
+:is(#cnn-study-path,#resnet-study-path,#densenet-study-path){padding:13px 16px;margin:0 0 12px;border:1px solid var(--line);border-radius:9px;background:var(--surface)}
+:is(#cnn-study-path,#resnet-study-path,#densenet-study-path) header{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:9px}
+:is(#cnn-study-path,#resnet-study-path,#densenet-study-path) header span{color:var(--ink-2);font-size:.77rem}
+:is(#cnn-study-path,#resnet-study-path,#densenet-study-path) ol{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:0;padding:0;list-style:none}
+:is(#cnn-study-path,#resnet-study-path,#densenet-study-path) li{min-width:0;padding:7px 9px;border-left:2px solid var(--line);border-radius:2px}
+:is(#cnn-study-path,#resnet-study-path,#densenet-study-path) li[data-current="yes"]{background:var(--wash);border-color:var(--accent)}
+:is(#cnn-study-path,#resnet-study-path,#densenet-study-path) li b{font-size:.8rem}
+:is(#cnn-study-path,#resnet-study-path,#densenet-study-path) li p{margin:.26rem 0 .46rem;font-size:.73rem;line-height:1.5;color:var(--ink-2)}
+:is(#cnn-study-path,#resnet-study-path,#densenet-study-path) li div{display:flex;flex-wrap:wrap;gap:2px 9px}
+:is(#cnn-study-path,#resnet-study-path,#densenet-study-path) a{font-size:.73rem;text-underline-offset:.15em}
+:is(#cnn-study-path,#resnet-study-path,#densenet-study-path) a[aria-current]{font-weight:700;text-decoration:underline}
+@media(max-width:850px){:is(#cnn-study-path,#resnet-study-path,#densenet-study-path) ol{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .nn-guide{display:grid;grid-template-columns:minmax(12rem,.8fr) minmax(0,1.2fr);gap:12px 24px;padding:15px 17px;margin:0 0 12px;border:1px solid var(--line);border-radius:9px;background:var(--surface)}
 .nn-guide h2{margin:4px 0 0;font-size:clamp(1rem,1.6vw,1.32rem);line-height:1.35}
 .nn-guide p,.nn-guide-topic-note{margin:0 0 4px;color:var(--ink-2);font-size:.83rem;line-height:1.5}
@@ -27395,14 +27395,20 @@ const nnResnetPath=[
   {title:"做五轮训练对照",goal:"固定初始权重，比较有无捷径；先看第一块的梯度，再看轮末损失。",links:[["lab","梯度与五轮"]]},
   {title:"自己实现残差块",goal:"能预测两端形状后，再写前向并运行测试。",links:[["coding","PyTorch 工作台"]]}
 ];
+const nnDensePath=[
+ {title:"追一条旧通道",goal:"两次各追加一张特征图。保留原张量，不代表后层不能混合它们。",links:[["start","Dense Block"],["growth","通道增长"]]},
+ {title:"看反向怎样汇流",goal:"固定同一个旧通道，加总各次使用它产生的梯度，再看五轮更新。",links:[["lab","累加与训练"]]},
+ {title:"区分压缩与下采样",goal:"1×1 改通道，平均池化改高宽。用一对输入找出差异消失在哪一步。",links:[["transition","过渡层"]]},
+ {title:"自己搭出 Dense Block",goal:"先写出每层输入的通道数，再手写拼接并验证输出。",links:[["coding","PyTorch 工作台"]]}
+];
 function mountNNLabStudyPath(model,page){
   const id=model+"-study-path";
   const previous=document.getElementById(id);
-  for(const other of ["cnn","resnet"])if(other!==model)E(other+"-study-path")?.remove();
+  for(const other of ["cnn","resnet","densenet"])if(other!==model)E(other+"-study-path")?.remove();
   // Editing workspaces and some lab lenses keep their DOM across routes.
-  if(model!=="cnn"&&model!=="resnet"){previous?.remove();return;}
-  const path=model==="cnn"?nnCnnPath:nnResnetPath;
-  const rootId=(model==="resnet"?{start:"overview",lab:"resnet-lab",merge:"resnet-merge",bn:"resnet-bn",coding:"coding"}:{start:"overview",lab:"cnn-lab",padding:"cnn-padding",groups:"cnn-group",
+  if(!["cnn","resnet","densenet"].includes(model)){previous?.remove();return;}
+  const path={cnn:nnCnnPath,resnet:nnResnetPath,densenet:nnDensePath}[model];
+  const rootId=(model==="densenet"?{start:"overview",growth:"densenet-growth",lab:"densenet-lab",transition:"densenet-transition",coding:"coding",bottleneck:"densenet-bottleneck"}:model==="resnet"?{start:"overview",lab:"resnet-lab",merge:"resnet-merge",bn:"resnet-bn",coding:"coding"}:{start:"overview",lab:"cnn-lab",padding:"cnn-padding",groups:"cnn-group",
     stack:"cnn-stack",lenet:"cnn-lenet",inception:"cnn-inception",coding:"coding"})[page];
   const root=rootId&&E(rootId);
   if(!root||root.hidden){previous?.remove();return;}
@@ -27416,11 +27422,11 @@ function mountNNLabStudyPath(model,page){
   }
   previous?.remove();
   const stage=path.findIndex(s=>s.links.some(([slug])=>slug===page));
-  if(stage<0&&page!=="bn")return;
+  if(stage<0&&!["bn","bottleneck"].includes(page))return;
   const nav=document.createElement("nav");
   nav.id=id;
   nav.dataset.studyPage=page;
-  const name=model==="cnn"?"CNN":"ResNet";
+  const name={cnn:"CNN",resnet:"ResNet",densenet:"DenseNet"}[model];
   nav.setAttribute("aria-label",name+" 四步主线");
   const title=document.createElement("header");
   title.append(nnLabText("strong",name+" 四步主线"),nnLabText("span",stage===-1?"选修 · 随时回到主线":"当前第 "+(stage+1)+" 段，共 "+path.length+" 段"));
@@ -27447,6 +27453,13 @@ function mountNNLabStudyPath(model,page){
     }
     nav.append(extra);
   }
+  if(model==="densenet"){
+    const extra=nnLabText("p","选修：","nn-study-extra");
+    const a=nnLabText("a","DenseNet-B 的 4k 瓶颈");
+    a.href="#densenet/bottleneck";
+    if(page==="bottleneck")a.setAttribute("aria-current","page");
+    extra.append(a);nav.append(extra);
+  }
   const guide=root.querySelector(":scope > .nn-guide");
   if(guide)guide.before(nav);
   else root.prepend(nav);
@@ -27471,6 +27484,12 @@ function mountNNLabReadingRoute(key){
   if(key==="mlp/lab")nnLabMountComparisons(right,next,key,"三个停点：一个 epoch 不等于一次更新",[
     ["先分清轮和步","在同一条时间线上看：一次 SGD 写回权重，三条样本遍历完才有一轮的平均损失。","mlp-five",[
       ["第 1 次 · 写回权重",{at:3,examples:0,order:0}],["第 1 轮 · 比较三条样本",{at:10,examples:1,order:0}],["第 5 轮 · 对照样本次序",{at:50,examples:0,order:1}]]]
+  ]);
+  if(key==="densenet/transition")nnLabMountComparisons(right,next,key,"三次对照：差异到底在哪里消失",[
+    ["固定通道差异，只改 1×1 的输出宽度","两条输入的通道差会被这个算例的降维权重抵消。保留四通道时，核对差异还在不在。","transition-loss",[
+      ["压成 2 通道",{at:100,axis:"channels",width:2}],["保留 4 通道",{at:100,axis:"channels",width:4}]]],
+    ["固定 4 通道，改为空间差异","此时 1×1 没抹掉差异，2×2 平均才把正负位置抵消。拖回中间查看池化前后的两张图。","transition-loss",[
+      ["空间差异 · 看末拍",{at:100,axis:"space",width:4}]]]
   ]);
   if(key==="cnn/groups")nnLabMountComparisons(right,next,key,"对照：同一个输入变化，三种接线",[
     ["只改分组数","保持 X₁+2、观察 Y₃；判断哪条边存在，不要把「不连接」当成数值为 0。","group-routing",[
