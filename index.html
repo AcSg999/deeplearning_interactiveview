@@ -16641,6 +16641,7 @@ function setupLeNetC5(){
     <p id="lc5-note" class="in-caption"></p><p id="lc5-total" class="stack-note"></p>
     <div class="in-transport"><button id="lc5-prev">上一步</button><button class="primary" id="lc5-play">连续播放</button><button id="lc5-next">下一步</button><label>进度 <input id="lc5-seek" type="range" min="0" value="0" step=".001"></label></div>
     <details class="stack-code"><summary>PyTorch 对照 · 单窗口线性层、卷积和反传</summary><pre><code id="lc5-code"></code></pre></details>
+    <p class="stack-note"><a id="lc5-to-example" href="#cnn/coding?examples=c5">在工作台看共享权重怎样写 →</a></p>
     <p class="stack-note">示例权重不是论文训练权重。只看 120 个输出通道中的一个、先不加 tanh；完整 C5 的参数量始终是 120 × (16 × 25 + 1) = 48,120。<a href="https://leon.bottou.org/papers/lecun-98h">LeCun 等，II-B 节</a>。</p>`;
   const e=id=>E("lc5-"+id),s=v=>String(v).replace("-","−");
   const clamp=(a,b,x)=>Math.max(a,Math.min(b,x)),mix=(a,b,t)=>a+t*(b-a);
@@ -16729,6 +16730,7 @@ function setupLeNetC5(){
     e("desc").textContent=phase+"；"+text+" "+total;
     e("seek").max=end();e("seek").value=at;e("seek").setAttribute("aria-valuetext",phase);
     e("prev").disabled=at<=0;e("next").disabled=at>=end();
+    e("to-example").href="#cnn/coding?"+new URLSearchParams({examples:"c5",step:back?"back":n===6?"four":"one",from:nnLenetC5Frame(e("seek").value,n,ch,e("back").value)});
   }
   function pause(){
     playing=false;cancelAnimationFrame(raf);last=null;
@@ -25993,10 +25995,55 @@ function nnLenetC3Return(hash=location.hash){
  const hit=/^#cnn\/lenet\/lenet-c3\?at=([0-3])&out=([0-9]|1[0-5])&src=([0-5])&wire=(original|dense)$/.exec(from);
  return hit?nnLenetC3Frame(...hit.slice(1)):null;
 }
+
+const lenetC5Example=[
+ ["C5 的核与偏置","[1, 16, 5, 5] · 401 个参数","从动画同样的 S4 教学数据开始。只看 120 张输出图中的一张，所以用一个 16 通道核组，不含激活。",`import torch
+from torch.nn import functional as F
+
+def data(n):
+    i = torch.arange(16)[:, None, None]
+    r = torch.arange(n)[None, :, None]
+    c = torch.arange(n)[None, None, :]
+    x = ((3*i + 2*r + 3*c) % 11 - 5).double()[None]
+    u = torch.arange(5)[None, :, None]
+    v = torch.arange(5)[None, None, :]
+    w = ((i + u + 2*v) % 5 - 2).double()[None]
+    return x.requires_grad_(), w.requires_grad_(), torch.tensor([1.], dtype=x.dtype)
+
+x, w, b = data(5)
+assert w.numel() + b.numel() == 401`],
+ ["5×5 · 一个窗口","[1, 16, 5, 5] → [1, 1, 1, 1]","一个窗口覆盖所有 400 个输入，整张图摊平才等价于一层全连接。这里不是把卷积核换成新的线性权重。",`y = F.conv2d(x, w, b)
+z = F.linear(x.flatten(1), w.flatten(1), b)
+assert y.shape == (1, 1, 1, 1)
+torch.testing.assert_close(y.flatten(1), z)`],
+ ["6×6 · 四个窗口","[1, 4, 400] → [1, 4, 1]","Unfold 从左上到右下抽出四行，每行一个窗口。四行共用同一组权重。不能把整张 6×6 图摊平送进上一步的 Linear。",`x, _, _ = data(6)  # Keep the same w and b.
+rows = F.unfold(x, kernel_size=5).transpose(1, 2)
+assert rows.shape == (1, 4, 400)
+z = F.linear(rows, w.flatten(1), b)
+y = F.conv2d(x, w, b)
+assert y.shape == (1, 1, 2, 2)
+torch.testing.assert_close(z.reshape_as(y), y)`],
+ ["反传汇合","同一核组 · 4 个窗口的贡献相加","对四个输出格给不同的上游梯度。两种写法的输入梯度和核梯度都一致。权重仍只有一份，不是四组 401。",`g = y.new_tensor([1, 2, -1, 3]).reshape_as(y)
+a = torch.autograd.grad(y, (x, w), g)
+bwd = torch.autograd.grad(z.reshape_as(y), (x, w), g)
+for left, right in zip(a, bwd):
+    torch.testing.assert_close(left, right)
+print('Four windows:', y.detach().flatten().tolist())
+print('Input and shared-weight gradients agree.')`]
+];
+const nnLenetC5Frame=(at,size,channel,back)=>"#cnn/lenet/lenet-c5?"+new URLSearchParams({at,size,channel,back});
+function nnLenetC5Return(hash=location.hash){
+ const from=new URLSearchParams(hash.split("?")[1]||"").get("from")??"";
+ const hit=/^#cnn\/lenet\/lenet-c5\?at=([0-5](?:\.\d{1,3})?)&size=([56])&channel=(0|15)&back=(weight|input)$/.exec(from);
+ return hit&&+hit[1]<=(hit[2]==="5"?2:5)?nnLenetC5Frame(...hit.slice(1)):null;
+}
+const lenetC5Code=()=>["# NNlab · C5 before tanh, one output channel; requires PyTorch.",
+ ...lenetC5Example.flatMap(([name,,,code])=>[code,""])].join("\n");
+
 function structureExamples(el,key,workbench=false){
  const variant=key==="cnn"&&workbench;
  let steps=examples[key];
- const switcher=variant?'<div class="cnn-example-source" role="group" aria-label="选择 CNN 结构示例"><button type="button" data-cnn-example="tiny" aria-pressed="true">小型 CNN</button><button type="button" id="cnn-example-lenet" data-cnn-example="lenet" aria-pressed="false">LeNet · C3 → S4</button></div><p class="cnn-example-scope" id="cnn-example-scope"></p>':"";
+ const switcher=variant?'<div class="cnn-example-source" role="group" aria-label="选择 CNN 结构示例"><button type="button" data-cnn-example="tiny" aria-pressed="true">小型 CNN</button><button type="button" id="cnn-example-lenet" data-cnn-example="lenet" aria-pressed="false">LeNet · C3 → S4</button><button type="button" id="cnn-example-c5" data-cnn-example="c5" aria-pressed="false">LeNet · C5 滑窗</button></div><p class="cnn-example-scope" id="cnn-example-scope"></p>':"";
  el.innerHTML='<section class="structure-code"><header><span class="micro">STRUCTURE → CODE</span><h3>按框看示例</h3><p>先选一个结构块，读几行代码并猜一下形状，再收起示例自己写。片段按顺序衔接，不会填进练习编辑器。</p></header>'+
  switcher+'<div class="examples-nav" role="group" aria-label="结构块"></div>'+
  '<div class="examples-panel" aria-live="polite"><code class="example-shape"></code><p class="example-why"></p><pre><code class="example-snippet"></code></pre></div>'+
@@ -26020,24 +26067,25 @@ function structureExamples(el,key,workbench=false){
  if(variant){
   const pick=(which)=>{
    const lenet=which==="lenet";
-   steps=lenet?lenetCodeExample:examples.cnn;
+   const c5=which==="c5";
+   steps=c5?lenetC5Example:lenet?lenetCodeExample:examples.cnn;
    for(const b of el.querySelectorAll("[data-cnn-example]"))b.setAttribute("aria-pressed",String(which===b.dataset.cnnExample));
    const scope=E("cnn-example-scope");
-   scope.textContent=lenet?"只读代码演示论文 C3 的前两张图，使用独立教学数据；不会搬用刚才选的数值或改动 TinyCNN 草稿。":"这个小型示例与 TinyCNN 练习相似，但通道数和具体层配置不同。";
-   if(lenet){
-    const from=nnLenetC3Return(),a=document.createElement("a");
-    a.href=from??nnLenetC3Frame(2,0,4,"original");
-    a.textContent=from?"返回刚才的通道和进度 →":"回到 C3 数值对照 →";
-    const download=document.createElement("a");download.href="#";download.download="nnlab_lenet_c3_s4.py";
+   scope.textContent=c5?"用动画一样的数值，先看一个窗口，再比四个窗口怎样共用权重。不修改编辑器。":lenet?"只读代码演示论文 C3 的前两张图，使用独立教学数据；不会搬用刚才选的数值或改动 TinyCNN 草稿。":"这个小型示例与 TinyCNN 练习相似，但通道数和具体层配置不同。";
+   if(lenet||c5){
+    const from=c5?nnLenetC5Return():nnLenetC3Return(),a=document.createElement("a");
+    a.href=from??(c5?nnLenetC5Frame(1,6,15,"weight"):nnLenetC3Frame(2,0,4,"original"));
+    a.textContent=from?"返回刚才的通道和进度 →":c5?"回到 C5 滑窗动画 →":"回到 C3 数值对照 →";
+    const download=document.createElement("a");download.href="#";download.download=c5?"nnlab_lenet_c5_windows.py":"nnlab_lenet_c3_s4.py";
     download.textContent="下载 PyTorch 验证脚本 ↓";
     download.onclick=e=>{
      e.preventDefault();
-     const url=URL.createObjectURL(new Blob([leNetCodeReplaySource()],{type:"text/plain;charset=utf-8"}));
+     const url=URL.createObjectURL(new Blob([c5?lenetC5Code():leNetCodeReplaySource()],{type:"text/plain;charset=utf-8"}));
      const save=document.createElement("a");save.href=url;save.download=download.download;save.click();
      setTimeout(()=>URL.revokeObjectURL(url),3000);
     };
     scope.append(" ",a," · ",download,document.createElement("br"),
-      "下载前先猜：两张输出都参与损失时，输入 0、1、2、3 哪些收到两份梯度？脚本会逐通道验证。");
+      c5?"下载前先猜：4 格都有上游梯度时，是否要为每格复制一套权重？脚本会对照卷积与展开后的前向和反向。":"下载前先猜：两张输出都参与损失时，输入 0、1、2、3 哪些收到两份梯度？脚本会逐通道验证。");
    }
    tabs();
   };
@@ -27973,11 +28021,12 @@ function route(){
   E("overview").hidden=routePage!=="start"&&routePage!=="pyramid"&&routePage!=="length"&&routePage!=="xor"&&routePage!=="examples";E("lab").hidden=routePage!=="lab"||routeModel!=="mlp";E("coding").hidden=routePage!=="coding";
   E("cnn-lab").hidden=routePage!=="lab"||routeModel!=="cnn";
   if(routePage==="coding"&&workbenchModel!==routeModel)setupCoding(routeModel);
-  if(routePage==="coding"&&routeModel==="cnn"&&new URLSearchParams(location.hash.split("?")[1]||"").get("examples")==="lenet"){
-    const option=new URLSearchParams(location.hash.split("?")[1]||"").get("step");
-    E("show-examples").click();E("cnn-example-lenet").click();
-    const index=option==="branch"?1:option==="grad"?3:null;
-    const button=index===null?E("cnn-example-lenet"):E("ide-examples").querySelector('[data-example="'+index+'"]');
+  const codeSource=routePage==="coding"&&routeModel==="cnn"?new URLSearchParams(location.hash.split("?")[1]||"").get("examples"):null;
+  if(codeSource==="lenet"||codeSource==="c5"){
+    const option=new URLSearchParams(location.hash.split("?")[1]||"").get("step"), source=E(codeSource==="c5"?"cnn-example-c5":"cnn-example-lenet");
+    E("show-examples").click();source.click();
+    const index=codeSource==="c5"?({one:1,four:2,back:3})[option]??null:option==="branch"?1:option==="grad"?3:null;
+    const button=index===null?source:E("ide-examples").querySelector('[data-example="'+index+'"]');
     if(index!==null)button?.click();
     requestAnimationFrame(()=>{if(button?.isConnected&&!E("coding").hidden){button.focus({preventScroll:true});button.scrollIntoView({block:"nearest",behavior:"instant"});}});
   }
