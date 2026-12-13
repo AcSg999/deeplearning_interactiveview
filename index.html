@@ -16517,11 +16517,16 @@ function setupLeNetC3Local(){
     <div class="epoch-control"><button id="lc3-prev">上一步</button><button id="lc3-play" class="primary">连续播放</button><button id="lc3-next">下一步</button>${timelineMarkup("lc3")}</div>
     <p class="epoch-note">两路只换 C3 的接线。共享边的核和偏置相同；全接线一侧还为新增边分配了核。固定同一个空间位置的六个 5×5 窗口，数值是教学权重。反向令 ∂L/∂z = 1，不训练。</p>
     <details id="lc3-sum-lesson" class="epoch-note"></details>
-    <p class="epoch-note"><button type="button" id="lc3-export">下载当前算例 · PyTorch</button>：核对你刚选的通道、卷积和与中心梯度。浏览器不运行 Python。<br><a href="#cnn/coding?examples=lenet">看多张输出如何写成模块 →</a></p>
+    <p class="epoch-note"><button type="button" id="lc3-export">下载当前算例 · PyTorch</button>：核对你刚选的通道、卷积和与中心梯度。浏览器不运行 Python。<br><a id="lc3-to-module" href="#cnn/coding?examples=lenet&step=branch">看接线怎么写成 ModuleList →</a> ·
+       <a id="lc3-to-grad" href="#cnn/coding?examples=lenet&step=grad">看未接通道的梯度如何用 PyTorch 验证 →</a></p>
     <p class="epoch-note">普通 <code>Conv2d(6, 16, 5)</code> 是全接线变体。<code>groups</code> 会把通道分成不相交的等长组；原版中第 1 张输出读 1/2/3，第 2 张读 2/3/4，既重叠又不相同，不能用一个固定分组表示。 <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Conv2d.html">PyTorch groups</a> · <a href="https://leon.bottou.org/papers/lecun-98h">原论文 §II-B、表 I →</a></p>`;
   const n=v=>String(Number(v.toFixed(4))).replace("-","−");
   function paint(i){
     at=i;const q=lenetC3Local(out,src,wiring),on=q.connected.includes(src),g=q.gradient[src];
+    const from=nnLenetC3Frame(i,out,src,wiring);
+    for(const [id,step] of [["lc3-to-module","branch"],["lc3-to-grad","grad"]]){
+      E(id).href="#cnn/coding?"+new URLSearchParams({examples:"lenet",step,from});
+    }
     E("lc3-total-count").textContent=(wiring==="dense"?2416:lenetC3.reduce((sum,row)=>sum+25*row.length+1,0)).toLocaleString("en-US")+" 个参数";
     E("lc3-badge").textContent="0"+(i+1)+" / 04";
     E("lc3-rows").innerHTML=q.kernels.map((k,c)=>'<tr'+(src===c?' class="measured"':'')+'><th scope="row">S2 · '+(c+1)+'</th><td>'+
@@ -25893,6 +25898,13 @@ function leNetCodeReplaySource(){
          "# Requires PyTorch. Inspect with: python nnlab_lenet_c3_s4.py",
          "", ...lenetCodeExample.flatMap(([name, , , code])=>[code,""]), ...check, ""].join("\n");
 }
+// Keep the code-to-lab return path scoped to a valid LeNet C3 frame.
+const nnLenetC3Frame=(at,out,src,wire)=>"#cnn/lenet/lenet-c3?"+new URLSearchParams({at,out,src,wire});
+function nnLenetC3Return(hash=location.hash){
+ const from=new URLSearchParams(hash.split("?")[1]||"").get("from")??"";
+ const hit=/^#cnn\/lenet\/lenet-c3\?at=([0-3])&out=([0-9]|1[0-5])&src=([0-5])&wire=(original|dense)$/.exec(from);
+ return hit?nnLenetC3Frame(...hit.slice(1)):null;
+}
 function structureExamples(el,key,workbench=false){
  const variant=key==="cnn"&&workbench;
  let steps=examples[key];
@@ -25923,9 +25935,11 @@ function structureExamples(el,key,workbench=false){
    steps=lenet?lenetCodeExample:examples.cnn;
    for(const b of el.querySelectorAll("[data-cnn-example]"))b.setAttribute("aria-pressed",String(which===b.dataset.cnnExample));
    const scope=E("cnn-example-scope");
-   scope.textContent=lenet?"两张输出图的独立示例，沿用论文 C3 前两张图的连接。只读，与你正在写的 TinyCNN 不是同一个任务。":"这个小型示例与 TinyCNN 练习相似，但通道数和具体层配置不同。";
+   scope.textContent=lenet?"只读代码演示论文 C3 的前两张图，使用独立教学数据；不会搬用刚才选的数值或改动 TinyCNN 草稿。":"这个小型示例与 TinyCNN 练习相似，但通道数和具体层配置不同。";
    if(lenet){
-    const a=document.createElement("a");a.href="#cnn/lenet/lenet-c3?at=2&out=0&src=4&wire=original";a.textContent="回到 C3 数值对照 →";
+    const from=nnLenetC3Return(),a=document.createElement("a");
+    a.href=from??nnLenetC3Frame(2,0,4,"original");
+    a.textContent=from?"返回刚才的通道和进度 →":"回到 C3 数值对照 →";
     const download=document.createElement("a");download.href="#";download.download="nnlab_lenet_c3_s4.py";
     download.textContent="下载 PyTorch 验证脚本 ↓";
     download.onclick=e=>{
@@ -27738,8 +27752,12 @@ function route(){
   E("cnn-lab").hidden=routePage!=="lab"||routeModel!=="cnn";
   if(routePage==="coding"&&workbenchModel!==routeModel)setupCoding(routeModel);
   if(routePage==="coding"&&routeModel==="cnn"&&new URLSearchParams(location.hash.split("?")[1]||"").get("examples")==="lenet"){
+    const option=new URLSearchParams(location.hash.split("?")[1]||"").get("step");
     E("show-examples").click();E("cnn-example-lenet").click();
-    requestAnimationFrame(()=>{const b=E("cnn-example-lenet");if(b&&!E("coding").hidden){b.focus({preventScroll:true});b.scrollIntoView({block:"nearest",behavior:"instant"});}});
+    const index=option==="branch"?1:option==="grad"?3:null;
+    const button=index===null?E("cnn-example-lenet"):E("ide-examples").querySelector('[data-example="'+index+'"]');
+    if(index!==null)button?.click();
+    requestAnimationFrame(()=>{if(button?.isConnected&&!E("coding").hidden){button.focus({preventScroll:true});button.scrollIntoView({block:"nearest",behavior:"instant"});}});
   }
   if(routePage==="coding"&&routeModel==="cnn"&&new URLSearchParams(location.hash.split("?")[1]||"").get("guide")==="shape"){
     E("show-guide").click();
