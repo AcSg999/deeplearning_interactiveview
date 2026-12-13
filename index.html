@@ -16389,7 +16389,7 @@ function setupC3GradientSum(readout){
  const signed=v=>Math.abs(v)<1e-12?"0.0000":(v>0?"+":"−")+Math.abs(v).toFixed(4);
  readout.innerHTML=`<summary>两个非零梯度相加，为什么会变成零？</summary>
   <p class="epoch-note">只看 S2 第 1 通道的窗口中心。诊断目标 <code>L = z₁ − k·z₅</code>，不是 LeNet 的训练损失。C3 第 2 张图没有接这条线。</p>
-  <svg viewBox="0 0 620 169" role="img" aria-label="C3 第 1 和第 5 通道的中心梯度向同一个 S2 输入累加，C3 第 2 通道未连接" style="width:100%;max-height:190px;display:block">
+  <svg id="lc3-sum-reverse-picture" viewBox="0 0 620 169" role="img" aria-label="C3 第 1 和第 5 通道的中心梯度向同一个 S2 输入累加，C3 第 2 通道未连接" style="width:100%;max-height:190px;display:block">
    <path d="M 66 39 H 255 Q 287 39 345 83 M 66 129 H 255 Q 287 129 345 83" fill="none" stroke="currentColor" opacity=".43" stroke-width="2"/>
    <path d="M 66 84 H 147" fill="none" stroke="currentColor" opacity=".42" stroke-dasharray="5 4"/>
    <text x="10" y="43" fill="currentColor" font-size="14">C3 · 1</text><text x="10" y="89" fill="currentColor" font-size="14">C3 · 2</text>
@@ -16400,7 +16400,23 @@ function setupC3GradientSum(readout){
    <g id="lc3-sum-a"><circle r="15" fill="#1f6a58"/><text y="5" text-anchor="middle" fill="#fff" font-size="12">A</text></g>
    <g id="lc3-sum-b"><circle r="15" fill="#874136"/><text y="5" text-anchor="middle" fill="#fff" font-size="12">B</text></g>
   </svg>
-  <div class="epoch-control"><button type="button" id="lc3-sum-play" class="primary">播放两路反传</button>
+  <svg id="lc3-sum-forward-picture" viewBox="0 0 620 169" role="img"
+    aria-label="S2 的一个实际扰动在上层，下层两条已接线的卷积输出各自变化" style="width:100%;max-height:190px;display:none">
+   <text x="20" y="27" fill="currentColor" font-size="13">上层 · S2</text>
+   <text x="20" y="105" fill="currentColor" font-size="13">下层 · C3</text>
+   <path d="M310 43 C310 62 178 66 178 93 M310 43 C310 62 442 66 442 93" fill="none" stroke="currentColor" opacity=".43" stroke-width="2"/>
+   <rect x="201" y="10" width="218" height="29" rx="5" fill="none" stroke="currentColor" opacity=".58"/>
+   <text id="lc3-forward-source" x="310" y="29" text-anchor="middle" fill="currentColor" font-size="14"></text>
+   <rect x="93" y="90" width="170" height="47" rx="6" fill="none" stroke="currentColor" opacity=".52"/>
+   <rect x="357" y="90" width="170" height="47" rx="6" fill="none" stroke="currentColor" opacity=".52"/>
+   <text id="lc3-forward-z1" x="178" y="123" text-anchor="middle" fill="currentColor" font-size="14"></text>
+   <text id="lc3-forward-z5" x="442" y="123" text-anchor="middle" fill="currentColor" font-size="14"></text>
+   <g id="lc3-forward-a" aria-hidden="true"><circle r="9" fill="#1f6a58"/><text fill="white" x="0" y="3" text-anchor="middle" font-size="8">Δx</text></g>
+   <g id="lc3-forward-b" aria-hidden="true"><circle r="9" fill="#1f6a58"/><text fill="white" x="0" y="3" text-anchor="middle" font-size="8">Δx</text></g>
+   <text id="lc3-forward-total" x="310" y="159" fill="currentColor" text-anchor="middle" font-size="14"></text>
+  </svg>
+  <div class="epoch-control"><label>可视化 <select id="lc3-sum-view"><option value="reverse">反传汇合</option><option value="forward">前向扰动</option></select></label>
+   <button type="button" id="lc3-sum-play" class="primary">播放两路反传</button>
    <label>进度 <input type="range" id="lc3-sum-time" min="0" max="100" value="0"></label>
    <label>系数偏移 Δk <input type="range" id="lc3-sum-scale" min="-4" max="4" value="0" step="1"></label></div>
   <p class="epoch-note"><strong id="lc3-sum-terms"></strong> <output id="lc3-sum-proof"></output></p>
@@ -16410,7 +16426,13 @@ function setupC3GradientSum(readout){
     <p>梯度预测 <code>(A+B) × Δx</code> = <output id="lc3-sum-prediction"></output>。两项梯度抵消时，两张图可以各自变化，但合起来的 L 不变。这里的局部计算是线性的，不包含激活函数或参数更新。</p>
   </fieldset>`;
  const a=E("lc3-sum-a"),b=E("lc3-sum-b"),slider=E("lc3-sum-time"),scale=E("lc3-sum-scale"),button=E("lc3-sum-play");
- let frame=0,start=0;
+ let frame=0,start=0,forward=false;
+ const view=E("lc3-sum-view"),reversePicture=E("lc3-sum-reverse-picture"),forwardPicture=E("lc3-sum-forward-picture");
+ const forwardA=E("lc3-forward-a"),forwardB=E("lc3-forward-b");
+ function forwardPoint(t,target){
+   const u=ease(pos(t)),v=1-u;
+   return [310*v*v+2*310*v*u+target*u*u,43*v*v+2*65*v*u+94*u*u];
+ }
  const probe=E("lc3-sum-probe");
  function where(t,delay,y){
    const m=ease(pos((t-delay)*1.85));
@@ -16425,7 +16447,19 @@ function setupC3GradientSum(readout){
    E("lc3-sum-input").value=signed(shift);
    E("lc3-sum-z1").value=signed(q1.after-q1.before);
    E("lc3-sum-z5").value=signed(q5.after-q5.before);
-   E("lc3-sum-delta").value=signed((q1.after-k*q5.after)-(q1.before-k*q5.before));
+   const d1=q1.after-q1.before,d5=q5.after-q5.before,delta=(q1.after-k*q5.after)-(q1.before-k*q5.before);
+   E("lc3-sum-delta").value=signed(delta);
+   if(forward){
+    const f1=pos(t/.74),f5=pos((t-.08)/.74);
+    forwardA.setAttribute("transform","translate("+forwardPoint(f1,178).join(" ")+")");
+    forwardB.setAttribute("transform","translate("+forwardPoint(f5,442).join(" ")+")");
+    forwardA.style.opacity=f1<1?"1":".22";forwardB.style.opacity=f5<1?"1":".22";
+    const original=q1.inputs[src][12];
+    E("lc3-forward-source").textContent="中心格： "+signed(original)+" → "+signed(original+shift);
+    E("lc3-forward-z1").textContent=f1<1?"z₁ · 等 Δx":"Δz₁ = "+signed(d1);
+    E("lc3-forward-z5").textContent=f5<1?"z₅ · 等 Δx":"Δz₅ = "+signed(d5);
+    E("lc3-forward-total").textContent=t<.9?"同一个 Δx 到两条已连接的支路":"ΔL = Δz₁ − k·Δz₅ = "+signed(delta);
+   }
    E("lc3-sum-prediction").value=signed((k1+other)*shift);
    a.setAttribute("transform","translate("+where(t,.027,39).join(" ")+")");
    b.setAttribute("transform","translate("+where(t,.242,129).join(" ")+")");
@@ -16435,7 +16469,16 @@ function setupC3GradientSum(readout){
    E("lc3-sum-proof").value=t<.79?"两路都存在；第 2 张图不同，它不回传任何项。":
     Math.abs(k1+other)<1e-12?"零来自抵消。改动 k 就会打破平衡。":"两项不再抵消；第 2 张图仍然没有接线。";
  }
- function stop(){if(frame)cancelAnimationFrame(frame);frame=0;button.textContent=+slider.value===100?"重播两路反传":"播放两路反传";}
+ function stop(){
+  if(frame)cancelAnimationFrame(frame);frame=0;
+  button.textContent=(+slider.value===100?"重播":"播放")+(forward?"前向扰动":"两路反传");
+ }
+ view.onchange=()=>{
+  forward=view.value==="forward";
+  reversePicture.style.display=forward?"none":"block";forwardPicture.style.display=forward?"block":"none";
+  slider.value=matchMedia("(prefers-reduced-motion: reduce)").matches?100:0;
+  stop();paint();
+ };
  slider.oninput=()=>{stop();paint();};scale.oninput=probe.oninput=paint;
  button.onclick=()=>{
   if(frame){stop();return;}
