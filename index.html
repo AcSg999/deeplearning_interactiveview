@@ -26926,6 +26926,7 @@ const nnExperiments=[
  {key:"spp-bins",route:"cnn/stack",root:"cnn-stack",id:"spp-detail",seek:"spp-seek",opts:{size:"spp-size",peak:"spp-peak",loss:"spp-loss"},kind:"整网结构",title:"SPP：不同输入大小也能接同一个分类头",tags:"spatial pyramid pooling 空间金字塔 池化 最大 梯度 分类头 adaptive"},
  {key:"lenet-five",route:"cnn/lenet",root:"cnn-lenet",id:"le2-detail",seek:"le2-seek",opts:{lane:"le2-lane",sample:"le2-sample",layer:"le2-layer"},kind:"五轮训练",title:"LeNet 全网五轮与冻结 C1",tags:"端到端 全网 leNet 冻结 c1 梯度 误差反传"},
  {key:"lenet-s2",route:"cnn/lenet",root:"cnn-lenet",id:"lse-detail",seek:"lse-seek",opts:{coef:"lse-coeff",sample:"lse-sample"},kind:"五轮训练",title:"S2 可训练池化",tags:"s2 池化 传统 可训练 系数 偏置"},
+ {key:"lenet-c3-cancel",route:"cnn/lenet",root:"cnn-lenet",id:"lc3-sum-lesson",seek:"lc3-sum-time",parents:true,opts:{mix:"lc3-sum-scale",probe:"lc3-sum-probe"},ranges:["mix","probe"],kind:"反传实验",title:"两条边都存在，C3 梯度仍可能抵消",tags:"C3 LeNet 抵消 两路 反传 梯度 Δx ΔL"},
  {key:"lenet-c3",route:"cnn/lenet",root:"cnn-lenet",id:"lc3-detail",seek:"lc3-seek",opts:{out:"lc3-out",src:"lc3-src",wire:"lc3-wiring"},kind:"结构实验",title:"C3 部分接线与反传",tags:"c3 稀疏 连接 部分连接 卷积反传"},
  {key:"lenet-c5",route:"cnn/lenet",root:"cnn-lenet",id:"lc5-detail",seek:"lc5-seek",opts:{size:"lc5-size",channel:"lc5-channel",back:"lc5-back"},kind:"结构实验",title:"C5 单窗口线性层与滑窗",tags:"c5 全连接 滑窗 参数共享"},
  {key:"lenet-prototypes",route:"cnn/lenet",root:"cnn-lenet",id:"lre-detail",seek:"lre-seek",opts:{sample:"lre-sample",axis:"lre-axis"},kind:"五轮训练",title:"固定原型怎样学出特征",tags:"rbf 原型距离 固定 分类 特征"},
@@ -27049,7 +27050,7 @@ function paintNNFrames(open=false){
   const title=document.createElement("strong");title.textContent=entry.title;
   const remove=document.createElement("button");remove.type="button";remove.textContent="移除";remove.setAttribute("aria-label","移除 "+entry.title+" 的第 "+params.get("at")+" 帧");
   link.append(area,title);
-  const labels={mode:"模式",site:"位置",sample:"样本",data:"数据",depth:"层数",init:"初始化",target:"目标",rate:"学习率",cut:"保存点",field:"状态",examples:"单样本",order:"次序对照",back:"反传目标",axis:"梯度分量",size:"输入尺寸",channel:"输入通道"};
+  const labels={mode:"模式",site:"位置",sample:"样本",data:"数据",depth:"层数",init:"初始化",target:"目标",rate:"学习率",cut:"保存点",field:"状态",examples:"单样本",order:"次序对照",mix:"系数偏移档位",probe:"输入扰动（百分之一）",back:"反传目标",axis:"梯度分量",size:"输入尺寸",channel:"输入通道"};
   const valueLabels={
    "mlp-five":{examples:{"0":"不显示","1":"显示 A、B、C"},order:{"0":"不显示","1":"显示 C → B → A"}},
    "lenet-c5":{size:{"5":"5×5","6":"6×6"},channel:{"0":"第 1 通道","15":"第 16 通道"},back:{weight:"同一个核权重",input:"重叠的输入格"}},
@@ -27210,6 +27211,8 @@ const nnInceptionComparisons=[
 const nnLeNetComparisons=[
  ["01 · C3 的接线","固定第 1 张输出图与 S2 第 5 通道。两路都给同一个输入格加 0.25，只切换接线。比较输出形状、参数量和 Δ。","lenet-c3",[
    ["论文：这条边不存在",{at:2,out:0,src:4,wire:"original"}],["教学版：这条边接上了",{at:2,out:0,src:4,wire:"dense"}]]],
+ ["01B · C3 有接线，但两路相消","固定 S2 中心扰动 +0.25。只改合并系数 k；两张输出图的变化不变，合成损失的变化却不同。","lenet-c3-cancel",[
+   ["两路到齐，刚好相消",{at:100,mix:0,probe:25}],["同一输入，打破平衡",{at:100,mix:4,probe:25}]]],
  ["02 · C5 的滑窗","固定 5×5 核和第 16 个输入通道，把 S4 的高宽从 5 改到 6。对照输出是 1 格还是 4 格，核参数不变。","lenet-c5",[
    ["5×5 输入：单窗口",{at:0,size:5,channel:15,back:"weight"}],["6×6 输入：四个窗口",{at:0,size:6,channel:15,back:"weight"}]]],
  ["03 · C1 的更新","同样的初值、样本 A 和第 1 轮更新。对照 C1 权重首项，再继续播放后续四轮；冻结 C1 不等于冻结整网。","lenet-five",[
@@ -27309,7 +27312,7 @@ function mountNNLabReadingRoute(key){
     ["固定核的中心格","第 1 轮先对图 A 求梯度、再更新同一份核；五轮后读的是轮末评估，不是第 5 次 SGD。","conv-five",[
       ["第 1 轮 · A 的梯度",{at:1,weight:4}],["第 1 轮 · A 更新后",{at:2,weight:4}],["第 5 轮 · 轮末评估",{at:25,weight:4}]]]
   ]);
-  if(key==="cnn/lenet")nnLabMountComparisons(right,next,key,"三个对照：接线 → 滑窗 → 更新",nnLeNetComparisons);
+  if(key==="cnn/lenet")nnLabMountComparisons(right,next,key,"LeNet 对照：接线与相消 → 滑窗 → 更新",nnLeNetComparisons);
   if(key==="cnn/inception")nnLabMountComparisons(right,next,key,"三个对照：通道投影 → 辅助梯度 → 五轮结果",nnInceptionComparisons);
   if(spec.required){
     const main=nnLabText("h2","主线下一步","nn-guide-hub-title nn-guide-step");
@@ -27478,6 +27481,7 @@ function openNNLab(address){
     seek.dispatchEvent(new Event("input",{bubbles:true}));
   }
   nnLabReveal(button);nnLabReveal(card);
+  if(q.parents)for(let p=card.parentElement;p&&p!==root;p=p.parentElement)if(p.tagName==="DETAILS")p.open=true;
   card.open=true;bindNNLabTools([q]);
   const summary=q.focus?root.querySelector(q.focus):card.querySelector("summary");
   if(q.focus&&summary)summary.tabIndex=-1;
