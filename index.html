@@ -27439,6 +27439,17 @@ const nnS2ReadingStops=[
   "换到训练实验：样本 A 沿用刚才那张 2×4 图，再加入 B、C，并用训练损失求上游梯度。看第一轮六项如何汇到 a；从这里继续播放到第 5 轮，看更新怎样累积。",
   "lenet-s2",[["第 1 轮 · a 的六项梯度",{at:1,coef:"a",sample:"0"}],["第 5 轮 · b 的六项梯度",{at:5,coef:"b",sample:"0"}]]],
 ];
+const nnPackReadingStops=[
+ ["01 · 起点：两条反向链从哪里读？",
+  "B 只有两个真实位置。先停在第一拍：普通版从 t₄ 的 PAD 开始；打包版从 B 自己的末尾 t₂ 开始。输入值 0 也会进普通版的 tanh。",
+  "packed-reverse",[["第一拍 · B 长度 2",{at:15,length:2,pad:0}]]],
+ ["02 · 对照：只改 PAD，会变哪一边？",
+  "把两条链都跑完。固定所有真实输入，只把 PAD 从 0 改成 1。比较 t₁：普通反向状态变，打包版不变。不要把零填充当成跳过。",
+  "packed-reverse",[["PAD = 0",{at:100,length:2,pad:0}],["PAD = 1",{at:100,length:2,pad:1}]]],
+ ["03 · 推广：打包靠长度，不靠输入值",
+  "固定 PAD = 0，只改 B 的有效长度。B 长度 1 时 batch_sizes 是 [2, 1, 1, 1]；长度 3 时是 [2, 2, 2, 1]。比较第一拍从哪里开始，再到下方代码看打包、递推、解包。",
+  "packed-reverse",[["B 长度 1",{at:15,length:1,pad:0}],["B 长度 3",{at:15,length:3,pad:0}]]]
+];
 const nnDenseReadingStops=[
  ["01 · 前向：旧值有没有被盖掉？",
   "固定样本 A。先看第一层追加 x₁，再看同一对旧通道仍占前两列；第二层读这三列，自己只追加 x₂。",
@@ -27605,10 +27616,6 @@ function mountNNLabReadingRoute(key){
     ["双层不变，只阻断一条路径","冻结第一层传给上层的 ← 值。第二层 t₁ 的 → 回到原值，不代表它的 ← 也不变。这里只比较前向输出，不是在反传。","future-flow",[
       ["双层 · 冻结第一层的 ← 输入",{at:100,d:2,x:-1,f:1}]]]
   ]);
-  if(key==="rnn/length")nnLabMountComparisons(right,next,key,"固定有效输入，为什么补位能影响 t₁？",[
-    ["序列 B 的真实长度都为 2","只改两个补位的填充值。在末拍对照：普通反向扫描会先读到补位；打包后的反向扫描从最后一个有效输入开始。","packed-reverse",[
-      ["长度 2 · PAD=0",{at:100,length:2,pad:0}],["长度 2 · PAD=1",{at:100,length:2,pad:1}]]]
-  ]);
   if(key==="cnn/groups")nnLabMountComparisons(right,next,key,"对照：同一个输入变化，三种接线",[
     ["只改分组数","保持 X₁+2、观察 Y₃；判断哪条边存在，不要把「不连接」当成数值为 0。","group-routing",[
       ["普通 · 1 组",{at:2,groups:1,input:0,delta:2}],["分组 · 2 组",{at:2,groups:2,input:0,delta:2}],["逐通道 · 4 组",{at:2,groups:4,input:0,delta:2}]]]
@@ -27629,6 +27636,7 @@ function mountNNLabReadingRoute(key){
     ["02 · 固定特征图，只换一道 ReLU 门","固定两张特征图，把第一道门关上。先在第 2 拍看哪些梯度断了，再到末拍对照两张热图。不是所有梯度都清零，因为还存在第二道门和空间旁路。","grad-cam",[
       ["门开 · 梯度",{at:1,gate:"open"}],["门关 · 梯度",{at:1,gate:"closed"}],["门开 · 热图",{at:4,gate:"open"}],["门关 · 热图",{at:4,gate:"closed"}]]]
   ]);
+  if(key==="rnn/length")nnLabMountComparisons(right,next,key,"三站主线：起点 → 只改 PAD → 只改长度",nnPackReadingStops);
   if(key==="densenet/lab")nnLabMountComparisons(right,next,key,"三站主线：留住旧通道 → 回传 → 五轮更新",nnDenseReadingStops);
   if(key==="cnn/lenet"){
     nnLabMountComparisons(right,next,key,"先看 S2：输出 → 谁收到梯度 → 五轮更新",nnS2ReadingStops);
