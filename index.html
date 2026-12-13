@@ -16380,6 +16380,63 @@ function lenetC3TorchProbe(out,src,wiring){
   "print('Center gradients for S2 channels 1–6:', [round(g, 6) for g in grad[0, :, 2, 2].tolist()])",
  ].join("\n")+"\n";
 }
+function setupC3GradientSum(readout){
+ const src=0, k1=lenetC3Local(0,src,"original").gradient[src],
+   k5=lenetC3Local(4,src,"original").gradient[src], k2=lenetC3Local(1,src,"original").gradient[src],
+   exact=k1/k5;
+ if(!k1||!k5||k2!==0)throw Error("LeNet gradient routes no longer match");
+ const pos=t=>Math.max(0,Math.min(1,t)),ease=t=>t*t*(3-2*t);
+ const signed=v=>Math.abs(v)<1e-12?"0.0000":(v>0?"+":"−")+Math.abs(v).toFixed(4);
+ readout.innerHTML=`<summary>两个非零梯度相加，为什么会变成零？</summary>
+  <p class="epoch-note">只看 S2 第 1 通道的窗口中心。诊断目标 <code>L = z₁ − k·z₅</code>，不是 LeNet 的训练损失。C3 第 2 张图没有接这条线。</p>
+  <svg viewBox="0 0 620 169" role="img" aria-label="C3 第 1 和第 5 通道的中心梯度向同一个 S2 输入累加，C3 第 2 通道未连接" style="width:100%;max-height:190px;display:block">
+   <path d="M 66 39 H 255 Q 287 39 345 83 M 66 129 H 255 Q 287 129 345 83" fill="none" stroke="currentColor" opacity=".43" stroke-width="2"/>
+   <path d="M 66 84 H 147" fill="none" stroke="currentColor" opacity=".42" stroke-dasharray="5 4"/>
+   <text x="10" y="43" fill="currentColor" font-size="14">C3 · 1</text><text x="10" y="89" fill="currentColor" font-size="14">C3 · 2</text>
+   <text x="10" y="133" fill="currentColor" font-size="14">C3 · 5</text><text x="152" y="90" fill="currentColor" font-size="12">没有接线</text>
+   <rect x="346" y="56" width="254" height="54" rx="9" fill="none" stroke="currentColor" opacity=".58"/>
+   <text x="369" y="79" fill="currentColor" font-size="14">S2 · 1 窗口中心</text>
+   <text x="369" y="98" id="lc3-sum-value" fill="currentColor" font-size="14"></text>
+   <g id="lc3-sum-a"><circle r="15" fill="#1f6a58"/><text y="5" text-anchor="middle" fill="#fff" font-size="12">A</text></g>
+   <g id="lc3-sum-b"><circle r="15" fill="#874136"/><text y="5" text-anchor="middle" fill="#fff" font-size="12">B</text></g>
+  </svg>
+  <div class="epoch-control"><button type="button" id="lc3-sum-play" class="primary">播放两路反传</button>
+   <label>进度 <input type="range" id="lc3-sum-time" min="0" max="100" value="0"></label>
+   <label>系数偏移 Δk <input type="range" id="lc3-sum-scale" min="-4" max="4" value="0" step="1"></label></div>
+  <p class="epoch-note"><strong id="lc3-sum-terms"></strong> <output id="lc3-sum-proof"></output></p>`;
+ const a=E("lc3-sum-a"),b=E("lc3-sum-b"),slider=E("lc3-sum-time"),scale=E("lc3-sum-scale"),button=E("lc3-sum-play");
+ let frame=0,start=0;
+ function where(t,delay,y){
+   const m=ease(pos((t-delay)*1.85));
+   if(m<=.65)return [66+189*m/.65,y];
+   const u=(m-.65)/.35,v=1-u;
+   return [255*v*v+2*287*v*u+345*u*u, y+(83-y)*u*u];
+ }
+ function paint(){
+   const t=+slider.value/100,k=exact+(+scale.value)*.05,other=-k*k5;
+   a.setAttribute("transform","translate("+where(t,.027,39).join(" ")+")");
+   b.setAttribute("transform","translate("+where(t,.242,129).join(" ")+")");
+   a.style.opacity=t>=.57?"0.22":"1";b.style.opacity=t>=.79?"0.22":"1";
+   E("lc3-sum-terms").textContent="A = "+signed(k1)+"；B = "+signed(other)+"；k = "+k.toFixed(4)+"。";
+   E("lc3-sum-value").textContent=t<.57?"等两路回传":t<.79?"先收到 A："+signed(k1):"A + B = "+signed(k1+other);
+   E("lc3-sum-proof").value=t<.79?"两路都存在；第 2 张图不同，它不回传任何项。":
+    Math.abs(k1+other)<1e-12?"零来自抵消。改动 k 就会打破平衡。":"两项不再抵消；第 2 张图仍然没有接线。";
+ }
+ function stop(){if(frame)cancelAnimationFrame(frame);frame=0;button.textContent=+slider.value===100?"重播两路反传":"播放两路反传";}
+ slider.oninput=()=>{stop();paint();};scale.oninput=paint;
+ button.onclick=()=>{
+  if(frame){stop();return;}
+  if(matchMedia("(prefers-reduced-motion: reduce)").matches){slider.value=100;paint();stop();return;}
+  if(+slider.value===100){slider.value=0;paint();}
+  start=performance.now()-17.2*(+slider.value);
+  const tick=now=>{slider.value=Math.min(100,Math.round((now-start)/17.2));paint();
+    if(+slider.value<100)frame=requestAnimationFrame(tick);else stop();
+  };
+  button.textContent="暂停"; frame=requestAnimationFrame(tick);
+ };
+ readout.addEventListener("toggle",()=>{if(!readout.open)stop();});
+ paint();
+}
 function setupLeNetC3Local(){
   const detail=E("lc3-detail"),el=E("lc3-player"),steps=["看接线","算卷积和","改一个输入点","沿接线反传"];
   let at=0,out=0,src=4,wiring="original";
@@ -16395,6 +16452,7 @@ function setupLeNetC3Local(){
     <div class="lc3-read"><h3 id="lc3-title"></h3><p id="lc3-copy"></p><output id="lc3-value" aria-live="polite"></output><p id="lc3-count"></p></div></div>
     <div class="epoch-control"><button id="lc3-prev">上一步</button><button id="lc3-play" class="primary">连续播放</button><button id="lc3-next">下一步</button>${timelineMarkup("lc3")}</div>
     <p class="epoch-note">两路只换 C3 的接线。共享边的核和偏置相同；全接线一侧还为新增边分配了核。固定同一个空间位置的六个 5×5 窗口，数值是教学权重。反向令 ∂L/∂z = 1，不训练。</p>
+    <details id="lc3-sum-lesson" class="epoch-note"></details>
     <p class="epoch-note"><button type="button" id="lc3-export">下载当前算例 · PyTorch</button>：核对你刚选的通道、卷积和与中心梯度。浏览器不运行 Python。<br><a href="#cnn/coding?examples=lenet">看多张输出如何写成模块 →</a></p>
     <p class="epoch-note">普通 <code>Conv2d(6, 16, 5)</code> 是全接线变体。<code>groups</code> 会把通道分成不相交的等长组；原版中第 1 张输出读 1/2/3，第 2 张读 2/3/4，既重叠又不相同，不能用一个固定分组表示。 <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Conv2d.html">PyTorch groups</a> · <a href="https://leon.bottou.org/papers/lecun-98h">原论文 §II-B、表 I →</a></p>`;
   const n=v=>String(Number(v.toFixed(4))).replace("-","−");
@@ -16424,6 +16482,7 @@ function setupLeNetC3Local(){
   }
   const clock=connectTimeline({prefix:"lc3",playId:"lc3-play",prevId:"lc3-prev",nextId:"lc3-next",
     position:()=>at,end:()=>3,render:paint,interval:1250,label:i=>steps[i],onStart:()=>framePlayback(detail)});
+  setupC3GradientSum(E("lc3-sum-lesson"));
   E("lc3-out").onchange=e=>{out=+e.target.value;clock.seek(at)};
   E("lc3-src").onchange=e=>{src=+e.target.value;clock.seek(at)};
   E("lc3-wiring").onchange=e=>{wiring=e.target.value;clock.seek(at)};
