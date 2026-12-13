@@ -16340,8 +16340,8 @@ function setupLeNetProtoEpochs(){
   paint(0);
 }
 // C3 partial channel wiring at a single spatial output; no nonlinearity or update.
-function lenetC3Local(output,source,wiring="original"){
-  const dense=wiring==="dense",connected=dense?[0,1,2,3,4,5]:lenetC3[output],bias=.06+output*.005,shift=.25;
+function lenetC3Local(output,source,wiring="original",shift=.25){
+  const dense=wiring==="dense",connected=dense?[0,1,2,3,4,5]:lenetC3[output],bias=.06+output*.005;
   const inputs=Array.from({length:6},(_,c)=>Array.from({length:25},(_,k)=>((c*7+k*3)%19-9)*.10));
   const kernels=inputs.map((_,c)=>connected.includes(c)?Array.from({length:25},(_,k)=>((output*3+c*5+k*7)%17+1)*.013*((k+c)%2?1:-1)):null);
   const partial=inputs.map((plane,c)=>plane.reduce((a,x,k)=>a+x*(kernels[c]?.[k]??0),0));
@@ -16403,9 +16403,15 @@ function setupC3GradientSum(readout){
   <div class="epoch-control"><button type="button" id="lc3-sum-play" class="primary">播放两路反传</button>
    <label>进度 <input type="range" id="lc3-sum-time" min="0" max="100" value="0"></label>
    <label>系数偏移 Δk <input type="range" id="lc3-sum-scale" min="-4" max="4" value="0" step="1"></label></div>
-  <p class="epoch-note"><strong id="lc3-sum-terms"></strong> <output id="lc3-sum-proof"></output></p>`;
+  <p class="epoch-note"><strong id="lc3-sum-terms"></strong> <output id="lc3-sum-proof"></output></p>
+  <fieldset class="epoch-note"><legend>用一次前向验证</legend>
+    <label>只改变 S2 中心值，Δx <input id="lc3-sum-probe" type="range" min="-50" max="50" value="25" step="5"></label>
+    <p>Δx = <output id="lc3-sum-input"></output>；重算得到 Δz₁ = <output id="lc3-sum-z1"></output>，Δz₅ = <output id="lc3-sum-z5"></output>，ΔL = <output id="lc3-sum-delta"></output>。</p>
+    <p>梯度预测 <code>(A+B) × Δx</code> = <output id="lc3-sum-prediction"></output>。两项梯度抵消时，两张图可以各自变化，但合起来的 L 不变。这里的局部计算是线性的，不包含激活函数或参数更新。</p>
+  </fieldset>`;
  const a=E("lc3-sum-a"),b=E("lc3-sum-b"),slider=E("lc3-sum-time"),scale=E("lc3-sum-scale"),button=E("lc3-sum-play");
  let frame=0,start=0;
+ const probe=E("lc3-sum-probe");
  function where(t,delay,y){
    const m=ease(pos((t-delay)*1.85));
    if(m<=.65)return [66+189*m/.65,y];
@@ -16414,6 +16420,13 @@ function setupC3GradientSum(readout){
  }
  function paint(){
    const t=+slider.value/100,k=exact+(+scale.value)*.05,other=-k*k5;
+   const shift=+probe.value/100;
+   const q1=lenetC3Local(0,src,"original",shift),q5=lenetC3Local(4,src,"original",shift);
+   E("lc3-sum-input").value=signed(shift);
+   E("lc3-sum-z1").value=signed(q1.after-q1.before);
+   E("lc3-sum-z5").value=signed(q5.after-q5.before);
+   E("lc3-sum-delta").value=signed((q1.after-k*q5.after)-(q1.before-k*q5.before));
+   E("lc3-sum-prediction").value=signed((k1+other)*shift);
    a.setAttribute("transform","translate("+where(t,.027,39).join(" ")+")");
    b.setAttribute("transform","translate("+where(t,.242,129).join(" ")+")");
    a.style.opacity=t>=.57?"0.22":"1";b.style.opacity=t>=.79?"0.22":"1";
@@ -16423,7 +16436,7 @@ function setupC3GradientSum(readout){
     Math.abs(k1+other)<1e-12?"零来自抵消。改动 k 就会打破平衡。":"两项不再抵消；第 2 张图仍然没有接线。";
  }
  function stop(){if(frame)cancelAnimationFrame(frame);frame=0;button.textContent=+slider.value===100?"重播两路反传":"播放两路反传";}
- slider.oninput=()=>{stop();paint();};scale.oninput=paint;
+ slider.oninput=()=>{stop();paint();};scale.oninput=probe.oninput=paint;
  button.onclick=()=>{
   if(frame){stop();return;}
   if(matchMedia("(prefers-reduced-motion: reduce)").matches){slider.value=100;paint();stop();return;}
