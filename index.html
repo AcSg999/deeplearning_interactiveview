@@ -27073,6 +27073,7 @@ const nnExperiments=[
  {key:"conv-fusion-boundary",route:"cnn/stack",root:"cnn-stack",id:"fb-detail",seek:"fb-seek",opts:{sample:"fb-sample",pos:"fb-pos"},kind:"部署实验",title:"两层卷积核合并时的边界误差",tags:"卷积核合并 等效核 层间裁切 padding kernel fusion boundary"},
  {key:"lrn-competition",route:"cnn/stack",root:"cnn-stack",id:"lrn-detail",seek:"lrn-seek",open:"lens-pool",opts:{size:"lrn-size",site:"lrn-site",gain:"lrn-gain"},kind:"归一化实验",title:"LRN：相邻通道怎样影响输出？",tags:"LRN local response norm 跨通道 AlexNet 归一化 邻域 平方和"},
  {key:"max-tie-gradient",route:"cnn/stack",root:"cnn-stack",id:"mt-detail",seek:"mt-seek",open:"lens-pool",opts:{mode:"mt-mode",up:"mt-up"},kind:"池化实验",title:"并列最大值：MaxPool2d 与 amax 的反向",tags:"并列 梯度 最大值 最大池化 amax maxpool backward tie"},
+ {key:"grad-cam",route:"cnn/stack",root:"cnn-stack",id:"gcam-detail",seek:"gcam-seek",open:"lens-head",opts:{gate:"gcam-gate"},kind:"定位实验",title:"Grad-CAM：ReLU 门如何改变通道权重？",tags:"Grad CAM 热图 分类头 通道梯度 定位 解释 梯度平均"},
  {key:"gap-transfer",route:"cnn/stack",root:"cnn-stack",id:"gt-detail",seek:"gt-seek",open:"lens-head",opts:{size:"gt-size",sample:"gt-sample"},kind:"5 轮训练",title:"只用一种尺寸训练，换尺寸还能分类吗",tags:"全局平均池化 分辨率 可变尺寸 GAP flatten Linear transfer 分类头"},
  {key:"stride-phase",route:"cnn/stack",root:"cnn-stack",id:"sp-detail",seek:"sp-seek",open:"lens-pool",opts:{pattern:"sp-pattern",shift:"sp-shift"},kind:"采样实验",title:"步幅取样与平移混叠",tags:"抗混叠 步幅 stride blurpool 条纹 平移 取样"},
  {key:"padding-position",route:"cnn/padding",root:"cnn-padding",id:"pz-detail",seek:"pz-seek",opts:{kernel:"pz-k",pixel:"pz-pick"},kind:"采样实验",title:"边界补零怎样传到第五层",tags:"位置 泄露 padding 边界 补零 卷积 层叠 循环"},
@@ -27301,7 +27302,7 @@ const nnStackTopics=[
  ["cnn-blocks","卷积骨干与通道连接","换一种卷积块，会改变通道间的信息流还是计算量？",["cxb","mv3","ghost","fire","dwr","cbam"]],
  ["cnn-spatial","空间尺度与特征融合","缩放、上采样与跨层跳接，会保留哪些位置信息？",["blurdown","subphase","spp","gmp","fpn","aspp","usg","fb","erw"]],
  ["cnn-attention","视觉 Token 与注意力","从切块开始，看位置、掩码和多头怎样决定从哪儿读信息。",["vp","vo","asc","attnmask","hm","crossmem"]],
- ["cnn-tasks","分类、分割与定位","先分清输出是类别、像素还是坐标，再看损失怎么更新它。",["stm","flg","dice","softxy","setmatch","gix","dfb"]],
+ ["cnn-tasks","分类、分割与定位","先分清输出是类别、像素还是坐标，再看损失怎么更新它。",["gt","gcam","stm","flg","dice","softxy","setmatch","gix","dfb"]],
  ["cnn-adapt","低秩微调","冻结原权重，分别看新增分支怎样启动、能改几个方向。",["lrz","lrp"]],
  ["cnn-practice","权重、稳定性与部署","对照归一化、随机掩码与量化；别把部署时的数值变换当作网络深度。",["wst","wnd","glu","sns","do","wq","az"]]
 ];
@@ -27352,10 +27353,16 @@ const nnLeNetComparisons=[
  ["03 · C1 的更新","同样的初值、样本 A 和第 1 轮更新。对照 C1 权重首项，再继续播放后续四轮；冻结 C1 不等于冻结整网。","lenet-five",[
    ["更新 C1",{at:39,lane:0,sample:0,layer:0}],["冻结 C1",{at:39,lane:1,sample:0,layer:0}]]],
 ];
+const nnOpenComparisons=new Set();
 function nnLabMountComparisons(right,next,route,heading,comparisons){
  const section=document.createElement("details");section.className="nn-lenet-comp nn-guide-check";
  section.dataset.route=route;
- section.append(nnLabText("summary",heading));
+ const key=route+":"+heading,summary=nnLabText("summary",heading);
+ section.open=nnOpenComparisons.has(key);
+ // A waypoint can rebuild its chapter. Keep the comparison open so the
+ // second condition remains one keyboard activation away.
+ summary.addEventListener("click",()=>{if(section.open)nnOpenComparisons.delete(key);else nnOpenComparisons.add(key);});
+ section.append(summary);
  const list=document.createElement("ol");
  for(const [title,prompt,key,pairs] of comparisons){
   const q=nnExperiments.find(q=>q.route===route&&q.key===key);
@@ -27445,6 +27452,12 @@ function mountNNLabReadingRoute(key){
   if(key==="cnn/lab")nnLabMountComparisons(right,next,key,"对照：同一个核先算梯度，再写入",[
     ["固定核的中心格","第 1 轮先对图 A 求梯度、再更新同一份核；五轮后读的是轮末评估，不是第 5 次 SGD。","conv-five",[
       ["第 1 轮 · A 的梯度",{at:1,weight:4}],["第 1 轮 · A 更新后",{at:2,weight:4}],["第 5 轮 · 轮末评估",{at:25,weight:4}]]]
+  ]);
+  if(key==="cnn/stack")nnLabMountComparisons(right,next,key,"分类头：先看尺寸，再追分数从哪来",[
+    ["01 · 固定权重，只换图像尺寸","两路都在 9×9 上训练五轮。固定中央横线样本，把图换到 13×13：卷积仍能算；展平从 162 变成 338 个数，原线性层接不上。全局平均仍送出 2 个数，但均值和分数都会变。","gap-transfer",[
+      ["9×9 · 两路都有分数",{at:500,size:0,sample:0}],["13×13 · 只剩均值路线能接",{at:500,size:1,sample:0}]]],
+    ["02 · 固定特征图，只换一道 ReLU 门","固定两张特征图，把第一道门关上。先在第 2 拍看哪些梯度断了，再到末拍对照两张热图。不是所有梯度都清零，因为还存在第二道门和空间旁路。","grad-cam",[
+      ["门开 · 梯度",{at:1,gate:"open"}],["门关 · 梯度",{at:1,gate:"closed"}],["门开 · 热图",{at:4,gate:"open"}],["门关 · 热图",{at:4,gate:"closed"}]]]
   ]);
   if(key==="cnn/lenet"){
     nnLabMountComparisons(right,next,key,"先看 S2：输出 → 谁收到梯度 → 五轮更新",nnS2ReadingStops);
