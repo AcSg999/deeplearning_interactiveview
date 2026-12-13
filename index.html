@@ -21433,12 +21433,13 @@ const epochExamples=[
   {id:"B",x:[-.55,.75],y:-.34},
   {id:"C",x:[.35,.55],y:.38}
 ];
-function mlpEpochTrace(rate=.12){
+function mlpEpochTrace(rate=.12,reverse=false){
+  const order=reverse?[...epochExamples].reverse():epochExamples;
   const meanLoss=p=>epochExamples.reduce((a,b)=>a+differentiate(p,b.x,b.y).loss,0)/epochExamples.length;
   let p=copy(initial);
   const snapshots=[{epoch:0,n:0,p,mean:meanLoss(p)}];
   for(let epoch=1;epoch<=5;epoch++){
-    for(const [i,sample] of epochExamples.entries()){
+    for(const [i,sample] of order.entries()){
       const act=differentiate(p,sample.x,sample.y),next=update(p,act.grad,rate);
       snapshots.push({epoch,n:3*(epoch-1)+i+1,p:next,prior:p,sample,act});
       p=next;
@@ -23202,7 +23203,7 @@ function setupMlpEpochs(){
     '<div class="epoch-title"><div><span class="micro">训练实验 / MLP</span><h3>同一组参数，五次遍历</h3></div><span class="phase-tag" id="epoch-badge"></span></div>'+
     '<p class="epoch-intro">每轮按 A → B → C 遍历三条样本。每条样本更新一次；轮末用同一组参数对三条样本重新求平均损失，不更新。</p>'+
     '<div id="epoch-motion"></div><p class="em-caption" id="epoch-motion-caption"></p>'+
-    '<div class="epoch-body"><figure><figcaption>每轮训练后的平均损失</figcaption><div id="epoch-chart"></div><label style="font-size:.79rem"><input id="epoch-compare" type="checkbox"> 同时看 A、B、C</label><p id="epoch-samples" class="epoch-note" hidden></p></figure>'+
+    '<div class="epoch-body"><figure><figcaption>每轮训练后的平均损失</figcaption><div id="epoch-chart"></div><label style="font-size:.79rem"><input id="epoch-compare" type="checkbox"> 同时看 A、B、C</label> <label style="font-size:.79rem"><input id="epoch-order" type="checkbox"> 对照 C → B → A</label><p id="epoch-samples" class="epoch-note" hidden></p><p id="epoch-order-note" class="epoch-note" hidden></p></figure>'+
     '<div class="epoch-readout"><span class="micro" id="epoch-counter"></span><strong id="epoch-action"></strong><p id="epoch-detail"></p>'+
     '<dl><div><dt>W[0,0]</dt><dd id="epoch-w"></dd></div><div><dt>v₁</dt><dd id="epoch-v"></dd></div><div><dt>输出偏置 c</dt><dd id="epoch-c"></dd></div></dl></div></div>'+
     '<div class="epoch-control"><button id="epoch-prev">上一步</button><button id="epoch-play" class="primary">连续播放</button><button id="epoch-next">下一步</button><button id="epoch-reset">回到初始</button>'+timelineMarkup("epoch")+'</div>'+
@@ -23221,6 +23222,7 @@ function setupMlpEpochs(){
   const trace=mlpEpochTrace(), points=trace.filter(f=>f.mean!==undefined);
   const fmt4=x=>x.toFixed(4),losses=points.map(f=>epochExamples.map(b=>differentiate(f.p,b.x,b.y).loss));
   const series=epochExamples.map((b,i)=>({id:b.id,vals:losses.map(r=>r[i]),stroke:["#176858","#994b38","#43557b"][i],dash:["","4 3","1 3"][i]}));
+  const reverseTrace=mlpEpochTrace(.12,true),reversePoints=reverseTrace.filter(f=>f.mean!==undefined);
   let lastEpochIndex=0,lastEpochPhase="eval";
   function paintEpoch(i,kind){
     const f=trace[i], evaluation=f.mean!==undefined,applied=kind==="update";
@@ -23233,19 +23235,27 @@ function setupMlpEpochs(){
     E("epoch-v").textContent=param(f.prior?.v[0]??null,f.p.v[0]);
     E("epoch-c").textContent=param(f.prior?.c??null,f.p.c);
     lastEpochIndex=i;lastEpochPhase=kind;
-    const show=E("epoch-compare").checked;
-    const max=show?Math.max(...losses.flat()):Math.max(...points.map(p=>p.mean));
+    const show=E("epoch-compare").checked,order=E("epoch-order").checked;
+    const max=Math.max(...points.map(p=>p.mean),...(show?losses.flat():[]),...(order?reversePoints.map(p=>p.mean):[]));
     const coords=points.map((pt,n)=>[43+n*64,122-92*pt.mean/max]);
     const seen=coords.slice(0,1+points.slice(1).filter(b=>trace.indexOf(b)<=i).length);
+    const comparison=reversePoints.slice(0,seen.length).map((f,n)=>[43+n*64,122-92*f.mean/max]);
+    const orderLine=order?'<polyline data-sgd-order="reverse" aria-label="C B A 的轮末平均损失" points="'+comparison.map(pt=>pt.join(",")).join(" ")+'" style="fill:none;stroke:var(--ink);stroke-dasharray:7 4;stroke-width:1.5"/>'+comparison.map(([x,y])=>'<rect x="'+(x-2)+'" y="'+(y-2)+'" width="4" height="4" fill="var(--ink)"/>').join(""):"";
     const svg='<svg viewBox="0 0 400 151" role="img" aria-label="已完成轮次的平均训练损失，纵轴从零开始"><line x1="43" y1="122" x2="363" y2="122"/><line x1="43" y1="30" x2="43" y2="122"/>'+
       '<text x="3" y="35">'+fmt4(max)+'</text><text x="29" y="125">0</text>'+
       coords.map(([x],n)=>'<text x="'+x+'" y="143" text-anchor="middle">'+(n===0?"初始":n)+'</text>').join("")+
       '<polyline points="'+seen.map(pt=>pt.join(",")).join(" ")+'"/>'+
       seen.map(([x,y],n)=>'<circle cx="'+x+'" cy="'+y+'" r="'+(n===seen.length-1?4.5:3)+'"><title>'+fmt4(points[n].mean)+'</title></circle>').join("")+
-      (show?series.map(k=>'<polyline aria-label="样本 '+k.id+'" points="'+k.vals.slice(0,seen.length).map((v,n)=>[43+n*64,122-92*v/max].join(",")).join(" ")+'" style="fill:none;stroke:'+k.stroke+';stroke-dasharray:'+k.dash+';stroke-width:1.6"/>').join(""):"")+'</svg>';
+      (show?series.map(k=>'<polyline aria-label="样本 '+k.id+'" points="'+k.vals.slice(0,seen.length).map((v,n)=>[43+n*64,122-92*v/max].join(",")).join(" ")+'" style="fill:none;stroke:'+k.stroke+';stroke-dasharray:'+k.dash+';stroke-width:1.6"/>').join(""):"")+orderLine+'</svg>';
     E("epoch-chart").innerHTML=svg;
     const slot=seen.length-1,readout=E("epoch-samples");
     readout.hidden=!show;
+    const orderNote=E("epoch-order-note");
+    orderNote.hidden=!order;
+    if(order){
+      const primary=points[slot],alternate=reversePoints[slot],gap=p=>p.w[0][0].toFixed(5);
+      orderNote.innerHTML=slot?'同为 '+primary.n+' 次更新，轮末平均：<b>A → B → C</b> '+fmt4(primary.mean)+' · <b>虚线 C → B → A</b> '+fmt4(alternate.mean)+'。W[0,0]：'+gap(primary.p)+' 对 '+gap(alternate.p)+'。两种顺序的下一条样本读到的是各自已更新的权重。':'两种顺序从同一组参数出发，学习率与样本不变。动画演示 A → B → C；虚线只显示反向顺序已经走到的轮末。';
+    }
     if(show){
       const now=losses[slot],prev=losses[Math.max(0,slot-1)],name=slot?"第 "+slot+" 轮测完":"训练前";
       const direction=(a,b)=>slot?(a>b+1e-10?" ↑":a<b-1e-10?" ↓":" →"):"";
@@ -23255,7 +23265,7 @@ function setupMlpEpochs(){
   }
   const panel=E("epoch-panel");
   const epochTimeline=setupEpochFlow(panel,trace,paintEpoch);
-  E("epoch-compare").onchange=()=>paintEpoch(lastEpochIndex,lastEpochPhase);
+  E("epoch-compare").onchange=E("epoch-order").onchange=()=>paintEpoch(lastEpochIndex,lastEpochPhase);
   setupGradClip();
   const pauseDeadRelu=setupDeadRelu();
   const reduction=E("red-player"),bias=E("bias-player");
