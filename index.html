@@ -19001,7 +19001,8 @@ function setupResSpatial(el){
         <text x="19" y="153">主路 F(x)</text><text x="19" y="174">3 × 2 × 2</text>
         <text x="290" y="153">捷径 P(x)</text><text x="576" y="153">逐格相加</text></g>
       <g class="merge-marker"><text x="240" y="16">输入通道 A</text><text x="440" y="16">输入通道 B</text>
-      <text x="609" y="37">描边 = 捷径采样格</text><text id="rs-sample-label" x="609" y="56"></text>
+      <text x="609" y="30">描边 = 捷径采样格</text><text id="rs-sample-label" x="609" y="50"></text>
+      <text x="609" y="71">飞向 P：A × 0.5，B × (−0.25)</text>
       <text x="19" y="194">3×3 s=2 → 3×3 s=1</text><text id="rs-shape-p" x="290" y="174"></text><text id="rs-shape-sum" x="576" y="174"></text></g>
       <g id="rs-paths"></g><g id="rs-grids"></g><g id="rs-packets"></g>
     </svg>
@@ -19031,7 +19032,7 @@ function setupResSpatial(el){
     }));
   };
   function layout(){
-    const {x,f,skip,u}=trace;
+    const {x,f,skip,u,p:kernel}=trace;
     ["rs-grids","rs-paths","rs-packets"].forEach(id=>E(id).replaceChildren());
     grids=[grid(x[0],240,22,22,"merge-skip"),grid(x[1],440,22,22,"merge-main"),
       grid(f[0],150,142,43,"merge-main"),grid(skip[0],421,132,stride===1?23:43,"merge-skip"),
@@ -19039,10 +19040,10 @@ function setupResSpatial(el){
     const r=cell>>1,c=cell%2;
     const from=[grids[0][stride*r][stride*c],grids[1][stride*r][stride*c]],dest=grids[3][r][c],out=grids[4][r][c];
     const main=grids[2][r][c];
-    const move=(a,b,kind,value)=>{
+    const move=(a,b,kind,value,weight)=>{
       const path=make("path",{d:`M${a.cx} ${a.cy} C${a.cx} ${a.cy+40},${b.cx} ${b.cy-40},${b.cx} ${b.cy}`,class:kind},E("rs-paths"));
-      const g=make("g",{class:"merge-map rs-packet "+kind,"data-value":value},E("rs-packets"));
-      make("rect",{x:-16,y:-10,width:32,height:20,rx:3},g);
+      const g=make("g",{class:"merge-map rs-packet "+kind,"data-value":value,"data-weight":weight},E("rs-packets"));
+      make("rect",{x:-22,y:-10,width:44,height:20,rx:3},g);
       make("text",{x:0,y:0},g).textContent=fmt(value);
       return {path,g,length:path.getTotalLength()};
     };
@@ -19053,7 +19054,10 @@ function setupResSpatial(el){
       make("text",{x:0,y:0},g).textContent=fmt(value);
       return {path,g,length:path.getTotalLength()};
     };
-    packets=[move(from[0],dest,"merge-skip",x[0][stride*r][stride*c]),move(from[1],dest,"merge-main",x[1][stride*r][stride*c])];
+    packets=from.map((tile,k)=>{
+      const weight=kernel[0][k][0][0];
+      return move(tile,dest,k===0?"merge-skip":"merge-main",x[k][stride*r][stride*c]*weight,weight);
+    });
     if(u)packets.push(paired(main,out,"merge-main",f[0][r][c]),paired(dest,out,"merge-skip",skip[0][r][c]));
     for(let i=0;i<5;i++)for(const [y,row] of grids[i].entries())for(const [j,t] of row.entries()){
       const sample=i<2&&y%stride===0&&j%stride===0;
@@ -19087,10 +19091,10 @@ function setupResSpatial(el){
       lastPhase=stage;
       const {x,f,skip,u}=trace,r=cell>>1,c=cell%2,sr=r*stride,sc=c*stride;
       const sample=`P₁(${r}, ${c}) 读取 x(${sr}, ${sc}) 的两个通道：0.5 × ${fmt(x[0][sr][sc])} − 0.25 × ${fmt(x[1][sr][sc])} = ${fmt(skip[0][r][c])}。`;
-      const notes=["描边格是 1×1 捷径会采样的位置；选一个输出格，看看两个通道怎么汇合。",
-        sample,u?"主路做完两次 3×3 卷积，捷径只读同一位置的两个输入通道。对齐后，两个输出格一起移向和。":"尽管都输出三个通道，空间尺寸 2×2 和 4×4 对不上，两路在此停止。",
+      const notes=["描边格是 1×1 捷径会采样的位置；两张输入图上的数值不变，移动的是各通道乘权后的贡献。",
+        sample,u?`同是输出 (${r}, ${c})：主路经两次 3×3 得 ${fmt(f[0][r][c])}；捷径只读输入 (${sr}, ${sc}) 的两通道，得 ${fmt(skip[0][r][c])}。再把两项移向和。`:"通道同为 3，主路仍是 2×2、捷径仍是 4×4；投影了通道，不代表也对齐了空间。",
         u?`${fmt(f[0][r][c])} + ${fmt(skip[0][r][c])} = ${fmt(u[0][r][c])}。同通道、同输出坐标逐格相加。`:"把捷径步幅改为 2，再看采样位置与形状的变化；不靠 reshape 补齐。"];
-      E("rs-caption-title").textContent=["各取哪里？","让真实样本进入捷径","检查两路输出","读出合并结果"][stage];
+      E("rs-caption-title").textContent=["各取哪里？","两个带权贡献汇入捷径","检查两路输出","读出合并结果"][stage];
       E("rs-caption-copy").textContent=notes[stage];range.setAttribute("aria-valuetext",notes[stage]);
     }
     range.value=Math.round(p);E("rs-phase").textContent=Math.round(p)+"%";
