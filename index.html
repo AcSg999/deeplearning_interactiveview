@@ -1399,19 +1399,20 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 @media(max-width:660px){.lstm-flow{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .ra-lane{margin:7px 0 7px}.ra-lane h4{margin:0 0 6px;font-size:13px;font-weight:650}
 .ra-flow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
-#ls-player #ls-plot{display:block;width:100%;max-height:34vh;color:var(--ink);font-family:var(--mono,monospace)}
-#ls-player .ls-paper{fill:var(--surface);stroke:var(--line);stroke-width:1}
-#ls-player .ls-empty{fill:var(--wash);stroke:var(--line);stroke-width:1}
-#ls-player .ls-header,#ls-player .ls-caption,#ls-player .ls-value{fill:var(--ink);font-size:12px}
-#ls-player .ls-header{font-size:14px;font-weight:700}
-#ls-player .ls-caption{opacity:.84}
-#ls-player .ls-wire{fill:none;stroke:currentColor;stroke-width:1.5;opacity:.38}
-#ls-player .ls-origin{color:var(--blue)}#ls-player .ls-avg{color:var(--green)}
-#ls-player .ls-face{fill:var(--paper);stroke:currentColor;stroke-width:1.2}
-#ls-player .ls-value{font-weight:700}
-#ls-player .ls-c1,#ls-player .ls-sum{color:var(--forward)}
-#ls-player .ls-reverse{color:var(--backward)}
-#ls-player .in-transport label input{min-width:130px}
+#ls2-player #ls2-plot{display:block;width:100%;max-height:34vh;color:var(--ink);font-family:var(--mono,monospace)}
+#ls2-player .ls-paper{fill:var(--surface);stroke:var(--line);stroke-width:1}
+#ls2-player .ls-empty{fill:var(--wash);stroke:var(--line);stroke-width:1}
+#ls2-player .ls-header,#ls2-player .ls-caption,#ls2-player .ls-value{fill:var(--ink);font-size:12px}
+#ls2-player .ls-header{font-size:14px;font-weight:700}
+#ls2-player .ls-caption{opacity:.84}
+#ls2-player .ls-wire{fill:none;stroke:currentColor;stroke-width:1.5;opacity:.38}
+#ls2-player .ls-origin{color:var(--blue)}#ls2-player .ls-avg{color:var(--green)}
+#ls2-player .ls-face{fill:var(--paper);stroke:currentColor;stroke-width:1.2}
+#ls2-player .ls-value{font-weight:700}
+#ls2-player .ls-c1,#ls2-player .ls-sum{color:var(--forward)}
+#ls2-player .ls-reverse{color:var(--backward)}
+#ls2-player .in-transport label input{min-width:130px}
+#ls2-player{scroll-margin-top:62px}
 #lc5-plot{display:block;width:100%;max-height:38vh;font-family:var(--mono,monospace);color:var(--ink)}
 #lc5-plot .c5-paper{fill:var(--bg,#f6f1e8);stroke:var(--line,#d5cec0)}
 #lc5-plot .c5-grid{fill:var(--card,#f9f7ef);stroke:var(--line,#d5cec0)}
@@ -16017,17 +16018,17 @@ function lenetSubsample(a=.45,b=-.12){
   return {input,windows,da:windows.reduce((v,w)=>v+w.da,0),db:windows.reduce((v,w)=>v+w.db,0)};
 }
 function setupLeNetSubsample(){
-  const s=E("ls-player"),detail=E("ls-detail");
+  const s=E("ls2-player"),detail=E("ls2-detail");
   s.innerHTML=`<header class="stack-head"><div><span class="micro">LeNet-5 / S2</span><h2>四格怎么缩成一格？</h2></div>
-    <label>共享参数 <select id="ls-params"><option value="normal">a = 0.45 · b = −0.12</option>
+    <label>共享参数 <select id="ls2-params"><option value="normal">a = 0.45 · b = −0.12</option>
     <option value="zero">a = 0 · b = −0.12</option><option value="shift">a = 0.45 · b = +0.30</option></select></label></header>
-    <div class="merge-readout"><label>反传路线 <select id="ls-back-mode"><option value="learned">原版 S2</option><option value="avg">平均池化</option></select></label><span id="ls-stage" class="phase-tag"></span></div>
-    <svg id="ls-plot" viewBox="0 0 892 238" role="img" aria-labelledby="ls-desc"><desc id="ls-desc"></desc><g id="ls-paper"></g><g id="ls-moving" aria-hidden="true"></g></svg>
-    <p id="ls-note" class="in-caption"></p><p id="ls-total" class="stack-note"></p>
-    <div class="in-transport"><button id="ls-prev">上一步</button><button id="ls-play" class="primary">连续播放</button><button id="ls-next">下一步</button><label>进度 <input id="ls-seek" type="range" min="0" max="5" step=".001" value="0"></label></div>
-    <details class="stack-code"><summary>PyTorch 对照 · 同一小张量的两路求导</summary><pre><code id="ls-code"></code></pre></details>
+    <div class="merge-readout"><label>反传路线 <select id="ls2-back-mode"><option value="learned">原版 S2</option><option value="avg">平均池化</option></select></label><span id="ls2-stage" class="phase-tag"></span></div>
+    <svg id="ls2-plot" viewBox="0 0 892 238" role="img" aria-labelledby="ls2-desc"><desc id="ls2-desc"></desc><g id="ls2-paper"></g><g id="ls2-moving" aria-hidden="true"></g></svg>
+    <p id="ls2-note" class="in-caption"></p><p id="ls2-total" class="stack-note"></p>
+    <div class="in-transport"><button id="ls2-prev">上一步</button><button id="ls2-play" class="primary">连续播放</button><button id="ls2-next">下一步</button><label>进度 <input id="ls2-seek" type="range" min="0" max="5" step=".001" value="0"></label></div>
+    <details class="stack-code"><summary>PyTorch 对照 · 同一小张量的两路求导</summary><pre><code id="ls2-code"></code></pre></details>
     <p class="stack-note">只取 C1 的一个通道、两个不重叠的 2×2 窗。S2 每通道有一对共享参数；现代 AvgPool2d 不学习参数。固定上游梯度，不做训练。<a href="https://leon.bottou.org/papers/lecun-98h">LeCun 等，II-B 节</a>。</p>`;
-  const e=id=>E("ls-"+id), clamp=t=>Math.min(1,Math.max(0,t)), ease=t=>(t=clamp(t),t*t*(3-2*t)), lerp=(a,b,t)=>a+(b-a)*t;
+  const e=id=>E("ls2-"+id), clamp=t=>Math.min(1,Math.max(0,t)), ease=t=>(t=clamp(t),t*t*(3-2*t)), lerp=(a,b,t)=>a+(b-a)*t;
   const n=v=>Number(v.toFixed(3)).toString().replace("-","−"),centres=[224,668],parts={};
   const stages=["C1 窗口","两边各自求和","分到两种计算","得到 S2 输出","从输出送回梯度","回到原 2×2"];
   const [y0,mid,out]=[62,138,196],dx=112,pix=(x,k)=>[x+(k%2?.5:-.5)*50,y0+(k>=2?.5:-.5)*30];
@@ -17212,7 +17213,7 @@ function setupLeNet(){
     '<p id="lenet-field-text"></p><p id="lenet-field-jump"></p></div></div>'+
     '<p class="stack-note">空间动画以数值算例演示滑窗和通道连接，不显示训练过程。显示格式：通道数 × 高 × 宽（省略批次）。<a href="https://bottou.org/papers/lecun-98h">原论文：第 II-B 节、图 2、表 I</a></p></section>'+
     '<details class="stack-code" id="le2-detail"><summary>全网五轮训练 · 误差怎么传回第一层？</summary><section id="le2-player" class="epoch-panel"></section></details>'+
-    '<details class="stack-code" id="ls-detail"><summary>S2 实验 · 同尺寸，有参数还是无参数？</summary><section class="cnn-stack-sheet" id="ls-player"></section></details>'+
+    '<details class="stack-code" id="ls2-detail"><summary>S2 实验 · 同尺寸，有参数还是无参数？</summary><section class="cnn-stack-sheet" id="ls2-player"></section></details>'+
     '<details class="stack-code" id="lse-detail"><summary>S2 五轮训练 · 两个参数怎样学？</summary><section id="lse-player" class="epoch-panel"></section></details>'+
     '<details class="stack-code" id="lc3-detail"><summary>C3 实验 · 改一格，哪些输出受影响？</summary><section id="lc3-player" class="epoch-panel"></section></details>'+
     '<details class="stack-code" id="cm-detail"><summary>C3 五轮训练 · 置零不等于断开连接</summary><section id="cm-player"></section></details>'+
@@ -27031,6 +27032,7 @@ const nnExperiments=[
  {key:"vit-patch",route:"cnn/stack",root:"cnn-stack",id:"vp-detail",seek:"vp-seek",opts:{patch:"vp-patch",feature:"vp-feature",delta:"vp-delta"},kind:"整网结构",title:"ViT：卷积与切块投影得到同一批 Token",tags:"ViT Patch Embedding 图像切块 token unfold linear Conv2d 共享权重"},
  {key:"spp-bins",route:"cnn/stack",root:"cnn-stack",id:"spp-detail",seek:"spp-seek",opts:{size:"spp-size",peak:"spp-peak",loss:"spp-loss"},kind:"整网结构",title:"SPP：不同输入大小也能接同一个分类头",tags:"spatial pyramid pooling 空间金字塔 池化 最大 梯度 分类头 adaptive"},
  {key:"lenet-five",route:"cnn/lenet",root:"cnn-lenet",id:"le2-detail",seek:"le2-seek",opts:{lane:"le2-lane",sample:"le2-sample",layer:"le2-layer"},kind:"五轮训练",title:"LeNet 全网五轮与冻结 C1",tags:"端到端 全网 leNet 冻结 c1 梯度 误差反传"},
+ {key:"lenet-s2-compare",route:"cnn/lenet",root:"cnn-lenet",id:"ls2-detail",seek:"ls2-seek",opts:{params:"ls2-params",back:"ls2-back-mode"},kind:"反传实验",title:"LeNet S2 与现代平均池化",tags:"S2 LeNet AvgPool 平均池化 缩放 tanh"},
  {key:"lenet-s2",route:"cnn/lenet",root:"cnn-lenet",id:"lse-detail",seek:"lse-seek",opts:{coef:"lse-coeff",sample:"lse-sample"},kind:"五轮训练",title:"S2 可训练池化",tags:"s2 池化 传统 可训练 系数 偏置"},
  {key:"lenet-c3-cancel",route:"cnn/lenet",root:"cnn-lenet",id:"lc3-sum-lesson",seek:"lc3-sum-time",parents:true,opts:{mix:"lc3-sum-scale",probe:"lc3-sum-probe"},ranges:["mix","probe"],kind:"反传实验",title:"两条边都存在，C3 梯度仍可能抵消",tags:"C3 LeNet 抵消 两路 反传 梯度 Δx ΔL"},
  {key:"lenet-c3",route:"cnn/lenet",root:"cnn-lenet",id:"lc3-detail",seek:"lc3-seek",opts:{out:"lc3-out",src:"lc3-src",wire:"lc3-wiring"},kind:"结构实验",title:"C3 部分接线与反传",tags:"c3 稀疏 连接 部分连接 卷积反传"},
@@ -27156,9 +27158,10 @@ function paintNNFrames(open=false){
   const title=document.createElement("strong");title.textContent=entry.title;
   const remove=document.createElement("button");remove.type="button";remove.textContent="移除";remove.setAttribute("aria-label","移除 "+entry.title+" 的第 "+params.get("at")+" 帧");
   link.append(area,title);
-  const labels={mode:"模式",site:"位置",sample:"样本",data:"数据",depth:"层数",init:"初始化",target:"目标",rate:"学习率",cut:"保存点",field:"状态",examples:"单样本",order:"次序对照",mix:"系数偏移档位",probe:"输入扰动（百分之一）",back:"反传目标",axis:"梯度分量",size:"输入尺寸",channel:"输入通道"};
+  const labels={params:"共享参数",mode:"模式",site:"位置",sample:"样本",data:"数据",depth:"层数",init:"初始化",target:"目标",rate:"学习率",cut:"保存点",field:"状态",examples:"单样本",order:"次序对照",mix:"系数偏移档位",probe:"输入扰动（百分之一）",back:"反传目标",axis:"梯度分量",size:"输入尺寸",channel:"输入通道"};
   const valueLabels={
    "mlp-five":{examples:{"0":"不显示","1":"显示 A、B、C"},order:{"0":"不显示","1":"显示 C → B → A"}},
+   "lenet-s2-compare":{params:{normal:"默认 a、b",zero:"a = 0",shift:"提高 b"},back:{learned:"原版 S2",avg:"现代平均池化"}},
    "lenet-c5":{size:{"5":"5×5","6":"6×6"},channel:{"0":"第 1 通道","15":"第 16 通道"},back:{weight:"同一个核权重",input:"重叠的输入格"}},
    "lenet-prototypes":{sample:{"0":"A · 左下","1":"B · 右下","2":"C · 左上"},axis:{"0":"h₁","1":"h₂"}}
   }[entry.key];
@@ -27264,7 +27267,7 @@ Object.assign(nnLabReadingRoutes,{
  "cnn/padding":{root:"cnn-padding",question:"卷积到了图像边缘，窗口该读哪里？",model:"4×5 输入 → 边缘填充 → 2×2 或 3×3 滑窗，步幅固定为 1。",watch:"先用 2×2 核点「看右下角」；在 SAME 和四边各补一格间切换。盯住斜纹补零和输出形状。",check:"这两种填充为什么不是一回事？",answer:"输入 4×5 用 2×2 核时，SAME 只需要每个方向总共补一格，输出还是 4×5；四边各补一格，输出会变成 5×6。",next:"看窗口叠起来能读多远",to:"#cnn/stack"},
  "cnn/groups":{root:"cnn-group",question:"分组后，改一个通道会影响谁？",model:"固定一个像素：4 个输入通道 → 1×1 权重连接图 → 4 个输出通道。",watch:"固定 X₁ 和变化量 +2，只切换 1、2、4 组。盯着输出的 Δ，不要把「未连接」当成「连着但权重为 0」。",check:"当 groups=2 时，改 X₁ 会影响几个输出？",answer:"只连接同组的 Y₁ 和 Y₂；Y₃ 和 Y₄ 没有到 X₁ 的连接。权重数也从 16 变成 8（不算偏置）。",next:"去 LeNet 看不规则的通道接线",to:"#cnn/lenet"},
  "cnn/lenet":{root:"cnn-lenet",question:"一张 32×32 图怎么走到十个类别？",model:"输入 → C1/S2 → C3/S4 → C5 → F6 → 10 个类别。",watch:"先完整播放一次前向，盯住高宽与通道数；再打开五轮训练，固定样本，对比正常训练和冻结 C1。",check:"把输入从 32 改到 36，为什么 C5 不再只有一格？",answer:"输入 32 时，C5 的 5×5 核正好盖住 S4 的 5×5；输入 36 时，S4 是 6×6，同一个核可以滑出 2×2。",next:"带着同一问题去看 Inception：特征通道怎么接到下一层",to:"#cnn/inception",required:["le2-detail"]},
- "cnn/inception":{root:"cnn-inception",question:"同一张特征图走四条路，最后怎么合起来？",model:"同一输入 → 1×1、3×3、5×5、池化四路 → 沿通道拼接。",watch:"先跟一个输入格分到四路；在论文规格对照中切换 1×1 降维，只比较计算规模，不把相同形状当成相同数值。",check:"四路拼接后，为什么高和宽不变？",answer:"四路用步幅和填充对齐了空间尺寸，拼接只增加通道。反向时，输出梯度按同样的通道切片分回各路。",next:"去手写卷积网络",to:"#cnn/coding",required:["in-back-detail","ia-detail"]}
+ "cnn/inception":{root:"cnn-inception",question:"同一张特征图走四条路，最后怎么合起来？",model:"同一输入 → 1×1、3×3、5×5、池化四路 → 沿通道拼接。",watch:"先跟一个输入格分到四路；在论文规格对照中切换 1×1 降维，只比较计算规模，不把相同形状当成相同数值。",check:"四路拼接后，为什么高和宽不变？",answer:"四路用步幅和填充对齐了空间尺寸，拼接只增加通道。反向时，输出梯度按同样的通道切片分回各路。",next:"去手写卷积网络",to:"#cnn/coding",required:["in-back-detail","ix-detail"]}
 });
 const nnChapterTopics={
  "cnn/padding":[
@@ -27273,7 +27276,7 @@ const nnChapterTopics={
   ["pad-context","可见范围和位置","对照可见区域、位置线索，以及训练数据怎样改变预测。",["pb","rc","cc","st","pm"]],
   ["pad-other","不同维度的窗口","空间核能否拆开，以及加入时间轴会发生什么。",["srk","d3"]]],
  "cnn/lenet":[
-  ["lenet-s2-group","S2：池化也可以学参数","用同一张图先看前向，再看系数和偏置五轮怎么变。",["ls","lse"]],
+  ["lenet-s2-group","S2：池化也可以学参数","用同一张图先看前向，再看系数和偏置五轮怎么变。",["ls2","lse"]],
   ["lenet-c3-group","C3：哪些通道真的接线","先追一个输入到输出的路径，再检查未连接和权重为零的区别。",["lc3","cm"]],
   ["lenet-head-group","C5 和输出：从格子到类别","区别滑窗、原型距离，以及训练后特征怎样靠近原型。",["lc5","lr","lre"]]],
  "cnn/inception":[
