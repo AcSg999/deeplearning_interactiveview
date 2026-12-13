@@ -3260,6 +3260,46 @@ print(F.avg_pool2d(v, 2, 2) - F.avg_pool2d(u, 2, 2))`;
   values();draw();
 }
 
+function transitionCodeBlocks(source,out,cell,muted){
+ const row=cell>>1,col=cell%2;
+ return [
+ ["输入和遮罩","NCHW · [1, 4, 4, 4]","从 BN 后的张量开始。若选了置零，用乘法遮罩；X 仍是求导目标，被遮罩通道不收到梯度。",
+`import torch
+from torch.nn import functional as F
+
+source, out, row, col = ${source}, ${out}, ${row}, ${col}
+muted = ${muted}  # zero-based, -1 means no ablation
+raw = ${JSON.stringify(transitionPlanes)}
+filters = ${JSON.stringify(transitionWeights)}
+x = torch.tensor(raw, dtype=torch.float64).reshape(1, 4, 4, 4).requires_grad_()
+w = torch.tensor(filters, dtype=x.dtype).reshape(2, 4, 1, 1).requires_grad_()
+mask = torch.ones(1, 4, 1, 1, dtype=x.dtype)
+if muted >= 0:
+    mask[:, muted] = 0
+active_x = x * mask`],
+ ["混合通道","[1, 4, 4, 4] → [1, 2, 4, 4]","同一行列的四个值乘四个权重后相加。这个操作不访问邻格，也不改变高和宽。",
+`z = F.conv2d(active_x, w)
+y0, x0 = 2 * row, 2 * col
+patch = z[0, out, y0:y0+2, x0:x0+2]
+assert z.shape == (1, 2, 4, 4)`],
+ ["平均四格","[1, 2, 4, 4] → [1, 2, 2, 2]","一张特征图内每四格平均一次；通道数不变。只拿课堂上选中的一格做标量损失。",
+`y = F.avg_pool2d(z, kernel_size=2, stride=2)
+loss = y[0, out, row, col]
+torch.testing.assert_close(loss, patch.mean())
+print("Selected pooled cell:", loss.item())`],
+ ["回传并核对","∂L/∂Z = ¼；∂L/∂X = ¼W × mask","池化先给四格各分 ¼；输入梯度按权重回传。核梯度把四格的输入贡献加起来，所以既不是一个像素，也不是复制权重。",
+`gz, gx, gw = torch.autograd.grad(loss, (z, x, w))
+gz_patch = gz[0, out, y0:y0+2, x0:x0+2]
+gx_patch = gx[0, source, y0:y0+2, x0:x0+2]
+inputs = active_x[0, source, y0:y0+2, x0:x0+2]
+torch.testing.assert_close(gz_patch, torch.full_like(gz_patch, .25))
+torch.testing.assert_close(gx_patch, torch.ones_like(gx_patch) * w[out, source, 0, 0] * mask[0, source, 0, 0] / 4)
+torch.testing.assert_close(gw[out, source, 0, 0], inputs.mean())
+print("Selected input gradient:", gx_patch.tolist())
+print("Shared weight gradient:", gw[out, source, 0, 0].item())`]
+ ];
+}
+
 function setupTransitionLab(){
   const el=E("densenet-transition"),forwardLabels=["输入","混合通道","选择窗口","池化完成"];
   const reverseLabels=["从池化格出发","梯度分给四格","沿卷积权重回到输入","核梯度跨位置相加"];
@@ -3275,13 +3315,48 @@ function setupTransitionLab(){
     '<div class="sim-card sim-controls"><button id="tr-prev">上一步</button><button id="tr-play" class="primary">播放</button><button id="tr-next">下一步</button><button id="tr-reset">复位</button>'+timelineMarkup("tr")+'</div></section>'+
     '<aside><div class="sim-card sim-caption"><div class="step" id="tr-explanation" aria-live="polite"></div><div class="tr-ablation"><button id="tr-mute" aria-pressed="false">将所选通道置零</button><output id="tr-delta" aria-live="polite"></output></div></div>'+
     '<p class="sim-note">别混淆：1×1 不看邻格；2×2 平均只在各自通道内看邻格。</p></aside></div>'+
-    '<p class="sim-note">结构来源：<a href="https://openaccess.thecvf.com/content_cvpr_2017/papers/Huang_Densely_Connected_Convolutional_CVPR_2017_paper.pdf#page=3">DenseNet 论文 §3</a>。此页用 JavaScript 离线计算。</p>';
+    '<p class="sim-note">结构来源：<a href="https://openaccess.thecvf.com/content_cvpr_2017/papers/Huang_Densely_Connected_Convolutional_CVPR_2017_paper.pdf#page=3">DenseNet 论文 §3</a>。此页用 JavaScript 离线计算。</p>'+
+    '<details class="stack-code" id="tr-code-detail"><summary>这一步怎么写？查看当前池化格的 PyTorch 代码</summary>'+
+    '<section class="structure-code"><header><span class="micro">STRUCTURE → CODE</span><h3>混合、平均，再沿原路回传</h3>'+
+    '<p id="tr-code-context" aria-live="polite"></p></header><div id="tr-code-nav" class="examples-nav" role="group" aria-label="过渡层代码步骤"></div>'+
+    '<div class="examples-panel"><code id="tr-code-shape" class="example-shape"></code><p id="tr-code-why" class="example-why"></p><pre><code id="tr-code-text" class="example-snippet"></code></pre></div>'+
+    '<footer class="example-tail"><span>只读，不在网页里运行。下载后用 Python + PyTorch 验证。</span><a id="tr-code-download" href="#" download="nnlab_densenet_transition.py">下载当前算例 ↓</a></footer></section></details>';
   setupDenseLoss(el);
+  const codeDetail=E("tr-code-detail"),codeNav=E("tr-code-nav");
+  let codeStep=0,codeKey="";
+  const codeControls=[];
+  function showCode(force=false){
+    if(!codeDetail.open&&!force)return;
+    const key=[source,out,cell,muted,codeStep].join("/");
+    if(!force&&key===codeKey)return;
+    codeKey=key;
+    const steps=transitionCodeBlocks(source,out,cell,muted);
+    if(!codeControls.length)for(let i=0;i<steps.length;i++){
+      const b=document.createElement("button");b.type="button";b.dataset.trCodeStep=i;b.textContent=(i+1)+". "+steps[i][0];
+      b.onclick=()=>{codeStep=i;showCode(true)};
+      codeControls.push(b);codeNav.append(b);
+    }
+    codeControls.forEach((b,i)=>b.setAttribute("aria-pressed",String(i===codeStep)));
+    const [name,shape,why,code]=steps[codeStep];
+    E("tr-code-context").textContent="输入 C"+(source+1)+" · 输出 C"+(out+1)+" · 池化格 ("+(1+(cell>>1))+", "+(1+(cell%2))+")"+(muted<0?" · 不置零":" · C"+(muted+1)+" 乘零遮罩")+"。只计算这一格，不是完整 DenseNet。";
+    E("tr-code-shape").textContent=shape;
+    E("tr-code-why").textContent=why;
+    E("tr-code-text").textContent=code;
+  }
+  codeDetail.addEventListener("toggle",()=>{if(codeDetail.open){codeStep=reverse?3:Math.min(step,2);showCode(true);}});
+  E("tr-code-download").onclick=ev=>{
+    ev.preventDefault();
+    const parts=["# NNlab: DenseNet transition after BN; requires PyTorch.","",...transitionCodeBlocks(source,out,cell,muted).flatMap(([, , ,code])=>[code,""])];
+    const url=URL.createObjectURL(new Blob([parts.join("\n")],{type:"text/plain;charset=utf-8"}));
+    const a=document.createElement("a");a.href=url;a.download="nnlab_densenet_transition.py";a.click();
+    setTimeout(()=>URL.revokeObjectURL(url),3000);
+  };
   E("tr-in-choices").innerHTML=transitionPlanes.map((_,i)=>'<button data-input-plane="'+i+'">C'+(i+1)+'</button>').join("");
   E("tr-out-choices").innerHTML=transitionWeights.map((_,i)=>'<button data-output-plane="'+i+'">C'+(i+1)+'</button>').join("");
   E("tr-pool").innerHTML=baseline.pooled[0].map((_,i)=>'<button data-pool-cell="'+i+'" aria-label="池化位置 '+(i+1)+'"></button>').join("");
   const num=v=>String(Number(v.toFixed(3)));
   function paint(){
+    showCode();
     const window=poolWindow(cell);
     const trace=muted<0?baseline:transitionTrace(transitionPlanes,transitionWeights,muted);
     const sample=transitionPlanes.map((plane,c)=>c===muted?0:plane[window[0]]);
