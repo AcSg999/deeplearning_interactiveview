@@ -25636,6 +25636,25 @@ const examples={
  ]
 };
 const lenetCodeExample=[["输入 S2", "[1, 6, 14, 14]", "用 0 起算的代码索引。这里只复现原表前两张输出的接线，输入是教学数据，不加载训练权重。", "import torch\nfrom torch import nn\n\ntorch.manual_seed(11)\ns2 = torch.randn(1, 6, 14, 14,\n                 requires_grad=True)\nwiring = ([0, 1, 2], [1, 2, 3])"], ["每条支路", "[1, 3, 14, 14] → [1, 1, 10, 10]", "先按每张输出自己的通道表取输入，再做 5×5 卷积。封成模块时，用 ModuleList 注册各自的核；不能用一个不相交的 groups 分组代替这两条互相重叠的接线。", "filters = nn.ModuleList(\n    nn.Conv2d(len(ids), 1, kernel_size=5)\n    for ids in wiring\n)\nmaps = [conv(s2[:, ids])\n        for conv, ids in zip(filters, wiring)]"], ["沿通道合并", "两个 [1, 1, 10, 10] → [1, 2, 10, 10]", "用 dim=1 保留两张输出图；相加只剩一张。这个双输出子例有 152 个参数，不是 16 输出的整层。", "c3 = torch.cat(maps, dim=1)\nassert c3.shape == (1, 2, 10, 10)\nassert sum(p.numel() for p in\n           filters.parameters()) == 152"], ["看梯度走哪条线", "输出 0 → 仅输入 0、1、2", "对输出 0 的一个像素求梯度。输入 3 虽然连到输出 1，此处仍为零。若损失同时读取两张输出，就让梯度沿两条真实支路回传。", "grad, = torch.autograd.grad(\n    c3[0, 0, 4, 4], s2, retain_graph=True\n)\nassert torch.count_nonzero(\n    grad[:, 3:]\n).item() == 0"], ["接到 S4", "[1, 2, 10, 10] → [1, 2, 5, 5]", "只演示 2×2、步长 2 如何改变高宽。原论文 S4 还有逐通道可训练缩放、偏置和激活，这四行不是完整复刻。", "pool = nn.AvgPool2d(2, stride=2)\ns4 = pool(c3)\nassert s4.shape == (1, 2, 5, 5)\nprint(c3.shape, s4.shape)"]];
+function leNetCodeReplaySource(){
+ const check = [
+  "",
+  "# Check connectivity at the same spatial position in both outputs.",
+  "signals = [c3[0, j, 4, 4] for j in range(2)]",
+  "g0, g1 = [torch.autograd.grad(v, s2, retain_graph=True)[0]",
+  "          for v in signals]",
+  "both, = torch.autograd.grad(sum(signals), s2)",
+  "active = lambda g: g.abs().sum(dim=(0, 2, 3)).nonzero().flatten().tolist()",
+  "assert active(g0) == [0, 1, 2]",
+  "assert active(g1) == [1, 2, 3]",
+  "torch.testing.assert_close(both, g0 + g1)",
+  "print('Output 0:', active(g0), 'Output 1:', active(g1))",
+  "print('Shared channels receive the sum; disconnected channels stay zero.')",
+ ];
+ return ["# NNlab: two-output LeNet C3 slice, not a full model or exercise answer.",
+         "# Requires PyTorch. Inspect with: python nnlab_lenet_c3_s4.py",
+         "", ...lenetCodeExample.flatMap(([name, , , code])=>[code,""]), ...check, ""].join("\n");
+}
 function structureExamples(el,key,workbench=false){
  const variant=key==="cnn"&&workbench;
  let steps=examples[key];
@@ -25668,7 +25687,17 @@ function structureExamples(el,key,workbench=false){
    const scope=E("cnn-example-scope");
    scope.textContent=lenet?"两张输出图的独立示例，沿用论文 C3 前两张图的连接。只读，与你正在写的 TinyCNN 不是同一个任务。":"这个小型示例与 TinyCNN 练习相似，但通道数和具体层配置不同。";
    if(lenet){
-    const a=document.createElement("a");a.href="#cnn/lenet/lenet-c3?at=2&out=0&src=4&wire=original";a.textContent="回到 C3 数值对照 →";scope.append(" ",a);
+    const a=document.createElement("a");a.href="#cnn/lenet/lenet-c3?at=2&out=0&src=4&wire=original";a.textContent="回到 C3 数值对照 →";
+    const download=document.createElement("a");download.href="#";download.download="nnlab_lenet_c3_s4.py";
+    download.textContent="下载 PyTorch 验证脚本 ↓";
+    download.onclick=e=>{
+     e.preventDefault();
+     const url=URL.createObjectURL(new Blob([leNetCodeReplaySource()],{type:"text/plain;charset=utf-8"}));
+     const save=document.createElement("a");save.href=url;save.download=download.download;save.click();
+     setTimeout(()=>URL.revokeObjectURL(url),3000);
+    };
+    scope.append(" ",a," · ",download,document.createElement("br"),
+      "下载前先猜：两张输出都参与损失时，输入 0、1、2、3 哪些收到两份梯度？脚本会逐通道验证。");
    }
    tabs();
   };
