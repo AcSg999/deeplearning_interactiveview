@@ -1967,7 +1967,7 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .rv-map rect{fill:var(--wash);stroke:var(--line)}
 .rv-map g[style] rect{fill:color-mix(in srgb,var(--rv-local,var(--focus)) 12%,var(--surface));stroke:color-mix(in srgb,var(--rv-local,var(--focus)) 38%,var(--line))}
 .rv-map .rv-center rect,.rv-map .rv-selected rect{stroke:var(--focus);stroke-width:2}
-#rv-flow rect{fill:var(--surface);stroke:var(--rv-local,var(--focus));stroke-width:1.7}
+#rep-bn-flow rect{fill:var(--surface);stroke:var(--rv-local,var(--focus));stroke-width:1.7}
 .rv-note{min-height:3em;margin:.45rem 0;font-size:.88rem}
 .rv-control label{flex:1;min-width:145px}
 .rv-control input{flex:1;min-width:0}
@@ -20032,12 +20032,12 @@ function repVggTrace(identity=true,variant=0){
 }
 globalThis.NNlabRepVGG=repVggTrace;
 function setupRepVgg(el){
-  el.innerHTML=`<section id="rv-board" class="sim-card rv-board">
-    <header class="ad-head"><div><span class="micro">CNN · STRUCTURAL RE-PARAMETERIZATION</span><h3>三条卷积分支，合成一个核</h3></div><span id="rv-stage" class="phase-tag"></span></header>
-    <div class="rv-options" role="group" aria-label="RepVGG 算例"><label>捷径 <select id="rv-id"><option value="1">保留 identity</option><option value="0">移除 identity</option></select></label><label>输入 <select id="rv-input"><option value="0">样本 A</option><option value="1">样本 B</option></select></label><label>验算 <select id="rv-cell"><option value="0">左上角（零填充）</option><option value="4">中心</option><option value="8">右下角（零填充）</option></select></label></div>
-    <svg class="tb-map rv-map" viewBox="0 0 800 306" role="img" aria-labelledby="rv-title rv-desc"><title id="rv-title">三分支的权重移到单个卷积核的同一坐标</title><desc id="rv-desc"></desc><g id="rv-g"></g><g id="rv-flow" aria-hidden="true"></g></svg>
-    <p id="rv-note" class="rv-note"></p>
-    <div class="rv-control"><button id="rv-prev">上一步</button><button id="rv-play" class="primary">连续播放</button><button id="rv-next">下一步</button><label>进度 <input id="rv-seek" type="range" min="0" max="100" value="0" aria-label="结构融合进度"></label></div>
+  el.innerHTML=`<section id="rep-bn-board" class="sim-card rv-board">
+    <header class="ad-head"><div><span class="micro">CNN · STRUCTURAL RE-PARAMETERIZATION</span><h3>三条卷积分支，合成一个核</h3></div><span id="rep-bn-stage" class="phase-tag"></span></header>
+    <div class="rv-options" role="group" aria-label="RepVGG 算例"><label>捷径 <select id="rep-bn-id"><option value="1">保留 identity</option><option value="0">移除 identity</option></select></label><label>输入 <select id="rep-bn-input"><option value="0">样本 A</option><option value="1">样本 B</option></select></label><label>验算 <select id="rep-bn-cell"><option value="0">左上角（零填充）</option><option value="4">中心</option><option value="8">右下角（零填充）</option></select></label></div>
+    <svg class="tb-map rv-map" viewBox="0 0 800 306" role="img" aria-labelledby="rep-bn-title rep-bn-desc"><title id="rep-bn-title">三分支的权重移到单个卷积核的同一坐标</title><desc id="rep-bn-desc"></desc><g id="rep-bn-g"></g><g id="rep-bn-flow" aria-hidden="true"></g></svg>
+    <p id="rep-bn-note" class="rv-note"></p>
+    <div class="rv-control"><button id="rep-bn-prev">上一步</button><button id="rep-bn-play" class="primary">连续播放</button><button id="rep-bn-next">下一步</button><label>进度 <input id="rep-bn-seek" type="range" min="0" max="100" value="0" aria-label="结构融合进度"></label></div>
   </section><details class="sim-card"><summary>何时能合并？ · RepVGG 原文和 PyTorch 核心操作</summary>
   <p>同一输入、stride 1、同样输出网格；训练后才把冻结的 BN 折进各分支。所有分支先相加，再做 ReLU。分支内若有 ReLU，不能用这个线性等式合并。这里是单通道教学算例，不是论文训练权重。</p>
   <p>一般化到多通道时，1×1 的每个输入／输出通道对都填在 3×3 的中心；identity 只在同编号通道的中心为 1。<a href="https://openaccess.thecvf.com/content/CVPR2021/html/Ding_RepVGG_Making_VGG-Style_ConvNets_Great_Again_CVPR_2021_paper.html">RepVGG 原文（图 4）</a></p>
@@ -20046,7 +20046,7 @@ function setupRepVgg(el){
 # WI 是同通道恒等映射的 1×1 核。
 W = W3 + pad(W1, (1, 1, 1, 1)) + pad(WI, (1, 1, 1, 1))
 y = conv2d(x, W, b3 + b1 + bI, padding=1).relu()</code></pre></details>`;
-  const e=n=>E("rv-"+n),colors=["var(--accent)","#ad7541","#568472"],names=["3×3 卷积分支","1×1 卷积分支","Identity 捷径"];
+  const e=n=>E("rep-bn-"+n),colors=["var(--accent)","#ad7541","#568472"],names=["3×3 卷积分支","1×1 卷积分支","Identity 捷径"];
   let percent=0,raf=0,start=0,running=false,q,board,flow;
   const bounds=[0,22,44,70,100],steps=["原始卷积核","各分支折叠 BN","把小核中心对齐","同坐标逐项相加","同一输入 · 输出一致"];
   const num=v=>String(Number(v.toFixed(3)));
@@ -20069,19 +20069,19 @@ y = conv2d(x, W, b3 + b1 + bI, padding=1).relu()</code></pre></details>`;
       if(!b)continue;
       for(let k=0;k<9;k++){
         const a=xy(cx,54,k);
-        board+=tile(...a,"",`rv-t-${j}-${k}`,colors[j],k===4);
-        if(j===0||k===4)flow+=tile(0,0,num(b.weights[k]),`rv-f-${j}-${k}`,colors[j],k===4);
+        board+=tile(...a,"",`rep-bn-t-${j}-${k}`,colors[j],k===4);
+        if(j===0||k===4)flow+=tile(0,0,num(b.weights[k]),`rep-bn-f-${j}-${k}`,colors[j],k===4);
       }
-      board+=text(cx+36,144,"", "rv-bias rv-label").replace('class="rv-bias','id="rv-topbias-'+j+'" class="rv-bias');
-      flow+=tile(0,0,num(b.bias),`rv-fb-${j}`,colors[j]);
+      board+=text(cx+36,144,"", "rv-bias rv-label").replace('class="rv-bias','id="rep-bn-topbias-'+j+'" class="rv-bias');
+      flow+=tile(0,0,num(b.bias),`rep-bn-fb-${j}`,colors[j]);
     }
     for(let k=0;k<9;k++){
-      board+=tile(...xy(152,204,k),"",`rv-k-${k}`,colors[0],k===4);
-      board+=tile(...xy(360,204,k),num(q.x.flat()[k]),`rv-x-${k}`,null);
-      board+=tile(...xy(503,204,k),"",`rv-y-${k}`,colors[2]);
-      board+=tile(...xy(644,204,k),"",`rv-z-${k}`,colors[2]);
+      board+=tile(...xy(152,204,k),"",`rep-bn-k-${k}`,colors[0],k===4);
+      board+=tile(...xy(360,204,k),num(q.x.flat()[k]),`rep-bn-x-${k}`,null);
+      board+=tile(...xy(503,204,k),"",`rep-bn-y-${k}`,colors[2]);
+      board+=tile(...xy(644,204,k),"",`rep-bn-z-${k}`,colors[2]);
     }
-    board+=text(187,293,"", "rv-label").replace('class="rv-label','id="rv-bf" class="rv-label')+
+    board+=text(187,293,"", "rv-label").replace('class="rv-label','id="rep-bn-bf" class="rv-label')+
       text(610,293,"两侧都在求和后做 ReLU");
     e("g").innerHTML=board;e("flow").innerHTML=flow;
   }
@@ -27452,6 +27452,12 @@ function mountNNLabReadingRoute(key){
   if(key==="cnn/lab")nnLabMountComparisons(right,next,key,"对照：同一个核先算梯度，再写入",[
     ["固定核的中心格","第 1 轮先对图 A 求梯度、再更新同一份核；五轮后读的是轮末评估，不是第 5 次 SGD。","conv-five",[
       ["第 1 轮 · A 的梯度",{at:1,weight:4}],["第 1 轮 · A 更新后",{at:2,weight:4}],["第 5 轮 · 轮末评估",{at:25,weight:4}]]]
+  ]);
+  if(key==="resnet/lab")nnLabMountComparisons(right,next,key,"六个卷积块：固定同一格，只切换恒等捷径",[
+    ["01 · 第 1 轮反传到第一块","两组卷积从同样权重出发。对照第一块中心格的三项：卷积分支贡献、恒等分支贡献、输入收到的和。无捷径时第二项为 0；两组经过的前向已不同，不要把它们的卷积支路梯度当作同一个数。","resnet-stack-real",[
+      ["有捷径 · 第 1 块反传",{at:55,lane:0,block:0}],["无捷径 · 第 1 块反传",{at:55,lane:1,block:0}]]],
+    ["02 · 看一次写回，再去五轮末","第 1 轮把四条样本作为一批，只更新一次。最后一帧重新计算梯度与损失，便于复核，但不会再更新成第 6 轮。这个接近输入的目标是教学对照，不代表任何任务都更适合恒等捷径。","resnet-stack-real",[
+      ["第 1 轮 · 写回首层权重",{at:60,lane:0,block:0}],["第 5 轮后 · 只读结果",{at:350,lane:0,block:0}]]]
   ]);
   if(key==="cnn/stack")nnLabMountComparisons(right,next,key,"分类头：先看尺寸，再追分数从哪来",[
     ["01 · 固定权重，只换图像尺寸","两路都在 9×9 上训练五轮。固定中央横线样本，把图换到 13×13：卷积仍能算；展平从 162 变成 338 个数，原线性层接不上。全局平均仍送出 2 个数，但均值和分数都会变。","gap-transfer",[
