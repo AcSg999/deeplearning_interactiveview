@@ -2069,18 +2069,18 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 #im-code-probe{overflow-wrap:anywhere;line-height:1.45}
 #im-copy-model{margin-top:4px}
 @media(max-width:820px){.im-code-split{grid-template-columns:1fr}}
-#cnn-study-path{padding:13px 16px;margin:0 0 12px;border:1px solid var(--line);border-radius:9px;background:var(--surface)}
-#cnn-study-path header{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:9px}
-#cnn-study-path header span{color:var(--ink-2);font-size:.77rem}
-#cnn-study-path ol{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:0;padding:0;list-style:none}
-#cnn-study-path li{min-width:0;padding:7px 9px;border-left:2px solid var(--line);border-radius:2px}
-#cnn-study-path li[data-current="yes"]{background:var(--wash);border-color:var(--accent)}
-#cnn-study-path li b{font-size:.8rem}
-#cnn-study-path li p{margin:.26rem 0 .46rem;font-size:.73rem;line-height:1.5;color:var(--ink-2)}
-#cnn-study-path li div{display:flex;flex-wrap:wrap;gap:2px 9px}
-#cnn-study-path a{font-size:.73rem;text-underline-offset:.15em}
-#cnn-study-path a[aria-current]{font-weight:700;text-decoration:underline}
-@media(max-width:850px){#cnn-study-path ol{grid-template-columns:repeat(2,minmax(0,1fr))}}
+:is(#cnn-study-path,#resnet-study-path){padding:13px 16px;margin:0 0 12px;border:1px solid var(--line);border-radius:9px;background:var(--surface)}
+:is(#cnn-study-path,#resnet-study-path) header{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:9px}
+:is(#cnn-study-path,#resnet-study-path) header span{color:var(--ink-2);font-size:.77rem}
+:is(#cnn-study-path,#resnet-study-path) ol{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:0;padding:0;list-style:none}
+:is(#cnn-study-path,#resnet-study-path) li{min-width:0;padding:7px 9px;border-left:2px solid var(--line);border-radius:2px}
+:is(#cnn-study-path,#resnet-study-path) li[data-current="yes"]{background:var(--wash);border-color:var(--accent)}
+:is(#cnn-study-path,#resnet-study-path) li b{font-size:.8rem}
+:is(#cnn-study-path,#resnet-study-path) li p{margin:.26rem 0 .46rem;font-size:.73rem;line-height:1.5;color:var(--ink-2)}
+:is(#cnn-study-path,#resnet-study-path) li div{display:flex;flex-wrap:wrap;gap:2px 9px}
+:is(#cnn-study-path,#resnet-study-path) a{font-size:.73rem;text-underline-offset:.15em}
+:is(#cnn-study-path,#resnet-study-path) a[aria-current]{font-weight:700;text-decoration:underline}
+@media(max-width:850px){:is(#cnn-study-path,#resnet-study-path) ol{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .nn-guide{display:grid;grid-template-columns:minmax(12rem,.8fr) minmax(0,1.2fr);gap:12px 24px;padding:15px 17px;margin:0 0 12px;border:1px solid var(--line);border-radius:9px;background:var(--surface)}
 .nn-guide h2{margin:4px 0 0;font-size:clamp(1rem,1.6vw,1.32rem);line-height:1.35}
 .nn-guide p,.nn-guide-topic-note{margin:0 0 4px;color:var(--ink-2);font-size:.83rem;line-height:1.5}
@@ -2111,6 +2111,7 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .nn-lesson-frame-fold>summary{cursor:pointer}
 #group-player,#conv-epoch-panel{scroll-margin-top:64px}
 .nn-find-empty{margin:12px 24px;color:var(--ink-2);font-size:.82rem}
+.nn-study-extra{margin:9px 0 0;padding-top:6px;border-top:1px solid var(--line);color:var(--ink-2);font-size:.77rem}.nn-study-extra a{margin-inline-start:9px}
 .lab-index-list a{min-width:0}
 .lab-index-list a small{text-align:right}
 .lab-index-list[hidden],.nn-index-topic[hidden],.lab-index-list li[hidden],.nn-find-empty[hidden]{display:none}
@@ -9439,7 +9440,7 @@ function setupShuffleLab(host){
 }
 
 function restoreGroupIndex(){
-  mountNNLabReadingRoute("cnn/groups");mountNNLabCnnPath("cnn","groups");
+  mountNNLabReadingRoute("cnn/groups");mountNNLabStudyPath("cnn","groups");
   bindNNLabTools(nnExperiments.filter(q=>q.route==="cnn/groups"));
 }
 function setupGroupLab(){
@@ -27388,38 +27389,64 @@ const nnCnnPath=[
  {title:"手写并验证",goal:"把层与张量形状对应，再运行前向和测试。",
   links:[["coding","PyTorch 工作台"]]}
 ];
-function mountNNLabCnnPath(model,page){
-  const previous=document.getElementById("cnn-study-path");
+const nnResnetPath=[
+  {title:"读一块残差块",goal:"先认清 F(x)、捷径和加法位置。只追一个输入格。",links:[["start","残差结构"]]},
+  {title:"看两路如何汇合",goal:"同一输入分别做相加与拼接，核对输出通道和梯度去向。",links:[["merge","相加 vs 拼接"]]},
+  {title:"做五轮训练对照",goal:"固定初始权重，比较有无捷径；先看第一块的梯度，再看轮末损失。",links:[["lab","梯度与五轮"]]},
+  {title:"自己实现残差块",goal:"能预测两端形状后，再写前向并运行测试。",links:[["coding","PyTorch 工作台"]]}
+];
+function mountNNLabStudyPath(model,page){
+  const id=model+"-study-path";
+  const previous=document.getElementById(id);
+  for(const other of ["cnn","resnet"])if(other!==model)E(other+"-study-path")?.remove();
   // Editing workspaces and some lab lenses keep their DOM across routes.
-  if(model!=="cnn"){previous?.remove();return;}
-  const rootId={start:"overview",lab:"cnn-lab",padding:"cnn-padding",groups:"cnn-group",
-    stack:"cnn-stack",lenet:"cnn-lenet",inception:"cnn-inception",coding:"coding"}[page];
+  if(model!=="cnn"&&model!=="resnet"){previous?.remove();return;}
+  const path=model==="cnn"?nnCnnPath:nnResnetPath;
+  const rootId=(model==="resnet"?{start:"overview",lab:"resnet-lab",merge:"resnet-merge",bn:"resnet-bn",coding:"coding"}:{start:"overview",lab:"cnn-lab",padding:"cnn-padding",groups:"cnn-group",
+    stack:"cnn-stack",lenet:"cnn-lenet",inception:"cnn-inception",coding:"coding"})[page];
   const root=rootId&&E(rootId);
   if(!root||root.hidden){previous?.remove();return;}
-  if(previous?.parentElement===root&&previous.dataset.cnnPage===page)return;
+  if(previous?.parentElement===root&&previous.dataset.studyPage===page){
+    if(model==="resnet"){
+      const rep=previous.querySelector('a[href="#resnet/merge/repvgg-fuse"]');
+      if(location.hash.split("?")[0]===rep?.hash)rep.setAttribute("aria-current","page");
+      else rep?.removeAttribute("aria-current");
+    }
+    return;
+  }
   previous?.remove();
-  const stage=nnCnnPath.findIndex(s=>s.links.some(([slug])=>slug===page));
-  if(stage<0)return;
+  const stage=path.findIndex(s=>s.links.some(([slug])=>slug===page));
+  if(stage<0&&page!=="bn")return;
   const nav=document.createElement("nav");
-  nav.id="cnn-study-path";
-  nav.dataset.cnnPage=page;
-  nav.setAttribute("aria-label","CNN 四步主线");
+  nav.id=id;
+  nav.dataset.studyPage=page;
+  const name=model==="cnn"?"CNN":"ResNet";
+  nav.setAttribute("aria-label",name+" 四步主线");
   const title=document.createElement("header");
-  title.append(nnLabText("strong","CNN 四步主线"),nnLabText("span","当前第 "+(stage+1)+" 段，共 "+nnCnnPath.length+" 段"));
+  title.append(nnLabText("strong",name+" 四步主线"),nnLabText("span",stage===-1?"选修 · 随时回到主线":"当前第 "+(stage+1)+" 段，共 "+path.length+" 段"));
   const list=document.createElement("ol");
-  nnCnnPath.forEach((section,i)=>{
+  path.forEach((section,i)=>{
     const li=document.createElement("li");li.dataset.current=i===stage?"yes":"no";
     li.append(nnLabText("b",String(i+1).padStart(2,"0")+" · "+section.title),nnLabText("p",section.goal));
     const links=document.createElement("div");
     for(const [slug,label] of section.links){
       const link=nnLabText("a",label);
-      link.href="#cnn/"+slug;
+      link.href="#"+model+"/"+slug;
       if(slug===page)link.setAttribute("aria-current","page");
       links.append(link);
     }
     li.append(links);list.append(li);
   });
   nav.append(title,list);
+  if(model==="resnet"){
+    const extra=nnLabText("p","选修：","nn-study-extra");
+    for(const [slug,label] of [["bn","BN 的训练／推理"],["merge/repvgg-fuse","RepVGG 的推理合并"]]){
+      const a=nnLabText("a",label);a.href="#resnet/"+slug;
+      if(slug===page||location.hash.split("?")[0]===a.hash)a.setAttribute("aria-current","page");
+      extra.append(a);
+    }
+    nav.append(extra);
+  }
   const guide=root.querySelector(":scope > .nn-guide");
   if(guide)guide.before(nav);
   else root.prepend(nav);
@@ -27616,7 +27643,7 @@ function openNNLab(address){
   let nodes=nnLabNodes(q),button=nodes.root?.querySelector("#"+q.open);
   if(button&&button.getAttribute("aria-pressed")!=="true"){nnLabReveal(button);button.click();mountNNLabReadingRoute(q.route);nodes=nnLabNodes(q);}
   if(q.key==="group-routing"&&nodes.root&&!nodes.card){
-    setupGroupLab();mountNNLabReadingRoute(q.route);mountNNLabCnnPath("cnn","groups");nodes=nnLabNodes(q);
+    setupGroupLab();mountNNLabReadingRoute(q.route);mountNNLabStudyPath("cnn","groups");nodes=nnLabNodes(q);
   }
   const {card,seek,root}=nodes;
   if(!card||!seek)return;
@@ -27653,7 +27680,7 @@ function watchNNLabLenses(){
     if(!id||(!nnExperiments.some(q=>q.open===id)&&!(lastRoute==="cnn/stack"&&["lens-stack","lens-head","lens-pool","lens-stable","lens-mean"].includes(id))))return;
     queueMicrotask(()=>{
       mountNNLabReadingRoute(lastRoute);
-      mountNNLabCnnPath(routeModel,routePage);
+      mountNNLabStudyPath(routeModel,routePage);
       bindNNLabTools(nnExperiments.filter(q=>q.route===lastRoute));
     });
   });
@@ -27810,7 +27837,7 @@ function route(){
   if(!E("densenet-bottleneck").hidden)setupDenseBottleneck();
   lastRoute=routeModel+"/"+routePage;
   mountNNLabReadingRoute(lastRoute);
-  mountNNLabCnnPath(routeModel,routePage);
+  mountNNLabStudyPath(routeModel,routePage);
   mountNNLabIndex(lastRoute);
   if(lastRoute==="cnn/inception"&&new URLSearchParams(location.hash.split("?")[1]||"").get("guide")==="handoff")openInceptionHandoff();
   if(nnExperimentLocation?.entry.route===lastRoute)openNNLab(nnExperimentLocation);
