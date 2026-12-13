@@ -27491,6 +27491,16 @@ function mountNNLabReadingRoute(key){
     ["固定 4 通道，改为空间差异","此时 1×1 没抹掉差异，2×2 平均才把正负位置抵消。拖回中间查看池化前后的两张图。","transition-loss",[
       ["空间差异 · 看末拍",{at:100,axis:"space",width:4}]]]
   ]);
+  if(key==="rnn/start")nnLabMountComparisons(right,next,key,"未来信息怎么抵达早期位置？三次有控制的对照",[
+    ["固定 x₃ 从 +1 改成 −1，只换层数","停在相同的最后一拍。单层时 t₁ 的 → 不变，但 ← 会变；加一层后，第一层的 ← 也成为第二层 → 的输入。","future-flow",[
+      ["单层 · 看 t₁",{at:100,d:1,x:-1,f:0}],["双层 · 看第二层 t₁",{at:100,d:2,x:-1,f:0}]]],
+    ["双层不变，只阻断一条路径","冻结第一层传给上层的 ← 值。第二层 t₁ 的 → 回到原值，不代表它的 ← 也不变。这里只比较前向输出，不是在反传。","future-flow",[
+      ["双层 · 冻结第一层的 ← 输入",{at:100,d:2,x:-1,f:1}]]]
+  ]);
+  if(key==="rnn/length")nnLabMountComparisons(right,next,key,"固定有效输入，为什么补位能影响 t₁？",[
+    ["序列 B 的真实长度都为 2","只改两个补位的填充值。在末拍对照：普通反向扫描会先读到补位；打包后的反向扫描从最后一个有效输入开始。","packed-reverse",[
+      ["长度 2 · PAD=0",{at:100,length:2,pad:0}],["长度 2 · PAD=1",{at:100,length:2,pad:1}]]]
+  ]);
   if(key==="cnn/groups")nnLabMountComparisons(right,next,key,"对照：同一个输入变化，三种接线",[
     ["只改分组数","保持 X₁+2、观察 Y₃；判断哪条边存在，不要把「不连接」当成数值为 0。","group-routing",[
       ["普通 · 1 组",{at:2,groups:1,input:0,delta:2}],["分组 · 2 组",{at:2,groups:2,input:0,delta:2}],["逐通道 · 4 组",{at:2,groups:4,input:0,delta:2}]]]
