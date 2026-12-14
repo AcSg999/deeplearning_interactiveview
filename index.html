@@ -3290,10 +3290,8 @@ function setupDenseRemat(){
   area.addEventListener("toggle",()=>{if(!area.open)stop()});render(0);
 }
 function setupDenseEpochs(el){
-  const manual=el.querySelector(".lab"),lead=el.querySelector(".lab-lead");
-  lead.insertAdjacentHTML("beforebegin",'<div class="mlp-lenses" role="group" aria-label="DenseNet 实验模式">'+
-    '<button id="dense-lens-step" aria-pressed="true">拆解一步 · 拼接与反传</button><button id="dense-lens-epochs" aria-pressed="false">连续训练 · 5 个 epoch</button></div>'+
-    '<section id="dense-epoch-panel" class="sim-card epoch-panel" hidden aria-label="DenseNet 五轮训练">'+
+  const lead=el.querySelector(".lab-lead");
+  lead.insertAdjacentHTML("beforebegin",'<section id="dense-epoch-panel" class="sim-card epoch-panel" aria-label="DenseNet 五轮训练">'+
     '<div class="epoch-title"><div><span class="micro">训练实验 / DENSE BLOCK</span><h3>原通道的三份梯度在哪里相加？</h3></div><span class="phase-tag" id="dense-epoch-badge"></span></div>'+
     '<p class="epoch-intro">每轮依次训练 A、B、C。两层分别追加一个通道，读出四个通道做预测。轮末固定权重，只评估三条样本。</p>'+
     '<div class="epoch-body"><figure><figcaption>训练集平均损失 · 轮末</figcaption><div class="res-epoch-chart" id="dense-epoch-chart"></div><div class="dense-epoch-strip" id="dense-epoch-channels"></div></figure>'+
@@ -3337,12 +3335,6 @@ function setupDenseEpochs(el){
     position:()=>at,end:()=>trace.length-1,render:paint,interval:630,label:i=>{
       const f=trace[i];return i?"第 "+f.epoch+" 轮，"+(f.phase==="eval"?"轮末评估":f.q.id+(f.phase==="step"?" 更新":" 求梯度")):"训练前";
     }});
-  function view(show){
-    activeTimeline?.();E("dense-epoch-panel").hidden=!show;manual.hidden=show;lead.hidden=show;
-    E("dense-lens-step").setAttribute("aria-pressed",String(!show));E("dense-lens-epochs").setAttribute("aria-pressed",String(show));
-  }
-  E("dense-lens-step").onclick=()=>view(false);
-  E("dense-lens-epochs").onclick=()=>view(true);
   for(const [i,key] of ["dense-epoch-a","dense-epoch-b"].entries())E(key).onclick=()=>{timeline.pause();k=i;paint(at)};
   E("dense-epoch-reset").onclick=()=>timeline.seek(0);
   paint(0);
@@ -28983,9 +28975,9 @@ const nnExperiments=[
  {key:"coordconv",route:"cnn/padding",root:"cnn-padding",id:"cc-detail",seek:"cc-seek",opts:{sample:"cc-sample",p:"cc-pick"},kind:"5 轮训练",title:"坐标卷积为什么能知道位置",tags:"CoordConv coordinate coordinates 坐标 图片 位置 通道共享"},
  {key:"partial-convolution",route:"cnn/padding",root:"cnn-padding",id:"pm-detail",seek:"pm-seek",opts:{fill:"pm-fill",pixel:"pm-pick"},kind:"三层动画",title:"部分卷积与动态掩码",tags:"图像修复 inpainting mask partial conv 填洞 归一化"},
  {key:"bottleneck-morph",route:"densenet/bottleneck",root:"densenet-bottleneck",id:"dbm-detail",seek:"db-seek",opts:{layer:"db-layer",add:"dbm-pert"},kind:"机制演示",title:"DenseNet-B：4k 瓶颈只改变计算支路",tags:"DenseNet 1×1 3×3 4k concat 瓶颈 拼接 卷积权重"},
- {key:"dense-paths",route:"densenet/lab",root:"densenet-lab",id:"dense-manual-panel",seek:"dense-seek",open:"dense-lens-step",focus:"#dense-manual-panel .sim-heading h3",opts:{gate:"dense-gate"},toggles:["gate"],kind:"机制演示",title:"DenseNet：旧通道的位置与三条梯度路径",tags:"DenseNet 拼接 通道梯度 ReLU 门 追加 反向 三份"},
- {key:"dense-five",route:"densenet/lab",root:"densenet-lab",id:"dense-epoch-panel",seek:"dense-epoch-seek",open:"dense-lens-epochs",focus:"#dense-epoch-panel h3",kind:"五轮训练",title:"DenseNet：从样本 A 的反向到五轮更新",tags:"DenseNet 训练 epoch SGD 五轮 权重 损失"},
- {key:"dense-recompute",route:"densenet/lab",root:"densenet-lab",id:"dc-detail",seek:"dc-seek",open:"dense-lens-epochs",opts:{layer:"dc-layer"},kind:"五轮训练",title:"DenseNet 保存与重算拼接",tags:"checkpoint 激活 显存 内存 反向 重算"},
+ {key:"dense-paths",route:"densenet/lab",root:"densenet-lab",id:"dense-manual-panel",seek:"dense-seek",focus:"#dense-manual-panel .sim-heading h3",opts:{gate:"dense-gate"},toggles:["gate"],kind:"机制演示",title:"DenseNet：旧通道的位置与三条梯度路径",tags:"DenseNet 拼接 通道梯度 ReLU 门 追加 反向 三份"},
+ {key:"dense-five",route:"densenet/lab",root:"densenet-lab",id:"dense-epoch-panel",seek:"dense-epoch-seek",focus:"#dense-epoch-panel h3",kind:"五轮训练",title:"DenseNet：从样本 A 的反向到五轮更新",tags:"DenseNet 训练 epoch SGD 五轮 权重 损失"},
+ {key:"dense-recompute",route:"densenet/lab",root:"densenet-lab",id:"dc-detail",seek:"dc-seek",opts:{layer:"dc-layer"},kind:"五轮训练",title:"DenseNet 保存与重算拼接",tags:"checkpoint 激活 显存 内存 反向 重算"},
  {key:"pyramid-flow",route:"rnn/pyramid",root:"rnn-pyramid",id:"pyr-flow",seek:"pf-seek",focus:"#pyr-flow h3",opts:{index:"pf-index",mask:"pf-zero",delta:"pf-delta"},checks:["mask"],toggles:["delta"],kind:"序列实验",title:"金字塔 RNN：拼接并不等于双向递推",tags:"pyramid rnn 拼接 双向 追踪 置零 8 4 2"},
  {key:"pyramid-tail",route:"rnn/pyramid",root:"rnn-pyramid",id:"pp-detail",seek:"pp-seek",opts:{length:"pp-n",mode:"pp-mode"},kind:"序列实验",title:"金字塔 RNN：奇数时间位怎样配对",tags:"pyramid 尾部 丢弃 占位 长度"},
  {key:"packed-reverse",route:"rnn/length",root:"rnn-length",id:"packed-morph-stage",seek:"packed-seek",opts:{length:"packed-length",pad:"packed-pad"},kind:"序列实验",title:"变长双向 RNN：PAD 会改变真实状态",tags:"变长 打包 PackedSequence padding 补位 batch_sizes 双向 RNN"},
@@ -29251,17 +29243,6 @@ const nnPackReadingStops=[
  ["03 · 推广：打包靠长度，不靠输入值",
   "固定 PAD = 0，只改 B 的有效长度。B 长度 1 时 batch_sizes 是 [2, 1, 1, 1]；长度 3 时是 [2, 2, 2, 1]。比较第一拍从哪里开始，再到下方代码看打包、递推、解包。",
   "packed-reverse",[["B 长度 1",{at:15,length:1,pad:0}],["B 长度 3",{at:15,length:3,pad:0}]]]
-];
-const nnDenseReadingStops=[
- ["01 · 前向：旧值有没有被盖掉？",
-  "固定样本 A。先看第一层追加 x₁，再看同一对旧通道仍占前两列；第二层读这三列，自己只追加 x₂。",
-  "dense-paths",[["追加 x₁",{at:1,gate:0}],["再追加 x₂",{at:2,gate:0}]]],
- ["02 · 反向：哪一条路会被 ReLU 挡住？",
-  "比较同一输入的两组初始偏置：第二层的 ReLU 关闭时，经第二层的贡献为零，读出直达和经第一层的路径仍在。比较的是路是否通，不是其余数值必须相同。",
-  "dense-paths",[["初始偏置",{at:5,gate:0}],["关闭第二层的门",{at:5,gate:1}]]],
- ["03 · 训练：什么时候权重才会变？",
-  "回到默认初值。样本 A 先算梯度，再更新一次；接着每轮遍历三条样本。最后一拍只评估轮末损失，不再更新。",
-  "dense-five",[["样本 A · 梯度",{at:1}],["样本 A · 首次更新",{at:2}],["第 5 轮 · 评估",{at:35}]]]
 ];
 const nnLeNetComparisons=[
  ["01 · C3 的接线","固定第 1 张输出图与 S2 第 5 通道。两路都给同一个输入格加 0.25，只切换接线。比较输出形状、参数量和 Δ。","lenet-c3",[
@@ -29577,7 +29558,56 @@ function mountCNNTrainingRoute(){
   nnVerticalAuto(replay,"conv-epoch-play",".conv-epoch-body");
  }
 }
+function mountDenseTrainingRoute(){
+ const root=E("densenet-lab"),one=E("dense-manual-panel"),five=E("dense-epoch-panel"),remat=E("dc-detail");
+ if(!one||!five||E("nn-dense-main"))return;
+ const original=[...root.children],lead=root.querySelector(":scope > .lab-lead"),refs=root.querySelector(":scope > .sim-note");
+ const article=document.createElement("article");
+ article.id="nn-dense-main";article.className="nn-layer-article";
+ const intro=document.createElement("header");
+ intro.append(nnLabText("span","NNLAB / DENSENET / 训练主线","micro"),
+  nnLabText("h2","拼接保留了旧通道，为什么梯度还要相加？"),
+  nnLabText("p","前向保留的是旧数值的槽位。后面每多一个地方读取旧通道，就多一条反向路径；回到同一个输入时，这些梯度要相加。"));
+ const first=nnLayerText("01","一次前向与反向","从两个旧通道出发",
+  "跟着同一列看 2 → 3 → 4：两层都可读旧值，但各自只追加一个新通道。反向先按槽位拆，再把回到旧输入的三份贡献相加。");
+ const replay=nnLayerText("02","连续五轮","先加梯度，再写权重",
+  "用相同初值的独立回放。每轮训练 A、B、C 共三条样本；五轮写回十五次，轮末只评估平均损失。上方手动更新不改变这里的初值。");
+ const result=nnLayerText("03","读结果","一条路被关，不代表梯度全没了",
+  "用同一个输入对照两组初始偏置：第二层 ReLU 关掉时，经第二层的贡献归零；读出直达与经第一层的路径还在。看路径是否通，不要求其他数值相同。");
+ function links(section,title,key,stops){
+   const nav=document.createElement("nav");nav.className="nn-cnn-stops";nav.setAttribute("aria-label",title);
+   for(const [label,params] of stops){
+     const a=nnLabText("a",label);a.href="#densenet/lab/"+key+"?"+new URLSearchParams(params).toString();nav.append(a);
+   }
+   section.append(nav);
+ }
+ if(lead)first.append(lead);
+ first.append(one);
+ links(first,"核对追加位置","dense-paths",[["追加 x₁",{at:1,gate:0}],["再追加 x₂",{at:2,gate:0}]]);
+ replay.append(five);
+ links(replay,"核对训练时刻","dense-five",[["样本 A · 梯度",{at:1}],["样本 A · 首次写回",{at:2}],["第 5 轮 · 评估",{at:35}]]);
+ links(result,"对照两组初值","dense-paths",[["ReLU 门开",{at:5,gate:0}],["第二层 ReLU 门关",{at:5,gate:1}]]);
+ const trace=denseEpochTrace().filter(f=>f.phase==="eval");
+ result.append(nnLabText("p","这个三样本算例的训练集平均损失："+trace[0].mean.toFixed(5)+" → "+trace.at(-1).mean.toFixed(5)+"。不是验证集得分。","nn-mlp-evidence"));
+ if(refs)result.append(refs);
+ for(const sec of [first,replay])sec.setAttribute("data-nn-quiet-motion","");
+ for(const panel of [one,five])panel.classList.add("nn-layer-core");
+ article.append(intro,first,replay,result);
+ const extra=nnLabFold("可选扩展：保存与重算","这是另一个算例，比较反向时保存中间拼接、或按需重算它的差异。");
+ extra.classList.add("nn-layer-more");
+ if(remat)extra.append(remat);
+ const extras=original.filter(n=>![one,five,lead,refs].includes(n));
+ extra.append(...extras);
+ root.append(article,extra);
+ const pin=nnExperimentLocation;
+ if(pin?.entry.route==="densenet/lab"&&pin.params.has("at"))article.setAttribute("data-nn-no-autoplay","");
+ else {
+   nnVerticalAuto(first,"dense-play","#dense-block-lanes");
+   nnVerticalAuto(replay,"dense-epoch-play",".epoch-body");
+ }
+}
 function mountNNVerticalReading(key){
+ if(key==="densenet/lab"){mountDenseTrainingRoute();return;}
  if(key==="mlp/lab"){mountMLPTrainingRoute();return;}
  if(key==="cnn/lab"){mountCNNTrainingRoute();return;}
  if(key==="resnet/lab")return;
@@ -29814,7 +29844,6 @@ function mountNNLabReadingRoute(key){
      ["保留尾部 · 加占位",{at:3,length:7,mode:"pad"}],["丢弃尾部 · 看少了谁",{at:3,length:7,mode:"trim"}]]]
   ]);
   if(key==="rnn/length")nnLabMountComparisons(right,next,key,"三站主线：起点 → 只改 PAD → 只改长度",nnPackReadingStops);
-  if(key==="densenet/lab")nnLabMountComparisons(right,next,key,"三站主线：留住旧通道 → 回传 → 五轮更新",nnDenseReadingStops);
   if(key==="cnn/lenet"){
     nnLabMountComparisons(right,next,key,"先看 S2：输出 → 谁收到梯度 → 五轮更新",nnS2ReadingStops);
     nnLabMountComparisons(right,next,key,"再看 C3 接线、C5 滑窗和 C1 更新",nnLeNetComparisons);
@@ -29859,7 +29888,6 @@ function mountNNLabReadingRoute(key){
   const inline={
     "mlp/lab":["训练问题补充","正常训练看完后，再追为什么有些单元学不到或梯度很大。",["dr-detail","gc-detail"]],
     "resnet/lab":["残差训练补充","同一条捷径下，再看随机残差门和六层卷积栈。",["sdp-detail"]],
-    "densenet/lab":["实现专题","能追踪拼接梯度后，再比较保存和重算中间通道。",["dc-detail"]],
     "densenet/transition":["过渡层补充","固定两个不同输入，对照差异是在通道混合还是空间平均时消失。",["dx-detail"]]
   }[key];
   if(inline){
