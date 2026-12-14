@@ -2814,7 +2814,7 @@ body .top .wrap {max-width:1130px;width:calc(100% - 48px);gap:22px}
 </style>
 <style>.att-matrix{width:100%;border-collapse:collapse;text-align:left;font-size:.87rem}.att-matrix caption{text-align:left;font-weight:750;margin:8px 0}.att-matrix :is(th,td){padding:7px;border-bottom:1px solid var(--line);vertical-align:middle}.att-matrix small{display:block;color:var(--muted);font-size:.78rem;font-weight:400}.att-matrix tbody tr:nth-child(2){background:var(--wash)}.att-matrix-bar{display:block;width:92%;height:5px;background:var(--line);border-radius:4px;margin-top:4px}.att-matrix-bar i{display:block;height:100%;border-radius:inherit;background:var(--attention-tone)}.att-matrix-out{font-family:var(--mono);font-weight:700}</style>
 <style>.att-matrix td.att-masked{background:repeating-linear-gradient(135deg,var(--wash) 0 7px,var(--paper) 7px 14px);color:var(--muted)}.att-matrix td.att-masked strong{font-weight:400}</style>
-<style>#att-cross-status{font-size:.84rem;min-height:2em;padding:5px 0}#att-heads-status{font-size:.84rem;padding:5px 0;min-height:2em}.att-scene svg .att-heads-a{fill:var(--attention-tone);font-weight:760}.att-scene svg .att-heads-b{fill:var(--teal);font-weight:760}</style>
+<style>#att-dec-status,#att-cross-status{font-size:.84rem;min-height:2em;padding:5px 0}#att-heads-status{font-size:.84rem;padding:5px 0;min-height:2em}.att-scene svg .att-heads-a{fill:var(--attention-tone);font-weight:760}.att-scene svg .att-heads-b{fill:var(--teal);font-weight:760}</style>
 <style>#att-pos-status,#att-block-status{font-size:.84rem;padding:5px 0;min-height:2em}.att-pos-slot{fill:var(--wash);stroke:var(--line);stroke-dasharray:3 3}</style>
 </head>
 <body>
@@ -28086,7 +28086,7 @@ const tracks=[
   ["resnet","03","残差",[["start","结构 · 恒等与投影"],["lab","实验 · 捷径上的梯度"],["merge","实验 · 相加或拼接"],["bn","实验 · BN 训练与评估"],["coding","代码 · 手写 BasicBlock"]]],
   ["densenet","04","密集连接",[["start","结构 · Concat 与通道来源"],["lab","实验 · 多层特征流和反向"],["growth","实验 · 逐层保留通道"],["transition","实验 · 压通道与降采样"],["bottleneck","实验 · 4k 瓶颈"],["coding","代码 · 手写 DenseBlock"],["examples","代码 · 结构示例"]]],
   ["rnn","05","序列",[["start","结构与实验 · 双向及深层 RNN"],["lstm","原理与实验 · LSTM 记忆门"],["pyramid","实验 · 金字塔 RNN"],["length","实验 · 变长序列"],["coding","代码 · 手写 StackedBiRNN"],["examples","代码 · 结构示例"]]],
-  ["attention","06","按查询",[["start","线索 · 意志性与非意志性"],["pooling","实验 · Attention Pooling"],["scoring","原理 · 距离与缩放点积"],["matrix","实验 · 多查询与权重矩阵"],["self","实验 · 自注意力"],["causal","实验 · 因果遮罩"],["heads","实验 · 多头注意力"],["position","实验 · 位置编码"],["block","实验 · Transformer 编码器块"],["cross","实验 · 交叉注意力"]]]
+  ["attention","06","按查询",[["start","线索 · 意志性与非意志性"],["pooling","实验 · Attention Pooling"],["scoring","原理 · 距离与缩放点积"],["matrix","实验 · 多查询与权重矩阵"],["self","实验 · 自注意力"],["causal","实验 · 因果遮罩"],["heads","实验 · 多头注意力"],["position","实验 · 位置编码"],["block","实验 · Transformer 编码器块"],["cross","实验 · 交叉注意力"],["decoder","实验 · 解码器两条读路"]]]
 ];
 function saved(key,fallback){
   try{
@@ -30247,7 +30247,7 @@ function setupAttCross(root){
  attFrame(3,"权重没变，输出也可以变",
  '<p>只改 <b>V₁</b> 时，QKᵀ 没变，两行权重都不变；但它们读到的新内容不同。只改本例 <b>K₁ 的第一维</b> 时，Q₁ 对它的打分改变，但 Q₂ = [0, 1] 看不到该变化。动画只追踪第一行的三个加权项，第二行显示独立复算的结果。</p>'+
  '<p>这里直接操纵投影后的 K/V 来隔离变量；改编码器某个词的表征通常会同时改 K 和 V。注意不要把「键改变时第二行碰巧不变」当通则。<a href="https://arxiv.org/abs/1706.03762">原论文 §3.2.3</a>说明了编码器—解码器的三路来源；<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.MultiheadAttention.html">PyTorch 对应接口</a>接受不同的目标、源长度。</p>'+
- '<details class="stack-code"><summary>用 PyTorch 复算 2 × 3 的注意力权重</summary><pre><code id="att-cross-code"></code></pre></details><p class="att-next">'+attLink("block","回看 Transformer 编码器块")+'</p>');
+ '<details class="stack-code"><summary>用 PyTorch 复算 2 × 3 的注意力权重</summary><pre><code id="att-cross-code"></code></pre></details><p class="att-next">'+attLink("block","回看 Transformer 编码器块")+"　"+attLink("decoder","下一节：解码器两条读路")+'</p>');
  const svg=E("att-cross-diagram"),status=E("att-cross-status"),seek=E("att-cross-seek"),play=E("att-cross-play");
  const clip=(v,a=0,b=1)=>Math.max(a,Math.min(b,v)),steps=[0,26,45,70,89,100];
  const box=(x,y,w,h,c)=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="5" class="'+c+'"/>';
@@ -30315,6 +30315,95 @@ function setupAttCross(root){
  else nnVerticalAuto(E("att-cross-stage"),"att-cross-play","#att-cross-diagram");
 }
 
+function nnDecoderStages(T,M){
+ const norm=r=>{const m=r.reduce((a,b)=>a+b,0)/r.length,z=r.map(v=>v-m),v=z.reduce((a,b)=>a+b*b,0)/r.length;return z.map(x=>x/Math.sqrt(v+1e-5));};
+ const U=T.map(norm);
+ const heads=U.map((r,i)=>{const prefix=U.slice(0,i+1);return nnAttentionMatrix([r],prefix,prefix);});
+ const weights=heads.map(({weights},i)=>weights[0].concat(Array(T.length-i-1).fill(0)));
+ const S=heads.map(({output},i)=>output[0].map((v,j)=>v+T[i][j]));
+ const Q=S.map(norm),cross=nnAttentionMatrix(Q,M,M);
+ const Y=cross.output.map((r,i)=>r.map((v,j)=>v+S[i][j]));
+ return {U,weights,S,Q,cross,Y,term:M[2].map(v=>v*cross.weights[1][2])};
+}
+function setupAttDecoder(root){
+ root.innerHTML=attFrame(1,"解码器为什么「不能偷看」，却能读完整的源句？",
+ '<p>因为有两条不同的读路：<b>掩码自注意力</b>限制目标序列的未来位置；<b>交叉注意力</b>可读取送进来的整条源序列。先看目标词 T₂，再分别改未来词 T₃ 和源记忆 M₃。</p>')+
+ attFrame(2,"同样是第 3 格，一边读不到，一边可以读",
+ '<div class="att-scene" id="att-dec-stage"><div class="att-tools controls" role="group" aria-label="选择同条件对照">'+
+ '<button id="att-dec-base">原始输入</button><button id="att-dec-future">只改目标未来 T₃</button><button id="att-dec-memory">只改源记忆 M₃</button></div>'+
+ '<svg id="att-dec-diagram" viewBox="0 0 760 242" role="img" aria-label="目标序列第三格到当前词的路被遮罩；第二层从编码器记忆读取第三格"></svg>'+
+ '<div id="att-dec-status" aria-live="polite"></div><div class="sim-controls att-tools"><button id="att-dec-play" class="primary">播放</button><button id="att-dec-next">下一步</button>'+timelineMarkup("att-dec")+'</div></div>')+
+ attFrame(3,"遮住的是未来目标词，不是源句后半段",
+ '<p>这里使用 <b>Pre-LN</b> 解码器。先算 <code>S = T + CausalSelfAttn(LN(T))</code>，再算 <code>Y = S + CrossAttn(LN(S), M, M)</code>。为隔离两次注意力，Q/K/V 及输出投影是恒等映射，FFN 输出固定为 0。<a href="https://arxiv.org/abs/1706.03762">原论文 §3.1、§3.2.3</a>采用 Post-LN；这里用 <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.TransformerDecoderLayer.html">PyTorch 的 Pre-LN 选项</a>复算。</p>'+
+ '<p>这是源序列已经可用的情形；若源序列也在实时到达，可以另外限制可读范围。训练时并行计算三行不等于有权读取未来。动画里的 M₃ 数值是它在当前行的加权贡献，不是单独一项等于整个输出。</p>'+
+ '<details class="stack-code"><summary>用 PyTorch 复算两个子层和因果遮罩</summary><pre><code id="att-dec-code"></code></pre></details><p class="att-next">'+attLink("cross","回看键和值的独立作用")+'</p>');
+ const targets=[[1,0,-1],[0,1,-1],[-1,1,0]],mem=[[2,0,-1],[0,-1,1],[1,2,0]],change=[-2,3,1];
+ const base=nnDecoderStages(targets,mem),names=["base","future","memory"];
+ const svg=E("att-dec-diagram"),note=E("att-dec-status"),seek=E("att-dec-seek"),play=E("att-dec-play");
+ svg.innerHTML='<g id="att-dec-ink"></g><g id="att-dec-q"></g><g id="att-dec-m"></g>';
+ const ink=E("att-dec-ink"),qNode=E("att-dec-q"),mNode=E("att-dec-m");
+ const rect=(x,y,w,h,c)=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="5" class="'+c+'"/>';
+ const txt=(x,y,v,c="")=>'<text x="'+x+'" y="'+y+'" class="'+c+'">'+v+'</text>';
+ const vec=v=>"["+v.map(x=>attNum(x)).join(", ")+"]";
+ const pct=v=>v.map(x=>attNum(x*100,1)+"%").join(" / ");
+ const cap=(x,h=1)=>Math.max(0,Math.min(h,x)),ease=x=>x*x*(3-2*x),beats=[0,22,54,81,100];
+ let mode=0,r=base,T=targets,M=mem,t=0,playing=false,raf=0,start=0,from=0,prev="";
+ function move(g,id,lo,hi){
+  const show=lo<=t&&t<hi;g.setAttribute("visibility",show?"visible":"hidden");
+  if(show){const p=E(id),l=p.getTotalLength(),u=ease(cap((t-lo)/(hi-lo))),a=p.getPointAtLength(l*u);g.setAttribute("transform","translate("+a.x+" "+a.y+")");}
+ }
+ function paint(){
+  const end=t>=100,show=t>=22;
+  let g=txt(113,20,"目标序列 · 自注意力","att-heads-a")+txt(365,20,"当前词 T₂","att-query-label")+txt(640,20,"编码器 · 源记忆","att-heads-b");
+  for(let j=0;j<3;j++){
+   const y=61+j*55;
+   g+=rect(14,y-22,184,44,"att-average")+txt(106,y-3,"T"+(j+1)+(j===2?" · 未来":j===1?" · 当前":""),j===2?"att-caption":"att-heads-a")+
+      txt(106,y+13,vec(T[j]),mode===1&&j===2?"att-heads-a":"att-caption")+
+      rect(548,y-22,197,44,"att-average")+txt(646,y-3,"M"+(j+1),"att-heads-b")+
+      txt(646,y+13,vec(M[j]),mode===2&&j===2?"att-heads-a":"att-caption");
+  }
+  g+='<path class="att-wire" d="M198 61 C238 61 250 65 270 65 M198 116 C233 116 239 84 270 84"/>'+
+   '<path class="att-wire" stroke-dasharray="3 4" d="M198 171 C225 171 223 107 248 107"/>'+
+   '<path class="att-axis" d="M242 100L254 112M254 100L242 112"/>'+
+   '<path class="att-wire" d="M468 165 C523 165 500 61 548 61 M468 179 C524 179 509 116 548 116"/>'+
+   '<path id="att-dec-path-m" class="att-wire" d="M548 171 C510 171 501 190 450 190"/>'+
+   '<path id="att-dec-path-q" class="att-wire" d="M365 91V154"/>'+
+   rect(270,44,190,46,"att-average")+txt(365,62,"自注意力 + 残差","att-query-label")+txt(365,80,show?vec(r.S[1]):"未来权重 = 0","att-caption")+
+   rect(270,155,198,66,"att-result")+txt(369,174,"交叉注意力 + 残差","att-query-label")+
+   txt(369,195,end?vec(r.Y[1]):t>=54?"汇总三项源记忆":"等待当前词的 Q","att-out")+
+   txt(369,211,end?"原始 "+vec(base.Y[1]):"只追踪 M₃ 的向量","att-caption")+
+   txt(122,225,show?"目标权重 "+pct(r.weights[1]):"目标遮罩：T₃ 不可读","att-caption")+
+   txt(633,225,t>=54?"源权重 "+pct(r.cross.weights[1]):"源序列：三格均可读","att-caption");
+  if(g!==prev){ink.innerHTML=g;prev=g;}
+  move(qNode,"att-dec-path-q",24,54);move(mNode,"att-dec-path-m",66,99);
+  const label=end?(mode===1?"T₃ 变了，但 T₂ 两次注意力的输出都没变。":mode===2?"T₂ 的自注意力结果不变；交叉注意力读取了新的源记忆。":"基线：同一个 T₂ 先读目标前缀，再读源记忆。"):
+    t>=54?"绿色小卡携带 M₃ 的实际加权值；M₁、M₂ 的贡献也会参与相加。":
+    show?"T₂ 先累加目标前缀；所得状态经归一化后产生交叉注意力的 Q。":"目标序列的 T₃ 是未来，源序列的 M₃ 不是。";
+  if(label!==note.textContent)note.textContent=label;
+  seek.value=Math.round(t);seek.nextElementSibling.textContent=Math.round(t)+"%";seek.setAttribute("aria-valuetext",label);
+  svg.dataset.result=end?JSON.stringify(r.Y[1]):"";
+ }
+ function stop(){cancelAnimationFrame(raf);playing=false;if(activeTimeline===stop)activeTimeline=null;play.textContent=t>=100?"重播":"播放";}
+ function set(x){stop();t=cap(x,100);paint();}
+ function step(){set(beats.find(x=>x>t+.1)??0);}
+ function tick(now){if(!playing||!svg.isConnected||svg.closest("[hidden]")){stop();return;}if(!start)start=now;t=cap(from+(now-start)/41,100);paint();if(t>=100)stop();else raf=requestAnimationFrame(tick);}
+ seek.max=100;seek.oninput=()=>set(+seek.value);
+ E("att-dec-next").onclick=step;
+ play.onclick=()=>{if(playing){stop();return;}activeTimeline?.();if(reducedMotion.matches){step();return;}if(t>=100)t=0;from=t;start=0;playing=true;activeTimeline=stop;play.textContent="暂停";raf=requestAnimationFrame(tick);};
+ function choose(n){
+  mode=n;T=targets.map((v,j)=>mode===1&&j===2?change:v);M=mem.map((v,j)=>mode===2&&j===2?change:v);r=nnDecoderStages(T,M);
+  qNode.dataset.value=r.Q[1].join(",");mNode.dataset.value=r.term.join(",");
+  qNode.innerHTML=rect(-62,-13,124,26,"att-result")+txt(0,4,"Q "+vec(r.Q[1]),"att-heads-a");
+  mNode.innerHTML=rect(-61,-14,122,28,"att-result")+txt(0,-2,"M₃ 的贡献","att-heads-b")+txt(0,10,vec(r.term),"att-caption");
+  names.forEach((name,i)=>E("att-dec-"+name).setAttribute("aria-pressed",String(i===mode)));
+  E("att-dec-code").textContent='import torch\nfrom torch import nn\nt = lambda a: torch.tensor(a, dtype=torch.float64)\nT, M = [t(a)[None] for a in '+JSON.stringify([T,M])+']\nL = nn.TransformerDecoderLayer(3, 1, dim_feedforward=4, dropout=0, bias=False,\n    batch_first=True, norm_first=True, dtype=torch.float64)\nwith torch.no_grad():\n    I = torch.eye(3, dtype=torch.float64)\n    for a in (L.self_attn, L.multihead_attn):\n        a.in_proj_weight.copy_(I.repeat(3, 1))\n        a.out_proj.weight.copy_(I)\n    L.linear2.weight.zero_()\n    mask = torch.ones(3, 3, dtype=torch.bool).triu(1)\n    Y = L(T, M, tgt_mask=mask)\nprint(Y[0, 1].tolist())';
+ }
+ names.forEach((name,i)=>E("att-dec-"+name).onclick=()=>{choose(i);set(reducedMotion.matches?100:0);if(!reducedMotion.matches)play.click();});
+ choose(0);set(reducedMotion.matches?100:0);
+ if(reducedMotion.matches)nnAutoRegistered.add(play);
+ else nnVerticalAuto(E("att-dec-stage"),"att-dec-play","#att-dec-diagram");
+}
+
 function setupAttentionLesson(page){
  const root=E("overview");
  if(page==="matrix"){setupAttMatrix(root);return;}
@@ -30324,6 +30413,7 @@ function setupAttentionLesson(page){
  if(page==="position"){setupAttPosition(root);return;}
  if(page==="block"){setupAttBlock(root);return;}
  if(page==="cross"){setupAttCross(root);return;}
+ if(page==="decoder"){setupAttDecoder(root);return;}
  // Use the same Article cadence as the other chapters: one question, one
  // controlled change, then the conclusion. No scrolling determines time.
  if(page==="start"){
@@ -30495,7 +30585,7 @@ function route(){
     return;
   }
   const exampleTab=["examples","结构示例"];
-  const available=routeModel==="attention"?[["start","01 注意线索"],["pooling","02 注意力池化"],["scoring","03 打分函数"],["matrix","04 注意力矩阵"],["self","05 自注意力"],["causal","06 因果遮罩"],["heads","07 多头注意力"],["position","08 位置编码"],["block","09 Transformer 编码器块"],["cross","10 交叉注意力"]]:routeModel==="mlp"?[chapters[0],chapters[1],["xor","03 异或与非线性"],["coding","04 手写 PyTorch"]]:routeModel==="rnn"?[chapters[0],["lstm","02 LSTM 记忆门"],["pyramid","03 金字塔 RNN"],["length","04 变长序列"],["coding","05 手写 PyTorch"],exampleTab]:routeModel==="cnn"?[chapters[0],chapters[1],["padding","03 空间采样"],["stack","04 层叠与感受野"],["groups","05 通道分组"],["lenet","06 LeNet-5"],["inception","07 Inception"],["coding","08 手写 PyTorch"],exampleTab]:routeModel==="resnet"?[chapters[0],chapters[1],["merge","03 相加或拼接"],["bn","04 BN 训练与评估"],["coding","05 手写 PyTorch"],exampleTab]:[chapters[0],chapters[1],["growth","03 逐层保留通道"],["transition","04 过渡层"],["bottleneck","05 4k 瓶颈"],["coding","06 手写 PyTorch"],exampleTab];
+  const available=routeModel==="attention"?[["start","01 注意线索"],["pooling","02 注意力池化"],["scoring","03 打分函数"],["matrix","04 注意力矩阵"],["self","05 自注意力"],["causal","06 因果遮罩"],["heads","07 多头注意力"],["position","08 位置编码"],["block","09 Transformer 编码器块"],["cross","10 交叉注意力"],["decoder","11 解码器两条读路"]]:routeModel==="mlp"?[chapters[0],chapters[1],["xor","03 异或与非线性"],["coding","04 手写 PyTorch"]]:routeModel==="rnn"?[chapters[0],["lstm","02 LSTM 记忆门"],["pyramid","03 金字塔 RNN"],["length","04 变长序列"],["coding","05 手写 PyTorch"],exampleTab]:routeModel==="cnn"?[chapters[0],chapters[1],["padding","03 空间采样"],["stack","04 层叠与感受野"],["groups","05 通道分组"],["lenet","06 LeNet-5"],["inception","07 Inception"],["coding","08 手写 PyTorch"],exampleTab]:routeModel==="resnet"?[chapters[0],chapters[1],["merge","03 相加或拼接"],["bn","04 BN 训练与评估"],["coding","05 手写 PyTorch"],exampleTab]:[chapters[0],chapters[1],["growth","03 逐层保留通道"],["transition","04 过渡层"],["bottleneck","05 4k 瓶颈"],["coding","06 手写 PyTorch"],exampleTab];
   routePage=available.some(([v])=>v===requestedPage)?requestedPage:"start";
   E("lesson").dataset.layout=["start","coding","examples"].includes(routePage)?"reading":"lab";
   visited.add(routeModel+"/"+routePage);save("nnlab-visited",[...visited].join("|"));
@@ -30644,7 +30734,7 @@ function route(){
 }
 function installChapterSearch(){
   const sheet=E("nnlab-search"),button=E("search-open"),input=E("search-input"),list=E("search-list");
-  const extra={"attention/start":"volitional nonvolitional attention cues 意志性 非意志性 查询 键 值 Q K V","attention/pooling":"attention pooling 平均池化 加权池化 Nadaraya Watson kernel regression softmax","attention/heads":"multi head attention 多头注意力 分头 拼接 投影","attention/position":"位置编码 positional encoding token permutation 顺序 换位 置换等变","attention/cross":"cross attention 交叉注意力 编码器 解码器 encoder decoder memory 异源注意力", "attention/block":"Transformer Encoder Block 逐词 残差 pre-LN LayerNorm 前馈 FFN positionwise", "attention/causal":"causal mask attention 遮罩 因果 未来词", "attention/self":"self attention 自注意力 同源投影 QKV","attention/matrix":"多查询 注意力权重矩阵 attention matrix softmax QK", "attention/scoring":"scaled dot product 缩放点积 高斯 距离 评分 打分 QK", "mlp/xor":"异或 XOR ReLU 非线性 线性不可分","rnn/length":"变长 序列 补齐 掩码 padding pack_padded_sequence batch_sizes","mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward 优化器 SGD momentum 动量 缓冲","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","cnn/lab":"互相关 卷积核 共享 梯度 cnn convolution backward","cnn/padding":"padding same valid 填充 边界 补零 偶数核 张量尺寸 stride dilation 步幅 膨胀 空洞卷积", "cnn/stack":"感受野 层叠 stride pooling receptive field 尺寸 通道 maxpool 池化反向 argmax 梯度累加 分类头 全局平均池化 flatten logits","cnn/groups":"分组 通道 混合 groups depthwise 逐通道 点卷积 1x1", "cnn/lenet":"LeNet-5 1998 C3 C5 RBF 部分连接 早期卷积 分类","cnn/inception":"googlenet inception v1 bottleneck 3a 4a 4d concat 辅助头 降通道","cnn/coding":"cnn conv2d notebook 编辑器 torch pytorch 手写分类器","resnet/start":"捷径 残差 加法 shortcut","resnet/lab":"残差 恒等 投影 梯度 加法 projection shortcut SE squeeze excitation 通道门控","resnet/bn":"BatchNorm BN 归一化 训练评估 方差 running_var 运行均值 momentum train eval","resnet/coding":"手写 basicblock 残差 工作台 conv2d batchnorm2d","densenet/start":"concat 拼接 通道 growth","densenet/lab":"梯度 汇总 增长率 denseblock concat","densenet/growth":"feature reuse concat 通道保留 新增通道 增长 逐层","densenet/coding":"手写 denseblock concat 通道 pytorch 代码 工作台","densenet/bottleneck":"DenseNet-B 4k 1x1 瓶颈 卷积参数 乘加 增长率", "densenet/transition":"压缩 过渡层 降采样 average pooling avgpool transition 1×1 反向传播 权重共享 倒流 梯度","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度爆炸 梯度裁剪 clip_grad_norm","rnn/lstm":"lstm long short-term memory 记忆 遗忘门 输入门 输出门 细胞状态", "rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell","rnn/coding":"双向 RNN 手写 stackedbirnn 序列梯度 torch 工作台"};
+  const extra={"attention/start":"volitional nonvolitional attention cues 意志性 非意志性 查询 键 值 Q K V","attention/pooling":"attention pooling 平均池化 加权池化 Nadaraya Watson kernel regression softmax","attention/heads":"multi head attention 多头注意力 分头 拼接 投影","attention/position":"位置编码 positional encoding token permutation 顺序 换位 置换等变","attention/decoder":"Transformer decoder 解码器 因果 源记忆 掩码 masked self cross attention", "attention/cross":"cross attention 交叉注意力 编码器 解码器 encoder decoder memory 异源注意力", "attention/block":"Transformer Encoder Block 逐词 残差 pre-LN LayerNorm 前馈 FFN positionwise", "attention/causal":"causal mask attention 遮罩 因果 未来词", "attention/self":"self attention 自注意力 同源投影 QKV","attention/matrix":"多查询 注意力权重矩阵 attention matrix softmax QK", "attention/scoring":"scaled dot product 缩放点积 高斯 距离 评分 打分 QK", "mlp/xor":"异或 XOR ReLU 非线性 线性不可分","rnn/length":"变长 序列 补齐 掩码 padding pack_padded_sequence batch_sizes","mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward 优化器 SGD momentum 动量 缓冲","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","cnn/lab":"互相关 卷积核 共享 梯度 cnn convolution backward","cnn/padding":"padding same valid 填充 边界 补零 偶数核 张量尺寸 stride dilation 步幅 膨胀 空洞卷积", "cnn/stack":"感受野 层叠 stride pooling receptive field 尺寸 通道 maxpool 池化反向 argmax 梯度累加 分类头 全局平均池化 flatten logits","cnn/groups":"分组 通道 混合 groups depthwise 逐通道 点卷积 1x1", "cnn/lenet":"LeNet-5 1998 C3 C5 RBF 部分连接 早期卷积 分类","cnn/inception":"googlenet inception v1 bottleneck 3a 4a 4d concat 辅助头 降通道","cnn/coding":"cnn conv2d notebook 编辑器 torch pytorch 手写分类器","resnet/start":"捷径 残差 加法 shortcut","resnet/lab":"残差 恒等 投影 梯度 加法 projection shortcut SE squeeze excitation 通道门控","resnet/bn":"BatchNorm BN 归一化 训练评估 方差 running_var 运行均值 momentum train eval","resnet/coding":"手写 basicblock 残差 工作台 conv2d batchnorm2d","densenet/start":"concat 拼接 通道 growth","densenet/lab":"梯度 汇总 增长率 denseblock concat","densenet/growth":"feature reuse concat 通道保留 新增通道 增长 逐层","densenet/coding":"手写 denseblock concat 通道 pytorch 代码 工作台","densenet/bottleneck":"DenseNet-B 4k 1x1 瓶颈 卷积参数 乘加 增长率", "densenet/transition":"压缩 过渡层 降采样 average pooling avgpool transition 1×1 反向传播 权重共享 倒流 梯度","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度爆炸 梯度裁剪 clip_grad_norm","rnn/lstm":"lstm long short-term memory 记忆 遗忘门 输入门 输出门 细胞状态", "rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell","rnn/coding":"双向 RNN 手写 stackedbirnn 序列梯度 torch 工作台"};
   const index=tracks.flatMap(([model,,info,stops])=>stops.filter(([slug])=>slug).map(([slug,title])=>{
     const key=model+"/"+slug;
     return {path:"#"+key,name:names[model],title,terms:(title+" "+names[model]+" "+info+" "+(extra[key]??"")).toLowerCase()};
