@@ -176,6 +176,16 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .nn-layer-step{margin-top:18px;padding:16px 0 8px;border-top:1px solid var(--line);scroll-margin-top:70px}
 .nn-layer-step h3{margin:.36rem 0 .45rem}
 .nn-layer-step>a{display:inline-block;margin:.8rem 1rem .05rem 0;color:var(--accent);font-weight:680}
+#rnn-history-case{margin-block:12px;padding:14px 16px;background:var(--paper);border:1px solid var(--line);border-radius:5px}
+#rnn-history-case .rnn-history-control{display:flex;align-items:center;flex-wrap:wrap;gap:2px 12px;margin:10px 0}
+#rnn-history-case input{width:min(200px,80%);accent-color:var(--nn-cool)}
+#rnn-history-case .rnn-history-row{display:grid;grid-template-columns:6.8rem minmax(0,1fr) 1.8rem minmax(0,1fr);align-items:stretch;gap:7px;margin:7px 0}
+#rnn-history-case .rnn-history-row>span{align-self:center}
+#rnn-history-case .rnn-history-cell{min-width:0;padding:7px 10px;border:1px solid var(--line);background:var(--surface);border-radius:4px}
+#rnn-history-case .rnn-history-row[data-case="changed"] .rnn-history-cell{border-color:var(--nn-cool);background:var(--nn-cool-bg)}
+#rnn-history-case .rnn-history-cell small{display:block;color:var(--ink)}
+#rnn-history-case p{margin:5px 0}
+@media(max-width:530px){#rnn-history-case .rnn-history-row{grid-template-columns:minmax(0,1fr) 1.2rem minmax(0,1fr)}#rnn-history-case .rnn-history-row>span:first-child{grid-column:1/-1}}
 .nn-layer-core{margin-top:12px;scroll-margin-top:74px}
 .nn-layer-more{max-width:1040px;margin:12px auto 22px}
 .nn-layer-more>.mlp-lenses,.nn-layer-more nav{margin:10px 0}
@@ -29798,6 +29808,30 @@ function mountDenseTrainingRoute(){
    nnVerticalAuto(replay,"dense-epoch-play",".epoch-body");
  }
 }
+function nnRnnHistoryContrast(){
+ const card=document.createElement("div");card.id="rnn-history-case";
+ card.innerHTML=`<p>两条序列每次都从 h₀ = 0 开始，共用同一个单元：<code>hₜ = tanh(xₜ + 0.8hₜ₋₁)</code>。</p>
+ <div class="rnn-history-control"><label for="rnn-history-x">第二条的第一拍 x₁</label><input id="rnn-history-x" type="range" min="-1.5" max="1.5" value="1" step="0.25"><output for="rnn-history-x" id="rnn-history-choice"></output></div>
+ ${[["fixed","基准序列"],["changed","改过的序列"]].map(([key,label])=>`<div class="rnn-history-row" data-case="${key}">
+ <span>${label}</span><div class="rnn-history-cell"><small>第 1 拍 · 写出状态</small><code data-slot="first"></code></div>
+ <span aria-hidden="true">→</span><div class="rnn-history-cell"><small>第 2 拍 · 读入前一拍状态</small><code data-slot="second"></code></div></div>`).join("")}
+ <p id="rnn-history-result" aria-live="polite"></p>
+ <p class="epoch-note">只向右传状态，所以改第 2 拍也不能倒过来改变 h₁。<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.RNN.html">PyTorch RNN 公式</a></p>`;
+ const x=card.querySelector("input"),choice=card.querySelector("output"),rows=card.querySelectorAll(".rnn-history-row"),result=card.querySelector("#rnn-history-result");
+ const f=n=>n.toFixed(3);
+ function paint(){
+  const selected=Number(x.value);choice.value=String(selected);
+  const pair=[0,selected].map((v,i)=>{
+   const h1=Math.tanh(v),h2=Math.tanh(.5+.8*h1);
+   rows[i].querySelector('[data-slot="first"]').textContent="x₁ = "+v+" → h₁ = "+f(h1);
+   rows[i].querySelector('[data-slot="second"]').textContent="x₂ = 0.5，h₂ = "+f(h2);
+   return h2;
+  });
+  result.textContent=selected===0?"两条历史也相同，所以 h₂ 相同：都是 "+f(pair[0])+"。":
+   "第 2 拍的输入仍是 0.5，h₂ 却从 "+f(pair[0])+" 变成 "+f(pair[1])+"。差别经前一拍的 h₁ 传入。";
+ }
+ x.addEventListener("input",paint);paint();return card;
+}
 function mountBiRNNTrainingRoute(){
  const root=E("rnn-demo"),one=E("rnn-player"),five=E("rnn-epoch-panel");
  if(!one||!five||E("nn-birnn-main"))return;
@@ -29805,8 +29839,11 @@ function mountBiRNNTrainingRoute(){
  article.id="nn-birnn-main";article.className="nn-layer-article";
  const intro=document.createElement("header");
  intro.append(nnLabText("span","NNLAB / BIRNN / 训练主线","micro"),
-  nnLabText("h2","从右往左读输入，为什么还不算反向传播？"),
-  nnLabText("p","两条链都在做前向计算，一条读左边，一条读右边。同一个位置凑齐两个状态才拼接。算出损失之后，梯度才沿每条链反着走。"));
+  nnLabText("h2","从单向记忆到双向扫描"),
+  nnLabText("p","先看一个单元怎么把过去传给现在，再看双向结构。从右往左读输入，还不算反向传播：两条链都在做前向计算，一条读左边，一条读右边。同一个位置凑齐两个状态才拼接。算出损失之后，梯度才沿每条链反着走。"));
+ const history=nnLayerText("00","先看单向","这一拍输入没变，状态为什么变了？",
+  "固定第二拍，只改第一拍。如果单元每次只看当前输入，第二拍两次的结果就该一样。下面看循环状态多带来了什么。");
+ history.append(nnRnnHistoryContrast());
  const first=nnLayerText("01","拆一条序列","中间位置先凑齐，两头还得等",
   "跟着同一条三位置序列走一遍。加到两层时，上层两条链都读取下层同一位置拼成的一对；并没有多出三个时间位置。");
  const train=nnLayerText("02","连续五轮","每个时间位都算贡献，但只更新一遍共享权重",
@@ -29843,7 +29880,7 @@ function mountBiRNNTrainingRoute(){
  if(overview)extra.append(...[...overview.children].filter(n=>n!==root));
  for(const sec of [first,train])sec.setAttribute("data-nn-quiet-motion","");
  for(const panel of [one,five])panel.classList.add("nn-layer-core");
- article.append(intro,first,train,result);
+ article.append(intro,history,first,train,result);
  root.append(article,extra);
  const pin=nnExperimentLocation;
  if(pin?.entry.route==="rnn/start"&&pin.params.has("at"))article.setAttribute("data-nn-no-autoplay","");
