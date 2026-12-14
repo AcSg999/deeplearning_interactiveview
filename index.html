@@ -23644,6 +23644,53 @@ function setupMlpEpochs(){
   select("epochs");
 }
 
+function setupMlpKink(host){
+  const section=document.createElement("details");section.className="stack-code";section.id="mlp-kink";
+  section.innerHTML=
+    '<summary>梯度检查 · 中央差分跨过 ReLU 折点时会怎样？</summary>'+
+    '<section class="cnn-stack-sheet"><header class="stack-head"><div><span class="micro">MLP / GRADIENT CHECK</span><h3>在折点附近，数值斜率不一定等于反传值</h3></div></header>'+
+    '<p>只隔离一个隐藏单元的激活 h = max(0, z)，不改上面的网络参数。拖动 pre-activation z；两端取样点与割线会随 z 和步长 ε 一起变化。</p>'+
+    '<div class="res-mode controls"><label for="kink-z">z <output id="kink-z-value">0</output> <input id="kink-z" type="range" min="-1" max="1" step=".05" value="0"></label>'+
+    '<label for="kink-eps">ε <select id="kink-eps"><option value=".05">0.05</option><option value=".2" selected>0.20</option><option value=".5">0.50</option></select></label>'+
+    '<button type="button" id="kink-left">左侧</button><button type="button" id="kink-zero">折点</button><button type="button" id="kink-right">右侧</button></div>'+
+    '<svg id="kink-plot" viewBox="0 0 650 195" width="100%" role="img" aria-labelledby="kink-svg-title" style="display:block;max-height:230px">'+
+    '<title id="kink-svg-title">ReLU 曲线、两端取样点和中央割线</title><rect width="650" height="195" fill="#fcfcfb"/>'+
+    '<path d="M40 160H612M326 174V19" stroke="#d8d3c6" fill="none"/><path d="M46 160H326L606 31" stroke="#403a34" stroke-width="2.6" fill="none"/>'+
+    '<text x="606" y="177" fill="#5a514b" font-size="14">z</text><text x="332" y="24" fill="#5a514b" font-size="14">h</text>'+
+    '<line id="kink-secant" stroke="#a34c2d" stroke-width="2.8" stroke-dasharray="6 4"/>'+
+    '<circle id="kink-minus" r="5" fill="#a34c2d"/><circle id="kink-plus" r="5" fill="#a34c2d"/>'+
+    '<circle id="kink-center" r="5.6" fill="#285b51" stroke="#fcfcfb" stroke-width="1.1"/></svg>'+
+    '<div class="transition-panels"><div><h3>取样值 · h(z−ε), h(z), h(z+ε)</h3><div class="res-summary" id="kink-values"></div></div>'+
+    '<div><h3>差商与反传</h3><div class="res-summary" id="kink-slopes"></div></div>'+
+    '<div><h3>如何读</h3><p id="kink-callout" class="sim-note" aria-live="polite"></p></div></div>'+
+    '<p class="sim-note">虚线连接两端取样点；实色点是当前 z。PyTorch 在 z=0 返回 0，这是约定，不代表该点有双侧导数。<a href="https://docs.pytorch.org/docs/stable/notes/autograd.html#gradients-for-non-differentiable-functions">PyTorch：不可导点的梯度</a></p></section>';
+  host.append(section);
+  const sample=value=>Math.max(0,value),digits=value=>String(+value.toFixed(4));
+  const coord=(z,h)=>[326+z*(280/1.5),160-h*86];
+  const row=(name,v)=>'<div><b>'+name+'</b><code>'+digits(v)+'</code></div>';
+  const draw=()=>{
+    const z=+E("kink-z").value,e=+E("kink-eps").value;
+    const t=[z-e,z,z+e],h=t.map(sample);
+    const values=h.map((v,i)=>row(["左端","当前位置","右端"][i],v)).join("");
+    E("kink-values").innerHTML=values;
+    const d=[(h[1]-h[0])/e,(h[2]-h[1])/e,(h[2]-h[0])/(2*e),z>0?1:0];
+    E("kink-slopes").innerHTML=d.map((v,i)=>row(["左差商","右差商","中央差商","PyTorch 反传约定"][i],v)).join("");
+    E("kink-z-value").textContent=digits(z);
+    const cross=t[0]<0&&t[2]>0;
+    E("kink-callout").textContent=z===0?"左差商是 0、右差商是 1；中央差商为 0.5。把 ε 缩小也不会产生双侧导数。":cross?
+      "当前 z 可导，但区间跨过了 0：中央割线混入另一段斜率。缩小 ε，直到两端落在同一侧。":
+      "这次取样没有跨过折点，中央差商与当前点的反传值一致。";
+    const q=t.map((v,i)=>coord(v,h[i]));
+    for(const [i,name] of ["minus","center","plus"].entries()){
+      const node=E("kink-"+name);node.setAttribute("cx",q[i][0]);node.setAttribute("cy",q[i][1]);
+    }
+    const l=E("kink-secant");for(const [k,v] of [["x1",q[0][0]],["y1",q[0][1]],["x2",q[2][0]],["y2",q[2][1]]])l.setAttribute(k,v);
+  };
+  E("kink-z").oninput=draw;E("kink-eps").onchange=draw;
+  for(const [key,value] of [["left",-.1],["zero",0],["right",.1]])E("kink-"+key).onclick=()=>{E("kink-z").value=value;draw()};
+  draw();
+}
+
 function setupLab(){
   E("lab").innerHTML='<p class="lab-lead">把一轮训练拆成七拍。图里的节点、亮起的伪代码行和右侧的实数都对应同一步。</p>'+
     '<div class="lab"><section aria-label="可视化图解"><div class="sim-card sim-diagram"><div class="sim-heading"><div><span class="micro">图解 / MLP</span><h3>一条样本的计算路径</h3></div><span class="phase-tag" id="motion-phase">01 / 07</span></div>'+
@@ -23656,6 +23703,7 @@ function setupLab(){
     '<div class="sim-card sim-caption"><span class="micro">实验参数</span><div class="dials">'+
     dial("x1","x₁",-1,1,.05,.7)+dial("x2","x₂",-1,1,.05,-.2)+dial("target","目标 y",-1,1,.05,.8)+dial("lr","步长 η",.01,.6,.01,.12)+
     '</div></div></aside></div><p class="sim-note"><a href="#mlp/coding">去 PyTorch 写下同一个网络 →</a></p>';
+  setupMlpKink(E("lab"));
   mlpTimeline=connectTimeline({prefix:"mlp",playId:"play",prevId:"prev",nextId:"next",
     position:()=>step,end:()=>stages.length-1,render:i=>{step=i;paint()},interval:900,label:i=>stages[i]});
   E("reset").onclick=()=>{
