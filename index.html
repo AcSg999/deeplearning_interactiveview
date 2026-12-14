@@ -2422,6 +2422,14 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
  #cnn-stack .stack-note,#cnn-stack .stack-inspect p{margin-block:4px}
 }
 </style>
+<style id="nn-lenet-reading">
+#nn-lenet-main .nn-choice-map{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:16px}
+#nn-lenet-main [data-lenet-compare]{border:1px solid var(--line);border-left:3px solid var(--teal);background:var(--surface);padding:14px;border-radius:5px}
+#nn-lenet-main [data-lenet-compare="36"]{border-left-color:var(--violet)}
+#nn-lenet-main [data-lenet-compare] p{margin:8px 0;font-variant-numeric:tabular-nums}
+#nn-lenet-main #le2-detail>summary{display:none}
+@media(max-width:820px){#nn-lenet-main .nn-choice-map{grid-template-columns:1fr}}
+</style>
 <style id="nn-sequence-stage">
 /* Numeric traces use blue and purple for distinct channels, rust for deletion.
    No clock-driven CSS here: animation, pause, rewind all share one timestamp. */
@@ -18702,7 +18710,7 @@ function setupLeNet(){
     '<div class="lenet-strip" id="lenet-strip" aria-label="逐层选择"></div>'+
     '<figure class="lenet-morph" id="lenet-morph"><canvas id="lenet-morph-canvas" width="940" height="286" role="img" aria-label="上层真实特征图与下层输出；窗口移动后，贡献流向对应的输出格"></canvas><figcaption>方框标出输入窗口和输出格，橙色为负值。扫窗按行填图，挑选代表位置慢放。选行列可重播单格。权重为示例。</figcaption></figure>'+
     '<div id="lenet-head-toolbar" class="lenet-head-toolbar" hidden><label id="lenet-vector-controls">追踪 <select id="lenet-head-pick"></select></label><div id="lenet-spatial-controls" hidden><label>行 <select id="lenet-row" aria-label="输出单元所在行"></select></label> <label>列 <select id="lenet-column" aria-label="输出单元所在列"></select></label> <button type="button" id="lenet-pin">重播单格</button> <button type="button" id="lenet-scan-reset">继续扫窗</button></div><label class="timeline"><span>层内进度</span><input aria-label="层内进度" type="range" min="0" max="100" step="1" id="lenet-head-seek" value="100"><output id="lenet-head-status"></output></label></div><p class="micro" id="lenet-window-values" hidden></p>'+
-    '<div class="lenet-transport"><button id="lenet-prev">上一步</button><button class="primary" id="lenet-play">连续播放</button><button id="lenet-next">下一步</button>'+timelineMarkup("lenet")+'</div>'+
+    '<div class="lenet-transport controls"><button id="lenet-prev">上一步</button><button class="primary" id="lenet-play">连续播放</button><button id="lenet-next">下一步</button>'+timelineMarkup("lenet")+'</div>'+
     '<div class="lenet-reading"><div><span id="lenet-step" class="micro"></span><p id="lenet-summary"></p><p id="lenet-stats"></p></div>'+
     '<figure class="lenet-wires"><figcaption>第 <select id="lenet-output" aria-label="C3 输出通道">'+lenetC3.map((_,i)=>'<option value="'+i+'">'+(i+1)+'</option>').join("")+'</select> 个 C3 输出读取哪些 S2 通道？</figcaption>'+
     '<div id="lenet-channels"></div><small id="lenet-count"></small></figure></div>'+
@@ -18781,7 +18789,9 @@ function setupLeNet(){
       b.lastElementChild.textContent=!d.ready?"未接入":d.w?d.c+" × "+d.w+"²":String(d.c);
     });
     E("lenet-step").textContent="当前步骤 / "+f.name;
-    E("lenet-summary").textContent=f.text+(i===5&&f.w>1?" 此时输出 2×2；原 F6 只收 120 个值，因此演示停在 C5。":"");
+    const summary=i===0&&trace[0].w!==32?"对照输入是 36×36 灰度图；论文原版使用 32×32。":
+     i===1?"六个 5×5 核，各生成一张图。无填充、步幅 1，边长由 "+trace[0].w+" 变为 "+f.w+"。":f.text;
+    E("lenet-summary").textContent=summary+(i===5&&f.w>1?" 此时输出 2×2；原 F6 只收 120 个值，因此演示停在 C5。":"");
     E("lenet-stats").textContent=(f.rf?"在输入上的理论感受野 "+f.rf+" × "+f.rf:"向量长度 "+f.c)+(f.params?" · "+f.params.toLocaleString("en-US")+" 个可训练参数":"");
     drawMask();drawField();
     morph.show(i,trace[0].w,selected,changed||i===3);
@@ -29660,7 +29670,59 @@ function mountBiRNNTrainingRoute(){
   nnVerticalAuto(train,"rnn-epoch-play",".epoch-body");
  }
 }
+function mountLeNetReadingRoute(){
+ const root=E("cnn-lenet"),sheet=root.querySelector(".lenet-sheet"),training=E("le2-detail");
+ if(!sheet||!training||E("nn-lenet-main"))return;
+ const original=[...root.children];
+ const article=document.createElement("article");article.id="nn-lenet-main";article.className="nn-layer-article";
+ const intro=document.createElement("header");
+ intro.append(nnLabText("span","NNLAB / LENET-5 / 前向与训练","micro"),
+  nnLabText("h2","LeNet-5 怎么把二维图像变成一组分类分数？"),
+  nnLabText("p","卷积读局部、下采样收小网格。到 C5，同一个 5×5 核组在原版的 S4 网格上恰好只放得下一个窗口。每个输出通道剩一格，120 个值才能直接交给原版 F6。"));
+ const first=nnLayerText("01","跟着前向","先看格子变少，不是通道变少",
+  "用 32×32 输入自动播放一次。看窗口里选中的数怎样流入下一层的一格，再看哪些层改变高宽，哪些层改变通道数。");
+ const check=nnLayerText("02","改一个条件","同一套 C5 权重，为什么从一格变四格？",
+  "只把输入边长从 32 改成 36。两条路线都用 5×5、步幅 1、无填充的 C5；可放窗口的位置变多，不是多学了参数。");
+ const shapeDiff=document.createElement("div");shapeDiff.className="nn-choice-map";
+ shapeDiff.setAttribute("role","group");shapeDiff.setAttribute("aria-label","在同一个前向图中对比 C5 的尺寸");
+ const format=(q)=>q.c+" × "+q.w+" × "+q.w;
+ for(const width of [32,36]){
+   const row=lenetShape(width),s4=row[4],c5=row[5],windowCount=c5.w*c5.w;
+   const item=document.createElement("div");
+   item.dataset.lenetCompare=width;
+   item.append(nnLabText("strong",width+"×"+width+" 输入 · 每通道 "+windowCount+" 格"),
+    nnLabText("p","S4 "+format(s4)+" → C5 "+format(c5)+" · "+c5.params.toLocaleString("en-US")+" 个参数。"),
+    nnLabText("p",row[6].ready?"C5 输出 120 个值，可以按原版接 F6。":"C5 输出 480 个值，不能直接接原版的 120 维 F6。"));
+   const b=nnLabText("button","在上图查看 "+width+"×"+width+" 的 C5");
+   b.type="button";b.addEventListener("click",()=>{
+     root.nnLayerCancel?.();
+     const select=E("lenet-input");select.value=width;select.dispatchEvent(new Event("change"));
+     sheet.querySelector('[data-lenet-beat="5"]').click();
+     E("lenet-morph").scrollIntoView({block:"center",behavior:"instant"});
+     E("lenet-play").focus({preventScroll:true});
+   });item.append(b);shapeDiff.append(item);
+ }
+ check.append(shapeDiff);
+ const replay=nnLayerText("03","复跑训练","同一初值，冻结 C1 会改变哪一步？",
+  "下面是另一组算例：现代教学变体，固定样本和初值，比较全网更新与冻结 C1。每轮先 forward，再 backward，最后 SGD；冻结 C1 不等于后面的层也停止更新。");
+ training.open=true;replay.append(training);
+ const code=nnLabText("a","继续：GoogLeNet 为什么让同一张图走四条路 →");code.href="#cnn/inception";
+ replay.append(code);
+ for(const node of [sheet,training])node.classList.add("nn-layer-core");
+ for(const node of [first,replay])node.setAttribute("data-nn-quiet-motion","");
+ first.append(sheet);article.append(intro,first,check,replay);root.append(article);
+ const extra=nnLabFold("可选专题：S2、C3、C5 与原版输出","原有对照、代码和实验停点都保留。");
+ extra.classList.add("nn-layer-more");extra.append(...original.filter(n=>n!==sheet&&n!==training));root.append(extra);
+ const pin=nnExperimentLocation;
+ if(pin?.entry.route==="cnn/lenet"&&pin.params.has("at"))root.setAttribute("data-nn-no-autoplay","");
+ else{
+   root.removeAttribute("data-nn-no-autoplay");
+   root.nnLayerCancel?.();root.nnLayerCancel=nnVerticalAuto(first,"lenet-play","#lenet-morph-canvas");
+   nnVerticalAuto(replay,"le2-play","#le2-map");
+ }
+}
 function mountNNVerticalReading(key){
+ if(key==="cnn/lenet"){mountLeNetReadingRoute();return;}
  if(key==="rnn/start"){mountBiRNNTrainingRoute();return;}
  if(key==="densenet/lab"){mountDenseTrainingRoute();return;}
  if(key==="mlp/lab"){mountMLPTrainingRoute();return;}
