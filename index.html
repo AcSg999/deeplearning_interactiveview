@@ -2626,7 +2626,7 @@ body .top .wrap {max-width:1130px;width:calc(100% - 48px);gap:22px}
 .nn-res-article .nn-res-training :is(th,td) {padding:8px 15px}
 .nn-res-article .nn-res-training thead th {font-size:.84rem;color:var(--muted);font-weight:600}
 .nn-res-article .nn-res-training :is(th,td):not(:first-child) {text-align:right;font-variant-numeric:tabular-nums}
-.nn-res-article .nn-res-training tbody tr:first-child {color:var(--nn-cool);background:var(--nn-cool-bg);font-weight:600}
+.nn-res-article .nn-res-training tbody:not(#nn-res-target-rows) tr:first-child {color:var(--nn-cool);background:var(--nn-cool-bg);font-weight:600}
 #nn-res-main .nn-res-ref {color:var(--fine);font-size:.86rem;margin-bottom:.9rem}
 #nn-res-replay {margin:.7rem 0 1rem}
 #nn-res-replay > details {margin:0;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
@@ -2718,6 +2718,7 @@ body .top .wrap {max-width:1130px;width:calc(100% - 48px);gap:22px}
   :is(.nn-layer-step,.nn-res-chapter)>:is(h3,p),.nn-res-article .nn-res-training,
   .nn-layer-step>a:first-of-type {margin-left:var(--nn-gutter)}
   .nn-layer-step>p.nn-layer-core {margin-left:var(--nn-gutter);max-width:50em}
+  #nn-res-main .nn-res-target-control {margin-left:var(--nn-gutter)}
 }
 @media(min-width:900px) and (max-height:720px){
   #lesson[data-layout] {margin-top:9px}
@@ -29948,11 +29949,14 @@ function mountResnetPrinciple(root){
   <section class="nn-res-chapter" aria-labelledby="nn-res-forward">
     <span class="micro">01 / 前向 · 学什么</span>
     <h3 id="nn-res-forward">保留已有特征，只学要改的部分</h3>
-    <p>假设输入是 <b>1.0</b>，这一块希望输出 <b>1.2</b>。两种块的目标相同，交给可训练分支的任务不同。</p>
-    <div class="nn-res-pair">
-      <div class="nn-res-example"><span class="micro">普通块</span><strong>H(x) = 1.2</strong><p>分支负责整个输出。要原样传递，它得学成恒等映射。</p></div>
-      <div class="nn-res-example"><span class="micro">残差块</span><strong>x + F(x) = 1.0 + 0.2</strong><p>原值走捷径，分支只学差值。若 F(x) = 0，这一块就原样传递。</p></div>
-    </div>
+    <p>固定三个输入，切换目标映射。普通分支要给出整个 <code>H(x)</code>，残差分支只负责 <code>F(x) = H(x) − x</code>，恒等捷径始终把 <code>x</code> 送到加法处。</p>
+    <p class="att-tools controls nn-res-target-control"><label for="nn-res-target">目标映射
+      <select id="nn-res-target"><option value="identity">原样传递 · H(x) = x</option><option value="offset" selected>都加 0.2 · H(x) = x + 0.2</option><option value="negate">反号 · H(x) = −x</option></select>
+    </label></p>
+    <table class="nn-res-training" aria-label="同输入下两种分支各要学什么"><thead><tr><th scope="col">输入 x</th><th scope="col">普通分支 H(x)</th><th scope="col">残差分支 F(x)</th><th scope="col">相加 x + F(x)</th></tr></thead>
+      <tbody id="nn-res-target-rows"></tbody></table>
+    <p id="nn-res-target-note" role="status"></p>
+    <p class="nn-res-ref">表里是分支要达到的目标，不是训练结果；数值取在相加处，尚未经过可能接在后面的 ReLU。<a href="https://arxiv.org/abs/1512.03385">原论文 §3.1</a>。</p>
   </section>
   <section class="nn-res-chapter" id="nn-res-backward" aria-labelledby="nn-res-backward-title">
     <span class="micro">02 / 反向 · 梯度怎么走</span>
@@ -29973,6 +29977,22 @@ function mountResnetPrinciple(root){
   </section>`;
   const addon=nnLabFold("进阶专题","到这里已经知道为什么加捷径。想继续追投影、末端 ReLU、归一化或五轮算例，再展开。");
   addon.id="nn-res-addon";addon.append(...nodes);root.append(article,addon);
+  const target=E("nn-res-target");
+  function showTarget(){
+    const mode=target.value,same=mode==="identity",offset=mode==="offset";
+    const cases=[-1,1,3].map(x=>{
+      const h=same?x:offset?x+.2:-x,f=h-x;
+      return [x,h,f,x+f];
+    });
+    E("nn-res-target-rows").innerHTML=cases.map(([x,h,f,y])=>
+      '<tr><th scope="row">'+x.toFixed(1)+'</th><td data-value="'+h+'">'+h.toFixed(1)+'</td>'+
+      '<td data-value="'+f+'"><strong>'+f.toFixed(1)+'</strong></td><td data-value="'+y+'">'+y.toFixed(1)+'</td></tr>').join("");
+    E("nn-res-target-note").textContent=same?
+      "要原样传递：普通分支必须分别复现每个输入，残差分支对所有样本都输出 0 即可。":
+      offset?"目标是小幅修正时：三个输入的目标不同，但残差分支都只需要输出同一个 +0.2。":
+      "目标若是反号：F(x) = −2x，幅度反而大于 H(x)。残差是差值，不保证它总是小。";
+  }
+  target.addEventListener("change",showTarget);showTarget();
   E("nn-res-backward").append(demo);
   const replay=E("rv-detail");
   E("nn-res-replay").append(replay);
