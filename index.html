@@ -2450,6 +2450,8 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 #nn-inception-main .nn-in-evidence p {margin:6px 0}
 </style>
 <style id="nn-lenet-reading">
+#nn-lenet-main .lenet-play-window{scroll-margin-top:76px}
+@media(min-width:900px){#nn-lenet-main .lenet-step-foot{min-height:83px}}
 #nn-lenet-main .nn-choice-map{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:16px}
 #nn-lenet-main [data-lenet-compare]{border:1px solid var(--line);border-left:3px solid var(--teal);background:var(--surface);padding:14px;border-radius:5px}
 #nn-lenet-main [data-lenet-compare="36"]{border-left-color:var(--violet)}
@@ -18913,9 +18915,12 @@ function setupLeNet(){
     '<div><span class="micro">LeCun et al. / 1998</span><h2 id="lenet-title">从像素到类别</h2></div>'+
     '<label>输入边长 <select id="lenet-input"><option value="32">32 · 论文输入</option><option value="36">36 · 看 C5 滑动</option></select></label></header>'+
     '<div class="lenet-strip" id="lenet-strip" aria-label="逐层选择"></div>'+
-    '<figure class="lenet-morph" id="lenet-morph"><canvas id="lenet-morph-canvas" width="940" height="286" role="img" aria-label="上层真实特征图与下层输出；窗口移动后，贡献流向对应的输出格"></canvas><figcaption>方框标出输入窗口和输出格，橙色为负值。扫窗按行填图，挑选代表位置慢放。选行列可重播单格。权重为示例。</figcaption></figure>'+
-    '<div id="lenet-head-toolbar" class="lenet-head-toolbar" hidden><label id="lenet-vector-controls">追踪 <select id="lenet-head-pick"></select></label><div id="lenet-spatial-controls" hidden><label>行 <select id="lenet-row" aria-label="输出单元所在行"></select></label> <label>列 <select id="lenet-column" aria-label="输出单元所在列"></select></label> <button type="button" id="lenet-pin">重播单格</button> <button type="button" id="lenet-scan-reset">继续扫窗</button></div><label class="timeline"><span>层内进度</span><input aria-label="层内进度" type="range" min="0" max="100" step="1" id="lenet-head-seek" value="100"><output id="lenet-head-status"></output></label></div><p class="micro" id="lenet-window-values" hidden></p>'+
+    '<div class="lenet-play-window" id="lenet-play-window">'+
     '<div class="lenet-transport controls"><button id="lenet-prev">上一步</button><button class="primary" id="lenet-play">连续播放</button><button id="lenet-next">下一步</button>'+timelineMarkup("lenet")+'</div>'+
+    '<figure class="lenet-morph" id="lenet-morph"><canvas id="lenet-morph-canvas" width="940" height="286" role="img" aria-label="上层真实特征图与下层输出；窗口移动后，贡献流向对应的输出格"></canvas><figcaption>方框标出输入窗口和输出格，橙色为负值。扫窗按行填图，挑选代表位置慢放。选行列可重播单格。权重为示例。</figcaption></figure>'+
+    '<div class="lenet-step-foot">'+
+    '<div id="lenet-head-toolbar" class="lenet-head-toolbar" hidden><label id="lenet-vector-controls">追踪 <select id="lenet-head-pick"></select></label><div id="lenet-spatial-controls" hidden><label>行 <select id="lenet-row" aria-label="输出单元所在行"></select></label> <label>列 <select id="lenet-column" aria-label="输出单元所在列"></select></label> <button type="button" id="lenet-pin">重播单格</button> <button type="button" id="lenet-scan-reset">继续扫窗</button></div><label class="timeline"><span>层内进度</span><input aria-label="层内进度" type="range" min="0" max="100" step="1" id="lenet-head-seek" value="100"><output id="lenet-head-status"></output></label></div><p class="micro" id="lenet-window-values" hidden></p>'+
+    '</div></div>'+
     '<div class="lenet-reading"><div><span id="lenet-step" class="micro"></span><p id="lenet-summary"></p><p id="lenet-stats"></p></div>'+
     '<figure class="lenet-wires"><figcaption>第 <select id="lenet-output" aria-label="C3 输出通道">'+lenetC3.map((_,i)=>'<option value="'+i+'">'+(i+1)+'</option>').join("")+'</select> 个 C3 输出读取哪些 S2 通道？</figcaption>'+
     '<div id="lenet-channels"></div><small id="lenet-count"></small></figure></div>'+
@@ -19005,7 +19010,8 @@ function setupLeNet(){
     position:()=>at,end:()=>trace[6].ready?7:5,render:paint,label:i=>lenetOps[i].name,interval:3930,holdLast:true,onPause:morph.stop,onStart:()=>{
       if(!at&&!reducedMotion.matches)paint(1);
       morph.resume();
-      if(!globalThis.NNlabAutoStarting&&E("lenet-seek").getBoundingClientRect().bottom>innerHeight)framePlayback(host.firstElementChild);
+      const box=E("lenet-play-window").getBoundingClientRect();
+      if(!globalThis.NNlabAutoStarting&&(box.top<61||box.bottom>innerHeight-3))framePlayback(E("lenet-play-window"));
     }});
   strip.onclick=e=>{const b=e.target.closest("[data-lenet-beat]");if(b&&!b.disabled)timeline.seek(+b.dataset.lenetBeat)};
   E("lenet-output").onchange=e=>{
@@ -29605,7 +29611,7 @@ function nnReducedPlayback(play,seek){
  seek.addEventListener("input",()=>{if(!writing&&timer)stop()},true);
  return start;
 }
-function nnVerticalAuto(slot,id,selector){
+function nnVerticalAuto(slot,id,selector,fitSelector){
  const play=E(id), reduced=matchMedia("(prefers-reduced-motion: reduce)");
  if(!play||nnAutoRegistered.has(play))return;
  const pin=nnExperimentLocation;
@@ -29616,7 +29622,7 @@ function nnVerticalAuto(slot,id,selector){
    scope.querySelector("input[type=range][id$='-seek'],input[type=range][id$='-progress'],input[type=range][id='seek']");
  const reducedStart=seek?nnReducedPlayback(play,seek):null;
  nnAutoRegistered.add(play);
- const requested=selector&&slot.querySelector(selector);
+ const requested=selector&&slot.querySelector(selector),fit=fitSelector&&slot.querySelector(fitSelector);
  let diagram=requested&&requested!==slot?requested:null;
  if(!diagram||diagram.contains(play)){
    diagram=[...slot.querySelectorAll("svg,canvas,.rnn-board,.pad-flow,.diagram,.sim-diagram,.stack-map-stage,.stack-grid")]
@@ -29637,6 +29643,8 @@ function nnVerticalAuto(slot,id,selector){
    if(closed||play.disabled||play.closest("[hidden],details:not([open])"))return false;
    const a=diagram.getBoundingClientRect(),b=controls.getBoundingClientRect(),top=61,bottom=innerHeight-3;
    if(!a.height||!b.height||b.top<top||b.bottom>bottom)return false;
+   const f=fit?.getBoundingClientRect();
+   if(f&&(!f.height||f.top<top||f.bottom>bottom))return false;
    const whole=Math.min(a.top,b.top)>=top&&Math.max(a.bottom,b.bottom)<=bottom;
    if(whole)return true;
    // A small desktop window may only crop the experiment's outer heading
@@ -29656,7 +29664,7 @@ function nnVerticalAuto(slot,id,selector){
  }
  function queue(){if(!closed&&!raf)raf=requestAnimationFrame(check);}
  observer=new IntersectionObserver(queue,{threshold:[0,.25,.65,.87,.97,1]});
- observer.observe(diagram);if(controls!==diagram)observer.observe(controls);
+ observer.observe(diagram);if(controls!==diagram)observer.observe(controls);if(fit)observer.observe(fit);
  addEventListener("scroll",queue,{passive:true,capture:true});addEventListener("resize",queue,{passive:true});
  play.addEventListener("pointerdown",stop,{once:true});
  play.addEventListener("keydown",ev=>{if(ev.key==="Enter"||ev.key===" ")stop()});
@@ -29956,7 +29964,7 @@ function mountLeNetReadingRoute(){
      root.nnLayerCancel?.();
      const select=E("lenet-input");select.value=width;select.dispatchEvent(new Event("change"));
      sheet.querySelector('[data-lenet-beat="5"]').click();
-     E("lenet-morph").scrollIntoView({block:"center",behavior:"instant"});
+     E("lenet-play-window").scrollIntoView({block:"center",behavior:"instant"});
      E("lenet-play").focus({preventScroll:true});
    });item.append(b);shapeDiff.append(item);
  }
@@ -29975,7 +29983,7 @@ function mountLeNetReadingRoute(){
  if(pin?.entry.route==="cnn/lenet"&&pin.params.has("at"))root.setAttribute("data-nn-no-autoplay","");
  else{
    root.removeAttribute("data-nn-no-autoplay");
-   root.nnLayerCancel?.();root.nnLayerCancel=nnVerticalAuto(first,"lenet-play","#lenet-morph-canvas");
+   root.nnLayerCancel?.();root.nnLayerCancel=nnVerticalAuto(first,"lenet-play","#lenet-morph-canvas","#lenet-play-window");
    nnVerticalAuto(replay,"le2-play","#le2-map");
  }
 }
