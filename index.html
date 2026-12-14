@@ -186,6 +186,12 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .nn-layer-torch>section{border-top:1px solid var(--line);padding:13px 0 19px;margin-top:13px}
 .nn-layer-torch>section>h3{font-size:1.1rem}
 @media(max-width:620px){.nn-layer-torch-cards{grid-template-columns:1fr}}
+@media(min-width:900px) and (max-height:720px){
+  .nn-auto-slot .nn-layer-visual:is(svg){max-height:36vh}
+  .nn-auto-slot .nn-auto-controls{margin-block:5px}
+  #tr-motion-board{margin-bottom:0}
+  .nn-auto-slot .transition-panels{gap:8px}
+}
 /* The ResNet principle reads top-to-bottom; only the selected explanation moves. */
 .nn-res-article{max-width:970px;margin:0 auto}
 .nn-res-article section,.nn-res-article>header{scroll-margin-top:76px}
@@ -28005,7 +28011,7 @@ const nnVerticalSpecs={
  "densenet/start":["overview",".reader-card,.reader-note","DenseNet 为什么把旧特征并排保存？","每块只产出新的 k 个通道。原有各通道不相加，按原顺序拼到下一层输入。","框图里只找每块新增的通道数，以及哪些通道从更早的块绕过来。","分开保留不等于分开使用。下一层卷积仍可同时读取新旧通道。","densenet/growth"],
  "densenet/growth":["densenet-growth",".dr-modes,#dg-forward-view,#dg-reverse-view","旧通道没被覆盖，为什么还能影响新通道？","拼接只决定通道的存放位置；卷积决定计算时读取哪些通道。原值和它的影响可以同时存在。","给旧通道 A 一次扰动：看 A 仍在原来的位置，同时看后面的新通道改变。","反传时，一个旧通道被多次读取，对应的所有梯度贡献要加起来。","densenet/lab","dg-play","#dg-forward-view"],
  "densenet/lab":["densenet-lab","#dense-manual-panel,.lab-lead","为什么 Dense Block 越叠越宽？","一层把新通道追加到末尾，不替换旧通道。原来有 C 个通道、每层新增 k 个，L 层后就是 C+Lk。","在 2→3→4 的小例子里，固定追踪最初的一列和第二层新增的一列。","增长率 k 是每层新增量，不是最后总量。多梯度路线和五轮训练可以在进阶展开。","densenet/transition","dense-play","#dense-manual-panel"],
- "densenet/transition":["densenet-transition",".lab,.lab-lead","过渡层在哪里缩通道，又在哪里缩高宽？","先用 1×1 卷积在每个位置混合并减少通道，再用池化把相邻位置合并。两个操作解决不同维度。","只追踪一个输出格：先算各输入通道的乘加，再看四个空间位置如何平均。","1×1、步幅 1 不缩空间；2×2 平均池化、步幅 2 不改通道数。","densenet/bottleneck","tr-play",".lab"],
+ "densenet/transition":["densenet-transition",".lab,.lab-lead","过渡层在哪里缩通道，又在哪里缩高宽？","先用 1×1 卷积在每个位置混合并减少通道，再用池化把相邻位置合并。两个操作解决不同维度。","只追踪一个输出格：先算各输入通道的乘加，再看四个空间位置如何平均。","1×1、步幅 1 不缩空间；2×2 平均池化、步幅 2 不改通道数。","densenet/bottleneck","tr-play","#tr-motion-board"],
  "densenet/bottleneck":["densenet-bottleneck","#dbm-detail","为什么先用 1×1 再做 3×3？","1×1 只改变新特征这条支路的通道数，3×3 再读空间邻域；旧特征绕过这两步，最后原样拼接。","比较直接 3×3 与先过 4k 瓶颈的乘加量，再追同一旧通道。","输入通道很少时，额外的 1×1 不一定省计算，不要把瓶颈当万能提速。","densenet/coding","db-play","#dbm-board"],
  "rnn/start":["rnn-demo","#rnn-player","同一个时刻，为什么能同时利用左右上下文？","正向读前缀，反向读后缀。两边都是前向计算，同一时刻的两个状态都到齐才拼接。","固定中间位置，看两条链怎样送来状态。切成双层时，上层每个位置收到下层对应位置的拼接向量。","倒着扫数据不等于反向传播；损失算出来以后，才分别回传梯度。","rnn/lstm","rnn-play",".rnn-board"],
  "rnn/lstm":["lstm-chapter","#lstm-panel","LSTM 怎样做到记住了，但暂时不说出来？","遗忘门决定旧记忆留多少，输入门决定新内容写多少，输出门只决定当前读出多少。记忆 cₜ 和读出 hₜ 不是同一个量。","固定输入与权重，只在第 2 拍压低输出门。对照这一拍的 c₂ 和 h₂。","此刻改输出门直接改 h₂，不直接改 c₂。但 h₂ 可影响下一拍的门，后面不能一概说完全不变。","rnn/pyramid","lstm-play","#lstm-board"],
@@ -28021,47 +28027,108 @@ const nnWorkSteps={
 };
 
 
+
+const nnAutoRegistered=new WeakSet();
+function nnReducedPlayback(play,seek){
+ const min=()=>Number(seek.min||0), max=()=>Number(seek.max||100);
+ let timer=0,writing=false;
+ const renderLabel=()=>{play.textContent=timer?"暂停":+seek.value>=max()?"重播":+seek.value>min()?"继续播放":"播放";};
+ function stop(){clearTimeout(timer);timer=0;if(activeTimeline===stop)activeTimeline=null;renderLabel();}
+ const show=x=>{
+   writing=true;seek.value=x;seek.dispatchEvent(new Event("input",{bubbles:true}));writing=false;
+ };
+ const tick=()=>{
+   if(!play.isConnected||play.closest("[hidden],details:not([open])")){stop();return;}
+   const inc=Math.max(Number(seek.step)||1,Math.ceil((max()-min())/10));
+   show(Math.min(max(),+seek.value+inc));
+   if(+seek.value>=max())stop();
+   else{timer=setTimeout(tick,420);activeTimeline=stop;renderLabel();}
+ };
+ function start(){
+   activeTimeline?.();
+   if(+seek.value>=max())show(min());
+   timer=setTimeout(tick,220);activeTimeline=stop;renderLabel();
+ }
+ play.addEventListener("click",ev=>{
+   if(!matchMedia("(prefers-reduced-motion: reduce)").matches)return;
+   ev.preventDefault();ev.stopImmediatePropagation();
+   if(timer)stop();else start();
+ },true);
+ seek.addEventListener("input",()=>{if(!writing&&timer)stop()},true);
+ return start;
+}
 function nnVerticalAuto(slot,id,selector){
  const play=E(id), reduced=matchMedia("(prefers-reduced-motion: reduce)");
- if(!play||reduced.matches||nnExperimentLocation)return;
- // Match a single diagram and its controls, not the whole chapter or its notes.
+ if(!play||nnAutoRegistered.has(play))return;
+ const pin=nnExperimentLocation;
+ if(pin?.params.has("at")&&E(pin.entry.id)?.contains(play))return;
+ const controls=play.closest(".controls,.epoch-control,.pad-transport,.stack-transport,.tc-controls,.merge-controls,.lab-frame-controls,.seq-transport,.epoch-controls,.sim-controls")||play;
+ const scope=controls.closest("section,.lab,.seq-player,.ide")||slot;
+ const seek=controls.querySelector("input[type=range]")||
+   scope.querySelector("input[type=range][id$='-seek'],input[type=range][id$='-progress'],input[type=range][id='seek']");
+ const reducedStart=seek?nnReducedPlayback(play,seek):null;
+ nnAutoRegistered.add(play);
  const requested=selector&&slot.querySelector(selector);
  let diagram=requested&&requested!==slot?requested:null;
  if(!diagram||diagram.contains(play)){
-   diagram=[...slot.querySelectorAll("svg,canvas,.rnn-board,.pad-flow,.diagram,.sim-diagram")]
+   diagram=[...slot.querySelectorAll("svg,canvas,.rnn-board,.pad-flow,.diagram,.sim-diagram,.stack-map-stage,.stack-grid")]
      .filter(n=>{const box=n.getBoundingClientRect();return box.width>=200&&box.height>=75&&!n.closest("[hidden],details:not([open])");})
-     .sort((a,b)=>b.getBoundingClientRect().height-a.getBoundingClientRect().height)[0]??slot;
+     .sort((a,b)=>b.getBoundingClientRect().height-a.getBoundingClientRect().height)[0]??
+       (requested&&requested!==slot?requested:scope);
  }
  diagram.classList.add("nn-layer-visual");
- let raf=0,settle=0,closed=false,observer;
- const controls=play.closest(".controls,.epoch-control,.pad-transport,.stack-transport,.tc-controls,.merge-controls,.lab-frame-controls,.seq-transport")||play;
+ slot.classList.add("nn-auto-slot");
+ controls.classList.add("nn-auto-controls");
+ let raf=0,closed=false,observer;
  const stop=()=>{
-   closed=true;cancelAnimationFrame(raf);clearTimeout(settle);
-   observer?.disconnect();removeEventListener("scroll",queue);removeEventListener("resize",queue);
+   closed=true;cancelAnimationFrame(raf);observer?.disconnect();
+   removeEventListener("scroll",queue,true);removeEventListener("resize",queue);
  };
  function inFrame(){
    if(!play.isConnected||!slot.isConnected){stop();return false;}
-   if(closed||reduced.matches||play.closest("[hidden],details:not([open])"))return false;
-   const a=diagram.getBoundingClientRect(),b=controls.getBoundingClientRect();
-   return a.height>0&&b.height>0&&Math.min(a.top,b.top)>=62&&Math.max(a.bottom,b.bottom)<=innerHeight-4;
+   if(closed||play.disabled||play.closest("[hidden],details:not([open])"))return false;
+   const a=diagram.getBoundingClientRect(),b=controls.getBoundingClientRect(),top=61,bottom=innerHeight-3;
+   if(!a.height||!b.height||b.top<top||b.bottom>bottom)return false;
+   const whole=Math.min(a.top,b.top)>=top&&Math.max(a.bottom,b.bottom)<=bottom;
+   if(whole)return true;
+   // A small desktop window may only crop the experiment's outer heading
+   // or footnote; the actual graph/table and the transport must still be legible.
+   const inside=Math.max(0,Math.min(a.bottom,bottom)-Math.max(a.top,top));
+   const actualDiagram=diagram.matches("svg,canvas,.rnn-board,.pad-flow,.stack-map-stage,.stack-grid,.diagram,.sim-diagram");
+   return !actualDiagram&&inside/a.height>=.87&&a.height<=bottom-top+95;
  }
  function check(){
-   raf=0;if(!inFrame()){clearTimeout(settle);settle=0;return;}
-   if(!settle)settle=setTimeout(()=>{
-     settle=0;if(!inFrame())return;
-     stop();globalThis.NNlabAutoStarting=true;
-     try{play.click();}finally{globalThis.NNlabAutoStarting=false;}
-   },160);
+   raf=0;
+   if(!inFrame())return;
+   stop();
+   if(reduced.matches&&reducedStart){reducedStart();return;}
+   if(reduced.matches)return;
+   globalThis.NNlabAutoStarting=true;
+   try{play.click();}finally{globalThis.NNlabAutoStarting=false;}
  }
  function queue(){if(!closed&&!raf)raf=requestAnimationFrame(check);}
- observer=new IntersectionObserver(queue,{threshold:[0,.25,.65,.95,1]});
+ observer=new IntersectionObserver(queue,{threshold:[0,.25,.65,.87,.97,1]});
  observer.observe(diagram);if(controls!==diagram)observer.observe(controls);
- addEventListener("scroll",queue,{passive:true});addEventListener("resize",queue,{passive:true});
- for(const e of ["pointerdown","keydown","input","change"])
-   slot.addEventListener(e,stop,{once:true});
+ addEventListener("scroll",queue,{passive:true,capture:true});addEventListener("resize",queue,{passive:true});
+ play.addEventListener("pointerdown",stop,{once:true});
+ play.addEventListener("keydown",ev=>{if(ev.key==="Enter"||ev.key===" ")stop()});
+ if(seek){seek.addEventListener("pointerdown",stop,{once:true});seek.addEventListener("keydown",stop,{once:true});}
+ for(const b of controls.querySelectorAll("button:not(#"+CSS.escape(id)+")"))b.addEventListener("click",stop,{once:true});
  queue();
  return stop;
 }
+function nnAutoExtras(){
+ const roots=[...document.querySelectorAll("#lesson .page:not([hidden]),#torch-start:not([hidden])")];
+ for(const root of roots)for(const play of root.querySelectorAll("button[id$='-play']")){
+   if(nnAutoRegistered.has(play)||play.closest("[hidden],details:not([open])"))continue;
+   // Only a revealed supplementary player or a newly selected chapter lens.
+   const pane=play.closest("section.epoch-panel,section.sim-card,section.cnn-stack-sheet,section.merge-sheet,.seq-player,section.reader-card,details[open]");
+   if(!pane)continue;
+   nnVerticalAuto(pane,play.id,null);
+ }
+}
+document.addEventListener("toggle",()=>requestAnimationFrame(nnAutoExtras),true);
+
 function nnLayerText(n,phase,title,copy){
  const section=document.createElement("section");section.className="nn-layer-step";
  section.append(nnLabText("span",n+" / "+phase,"micro"),nnLabText("h3",title),nnLabText("p",copy));
@@ -28268,21 +28335,7 @@ function mountResnetPrinciple(root){
   E("res-lens-stack").hidden=true;
   root.residualView("stack");
   addon.addEventListener("toggle",()=>{if(!addon.open)root.residualView("stack");else if(E("res-lens-stack").getAttribute("aria-pressed")==="true")root.residualView("step");});
-  // Observe the entire compact player, not the chapter. Scrolling does not set
-  // time, and reaching a manually touched player cannot restart it.
-  const controls=[E("rx-play"),E("rx-next"),E("rx-seek"),E("rx-case"),E("rx-depth")],play=controls[0];
-  const reduce=matchMedia("(prefers-reduced-motion: reduce)");
-  root.resAutoplay?.disconnect();
-  const io=root.resAutoplay=new IntersectionObserver(([entry])=>{
-    if(!demo.isConnected){io.disconnect();return;}
-    if(!entry.isIntersecting||entry.intersectionRatio<.97)return;
-    io.disconnect();if(!reduce.matches&&!nnExperimentLocation)play.click();
-  },{threshold:[.97],rootMargin:"-64px 0px 0px 0px"});
-  if(!reduce.matches){
-    for(const c of controls)for(const ev of ["pointerdown","keydown","input"])
-      c.addEventListener(ev,()=>io.disconnect(),{once:true});
-    io.observe(demo);
-  }
+  root.resAutoplay?.();root.resAutoplay=nnVerticalAuto(demo,"rx-play","#rx-board");
 }
 function mountNNLabReadingRoute(key){
   const base=nnLabReadingRoutes[key],root=base&&E(base.root);
@@ -28543,7 +28596,7 @@ function watchNNLabLenses(){
       mountNNLabReadingRoute(lastRoute);
       mountNNLabStudyPath(routeModel,routePage);
       mountNNVerticalReading(lastRoute);
-      bindNNLabTools(nnExperiments.filter(q=>q.route===lastRoute));
+      bindNNLabTools(nnExperiments.filter(q=>q.route===lastRoute));requestAnimationFrame(nnAutoExtras);
     });
   });
 }
@@ -28562,7 +28615,7 @@ function route(){
     document.documentElement.style.setProperty("--accent","var(--torch-accent)");
     E("crumbs").innerHTML='<a href="#map">地图</a><span aria-hidden="true">›</span><b>PyTorch</b>';
     lastRoute="pytorch";
-    setupTorchStart();mountNNTorchReading();
+    setupTorchStart();mountNNTorchReading();requestAnimationFrame(nnAutoExtras);
     if(previous&&previous!==lastRoute)appearUi("lesson-content",E("torch-cards"));
     return;
   }
@@ -28717,6 +28770,7 @@ function route(){
   mountNNLabIndex(lastRoute);
   if(lastRoute==="cnn/inception"&&new URLSearchParams(location.hash.split("?")[1]||"").get("guide")==="handoff")openInceptionHandoff();
   if(nnExperimentLocation?.entry.route===lastRoute)openNNLab(nnExperimentLocation);
+  requestAnimationFrame(nnAutoExtras);
   if(previous&&previous!==lastRoute){
     const lessonMotionPanel=["overview","lab","cnn-lab","cnn-padding","cnn-stack","cnn-group","cnn-lenet","cnn-inception","resnet-lab","resnet-merge","resnet-bn","densenet-lab","densenet-growth","densenet-transition","densenet-bottleneck","coding"].map(E).find(panel=>!panel.hidden);
     appearUi("lesson-content",lessonMotionPanel);
