@@ -2604,6 +2604,13 @@ body .top .wrap {max-width:1130px;width:calc(100% - 48px);gap:22px}
 .nn-res-article .nn-res-training :is(th,td):not(:first-child) {text-align:right;font-variant-numeric:tabular-nums}
 .nn-res-article .nn-res-training tbody tr:first-child {color:var(--nn-cool);background:var(--nn-cool-bg);font-weight:600}
 #nn-res-main .nn-res-ref {color:var(--fine);font-size:.86rem;margin-bottom:.9rem}
+#nn-res-replay {margin:.7rem 0 1rem}
+#nn-res-replay > details {margin:0;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+#nn-res-replay > details > summary {padding:.7rem .9rem;color:var(--ink);cursor:pointer}
+#nn-res-replay #rv-player {margin:0;padding:.6rem .9rem .9rem}
+#nn-res-replay #rv-board {max-height:min(45vh,370px)}
+#nn-res-replay .epoch-note {font-size:.86rem}
+#nn-res-replay .epoch-control {gap:.55rem}
 #torch-start {margin-top:10px}
 #torch-cards.nn-layer-torch {margin-top:18px;counter-reset:nn-torch}
 #torch-cards.nn-layer-torch>section {counter-increment:nn-torch;padding:17px 0 16px;margin:0;border-color:var(--line)}
@@ -21168,10 +21175,10 @@ function setupResStackReal(){
    svg.innerHTML=s;
    E("rv-note").textContent=final?"五轮结束。此处只重新前向与反传来读数，不做第六次更新。":t<25?"特征从左往右走；开启捷径时，每块都实际计算 x + F(x)。":"反传从右往左。"+(k?"无捷径时只能沿卷积支路返回。":"捷径把上游梯度原样递回，再与卷积支路的梯度逐格相加。")+(t>=60?" 再用 SGD 更新第一层权重。":"");
  }
- const stop=()=>{if(raf)cancelAnimationFrame(raf);raf=0;pb.textContent="播放五轮"};
+ const stop=()=>{if(raf)cancelAnimationFrame(raf);raf=0;if(activeTimeline===stop)activeTimeline=null;pb.textContent=f===350?"重播五轮":f?"继续播放":"播放五轮"};
  function tick(now){if(!box.open||host.closest("[hidden]")){stop();return}paint(offset+(now-started)/56);if(f===350)stop();else raf=requestAnimationFrame(tick);}
- pb.onclick=()=>{if(raf){stop();return}if(rm.matches){paint(350);return}if(f===350)paint(0);offset=f;started=performance.now();pb.textContent="暂停";raf=requestAnimationFrame(tick);};
- seek.oninput=()=>{stop();paint(+seek.value)};lane.onchange=blk.onchange=()=>{stop();paint(f)};
+ pb.onclick=()=>{if(raf){stop();return}if(rm.matches){paint(350);return}if(f===350)paint(0);offset=f;started=performance.now();activeTimeline=stop;pb.textContent="暂停";raf=requestAnimationFrame(tick);};
+ seek.oninput=()=>{paint(+seek.value);stop()};lane.onchange=blk.onchange=()=>{stop();paint(f)};
  box.addEventListener("toggle",()=>{if(!box.open)stop()});paint(0);
 }
 function setupResEpochs(el){
@@ -21186,7 +21193,7 @@ function setupResEpochs(el){
     '<div class="epoch-readout"><p class="micro" id="res-epoch-counter"></p><strong id="res-epoch-action"></strong>'+
     '<div class="res-summary" id="res-epoch-paths"></div><p id="res-epoch-explain"></p></div></div>'+
     '<div class="epoch-control"><button id="res-epoch-prev">上一步</button><button id="res-epoch-play" class="primary">连续播放</button><button id="res-epoch-next">下一步</button><button id="res-epoch-reset">回到初始</button>'+timelineMarkup("res-epoch")+'</div>'+
-    '<p class="epoch-note">η = 0.15，不加动量。切换捷径会启动另一个不同输出宽度的算例，不用两边的损失判优劣。</p><details class="stack-code" id="rv-detail"><summary>真实五轮训练 · 六个卷积块有无捷径</summary><section id="rv-player" class="epoch-panel"></section></details></section>');
+    '<p class="epoch-note">η = 0.15，不加动量。切换捷径会启动另一个不同输出宽度的算例，不用两边的损失判优劣。</p><details class="stack-code" id="rv-detail"><summary>真实五轮训练 · 六个卷积块有无捷径</summary><section id="rv-player" class="epoch-panel" data-nn-quiet-motion></section></details></section>');
   let projected=false,at=0,trace=resEpochTrace(),timeline;
   const dec=n=>n.toFixed(5);
   const display=(label,v)=>'<div><b>'+label+'</b><code>'+v+'</code></div>';
@@ -28991,7 +28998,7 @@ const nnExperiments=[
  {key:"teacher-feedback",route:"rnn/start",root:"rnn-demo",id:"tf-detail",seek:"tf-seek",open:"rnn-lens-epochs",opts:{mode:"tf-mode",sample:"tf-sample"},kind:"五轮训练",title:"RNN 喂真值或自己预测",tags:"teacher forcing 自回归 GRU 解码 预测反馈"},
  {key:"repvgg-fuse",route:"resnet/merge",root:"resnet-merge",id:"rp-detail",seek:"rp-seek",opts:{stride:"rp-stride",input:"rp-in",output:"rp-out",site:"rp-site"},kind:"卷积实验",title:"RepVGG：三路卷积重参数化",tags:"RepVGG 结构重参数化 卷积合并 identity BN 部署 推理 1x1 3x3"},
  {key:"resnet-activation-order",route:"resnet/lab",root:"resnet-lab",id:"res-order-panel",seek:"ra-seek",open:"res-lens-order",focus:"#ra-title",opts:{input:"ra-input",axis:"ra-axis"},kind:"结构实验",title:"末端 ReLU 何时截断恒等捷径？",tags:"残差 预激活 梯度 ReLU 原始 ResNet 恒等 捷径"},
- {key:"resnet-stack-real",route:"resnet/lab",root:"resnet-lab",id:"rv-detail",seek:"rv-seek",open:"res-lens-epochs",opts:{lane:"rv-lane",block:"rv-block"},kind:"五轮训练",title:"真实卷积栈有无恒等捷径",tags:"resnet 反传 深层 梯度 六块 shortcut PyTorch"},
+ {key:"resnet-stack-real",route:"resnet/lab",root:"resnet-lab",id:"rv-detail",seek:"rv-seek",opts:{lane:"rv-lane",block:"rv-block"},kind:"五轮训练",title:"真实卷积栈有无恒等捷径",tags:"resnet 反传 深层 梯度 六块 shortcut PyTorch"},
  {key:"resnet-eca",route:"resnet/lab",root:"resnet-lab",id:"eca-detail",seek:"eca-seek",open:"res-lens-se",opts:{k:"eca-k",delta:"eca-delta"},kind:"机制演示",title:"ECA 通道位置与局部窗",tags:"ECA Conv1d 通道注意力 换位 门控 局部 梯度"},
  {key:"resnet-fixup",route:"resnet/lab",root:"resnet-lab",id:"fx-detail",seek:"fx-seek",open:"res-lens-norm",opts:{depth:"fx-depth"},kind:"五轮训练",title:"Fixup 残差缩放与梯度按层打开",tags:"Fixup ResNet 零初始化 非归一化 学习率 梯度 深度 缩放"},
  {key:"resnet-zero-gamma",route:"resnet/lab",root:"resnet-lab",id:"zg-detail",seek:"zg-seek",open:"res-lens-norm",opts:{init:"zg-init",target:"zg-target"},kind:"五轮训练",title:"零 γ 残差支路怎样启动",tags:"resnet zero gamma 缩放 零初始化 残差 恒等"},
@@ -29423,7 +29430,7 @@ function nnVerticalAuto(slot,id,selector){
    raf=0;
    if(!inFrame())return;
    stop();
-   if(reduced.matches&&reducedStart){reducedStart();return;}
+   if(reduced.matches&&reducedStart&&!slot.hasAttribute("data-nn-quiet-motion")){reducedStart();return;}
    if(reduced.matches)return;
    globalThis.NNlabAutoStarting=true;
    try{play.click();}finally{globalThis.NNlabAutoStarting=false;}
@@ -29649,11 +29656,19 @@ function mountResnetPrinciple(root){
      <tr><th scope="row">无捷径</th><td>${losses[1][0]}</td><td>${losses[1][1]}</td></tr>
     </tbody></table>
     <p class="nn-res-ref">半均方误差，来自云端 PyTorch 复算。相同权重不等于相同初始输出：加入 x 正是这次改变。这个例子不保证捷径永不衰减，也不代表所有任务的精度都会更高。</p>
-    <p><a href="#resnet/lab/resnet-stack-real?at=0">展开五轮过程与 PyTorch 代码</a>　<a href="#resnet/coding">去手写残差块 →</a></p>
+    <div id="nn-res-replay"></div>
+    <p><a href="#resnet/coding">去手写残差块 →</a></p>
   </section>`;
   const addon=nnLabFold("进阶专题","到这里已经知道为什么加捷径。想继续追投影、末端 ReLU、归一化或五轮算例，再展开。");
   addon.id="nn-res-addon";addon.append(...nodes);root.append(article,addon);
   E("nn-res-backward").append(demo);
+  const replay=E("rv-detail");
+  E("nn-res-replay").append(replay);
+  replay.firstElementChild.textContent="展开五轮训练回放与 PyTorch 代码";
+  replay.addEventListener("toggle",()=>{
+    if(!replay.open)return;
+    nnVerticalAuto(E("rv-player"),"rv-play","#rv-board");
+  });
   E("res-lens-stack").hidden=true;
   root.residualView("stack");
   addon.addEventListener("toggle",()=>{if(!addon.open)root.residualView("stack");else if(E("res-lens-stack").getAttribute("aria-pressed")==="true")root.residualView("step");});
