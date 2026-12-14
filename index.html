@@ -1493,7 +1493,9 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 #lstm-reading h3{margin:4px 0}
 #lstm-panel[data-lstm-back] .future-row{grid-template-columns:minmax(114px,1.12fr) repeat(4,minmax(0,1fr))}
 #lstm-panel .future-row b,#lstm-panel .future-row span{padding-top:5px;padding-bottom:5px}
-#lstm-panel .rs-flow{margin:7px 0 9px}
+#lstm-play-window{scroll-margin-top:76px}
+#lstm-play-window .epoch-control{margin:4px 0 8px}
+#lstm-panel .rs-flow{margin:7px 0 9px;min-height:2.5em}
 .lstm-switch{align-items:center;gap:6px;margin:5px 0 8px}
 .lstm-switch .future-freeze{margin:0 0 0 4px}
 .lstm-flow:not([data-back]){display:block}
@@ -5731,9 +5733,11 @@ function makeLstmEvidence(){
 function setupLstmMemory(host){
   host.innerHTML='<div class="epoch-title"><div><span class="micro">LSTM / CELL STATE</span><h3>记忆与读出是两回事</h3></div><span class="phase-tag" id="lstm-beat"></span></div>'+
     '<div class="controls res-mode lstm-switch" role="group" aria-label="LSTM 计算方向"><button id="lstm-forward" aria-pressed="true">前向 · 记忆与读出</button><button id="lstm-back" aria-pressed="false">反向 · 梯度两路</button><label class="future-freeze"><input type="checkbox" id="lstm-intervene"> 只在 t = 2 压低输出门（logit − 3）</label></div>'+
+    '<div id="lstm-play-window">'+
+    '<div class="epoch-control"><button id="lstm-prev">上一步</button><button class="primary" id="lstm-play">播放</button><button id="lstm-next">下一步</button>'+
+    '<button type="button" id="lstm-focus-read">停在第 2 拍读出</button>'+timelineMarkup("lstm")+'</div>'+
     '<div class="lstm-flow" id="lstm-flow"></div><div id="lstm-grid" aria-label="逐时间步的记忆和隐藏状态"></div>'+
-    '<p class="rs-flow" id="lstm-note" aria-live="polite"></p>'+
-    '<div class="epoch-control"><button id="lstm-prev">上一步</button><button class="primary" id="lstm-play">播放</button><button id="lstm-next">下一步</button>'+timelineMarkup("lstm")+'</div>'+
+    '<p class="rs-flow" id="lstm-note" aria-live="polite"></p></div>'+
     '<p class="epoch-note">示意 1 维 LSTMCell，参数固定，不是训练。参考 <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.LSTMCell.html">PyTorch LSTMCell</a>。</p>';
   let at=0,reverse=false;
   const words=["算门","更新记忆","读出隐藏状态"],fmt=n=>n.toFixed(3).replace("-","−");
@@ -5929,7 +5933,10 @@ function setupLstmMemory(host){
       "目标只取最后的 h₃，所以先从 h₃ 注入 1，c₃ 暂为 0；开始反传后，h₃ 会把一份梯度送到同一步的 c₃。参数不更新。";
   }
   const t=connectTimeline({prefix:"lstm",playId:"lstm-play",prevId:"lstm-prev",nextId:"lstm-next",
-    position:()=>at,end:()=>reverse?3:8,render:paint,advance:i=>paint(i,true),interval:850,holdLast:true,resumable:true,onStart:()=>framePlayback(host),
+    position:()=>at,end:()=>reverse?3:8,render:paint,advance:i=>paint(i,true),interval:850,holdLast:true,resumable:true,onStart:()=>{
+      const stage=E("lstm-play-window"),b=stage.getBoundingClientRect();
+      if(b.top<61||b.bottom>innerHeight-3)framePlayback(stage);
+    },
     onPause:()=>host.querySelectorAll(".packet").forEach(p=>p.getAnimations().forEach(a=>a.pause())),
     onResume:()=>host.querySelectorAll(".packet").forEach(p=>p.getAnimations().forEach(a=>a.play())),
     label:j=>reverse?(j?"反向穿过 t = "+(4-j):"从 h₃ 注入梯度"):"t = "+(Math.floor(j/3)+1)+"，"+words[j%3]});
@@ -5942,6 +5949,14 @@ function setupLstmMemory(host){
     t.seek(0);
   }
   E("lstm-forward").onclick=()=>direction(false);E("lstm-back").onclick=()=>direction(true);
+  E("lstm-focus-read").onclick=()=>{
+    pauseReduced();
+    if(reverse)direction(false);
+    t.seek(5);
+    const stage=E("lstm-play-window"),b=stage.getBoundingClientRect();
+    if(b.top<61||b.bottom>innerHeight-3)framePlayback(stage);
+    E("lstm-focus-read").focus({preventScroll:true});
+  };
   E("lstm-intervene").onchange=()=>{pauseReduced();t.seek(at)};
   paint(0);
 }
@@ -29593,7 +29608,7 @@ const nnVerticalSpecs={
  "densenet/transition":["densenet-transition",".lab,.lab-lead,.mlp-lenses","过渡层在哪里缩通道，又在哪里缩高宽？","先用 1×1 卷积在每个位置混合并减少通道，再用池化把相邻位置合并。两个操作解决不同维度。","只追踪一个输出格：先算各输入通道的乘加，再看四个空间位置如何平均。","1×1、步幅 1 不缩空间；2×2 平均池化、步幅 2 不改通道数。","densenet/bottleneck","tr-play","#tr-motion-board"],
  "densenet/bottleneck":["densenet-bottleneck","#dbm-detail","为什么先用 1×1 再做 3×3？","1×1 只改变新特征这条支路的通道数，3×3 再读空间邻域；旧特征绕过这两步，最后原样拼接。","比较直接 3×3 与先过 4k 瓶颈的乘加量，再追同一旧通道。","输入通道很少时，额外的 1×1 不一定省计算，不要把瓶颈当万能提速。","densenet/coding","db-play","#dbm-board"],
  "rnn/start":["rnn-demo","#rnn-player","同一个时刻，为什么能同时利用左右上下文？","正向读前缀，反向读后缀。两边都是前向计算，同一时刻的两个状态都到齐才拼接。","固定中间位置，看两条链怎样送来状态。切成双层时，上层每个位置收到下层对应位置的拼接向量。","倒着扫数据不等于反向传播；损失算出来以后，才分别回传梯度。","rnn/lstm","rnn-play",".rnn-board"],
- "rnn/lstm":["lstm-chapter","#lstm-panel","LSTM 怎样做到记住了，但暂时不说出来？","遗忘门决定旧记忆留多少，输入门决定新内容写多少，输出门只决定当前读出多少。记忆 cₜ 和读出 hₜ 不是同一个量。","固定输入与权重，只在第 2 拍压低输出门。对照这一拍的 c₂ 和 h₂。","此刻改输出门直接改 h₂，不直接改 c₂。但 h₂ 可影响下一拍的门，后面不能一概说完全不变。","rnn/pyramid","lstm-play","#lstm-board"],
+ "rnn/lstm":["lstm-chapter","#lstm-panel","LSTM 怎样做到记住了，但暂时不说出来？","遗忘门决定旧记忆留多少，输入门决定新内容写多少，输出门只决定当前读出多少。记忆 cₜ 和读出 hₜ 不是同一个量。","点「停在第 2 拍读出」，再勾选「只在 t = 2 压低输出门」。固定输入和权重，对照同一拍的 c₂ 和 h₂。","此刻改输出门直接改 h₂，不直接改 c₂。但 h₂ 可影响下一拍的门，后面不能一概说完全不变。","rnn/pyramid","lstm-play","#lstm-flow"],
  "rnn/pyramid":["rnn-pyramid","#pyr-flow","时间步变少了，原来的两帧去哪了？","把相邻状态按特征拼成一个新位置，序列变短；配对这一步没有直接丢其中一帧。","追 c₄ 从 8 个位置到 4 个，再到 2 个；分清扰动是被搬到新位置，还是后来被递推扩散。","拼接负责整理位置；双向递推才在新序列上建立跨位置联系。","rnn/length","pf-play","#pf-stage"],
  "rnn/length":["rnn-length","#packed-morph-stage","补齐只是放几个 0，为什么还会改变真实状态？","普通反向扫描会先经过右侧的 PAD。即便 PAD 值为 0，递推还有旧状态和偏置，不能把这一步当作没发生。","保持真实输入不变，只改 PAD；比较直接补齐和按实际长度打包的反向状态。","掩掉 PAD 的损失，不能阻止 PAD 改变状态；打包或显式按长度跳过更新才可以。","rnn/coding","packed-play","#packed-morph-art"]
 };
@@ -29715,7 +29730,7 @@ function nnLayerText(n,phase,title,copy){
  section.append(nnLabText("span",n+" / "+phase,"micro"),nnLabText("h3",title),nnLabText("p",copy));
  return section;
 }
-function nnLayerLayout(root,sp,{extra=null,nextLabel="下一章 →",mode="graph"}={}){
+function nnLayerLayout(root,sp,{extra=null,nextLabel="下一章 →",mode="graph",fit=null,quietMotion=false}={}){
  if(!root||root.querySelector(":scope > .nn-layer-article"))return;
  const [rootId,selectors,question,why,tryIt,result,next,play,diagram]=sp;
  const original=[...root.children];
@@ -29738,14 +29753,15 @@ function nnLayerLayout(root,sp,{extra=null,nextLabel="下一章 →",mode="graph
  root.append(article);if(extras.length)root.append(supporting);
  const headline=stage.querySelector("h3");headline.tabIndex=-1;
  for(const node of core)node.classList.add("nn-layer-core");
- root.nnLayerCancel?.();root.nnLayerCancel=nnVerticalAuto(stage,play,diagram);
+ if(quietMotion)stage.setAttribute("data-nn-quiet-motion","");
+ root.nnLayerCancel?.();root.nnLayerCancel=nnVerticalAuto(stage,play,diagram,fit);
  const link=nnExperimentLocation?.entry;
  if(link?.root===root.id){nnLabReveal(E(link.open));nnLabReveal(E(link.id));}
 }
 function extraLstmEquation(root){
  const strip=nnLabText("p","cₜ = fₜ × cₜ₋₁ + iₜ × gₜ；hₜ = oₜ × tanh(cₜ)","epoch-note");
  const body=root.querySelector("#lstm-panel");
- body.insertBefore(strip,body.querySelector("#lstm-flow"));
+ body.querySelector("#lstm-flow").before(strip);
 }
 function mountMLPTrainingRoute(){
  const root=E("lab");if(E("nn-mlp-main"))return;
@@ -30090,7 +30106,11 @@ function mountNNVerticalReading(key){
  if(key==="rnn/lstm"){
    if(E("lp-detail")?.parentElement!==root)root.append(E("lp-detail"));
    extraLstmEquation(root);
-   nnLayerLayout(root,sp,{extra:makeLstmEvidence()});return;
+   nnLayerLayout(root,sp,{extra:makeLstmEvidence(),fit:"#lstm-play-window",quietMotion:true});
+   for(const id of ["lstm-forward","lstm-back","lstm-intervene"]){
+     const control=E(id);control.addEventListener(control.type==="checkbox"?"change":"click",()=>root.nnLayerCancel?.(),{once:true});
+   }
+   return;
  }
  nnLayerLayout(root,sp);
 }
