@@ -7060,8 +7060,8 @@ function setupWeightTying(){
 function setupRecurrentEpochs(el){
   const manual=E("rnn-player");
   manual.insertAdjacentHTML("beforebegin",'<div class="mlp-lenses" role="group" aria-label="循环实验模式">'+
-    '<button id="rnn-lens-step" aria-pressed="true">拆解一步 · 双向时间图</button><button id="rnn-lens-epochs" aria-pressed="false">连续训练 · 5 个 epoch</button><button id="rnn-lens-future" aria-pressed="false">对照 · 未来输入</button><button id="rnn-lens-lstm" aria-pressed="false">LSTM · 记忆与读出</button><button id="rnn-lens-clip" aria-pressed="false">梯度放大与裁剪</button><button id="rnn-lens-truncate" aria-pressed="false">分段反传 · detach</button><button id="rnn-lens-endpoints" aria-pressed="false">读出 · 双向终态</button><button id="rnn-lens-gru" aria-pressed="false">GRU · 两路记忆</button><button id="rnn-lens-embedding" aria-pressed="false">Embedding · 重复编号</button><button id="rnn-lens-gorder" aria-pressed="false">GRU · 门放在哪</button><button id="rnn-lens-causal" aria-pressed="false">因果卷积 · 未来泄漏</button><button id="rnn-lens-mask" aria-pressed="false">掩码 · 损失 vs 状态</button></div>'+
-    '<section id="rnn-epoch-panel" class="sim-card epoch-panel" hidden aria-label="双向 RNN 五轮训练">'+
+    '<button id="rnn-lens-future" aria-pressed="false">对照 · 未来输入</button><button id="rnn-lens-lstm" aria-pressed="false">LSTM · 记忆与读出</button><button id="rnn-lens-clip" aria-pressed="false">梯度放大与裁剪</button><button id="rnn-lens-truncate" aria-pressed="false">分段反传 · detach</button><button id="rnn-lens-endpoints" aria-pressed="false">读出 · 双向终态</button><button id="rnn-lens-gru" aria-pressed="false">GRU · 两路记忆</button><button id="rnn-lens-embedding" aria-pressed="false">Embedding · 重复编号</button><button id="rnn-lens-gorder" aria-pressed="false">GRU · 门放在哪</button><button id="rnn-lens-causal" aria-pressed="false">因果卷积 · 未来泄漏</button><button id="rnn-lens-mask" aria-pressed="false">掩码 · 损失 vs 状态</button></div>'+
+    '<section id="rnn-epoch-panel" class="sim-card epoch-panel" aria-label="双向 RNN 五轮训练">'+
     '<div class="epoch-title"><div><span class="micro">训练实验 / BiRNN</span><h3>同一个 w，汇总三个时间位的梯度</h3></div><span class="phase-tag" id="rnn-epoch-badge"></span></div>'+
     '<div class="controls res-mode" role="group" aria-label="循环网络层数"><button id="rnn-epoch-one" aria-pressed="true">单层双向</button><button id="rnn-epoch-two" aria-pressed="false">双层双向</button></div>'+
     '<p class="epoch-intro">每轮依次训练两条序列 A、B。每条三位置，两端状态归零；只保留权重给下一条。每条做一次 SGD，轮末评估，不更新。</p>'+
@@ -7135,19 +7135,17 @@ function setupRecurrentEpochs(el){
       const f=trace[i];return i?"第 "+f.epoch+" 轮，"+(f.phase==="eval"?"轮末评估":f.q.id+" "+{forward:"前向",gradient:"反传",step:"更新"}[f.phase]):"训练前";
     },onStart:()=>framePlayback(E("rnn-epoch-panel"))});
   function view(mode){
-    activeTimeline?.();manual.hidden=mode!=="step";
-    E("rnn-epoch-panel").hidden=mode!=="epochs";E("rnn-future-panel").hidden=mode!=="future";
-    E("rnn-film").hidden=manual.hidden;el.querySelector(".rnn-details").hidden=manual.hidden;
+    activeTimeline?.();
+    E("rnn-future-panel").hidden=mode!=="future";
     E("lstm-panel").hidden=mode!=="lstm";E("rnn-clip-panel").hidden=mode!=="clip";E("rnn-tb-panel").hidden=mode!=="truncate";
     E("rnn-endpoints-panel").hidden=mode!=="endpoints";E("gru-panel").hidden=mode!=="gru";E("gru-order-panel").hidden=mode!=="gorder";E("rnn-embedding-panel").hidden=mode!=="embedding";E("rnn-causal-panel").hidden=mode!=="causal";E("rnn-mask-panel").hidden=mode!=="mask";
-    for(const key of ["step","epochs","future","lstm","clip","truncate","endpoints","gru","embedding","causal","gorder","mask"])E("rnn-lens-"+key).setAttribute("aria-pressed",String(key===mode));
+    for(const key of ["future","lstm","clip","truncate","endpoints","gru","embedding","causal","gorder","mask"])E("rnn-lens-"+key).setAttribute("aria-pressed",String(key===mode));
   }
   function changeDepth(value){
     depth=value;trace=rnnEpochTrace(depth);
     E("rnn-epoch-one").setAttribute("aria-pressed",String(depth===1));E("rnn-epoch-two").setAttribute("aria-pressed",String(depth===2));
     timeline.seek(0);
   }
-  E("rnn-lens-step").onclick=()=>view("step");E("rnn-lens-epochs").onclick=()=>view("epochs");
   E("rnn-lens-future").onclick=()=>view("future");E("rnn-lens-lstm").onclick=()=>view("lstm");E("rnn-lens-clip").onclick=()=>view("clip");E("rnn-lens-truncate").onclick=()=>view("truncate");
   E("rnn-lens-endpoints").onclick=()=>view("endpoints");E("rnn-lens-gru").onclick=()=>view("gru");E("rnn-lens-gorder").onclick=()=>view("gorder");E("rnn-lens-embedding").onclick=()=>view("embedding");E("rnn-lens-causal").onclick=()=>view("causal");E("rnn-lens-mask").onclick=()=>view("mask");
   E("rnn-epoch-one").onclick=()=>changeDepth(1);E("rnn-epoch-two").onclick=()=>changeDepth(2);
@@ -7243,7 +7241,7 @@ function moveBiRNNPackets(host,{depth,frame,end,trace,animate=false}){
 function recurrentDemo(){
   const el=E("rnn-demo");if(!el)return;
   el.innerHTML='<div id="rnn-player" class="seq-player"><div class="seq-topline"><div class="sim-heading"><div><span class="micro">TRAINING TRACE / 训练时间线</span><h2>同一条序列，两种深度</h2></div><span class="phase-tag" id="rnn-count"></span></div>'+
-    '<div class="controls" role="group" aria-label="循环层深度"><button data-depth="1">单层双向</button><button data-depth="2">双层双向</button></div></div>'+
+    '<div class="controls" role="group" aria-label="循环层深度"><button data-depth="1">单层双向</button><button id="birnn-explain-two" data-depth="2">双层双向</button></div></div>'+
     '<div class="controls seq-transport" aria-label="时间线播放控制"><button id="rnn-prev">上一步</button><button id="rnn-play" class="primary">播放</button><button id="rnn-next">下一步</button><button id="rnn-reset">回到输入</button>'+timelineMarkup("rnn")+'</div>'+
     '<div class="rnn-board"><div id="rnn-scheme" class="seq-graph"></div>'+
     '<div class="rnn-trace"><div id="rnn-lanes" class="rnn-lanes" aria-label="按层和时间显示状态"></div>'+
@@ -28981,11 +28979,13 @@ const nnExperiments=[
  {key:"pyramid-flow",route:"rnn/pyramid",root:"rnn-pyramid",id:"pyr-flow",seek:"pf-seek",focus:"#pyr-flow h3",opts:{index:"pf-index",mask:"pf-zero",delta:"pf-delta"},checks:["mask"],toggles:["delta"],kind:"序列实验",title:"金字塔 RNN：拼接并不等于双向递推",tags:"pyramid rnn 拼接 双向 追踪 置零 8 4 2"},
  {key:"pyramid-tail",route:"rnn/pyramid",root:"rnn-pyramid",id:"pp-detail",seek:"pp-seek",opts:{length:"pp-n",mode:"pp-mode"},kind:"序列实验",title:"金字塔 RNN：奇数时间位怎样配对",tags:"pyramid 尾部 丢弃 占位 长度"},
  {key:"packed-reverse",route:"rnn/length",root:"rnn-length",id:"packed-morph-stage",seek:"packed-seek",opts:{length:"packed-length",pad:"packed-pad"},kind:"序列实验",title:"变长双向 RNN：PAD 会改变真实状态",tags:"变长 打包 PackedSequence padding 补位 batch_sizes 双向 RNN"},
+ {key:"birnn-scan",route:"rnn/start",root:"rnn-demo",id:"rnn-player",seek:"rnn-seek",opts:{depth:"birnn-explain-two"},toggles:["depth"],zero:{depth:"#rnn-player [data-depth=\"1\"]"},focus:"#rnn-player h2",kind:"机制演示",title:"双向 RNN：先扫描，再拼接和反传",tags:"双向 RNN BPTT 拼接 时间位"},
+ {key:"birnn-five",route:"rnn/start",root:"rnn-demo",id:"rnn-epoch-panel",seek:"rnn-epoch-seek",opts:{depth:"rnn-epoch-two",dir:"rnn-epoch-arrow-back"},toggles:["depth","dir"],zero:{depth:"#rnn-epoch-one",dir:"#rnn-epoch-arrow-forward"},focus:"#rnn-epoch-panel h3",kind:"五轮训练",title:"双向 RNN：两个序列，五轮训练",tags:"训练 BiRNN 五轮 SGD 共享权重"},
  {key:"future-flow",route:"rnn/start",root:"rnn-demo",id:"future-stage",seek:"future-seek",open:"rnn-lens-future",opts:{d:"future-depth",x:"future-x",f:"future-freeze"},kind:"序列实验",title:"未来输入如何进入第二层 →",tags:"双向 RNN 未来 泄漏 时间方向 冻结 深层 信息路径"},
- {key:"ctc-beam",route:"rnn/start",root:"rnn-demo",id:"beam-detail",seek:"beam-seek",open:"rnn-lens-epochs",opts:{mode:"beam-mode",width:"beam-width"},kind:"序列实验",title:"CTC 贪心为何输给束搜索",tags:"CTC beam search 贪心 束搜索 前缀 剪枝 空白 重复 解码"},
- {key:"weight-tying",route:"rnn/start",root:"rnn-demo",id:"tied-detail",seek:"tied-seek",open:"rnn-lens-epochs",opts:{mode:"tied-mode",row:"tied-row"},kind:"序列实验",title:"输入与输出共享权重",tags:"weight tying embedding softmax 词嵌入 权重绑定 梯度"},
- {key:"ctc-paths",route:"rnn/start",root:"rnn-demo",id:"ctc-detail",seek:"ctc-seek",open:"rnn-lens-epochs",opts:{target:"ctc-target"},kind:"序列实验",title:"CTC 如何给重复字母对齐",tags:"CTC blank 空白 语音 对齐 转写 logsumexp 路径概率 梯度"},
- {key:"teacher-feedback",route:"rnn/start",root:"rnn-demo",id:"tf-detail",seek:"tf-seek",open:"rnn-lens-epochs",opts:{mode:"tf-mode",sample:"tf-sample"},kind:"五轮训练",title:"RNN 喂真值或自己预测",tags:"teacher forcing 自回归 GRU 解码 预测反馈"},
+ {key:"ctc-beam",route:"rnn/start",root:"rnn-demo",id:"beam-detail",seek:"beam-seek",opts:{mode:"beam-mode",width:"beam-width"},kind:"序列实验",title:"CTC 贪心为何输给束搜索",tags:"CTC beam search 贪心 束搜索 前缀 剪枝 空白 重复 解码"},
+ {key:"weight-tying",route:"rnn/start",root:"rnn-demo",id:"tied-detail",seek:"tied-seek",opts:{mode:"tied-mode",row:"tied-row"},kind:"序列实验",title:"输入与输出共享权重",tags:"weight tying embedding softmax 词嵌入 权重绑定 梯度"},
+ {key:"ctc-paths",route:"rnn/start",root:"rnn-demo",id:"ctc-detail",seek:"ctc-seek",opts:{target:"ctc-target"},kind:"序列实验",title:"CTC 如何给重复字母对齐",tags:"CTC blank 空白 语音 对齐 转写 logsumexp 路径概率 梯度"},
+ {key:"teacher-feedback",route:"rnn/start",root:"rnn-demo",id:"tf-detail",seek:"tf-seek",opts:{mode:"tf-mode",sample:"tf-sample"},kind:"五轮训练",title:"RNN 喂真值或自己预测",tags:"teacher forcing 自回归 GRU 解码 预测反馈"},
  {key:"repvgg-fuse",route:"resnet/merge",root:"resnet-merge",id:"rp-detail",seek:"rp-seek",opts:{stride:"rp-stride",input:"rp-in",output:"rp-out",site:"rp-site"},kind:"卷积实验",title:"RepVGG：三路卷积重参数化",tags:"RepVGG 结构重参数化 卷积合并 identity BN 部署 推理 1x1 3x3"},
  {key:"resnet-activation-order",route:"resnet/lab",root:"resnet-lab",id:"res-order-panel",seek:"ra-seek",open:"res-lens-order",focus:"#ra-title",opts:{input:"ra-input",axis:"ra-axis"},kind:"结构实验",title:"末端 ReLU 何时截断恒等捷径？",tags:"残差 预激活 梯度 ReLU 原始 ResNet 恒等 捷径"},
  {key:"resnet-stack-real",route:"resnet/lab",root:"resnet-lab",id:"rv-detail",seek:"rv-seek",opts:{lane:"rv-lane",block:"rv-block"},kind:"五轮训练",title:"真实卷积栈有无恒等捷径",tags:"resnet 反传 深层 梯度 六块 shortcut PyTorch"},
@@ -29606,7 +29606,62 @@ function mountDenseTrainingRoute(){
    nnVerticalAuto(replay,"dense-epoch-play",".epoch-body");
  }
 }
+function mountBiRNNTrainingRoute(){
+ const root=E("rnn-demo"),one=E("rnn-player"),five=E("rnn-epoch-panel");
+ if(!one||!five||E("nn-birnn-main"))return;
+ const original=[...root.children],overview=E("overview"),article=document.createElement("article");
+ article.id="nn-birnn-main";article.className="nn-layer-article";
+ const intro=document.createElement("header");
+ intro.append(nnLabText("span","NNLAB / BIRNN / 训练主线","micro"),
+  nnLabText("h2","从右往左读输入，为什么还不算反向传播？"),
+  nnLabText("p","两条链都在做前向计算，一条读左边，一条读右边。同一个位置凑齐两个状态才拼接。算出损失之后，梯度才沿每条链反着走。"));
+ const first=nnLayerText("01","拆一条序列","中间位置先凑齐，两头还得等",
+  "跟着同一条三位置序列走一遍。加到两层时，上层两条链都读取下层同一位置拼成的一对；并没有多出三个时间位置。");
+ const train=nnLayerText("02","连续五轮","每个时间位都算贡献，但只更新一遍共享权重",
+  "每条序列先把三个时间位的贡献加到各自方向的共享 w，才做一次 SGD。A、B 各更新一次算一轮，两条序列的状态分别从零开始；只有新权重留给下一条。");
+ const result=nnLayerText("03","读结果","轮末记损失，不再写参数",
+  "固定这轮结束后的权重重新评估 A、B。五轮共十次写回，曲线的五个轮末点不是额外更新。试把训练层数换成两层，看看顶层读到的状态和梯度如何变化。");
+ function stops(section, key, label, items){
+   const nav=document.createElement("nav");nav.className="nn-cnn-stops";nav.setAttribute("aria-label",label);
+   for(const [n,name] of items){const a=nnLabText("a",name);a.href="#rnn/start/"+key+"?at="+n+"&depth=0";nav.append(a);}
+   section.append(nav);
+ }
+ first.append(one,E("rnn-film"),root.querySelector(".rnn-details"));
+ stops(first,"birnn-scan","前向和反传停点",[[2,"中间位先到齐（单层）"],[6,"BPTT：沿依赖倒着走（单层）"]]);
+ train.append(five);
+ stops(train,"birnn-five","五轮训练停点",[[2,"第 1 条 · 汇总梯度"],[3,"第 1 条 · 写回权重"],[35,"第 5 轮 · 评估"]]);
+ const losses=rnnEpochTrace(1).filter(f=>f.phase==="eval");
+ result.append(nnLabText("p","单层的固定算例：训练集平均损失 "+losses[0].mean.toFixed(5)+" → "+losses.at(-1).mean.toFixed(5)+"。它不是验证集结果，也没有比较单双层谁更好。","nn-mlp-evidence"));
+ for(const [page,name] of [["lstm","专章：LSTM 怎样保留和读取记忆 →"],["length","专章：遇到填充和变长序列怎么办 →"]]){
+   const link=nnLabText("a",name);link.href="#rnn/"+page;result.append(link);
+ }
+ const extra=nnLabFold("更多实验：按问题展开","未来输入、门控与截断、CTC 解码仍可独立查看，不打断上面的主线。");
+ extra.classList.add("nn-layer-more");
+ const misc=original.filter(n=>![one,five,first.querySelector("#rnn-film"),first.querySelector(".rnn-details")].includes(n));
+ extra.append(...misc);
+ const future=document.createElement("nav");future.className="nn-cnn-stops";future.setAttribute("aria-label","未来输入对照");
+ for(const [query,label] of [["d=1&f=0","单层：改未来值"],["d=2&f=0","双层：跟踪进入上层 →"],["d=2&f=1","双层：冻结下层的 ← 输入"]]){
+   const a=nnLabText("a",label);a.href="#rnn/start/future-flow?at=100&x=-1&"+query;future.append(a);
+ }
+ extra.querySelector("#rnn-future-panel").before(future);
+ for(const [title,copy,ids] of [["自回归训练与词表","比较喂真值、喂预测及共享词表权重。",["tf-detail","tied-detail"]],
+  ["CTC 对齐与解码","先看多条路径怎样合并，再比较贪心和束搜索。",["ctc-detail","beam-detail"]]]){
+   const fold=nnLabFold(title,copy);fold.append(...ids.map(id=>five.querySelector("#"+id)));extra.append(fold);
+ }
+ if(overview)extra.append(...[...overview.children].filter(n=>n!==root));
+ for(const sec of [first,train])sec.setAttribute("data-nn-quiet-motion","");
+ for(const panel of [one,five])panel.classList.add("nn-layer-core");
+ article.append(intro,first,train,result);
+ root.append(article,extra);
+ const pin=nnExperimentLocation;
+ if(pin?.entry.route==="rnn/start"&&pin.params.has("at"))article.setAttribute("data-nn-no-autoplay","");
+ else{
+  nnVerticalAuto(first,"rnn-play",".rnn-board");
+  nnVerticalAuto(train,"rnn-epoch-play",".epoch-body");
+ }
+}
 function mountNNVerticalReading(key){
+ if(key==="rnn/start"){mountBiRNNTrainingRoute();return;}
  if(key==="densenet/lab"){mountDenseTrainingRoute();return;}
  if(key==="mlp/lab"){mountMLPTrainingRoute();return;}
  if(key==="cnn/lab"){mountCNNTrainingRoute();return;}
@@ -29638,15 +29693,7 @@ function mountNNVerticalReading(key){
    if(E("lp-detail")?.parentElement!==root)root.append(E("lp-detail"));
    extraLstmEquation(root);
  }
- let extra=null;
- if(key==="rnn/start"){
-    const link=nnLabText("a","专章：LSTM 怎么记忆和读出 →");link.href="#rnn/lstm";extra=link;
- }
- nnLayerLayout(root,sp,{extra});
- if(key==="rnn/start"){
-   const top=E("overview"),extras=[...top.children].filter(n=>n!==root),fold=root.querySelector(":scope > .nn-layer-more");
-   if(fold)fold.append(...extras);
- }
+ nnLayerLayout(root,sp);
 }
 function mountNNTorchReading(){
  const root=E("torch-start"),cards=E("torch-cards");
@@ -29789,6 +29836,7 @@ function mountResnetPrinciple(root){
   root.resAutoplay?.();root.resAutoplay=nnVerticalAuto(demo,"rx-play","#rx-board");
 }
 function mountNNLabReadingRoute(key){
+  if(key==="rnn/start")return; // The chapter layout owns the intact players and optional panels.
   const base=nnLabReadingRoutes[key],root=base&&E(base.root);
   if(!root||root.querySelector(":scope > .nn-guide,:scope > .nn-layer-article"))return;
   if(key==="resnet/lab"){mountResnetPrinciple(root);return;}
@@ -30015,7 +30063,10 @@ function openNNLab(address){
     }else if(((q.key==="future-flow"&&key==="f")||q.checks?.includes(key))&&el?.type==="checkbox"&&!el.disabled&&(value==="0"||value==="1")){
       el.checked=value==="1";el.dispatchEvent(new Event("change",{bubbles:true}));
     }else if(q.toggles?.includes(key)&&el?.tagName==="BUTTON"&&el.hasAttribute("aria-pressed")&&!el.disabled&&(value==="0"||value==="1")){
-      if(el.getAttribute("aria-pressed")!==String(value==="1"))el.click();
+      if(el.getAttribute("aria-pressed")!==String(value==="1")){
+        const choice=value==="0"&&q.zero?.[key]?card.querySelector(q.zero[key]):el;
+        choice?.click();
+      }
     }
   }
   const n=params.get("at");
