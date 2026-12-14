@@ -6798,15 +6798,22 @@ function traceSameResidual(mode,impulse){
   });
   return {x,l,r,k,rows};
 }
+function traceSameResidualBackward(mode,j){
+  const {l,r,k,rows}=traceSameResidual(mode,3),src=rows[j].from,g=-3;
+  const identity=rows.map((_,i)=>i===j?g:0),conv=rows.map((_,i)=>i===src?g:0);
+  return {j,src,g,l,r,k,identity,conv,dx:identity.map((v,i)=>v+conv[i])};
+}
 globalThis.NNlabSameResidual=traceSameResidual;
+globalThis.NNlabSameResidualBackward=traceSameResidualBackward;
 function setupSameResidual(){
   const host=E("sa-panel"),detail=E("sa-detail");
-  host.innerHTML=`<section id="sa-board" class="sim-card tc-board" aria-labelledby="sa-title">
+  host.innerHTML=`<section id="sa-board" class="sim-card tc-board" style="scroll-margin-top:72px" aria-labelledby="sa-title">
     <header><div><span class="micro">RESIDUAL ALIGNMENT / ONE-DIMENSIONAL SLICE</span><h3 id="sa-title">张量能相加，不代表特征对齐</h3></div><span id="sa-phase" class="phase-tag"></span></header>
     <div class="tc-options"><label>卷积分支 <select id="sa-mode"><option value="same">偶数核 · PyTorch SAME</option><option value="reverse">偶数核 · 把零补到左边</option><option value="odd">奇数核 · 对称补零</option></select></label>
-    <label>亮点位置 <select id="sa-impulse">${[0,1,2,3,4,5,6].map(i=>'<option value="'+i+'"'+(i===3?' selected':'')+'>'+i+'</option>').join('')}</select></label></div>
+    <label>方向 <select id="sa-direction"><option value="forward">前向 · 追踪亮点</option><option value="backward">反向 · 追踪梯度</option></select></label>
+    <label><span id="sa-pick-label">亮点位置</span> <select id="sa-impulse">${[0,1,2,3,4,5,6].map(i=>'<option value="'+i+'"'+(i===3?' selected':'')+'>'+i+'</option>').join('')}</select></label></div>
     <svg class="tc-map avp-map" viewBox="0 0 840 246" role="img" aria-labelledby="sa-title sa-desc">
-      <desc id="sa-desc"></desc><g id="sa-base"></g><g id="sa-tokens" aria-hidden="true"></g>
+      <desc id="sa-desc"></desc><g id="sa-base"></g><g id="sa-tokens" aria-hidden="true"></g><g id="sa-btokens" aria-hidden="true"></g>
     </svg>
     <p class="tc-calc" id="sa-note"></p>
     <div class="tc-controls"><button id="sa-prev">上一步</button><button id="sa-play" class="primary">连续播放</button><button id="sa-next">下一步</button><label>进度 <input id="sa-seek" type="range" min="0" max="7" step=".01" value="0" aria-label="残差对齐进度"></label></div>
@@ -6815,10 +6822,17 @@ function setupSameResidual(){
   const ease=x=>{const a=clamp(x);return a*a*(3-2*a)};
   const tx=(x,y,v,rest="")=>`<text x="${x}" y="${y}" text-anchor="middle" ${rest}>${v}</text>`;
   const cell=(x,y,v,k="",name="")=>`<g data-sa="${name}" class="${k}" transform="translate(${x} ${y})"><rect x="-19" y="-16" width="38" height="31" rx="4"/>${tx(0,4,v)}</g>`;
-  let q,p=0,on=false,raf=0,start=0;
+  const bt=e("btokens");
+  const movers=["grad-id-token","grad-conv-token","grad-in-id-token","grad-in-conv-token"];
+  bt.innerHTML=movers.map((name,i)=>cell(0,0,"−3","avp-token"+(i%2?" avp-back":""),name)).join("");
+  const dots=[...bt.children];
+  let q,b,p=0,on=false,raf=0,start=0;
   function rebuild(){
     const mode=e("mode").value;
-    q=traceSameResidual(mode,+e("impulse").value);
+    const j=+e("impulse").value, backward=e("direction").value==="backward";
+    e("pick-label").textContent=backward?"输出格 j":"亮点位置";
+    q=traceSameResidual(mode,j);
+    b=traceSameResidualBackward(mode,j);
     const call=mode==="reverse"?"F.conv1d(F.pad(x, (1, 0)), w)":"F.conv1d(x, w, padding='same')";
     e("code").textContent=`import torch
 from torch.nn import functional as F
@@ -6827,8 +6841,45 @@ w = x.new_tensor(${JSON.stringify(q.k)})[None, None]
 branch = ${call}
 assert branch.shape == x.shape
 print(branch.flatten(), (x + branch).flatten())`;
+    if(backward)e("code").textContent=e("code").textContent
+      .replace(/x = (.*)\[None, None\]/, "x = ($1[None, None]).requires_grad_()")
+      .replace(/print\(branch.*\)/, "loss = -3 * (x + branch)[0, 0, "+j+"]\nloss.backward()\nprint(x.grad.flatten())");
+  }
+  function drawBack(){
+    const {j,src,g,l,r,identity,conv,dx}=b,valid=src>=0&&src<7;
+    const split=ease((p-.45)/2.15),fold=ease((p-3.05)/2.95);
+    const label=["01 上游 ∇y","02 恒等梯度","03 卷积梯度","04 输入 ∇x"];
+    let sheet=label.map((v,i)=>tx(97,lane[i]+5,v)).join("");
+    for(let i=0;i<7;i++){
+      sheet+=tx(at(i),18,i)+cell(at(i),lane[0],i===j?g:0,i===j?"avp-token":"","grad-out-"+i)
+        +cell(at(i),lane[1],split===1?identity[i]:"·",i===j?"avp-sel":"","grad-id-"+i)
+        +cell(at(i),lane[2],split===1?conv[i]:"·",i===src?"avp-sel":"","grad-conv-"+i)
+        +cell(at(i),lane[3],fold===1?dx[i]:"·",fold===1&&dx[i]!==0?"avp-grad":"","grad-in-"+i);
+    }
+    if(!valid)sheet+=cell(at(src),lane[2],split===1?"×":"0","avp-pad","grad-pad");
+    e("base").innerHTML=sheet;
+    e("tokens").style.display="none";bt.style.display="";
+    const fly=(node,ix,iy,ox,oy,t,valid=true,dxoff=0)=>{
+      node.style.visibility=valid&&t>0&&t<1?"visible":"hidden";
+      node.setAttribute("transform","translate("+(at(ix)+(at(ox)+dxoff-at(ix))*t)+" "+(lane[iy]+(lane[oy]-lane[iy])*t)+")");
+    };
+    fly(dots[0],j,0,j,1,split);
+    fly(dots[1],j,0,src,2,split);
+    fly(dots[2],j,1,j,3,fold,true,src===j?-9:0);
+    fly(dots[3],src,2,src,3,fold,valid,src===j?9:0);
+    const tail=!valid?"卷积这一项落在常数补零格，不进入任何输入梯度。":
+      src===j?"同一个输入格收到 −3 和 −3，累加为 −6。":
+      "两个输入格各收到 −3；不是把 −3 平分。";
+    const loc=valid?"x["+src+"]":"常数补零";
+    const note="只给 y["+j+"] 上游梯度 −3。恒等路回到 x["+j+"]，卷积路回到 "+loc+"。"+tail;
+    e("note").textContent=note;e("desc").textContent=note;
+    e("phase").textContent=p===7?"反向完成":split<1?"两路分发":"累加到输入";
+    e("seek").value=p;e("seek").setAttribute("aria-valuetext",e("phase").textContent);
+    e("play").textContent=on?"暂停":p===7?"重播":p?"继续播放":"连续播放";
   }
   function draw(){
+    if(e("direction").value==="backward"){drawBack();return}
+    bt.style.display="none";e("tokens").style.display="";
     const j=Math.min(6,Math.floor(p)),f=p-j,finish=p===7,o=q.rows[j];
     const into=ease((f-.06)/.38),merge=ease((f-.57)/.33);
     const label=["01 输入 x","02 恒等分支","03 卷积分支","04 逐格相加"];
@@ -6865,7 +6916,7 @@ print(branch.flatten(), (x + branch).flatten())`;
   e("seek").oninput=ev=>seek(+ev.target.value);
   e("prev").onclick=()=>seek(Math.max(0,Math.ceil(p)-1));
   e("next").onclick=()=>seek(Math.min(7,Math.floor(p)+1));
-  e("mode").onchange=e("impulse").onchange=()=>{rebuild();seek(0)};
+  e("mode").onchange=e("impulse").onchange=e("direction").onchange=()=>{rebuild();seek(0)};
   detail.ontoggle=()=>{if(!detail.open&&on)pause()};
   rebuild();draw();return {pause};
 }
