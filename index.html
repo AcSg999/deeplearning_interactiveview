@@ -186,6 +186,16 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 #rnn-history-case .rnn-history-cell small{display:block;color:var(--ink)}
 #rnn-history-case p{margin:5px 0}
 @media(max-width:530px){#rnn-history-case .rnn-history-row{grid-template-columns:minmax(0,1fr) 1.2rem minmax(0,1fr)}#rnn-history-case .rnn-history-row>span:first-child{grid-column:1/-1}}
+#att-scale-variance{margin-block:14px}
+#att-scale-variance .att-sv-table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;margin-block:6px}
+#att-scale-variance :is(th,td){padding:4px 9px;border-bottom:1px solid var(--line);text-align:left}
+#att-scale-variance th:first-child{width:19%}
+#att-scale-variance td{width:40%}
+#att-scale-variance .att-sv-measure{display:grid;grid-template-columns:1fr minmax(4.3ch,auto);align-items:center;gap:7px}
+#att-scale-variance .att-sv-track{height:7px;background:var(--surface-2,var(--line));border-radius:5px}
+#att-scale-variance .att-sv-track b{height:100%;display:block;background:var(--nn-cool);border-radius:5px}
+#att-scale-variance td:last-child .att-sv-track b{background:var(--accent)}
+#att-scale-variance .att-sv-read{margin-block:7px;font-weight:650}
 .nn-layer-core{margin-top:12px;scroll-margin-top:74px}
 .nn-layer-more{max-width:1040px;margin:12px auto 22px}
 .nn-layer-more>.mlp-lenses,.nn-layer-more nav{margin:10px 0}
@@ -31099,6 +31109,28 @@ function setupAttKV(root){
  else nnVerticalAuto(E("att-kv-stage"),"att-kv-play","#att-kv-diagram");
 }
 
+function mountAttentionScaleVariance(){
+ const host=E("att-scale-variance");
+ host.insertAdjacentHTML("beforeend",`<p>把每个乘积 <code>qᵢkᵢ</code> 简化为等概率的 ±1。两边每个分量都还是零均值、方差 1；只改它们是否同涨同跌。</p>
+ <p class="att-tools controls"><label for="att-sv-d">点积维度 dₖ <select id="att-sv-d"><option>2</option><option selected>4</option><option>8</option></select></label><span class="micro">条形满格 = 1/2 概率</span></p>
+ <table class="att-sv-table" aria-label="点积总和的精确概率分布，按相同概率标尺">
+ <thead><tr><th scope="col">未缩放点积</th><th scope="col">各分量独立</th><th scope="col">所有分量复制同一个符号</th></tr></thead>
+ <tbody id="att-sv-rows"></tbody></table>
+ <p class="att-sv-read" id="att-sv-read" aria-live="polite"></p>
+ <p class="sim-note">等概率枚举，不是抽样。独立时，正负常相互抵消；完全同向时，只出现两个极端值。实际 Q、K 不保证独立、同方差，因此缩放不保证每行点积分数方差都恰好为 1。</p>`);
+ const pick=E("att-sv-d"),count=(n,k)=>k===0?1:count(n,k-1)*(n-k+1)/k;
+ const cell=(p,exact)=>`<td data-mass="${p}"><div class="att-sv-measure"><div class="att-sv-track" aria-hidden="true"><b style="width:${200*p}%"></b></div><span>${exact}</span></div></td>`;
+ function paint(){
+  const d=Number(pick.value),pop=2**d,rows=Array.from({length:d+1},(_,k)=>{
+   const n=count(d,k),sum=2*k-d,edge=k===0||k===d;
+   return {n,sum,edge};
+  });
+  E("att-sv-rows").innerHTML=rows.map(({n,sum,edge})=>`<tr data-sum="${sum}"><th scope="row">${sum}</th>${cell(n/pop,n+"/"+pop)}${cell(edge?.5:0,edge?"1/2":"0")}</tr>`).join("");
+  const variance=[rows.reduce((v,q)=>v+q.n*q.sum**2/pop,0),rows.reduce((v,q)=>v+(q.edge?q.sum**2*.5:0),0)];
+  E("att-sv-read").textContent="方差（独立 / 同号）：未缩放 "+variance.join(" / ")+"；除以 √"+d+" 后 "+variance.map(v=>v/d).join(" / ")+"。";
+ }
+ pick.addEventListener("change",paint);paint();
+}
 function mountRepeatedAttentionPair(){
  const host=E("att-repeat-pair");if(!host)return;
  host.innerHTML=`<p>固定一维查询 <code>Q = 1</code>。A 只有一项，把 B 原样复制，键和值都不变。看它的总权重，而不是只看单项排名。</p>
@@ -31187,10 +31219,11 @@ function setupAttentionLesson(page){
     '<p>这里距离选 K₁，点积选 K₂。给一行点积都除以 √2，分数次序不变，但差距缩小，softmax 权重不像原先那么集中。</p>'+
     '<p id="att-score-invariant"></p>'+
     '<p>按原论文的解释，当维度较大时，未经缩放的点积可能把 softmax 推到过于饱和的区域，得到很小的梯度。缩放是为了控制这类分数量级，不是为了保证每一行的权重都均匀。</p>'+
-    '<p class="sim-note">阅读：<a href="https://arxiv.org/abs/1706.03762">Attention Is All You Need · §3.2.1</a></p>')+
+    '<details class="stack-code" id="att-scale-variance"><summary>为什么是 √dₖ？看独立分量与同号分量的区别</summary></details>'+
+    '<p class="sim-note">阅读：<a href="https://arxiv.org/abs/1706.03762">Attention Is All You Need · §3.2.1 脚注 4</a></p>')+
    attFrame(4,"每项分数都没变，结果还会变吗？",
     '<div id="att-repeat-pair"></div><p class="att-next">'+attLink("matrix","下一节：并排比较两条查询")+'</p>');
-  mountRepeatedAttentionPair();
+  mountRepeatedAttentionPair();mountAttentionScaleVariance();
   const q=[2,0],keys=[[1,0],[4,3]],values=[10,30],dk=keys[0].length;
   const methods=["distance","raw","dot"];
   function result(mode){
