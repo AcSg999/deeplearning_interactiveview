@@ -482,6 +482,11 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .tr-rail{border-top:1px dashed var(--line);margin-top:9px;padding-top:6px;min-height:56px;color:var(--muted);font-size:.75rem}
 #tr-operands{display:flex;flex-wrap:wrap;gap:3px 7px;margin-top:3px}
 #tr-operands span{background:var(--wash);border:1px solid var(--line);border-radius:4px;padding:2px 5px;font:.69rem var(--mono)}
+#tr-operands [data-tr-share]{min-width:46px;text-align:center;box-sizing:border-box}
+#tr-operands [data-tr-share][data-arrived="false"]{border-style:dashed;color:var(--muted)}
+#tr-operands [data-tr-share][data-arrived="true"]{color:var(--ink);border-color:var(--backward);background:var(--rose)}
+#tr-operands #tr-weight-sum{min-width:110px;border-color:var(--backward);font-weight:700;color:var(--ink)}
+
 .tr-ablation{border-top:1px solid var(--line);margin-top:12px;padding-top:9px}
 .tr-ablation button{width:100%}
 .tr-ablation output{display:block;color:var(--muted);font:.78rem/1.6 var(--mono);min-height:3.2em;margin-top:8px;white-space:pre-line}
@@ -4047,7 +4052,7 @@ function setupTransitionLab(){
   el.innerHTML='<p class="lab-lead">Dense Block 的 concat 把特征分通道保留下来。到了过渡层，卷积会重新混合它们。选一个输入通道暂时置零，看看变化能传到哪里。此处从 BN 后开始，只演示卷积和池化。</p>'+
     '<div class="mlp-lenses" role="group" aria-label="过渡层方向"><button id="tr-forward" aria-pressed="true">前向 · 压缩</button><button id="tr-reverse" aria-pressed="false">反向 · 梯度</button></div>'+
     '<div class="lab"><section><div class="sim-card transition-board" id="tr-motion-board"><span class="micro" id="tr-direction">TRANSITION / 1×1 CONV → AVGPOOL</span>'+
-    '<div class="transition-panels"><div><h3>输入通道 <small>4 × 4 × 4</small></h3><div id="tr-in-choices" class="controls" role="group" aria-label="查看输入通道"></div><div id="tr-input" class="conv-grid" style="--n:4"></div></div>'+
+    '<div class="transition-panels"><div><h3><span id="tr-input-title">输入通道</span> <small>4 × 4 × 4</small></h3><div id="tr-in-choices" class="controls" role="group" aria-label="查看输入通道"></div><div id="tr-input" class="conv-grid" style="--n:4"></div></div>'+
     '<div><h3>1×1 卷积 <small>2 × 4 × 4</small></h3><div id="tr-out-choices" class="controls" role="group" aria-label="选择输出通道"></div><div id="tr-mixed" class="conv-grid" style="--n:4"></div></div>'+
     '<div><h3>2×2 池化 <small>2 × 2 × 2</small></h3><p id="tr-select">点格子选窗口</p><div id="tr-pool" class="conv-grid" style="--n:2" aria-label="选择池化窗口"></div></div></div>'+
     '<div class="tr-rail"><span id="tr-operand-label"></span><div id="tr-operands"></div></div><div id="tr-motion" aria-hidden="true"></div></div>'+
@@ -4099,8 +4104,10 @@ function setupTransitionLab(){
     const window=poolWindow(cell);
     const trace=muted<0?baseline:transitionTrace(transitionPlanes,transitionWeights,muted);
     const sample=transitionPlanes.map((plane,c)=>c===muted?0:plane[window[0]]);
-    E("tr-operand-label").textContent=reverse?"选择池化格：从 1 分给四个 ¼":"窗口首格：四个通道各乘自己的权重";
-    E("tr-operands").innerHTML=reverse?"":sample.map((v,c)=>{
+    E("tr-input-title").textContent=reverse?(step===3?"输入原值 X":"输入梯度 ∂L/∂X"):"输入通道";
+    E("tr-operand-label").textContent=reverse?(step===3?"共享权重：四个位置各算 X × ¼，到齐才相加":"选择池化格：从 1 分给四个 ¼"):"窗口首格：四个通道各乘自己的权重";
+    E("tr-operands").innerHTML=reverse?(step===3?window.map((i,k)=>
+      '<span data-tr-share="'+k+'" data-arrived="false" aria-label="第 '+(k+1)+' 项">·</span>').join("")+'<span id="tr-weight-sum">∂L/∂W = …</span>':""):sample.map((v,c)=>{
       const w=transitionWeights[out][c];
       return '<span data-value="'+num(v*w)+'">C'+(c+1)+' · '+num(v)+'×'+num(w)+'</span>';
     }).join("");
@@ -4108,7 +4115,7 @@ function setupTransitionLab(){
     const grid=(values,visible,phase)=>values.map((v,i)=>'<span'+(mark(i,phase)?' class="window'+(i===window[0]?' anchor':'')+'"':'')+'>'+ (visible?num(v):"·") +'</span>').join("");
     if(reverse){
       const g=transitionReverse(transitionPlanes,transitionWeights,out,cell);
-      E("tr-input").innerHTML=grid(g.gradInput[source],step>=2,2);
+      E("tr-input").innerHTML=grid(step===3?transitionPlanes[source]:g.gradInput[source],step>=2,2);
       E("tr-mixed").innerHTML=grid(g.mixed[out],step>=1,1);
       E("tr-pool").querySelectorAll("button").forEach((b,i)=>{
         b.textContent=i===cell?"1":"0";b.setAttribute("aria-pressed",String(i===cell));
@@ -4123,7 +4130,7 @@ function setupTransitionLab(){
         ["从一个池化格出发","把选中的输出当损失 L：这一格的梯度是 1，其他格是 0。行列与前向不变，三个面板现在显示梯度。","L = Y[C"+(out+1)+", "+(cell>>1)+", "+(cell%2)+"]"],
         ["平均池化：同一通道内平均分配","前向的四格各乘 ¼ 再相加，反向就各接收 ¼。其他位置、未选中的输出通道都收不到梯度。","∂L/∂Z = 1 ÷ 4 = 0.25（窗口内每格）"],
         ["1×1：原路乘以各自的权重","同一位置的卷积梯度会传给四个输入通道，系数各不相同。点输入 C1–C4 看正负变化。","∂L/∂X[C"+(source+1)+"] = 0.25 × "+num(w)+" = "+num(w/4)+"（窗口内每格）"],
-        ["同一个权重被多次使用，梯度相加","共享权重在多个位置都做了乘法，所以核梯度不是某一格，而是四格贡献之和。输入梯度与核梯度是两件事。","∂L/∂W["+(out+1)+", "+(source+1)+"] = 0.25 × ("+win.join(" + ")+") = "+num(gW)]
+        ["同一个权重被多次使用，梯度相加","共享权重在多个位置都做了乘法，所以核梯度不是某一格，而是四格贡献之和。输入梯度与核梯度是两件事。","∂L/∂W["+(out+1)+", "+(source+1)+"] = 0.25 × ("+win.join(" + ")+")"]
       ][step]);
       return;
     }
@@ -4168,7 +4175,7 @@ function setupTransitionLab(){
   }
   const range=E("tr-seek"),play=E("tr-play"),board=E("tr-motion").parentElement,overlay=E("tr-motion");
   range.max=100;range.step=1;
-  const stops=[0,34,74,100];
+  const stops=[0,34,74,100],backStops=[0,34,63,74,100],stopsFor=()=>reverse?backStops:stops;
   let progress=0,frame=0,t0=null,startAt=0,playing=false,lastStep=-1;
   const tiles=Array.from({length:4},()=>{
     const d=document.createElement("span");d.className="tr-token";overlay.append(d);return d;
@@ -4188,17 +4195,34 @@ function setupTransitionLab(){
     tag.dataset.packet=i;
   }
   function render(force=false){
-    const p=progress,now=Math.max(0,stops.findLastIndex(t=>p>=t));
+    const p=progress,now=Math.max(0,Math.min(3,stopsFor().findLastIndex(t=>p>=t)));
     if(force||now!==lastStep){step=lastStep=now;paint();}
     const win=poolWindow(cell),inputs=E("tr-input").children,mix=E("tr-mixed").children,po=E("tr-pool").children[cell],terms=E("tr-operands").children;
     const values=muted<0?baseline:transitionTrace(transitionPlanes,transitionWeights,muted);
     for(let i=0;i<4;i++){
-      const t=reverse?p<37?(p-5-i*1.5)/24:(p-40-i*2)/26:p<37?(p-4-i*1.5)/24:(p-40-i*2)/26;
+      const t=reverse?p<37?(p-5-i*1.5)/24:(p-38-i*1.6)/19:p<37?(p-4-i*1.5)/24:(p-40-i*2)/26;
       if(reverse){
         if(p<37)packet(i,po,mix[win[i]],t,"¼");
-        else packet(i,mix[win[i]],inputs[win[i]],t,num(transitionWeights[out][source]/4));
+        else if(p<74)packet(i,mix[win[i]],inputs[win[i]],t,num(transitionWeights[out][source]/4));
+        else {
+          const begin=75+i*2.6,arrive=begin+13,shared=transitionPlanes[source][win[i]]/4,target=terms[i];
+          packet(i,inputs[win[i]],target,(p-begin)/13,num(shared));
+          if(target){
+            const got=p>=arrive;
+            target.dataset.arrived=String(got);target.textContent=got?num(shared):"·";
+            target.setAttribute("aria-label","窗口第 "+(i+1)+" 项"+(got?" = "+num(shared):"还未到达"));
+          }
+        }
       }else if(p<37)packet(i,terms[i],mix[win[0]],t,terms[i].dataset.value);
       else packet(i,mix[win[i]],po,t,num(values.mixed[out][win[i]]));
+    }
+    if(reverse&&p>=74){
+      const target=E("tr-weight-sum");
+      if(target){
+        const sum=transitionReverse(transitionPlanes,transitionWeights,out,cell).gradWeights[out][source];
+        target.textContent="∂L/∂W = "+(p>=96?num(sum):"…");
+        target.dataset.arrived=String(p>=96);
+      }
     }
     range.value=Math.round(p);
     range.nextElementSibling.textContent=Math.round(p)+"%";
@@ -4230,8 +4254,8 @@ function setupTransitionLab(){
     activeTimeline=stop;playing=true;startAt=progress;t0=null;render(true);
     frame=requestAnimationFrame(tick);button();
   };
-  E("tr-prev").onclick=()=>seek(stops.findLast(n=>n<progress-.01)??0);
-  E("tr-next").onclick=()=>seek(stops.find(n=>n>progress+.01)??100);
+  E("tr-prev").onclick=()=>seek(stopsFor().findLast(n=>n<progress-.01)??0);
+  E("tr-next").onclick=()=>seek(stopsFor().find(n=>n>progress+.01)??100);
   range.oninput=()=>seek(+range.value);
   function direction(back){
     reverse=back;muted=-1;
@@ -29225,7 +29249,7 @@ const nnVerticalSpecs={
  "densenet/start":["overview",".reader-card,.reader-note","DenseNet 为什么把旧特征并排保存？","每块只产出新的 k 个通道。原有各通道不相加，按原顺序拼到下一层输入。","框图里只找每块新增的通道数，以及哪些通道从更早的块绕过来。","分开保留不等于分开使用。下一层卷积仍可同时读取新旧通道。","densenet/growth"],
  "densenet/growth":["densenet-growth",".dr-modes,#dg-forward-view,#dg-reverse-view","旧通道没被覆盖，为什么还能影响新通道？","拼接只决定通道的存放位置；卷积决定计算时读取哪些通道。原值和它的影响可以同时存在。","给旧通道 A 一次扰动：看 A 仍在原来的位置，同时看后面的新通道改变。","反传时，一个旧通道被多次读取，对应的所有梯度贡献要加起来。","densenet/lab","dg-play","#dg-forward-view"],
  "densenet/lab":["densenet-lab","#dense-manual-panel,.lab-lead","为什么 Dense Block 越叠越宽？","一层把新通道追加到末尾，不替换旧通道。原来有 C 个通道、每层新增 k 个，L 层后就是 C+Lk。","在 2→3→4 的小例子里，固定追踪最初的一列和第二层新增的一列。","增长率 k 是每层新增量，不是最后总量。多梯度路线和五轮训练可以在进阶展开。","densenet/transition","dense-play","#dense-manual-panel"],
- "densenet/transition":["densenet-transition",".lab,.lab-lead","过渡层在哪里缩通道，又在哪里缩高宽？","先用 1×1 卷积在每个位置混合并减少通道，再用池化把相邻位置合并。两个操作解决不同维度。","只追踪一个输出格：先算各输入通道的乘加，再看四个空间位置如何平均。","1×1、步幅 1 不缩空间；2×2 平均池化、步幅 2 不改通道数。","densenet/bottleneck","tr-play","#tr-motion-board"],
+ "densenet/transition":["densenet-transition",".lab,.lab-lead,.mlp-lenses","过渡层在哪里缩通道，又在哪里缩高宽？","先用 1×1 卷积在每个位置混合并减少通道，再用池化把相邻位置合并。两个操作解决不同维度。","只追踪一个输出格：先算各输入通道的乘加，再看四个空间位置如何平均。","1×1、步幅 1 不缩空间；2×2 平均池化、步幅 2 不改通道数。","densenet/bottleneck","tr-play","#tr-motion-board"],
  "densenet/bottleneck":["densenet-bottleneck","#dbm-detail","为什么先用 1×1 再做 3×3？","1×1 只改变新特征这条支路的通道数，3×3 再读空间邻域；旧特征绕过这两步，最后原样拼接。","比较直接 3×3 与先过 4k 瓶颈的乘加量，再追同一旧通道。","输入通道很少时，额外的 1×1 不一定省计算，不要把瓶颈当万能提速。","densenet/coding","db-play","#dbm-board"],
  "rnn/start":["rnn-demo","#rnn-player","同一个时刻，为什么能同时利用左右上下文？","正向读前缀，反向读后缀。两边都是前向计算，同一时刻的两个状态都到齐才拼接。","固定中间位置，看两条链怎样送来状态。切成双层时，上层每个位置收到下层对应位置的拼接向量。","倒着扫数据不等于反向传播；损失算出来以后，才分别回传梯度。","rnn/lstm","rnn-play",".rnn-board"],
  "rnn/lstm":["lstm-chapter","#lstm-panel","LSTM 怎样做到记住了，但暂时不说出来？","遗忘门决定旧记忆留多少，输入门决定新内容写多少，输出门只决定当前读出多少。记忆 cₜ 和读出 hₜ 不是同一个量。","固定输入与权重，只在第 2 拍压低输出门。对照这一拍的 c₂ 和 h₂。","此刻改输出门直接改 h₂，不直接改 c₂。但 h₂ 可影响下一拍的门，后面不能一概说完全不变。","rnn/pyramid","lstm-play","#lstm-board"],
