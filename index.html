@@ -2588,6 +2588,11 @@ body .top .wrap {max-width:1130px;width:calc(100% - 48px);gap:22px}
 .nn-layer-step :is(.nn-auto-controls,.controls) button:not(:disabled):hover,
 .nn-res-article #res-stack-panel button:not(:disabled):hover {border-color:var(--nn-cue);box-shadow:0 0 0 1px var(--nn-cue)}
 .nn-layer-step>.reader-card.nn-layer-core {padding-block:16px}
+#nn-mlp-main #epoch-panel {margin-bottom:0}
+#nn-mlp-main .nn-mlp-evidence {margin:.55rem 0 .9rem;font-variant-numeric:tabular-nums}
+#nn-mlp-main .nn-layer-step>a+a {margin-inline-start:1.1rem}
+#nn-mlp-main #epoch-panel .epoch-intro {max-width:none}
+#lab:has(> #nn-mlp-main) :is(#show-step,#show-epochs)[hidden] {display:none}
 #lstm-panel .lstm-switch button[aria-pressed=true] {background:var(--nn-cool-bg);color:var(--nn-cool)}
 #lstm-panel :is(.epoch-note,.rs-flow) {color:var(--muted)}
 #lstm-panel #lstm-flow {border-radius:4px;background:var(--paper)}
@@ -24944,7 +24949,7 @@ function setupEpochFlow(panel,trace,paintSnapshot){
     if(playing){pause();return}
     activeTimeline?.();
     if(at>=end)paint(0);
-    if(panel.getBoundingClientRect().top<0||E("epoch-play").getBoundingClientRect().bottom>innerHeight)framePlayback(panel);
+    if(!globalThis.NNlabAutoStarting&&(panel.getBoundingClientRect().top<0||E("epoch-play").getBoundingClientRect().bottom>innerHeight))framePlayback(panel);
     activeTimeline=pause;playing=true;set(button,"暂停");base=at;origin=performance.now();
     function run(now){
       if(!playing||!panel.isConnected||panel.closest("[hidden]")){pause();return}
@@ -25075,7 +25080,7 @@ function setupMlpEpochs(){
     label.textContent=title+"：";
     reason.data=why+" "+look;
     readout.dataset.view=view;
-    panel.hidden=view!=="epochs";manual.hidden=view!=="step";reduction.hidden=view!=="reduction";bias.hidden=view!=="bias";E("mom-player").hidden=view!=="momentum";E("adam-player").hidden=view!=="adam";E("rgt-player").hidden=view!=="activation";E("wd-player").hidden=view!=="decay";E("sc-player").hidden=view!=="schedule";E("he-player").hidden=view!=="he";E("sw-player").hidden=view!=="shared";E("sy-player").hidden=view!=="symmetry";E("ck-player").hidden=view!=="checkpoint";E("ge-player").hidden=view!=="gelu";
+    panel.hidden=view!=="epochs"&&!panel.closest("#nn-mlp-main");manual.hidden=view!=="step"&&!manual.closest("#nn-mlp-main");reduction.hidden=view!=="reduction";bias.hidden=view!=="bias";E("mom-player").hidden=view!=="momentum";E("adam-player").hidden=view!=="adam";E("rgt-player").hidden=view!=="activation";E("wd-player").hidden=view!=="decay";E("sc-player").hidden=view!=="schedule";E("he-player").hidden=view!=="he";E("sw-player").hidden=view!=="shared";E("sy-player").hidden=view!=="symmetry";E("ck-player").hidden=view!=="checkpoint";E("ge-player").hidden=view!=="gelu";
     if(view==="gelu"&&!E("ge-board"))setupGeluLesson(E("ge-player"));
     if(view==="checkpoint"&&!E("ck-board"))setupActivationCheckpoint(E("ck-player"));
     for(const key of ["epochs","step","reduction","bias","momentum","adam","decay","schedule","activation","he","shared","symmetry","checkpoint","gelu"])E("show-"+key).setAttribute("aria-pressed",String(key===view));
@@ -29002,9 +29007,9 @@ const nnExperiments=[
  {key:"resnet-eca",route:"resnet/lab",root:"resnet-lab",id:"eca-detail",seek:"eca-seek",open:"res-lens-se",opts:{k:"eca-k",delta:"eca-delta"},kind:"机制演示",title:"ECA 通道位置与局部窗",tags:"ECA Conv1d 通道注意力 换位 门控 局部 梯度"},
  {key:"resnet-fixup",route:"resnet/lab",root:"resnet-lab",id:"fx-detail",seek:"fx-seek",open:"res-lens-norm",opts:{depth:"fx-depth"},kind:"五轮训练",title:"Fixup 残差缩放与梯度按层打开",tags:"Fixup ResNet 零初始化 非归一化 学习率 梯度 深度 缩放"},
  {key:"resnet-zero-gamma",route:"resnet/lab",root:"resnet-lab",id:"zg-detail",seek:"zg-seek",open:"res-lens-norm",opts:{init:"zg-init",target:"zg-target"},kind:"五轮训练",title:"零 γ 残差支路怎样启动",tags:"resnet zero gamma 缩放 零初始化 残差 恒等"},
- {key:"mlp-five",route:"mlp/lab",root:"lab",id:"epoch-panel",seek:"epoch-seek",open:"show-epochs",focus:"#epoch-panel h3",opts:{examples:"epoch-compare",order:"epoch-order"},checks:["examples","order"],kind:"五轮训练",title:"五轮 SGD：轮末损失、单样本与更新顺序",tags:"SGD epoch 轮末 训练损失 样本顺序"},
- {key:"dead-relu",route:"mlp/lab",root:"lab",id:"dr-detail",seek:"dr-seek",open:"show-epochs",opts:{sample:"dr-sample"},kind:"5 轮训练",title:"损失在降，为什么还有神经元学不动",tags:"Dying ReLU LeakyReLU 梯度 激活 SGD 死亡神经元"},
- {key:"clip-geometry",route:"mlp/lab",root:"lab",id:"gc-detail",seek:"gc-seek",open:"show-epochs",kind:"五轮训练",title:"梯度裁剪的长度与方向",tags:"范数 逐元素 clip_grad_norm clip_grad_value SGD"},
+ {key:"mlp-five",route:"mlp/lab",root:"lab",id:"epoch-panel",seek:"epoch-seek",focus:"#epoch-panel h3",opts:{examples:"epoch-compare",order:"epoch-order"},checks:["examples","order"],kind:"五轮训练",title:"五轮 SGD：轮末损失、单样本与更新顺序",tags:"SGD epoch 轮末 训练损失 样本顺序"},
+ {key:"dead-relu",route:"mlp/lab",root:"lab",id:"dr-detail",seek:"dr-seek",opts:{sample:"dr-sample"},kind:"5 轮训练",title:"损失在降，为什么还有神经元学不动",tags:"Dying ReLU LeakyReLU 梯度 激活 SGD 死亡神经元"},
+ {key:"clip-geometry",route:"mlp/lab",root:"lab",id:"gc-detail",seek:"gc-seek",kind:"五轮训练",title:"梯度裁剪的长度与方向",tags:"范数 逐元素 clip_grad_norm clip_grad_value SGD"},
  {key:"nesterov-sgd",route:"mlp/lab",root:"lab",id:"nv-detail",seek:"nv-seek",open:"show-momentum",opts:{rate:"nv-rate"},kind:"五轮训练",title:"普通动量与 Nesterov：五轮优化轨迹",tags:"nesterov sgd 动量 缓冲 更新 梯度 凸 等高线"},
  {key:"huber-outlier",route:"mlp/lab",root:"lab",id:"hub-detail",seek:"hub-seek",open:"show-adam",opts:{delta:"hub-delta",data:"hub-data"},kind:"五轮训练",title:"离群点：Huber 与平方损失",tags:"Huber 离群点 异常值 梯度 鲁棒 回归 MSE MAE"},
  {key:"adaptive-sparse",route:"mlp/lab",root:"lab",id:"asp-detail",seek:"asp-seek",open:"show-adam",opts:{mode:"asp-mode"},kind:"五轮训练",title:"AdaGrad 与 RMSprop：稀疏特征的平方梯度缓存",tags:"adagrad rmsprop 稀疏 特征 平方梯度 零梯度 自适应学习率"},
@@ -29325,7 +29330,6 @@ const nnDensePath=[
 
 const nnVerticalSpecs={
  "mlp/start":["overview",".reader-card,.reader-note","线性层堆起来，为什么还需要激活？","两次线性变换仍可合成一次。ReLU 按输入打开或关掉不同单元，让同一组权重在不同区域表现为不同的线性规则。","先顺着框图看形状，再指出哪一步引入非线性；不要把增加层数本身当作原因。","下一章用一条样本把预测、损失、梯度、更新连起来。","mlp/lab"],
- "mlp/lab":["lab",".lab","网络是怎么从一次错误中改参数的？","先算预测与损失；反传算出每个参数的梯度，优化器才按梯度改参数。三步不是一件事。","只跟一条样本和一个权重：看误差从输出回到这个权重，然后看更新前后。","一轮是遍历整个数据；一次参数更新只是一步。连续五轮放在下面进阶。","mlp/xor","play",".lab"],
  "mlp/xor":["overview","#mlp-xor","为什么一条线分不开异或？","两个正例位于对角线，单条直线无法把它们和另两个点分开。两个 ReLU 可先把输入投到新坐标，再由线性输出分开。","用同样四个点，对照原坐标和两个隐藏单元的读数。","真正改变的是表示，不是多画一条输出边界。","mlp/coding","xor-play","#mlp-xor"],
  "cnn/start":["overview",".reader-card,.reader-note","图像上的同一种特征，为什么只需要一组权重？","卷积核是沿全图移动的同一个检测器。位置换了，看到的像素换了，但核里的参数不换。","沿架构图从局部窗口走到整张特征图，分清空间位置与输出通道。","局部连接限制每次看哪里，共享权重决定不同位置用的是同一套参数。","cnn/lab"],
  "cnn/lab":["cnn-lab","#cwflow-focus,.lab-lead","一次卷积到底在算什么？","窗口像素与固定卷积核逐项相乘并求和，形成输出的一格。同一个核被各个窗口复用，反传要汇总它从各位置收到的贡献。","先看一个窗口的部分和如何落入一格，再跟着窗口移动。","前向每个位置各算各的，反向同一个核参数把所有位置的贡献加起来。","cnn/padding","conv-play","#cwflow-focus"],
@@ -29449,7 +29453,7 @@ function nnVerticalAuto(slot,id,selector){
 function nnAutoExtras(){
  const roots=[...document.querySelectorAll("#lesson .page:not([hidden]),#torch-start:not([hidden])")];
  for(const root of roots)for(const play of root.querySelectorAll("button[id$='-play']")){
-   if(nnAutoRegistered.has(play)||play.closest("[hidden],details:not([open])"))continue;
+   if(nnAutoRegistered.has(play)||play.closest("[hidden],details:not([open]),[data-nn-no-autoplay]"))continue;
    // Only a revealed supplementary player or a newly selected chapter lens.
    const pane=play.closest("section.epoch-panel,section.sim-card,section.cnn-stack-sheet,section.merge-sheet,.seq-player,section.reader-card,details[open]");
    if(!pane)continue;
@@ -29495,7 +29499,49 @@ function extraLstmEquation(root){
  const body=root.querySelector("#lstm-panel");
  body.insertBefore(strip,body.querySelector("#lstm-flow"));
 }
+function mountMLPTrainingRoute(){
+ const root=E("lab");if(E("nn-mlp-main"))return;
+ const once=root.querySelector(":scope > .lab"),training=E("epoch-panel");if(!once||!training)return;
+ const lenses=root.querySelector(":scope > .mlp-lenses"),groups=lenses?.nextElementSibling;
+ if(groups?.matches("details.nn-guide-fold")){
+  const numbered=[...groups.children].filter(n=>n.matches(".nn-guide-lens-section"));
+  if(numbered.length)groups.replaceWith(...numbered);
+ }
+ const original=[...root.children],article=document.createElement("article");
+ article.id="nn-mlp-main";article.className="nn-layer-article";
+ const intro=document.createElement("header");
+ intro.append(nnLabText("span","NNLAB / MLP / 训练主线","micro"),
+  nnLabText("h2","算出梯度之后，网络什么时候改变？"),
+  nnLabText("p","反向传播只告诉你参数该往哪边改；SGD 写回新值后，下一条样本才会用新参数。先拆一条样本，再看同一组参数如何连续更新十五次。"));
+ const first=nnLayerText("01","一次更新","算梯度和改参数不是同一步",
+  "从预测走到损失，再看梯度怎么回到权重。到最后一拍，点「应用这一步」才会把这次实验的参数写回。");
+ const five=nnLayerText("02","五轮训练","一轮不是一次更新",
+  "另一个固定算例：A、B、C 各做一次 SGD 才算一轮。轮末冻结同一组参数再算平均损失，不再更新；下一轮沿用上一轮写回的权重。");
+ const end=nnLayerText("03","读结果","平均变好，不代表每一条样本都变好",
+  "训练进度条的十五次写回和五个轮末读数不是一回事。试试「平均下降，谁在变差？」；它会停在第一次出现这个差别的位置。");
+ const trace=mlpEpochTrace(),loss=trace.filter(f=>f.mean!==undefined);
+ const stat=nnLabText("p","这个固定算例的训练集平均损失从 "+loss[0].mean.toFixed(4)+" 到 "+loss.at(-1).mean.toFixed(4)+"；这不是验证集成绩。","nn-mlp-evidence");
+ end.append(stat);
+ for(const [to,label] of [["xor","下一章：看懂异或 →"],["coding","自己写两层 MLP →"]]){
+  const a=nnLabText("a",label);a.href="#mlp/"+to;end.append(a);
+ }
+ first.setAttribute("data-nn-quiet-motion","");five.setAttribute("data-nn-quiet-motion","");
+ first.append(once);once.hidden=false;once.classList.add("nn-layer-core");
+ five.append(training);training.hidden=false;training.classList.add("nn-layer-core");
+ E("show-step").hidden=true;E("show-epochs").hidden=true;
+ article.append(intro,first,five,end);
+ const extra=nnLabFold("更多实验与章节导航","梯度裁剪、不同优化器、激活与初始化等专题仍可按问题展开。");
+ extra.classList.add("nn-layer-more");extra.append(...original.filter(n=>n!==once&&n!==training));
+ root.append(article,extra);
+ const pin=nnExperimentLocation;
+ if(pin?.entry.route==="mlp/lab"&&pin.params.has("at"))article.setAttribute("data-nn-no-autoplay","");
+ else{
+  nnVerticalAuto(first,"play","#mlp-graph svg");
+  nnVerticalAuto(five,"epoch-play","#epoch-motion svg");
+ }
+}
 function mountNNVerticalReading(key){
+ if(key==="mlp/lab"){mountMLPTrainingRoute();return;}
  if(key==="resnet/lab")return;
  const [course,chapter]=key.split("/");
  if(chapter==="coding"&&nnWorkSteps[course]){
