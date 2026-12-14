@@ -2649,6 +2649,23 @@ body .top .wrap {max-width:1130px;width:calc(100% - 48px);gap:22px}
 #cnn-shared-kernel .csk-math code{font-size:.82rem}
 #cnn-shared-kernel .csk-ref{color:var(--fine);font-size:.81rem;margin-bottom:0}
 @media(max-width:740px){#cnn-shared-kernel{--sq:24px}#cnn-shared-kernel .csk-board{grid-template-columns:1fr;gap:8px}#cnn-shared-kernel .csk-readout{border-left:0;padding-left:0}}
+#att-repeat-pair{max-width:700px}
+#att-repeat-pair .arp-controls{display:flex;align-items:center;gap:.7rem;flex-wrap:wrap;margin:9px 0 14px}
+#att-repeat-pair .arp-controls input{width:min(160px,37vw);margin:0}
+#att-repeat-pair .arp-panel{padding:13px 15px 11px;border:1px solid var(--line);border-radius:7px;background:var(--surface)}
+#att-repeat-pair .arp-key{display:flex;gap:.5rem 1.35rem;flex-wrap:wrap;font:650 .84rem/1.45 var(--mono);margin-bottom:13px}
+#att-repeat-pair .arp-a{--arp-ink:var(--nn-warm);--arp-fill:var(--nn-warm-bg)}
+#att-repeat-pair .arp-b{--arp-ink:var(--nn-cool);--arp-fill:var(--nn-cool-bg)}
+#att-repeat-pair .arp-key span{color:var(--arp-ink)}
+#att-repeat-pair .arp-meter-label{display:flex;justify-content:space-between;gap:.5rem;color:var(--fine);font-size:.79rem;margin-bottom:5px}
+#att-repeat-pair .arp-meter{display:flex;overflow:hidden;border:1px solid var(--line);border-radius:5px;font:750 .85rem var(--mono)}
+#att-repeat-pair .arp-part{height:37px;min-width:0;display:grid;place-items:center;color:var(--arp-ink);background:var(--arp-fill)}
+#att-repeat-pair .arp-part+.arp-part{border-left:1px solid var(--line)}
+#att-repeat-pair .arp-legend{display:flex;flex-wrap:wrap;gap:.4rem 1.15rem;color:var(--fine);font-size:.85rem;margin:.55rem 0 .55rem}
+#att-repeat-pair .arp-legend b{color:var(--arp-ink)}
+#att-repeat-pair .arp-math{display:flex;align-items:baseline;gap:.3rem .9rem;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:9px;margin-bottom:0}
+#att-repeat-pair .arp-math code{color:var(--ink);font-size:.87rem}
+#att-repeat-pair .arp-math b{color:var(--nn-cool);font:750 1.38rem var(--mono)}
 .nn-res-article #mlp-affine-gate figure{margin:12px 0 4px;max-width:660px}#mlp-affine-gate svg{display:block;width:100%;background:var(--surface);border:1px solid var(--line);border-radius:8px}
 .affine-gate-grid path{stroke:var(--line);stroke-width:1;fill:none}.affine-gate-grid .major{stroke:var(--muted);opacity:.65}.affine-gate-grid text{fill:var(--muted);font:12px var(--mono)}.affine-gate-hinge{fill:none;stroke:var(--nn-cool);stroke-dasharray:2 5;opacity:.55}
 .affine-gate-lin,.affine-gate-rel{fill:none;stroke-linecap:round;stroke-linejoin:round}.affine-gate-lin{stroke:var(--nn-warm);stroke-width:2;stroke-dasharray:5 6}.affine-gate-rel{stroke:var(--nn-cool);stroke-width:4}
@@ -30413,7 +30430,7 @@ globalThis.NNlabAttention=Object.freeze({pool:nnAttentionPool,matrix:nnAttention
 const attNum=(x,n=2)=>Math.abs(x)<.5*10**-n?(0).toFixed(n):x.toFixed(n);
 const attLink=(href,label)=>'<a href="#attention/'+href+'">'+label+' →</a>';
 function attFrame(n,title,body){
- return '<section class="att-step"><span class="micro">0'+n+' / '+['','QUESTION','MECHANISM','RESULT'][n]+'</span><div><h2>'+title+'</h2>'+body+'</div></section>';
+ return '<section class="att-step"><span class="micro">0'+n+' / '+['','QUESTION','MECHANISM','RESULT','COMPARE'][n]+'</span><div><h2>'+title+'</h2>'+body+'</div></section>';
 }
 function nnAttentionMatrix(q,k,v){
  const scale=Math.sqrt(k[0].length);
@@ -31025,6 +31042,35 @@ function setupAttKV(root){
  else nnVerticalAuto(E("att-kv-stage"),"att-kv-play","#att-kv-diagram");
 }
 
+function mountRepeatedAttentionPair(){
+ const host=E("att-repeat-pair");if(!host)return;
+ host.innerHTML=`<p>固定一维查询 <code>Q = 1</code>。A 只有一项，把 B 原样复制，键和值都不变。看它的总权重，而不是只看单项排名。</p>
+ <div class="arp-controls"><label for="arp-count">相同的 B 项数</label><input id="arp-count" type="range" min="1" max="4" step="1" value="1"><strong id="arp-count-label" aria-hidden="true">1 项</strong></div>
+ <div class="arp-panel">
+  <div class="arp-key"><span class="arp-a">A · K = ln 2，V = 2</span><span class="arp-b">B · K = 0，V = 8</span></div>
+  <div class="arp-meter-label"><span>同一行 softmax 权重</span><span>总和 100%</span></div>
+  <div class="arp-meter" id="arp-weights" role="img" aria-label="权重分配"></div>
+  <div class="arp-legend" id="arp-legend" aria-hidden="true"></div>
+  <p class="arp-math" id="arp-out" role="status" aria-atomic="true"></p>
+ </div>
+ <p class="sim-note">一维缩放点积，√dₖ = 1，不含掩码或位置编码。这里复制的是输入到注意力计算的 K、V，不是假定文本里的重复词必有相同的 K、V。<a href="https://docs.pytorch.org/docs/2.12/generated/torch.nn.functional.scaled_dot_product_attention.html">PyTorch 的计算定义</a></p>`;
+ const input=E("arp-count"),meter=E("arp-weights");
+ const fmt=x=>Number(x.toFixed(2)).toString();
+ function paint(){
+  const n=Number(input.value),scores=[Math.log(2),...Array(n).fill(0)],values=[2,...Array(n).fill(8)];
+  const exps=scores.map(Math.exp),sum=exps.reduce((a,b)=>a+b,0),weights=exps.map(x=>x/sum);
+  const a=weights[0],each=weights[1],b=weights.slice(1).reduce((u,v)=>u+v,0);
+  const y=weights.reduce((u,w,i)=>u+w*values[i],0),initial=(exps[0]*values[0]+exps[1]*values[1])/(exps[0]+exps[1]);
+  const pct=x=>fmt(100*x)+"%";
+  E("arp-count-label").textContent=n+" 项";
+  input.setAttribute("aria-valuetext",n+" 项相同的 B");
+  meter.setAttribute("aria-label","A 权重 "+pct(a)+"；"+n+" 项 B，每项 "+pct(each)+"，总权重 "+pct(b));
+  meter.innerHTML=weights.map((w,i)=>'<span aria-hidden="true" class="arp-part '+(i?"arp-b":"arp-a")+'" data-weight="'+w+'" style="flex-basis:'+(w*100)+'%">'+(i?'B'+i:'A')+'</span>').join("");
+  E("arp-legend").innerHTML='<span class="arp-a">A 权重 <b>'+pct(a)+'</b></span><span class="arp-b">每项 B <b>'+pct(each)+'</b> · B 合计 <b data-group="'+b+'">'+pct(b)+'</b></span>';
+  E("arp-out").innerHTML='<code>归一化分母 2 + '+n+' = '+sum+'；输出 (2 × 2 + '+n+' × 8) ÷ '+sum+'</code><b data-result="'+y+'" aria-label="原来 '+fmt(initial)+'，现在 '+fmt(y)+'">'+fmt(initial)+' → '+fmt(y)+'</b>';
+ }
+ input.addEventListener("input",paint);paint();
+}
 function setupAttentionLesson(page){
  const root=E("overview");
  if(page==="matrix"){setupAttMatrix(root);return;}
@@ -31084,8 +31130,10 @@ function setupAttentionLesson(page){
     '<p>这里距离选 K₁，点积选 K₂。给一行点积都除以 √2，分数次序不变，但差距缩小，softmax 权重不像原先那么集中。</p>'+
     '<p id="att-score-invariant"></p>'+
     '<p>按原论文的解释，当维度较大时，未经缩放的点积可能把 softmax 推到过于饱和的区域，得到很小的梯度。缩放是为了控制这类分数量级，不是为了保证每一行的权重都均匀。</p>'+
-    '<p class="att-next">'+attLink("matrix","下一节：并排比较两条查询")+'</p>'+
-    '<p class="sim-note">阅读：<a href="https://arxiv.org/abs/1706.03762">Attention Is All You Need · §3.2.1</a></p>');
+    '<p class="sim-note">阅读：<a href="https://arxiv.org/abs/1706.03762">Attention Is All You Need · §3.2.1</a></p>')+
+   attFrame(4,"每项分数都没变，结果还会变吗？",
+    '<div id="att-repeat-pair"></div><p class="att-next">'+attLink("matrix","下一节：并排比较两条查询")+'</p>');
+  mountRepeatedAttentionPair();
   const q=[2,0],keys=[[1,0],[4,3]],values=[10,30],dk=keys[0].length;
   const methods=["distance","raw","dot"];
   function result(mode){
