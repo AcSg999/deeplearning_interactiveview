@@ -30914,23 +30914,36 @@ function setupAttentionLesson(page){
   return;
  }
  if(page==="scoring"){
-  root.innerHTML=attFrame(1,"接近和对齐，选的是同一个键吗？",
-    '<p>上节用距离定义相似度。这一节不改 Q、K 或 V，只换打分公式：距离奖励「离得近」，点积同时受到方向和向量长度影响。</p>')+
-   attFrame(2,"固定 Q = (2, 0)，只换打分规则",
-    '<div class="att-score"><div class="att-tools controls" role="group" aria-label="评分函数"><button id="att-score-distance">负平方距离</button><button id="att-score-dot">缩放点积</button></div><div id="att-score-read" role="status"></div></div>')+
-   attFrame(3,"打分可以换，汇总流程不变",
-    '<p>打分变了，softmax 后的权重和输出就可能变。标准缩放点积用 <code>QKᵀ / √dₖ</code>；这里 dₖ = 2。高维点积的量级往往更大，除以 √dₖ 用来控制它，不改变同一行分数的排序。</p>'+
-    '<p>往下读的顺序：先做多个查询，得到权重矩阵 → 再看 Q、K、V 都来自同一序列的 self-attention → 最后看 mask、multi-head 和位置。不要把这一步的一条查询当成整个 Transformer。</p>'+
+  root.innerHTML=attFrame(1,"距离和点积会选同一个键吗？缩放会换赢家吗？",
+    '<p>距离看「离得近」，点积看对齐程度和向量长度。先让两种打分方式比一次，再看除以 √dₖ 会不会改点积的排序。</p>')+
+   attFrame(2,"固定 Q、K、V，只改打分公式",
+    '<div class="att-score"><div class="att-tools controls" role="group" aria-label="评分函数"><button id="att-score-distance">负平方距离</button><button id="att-score-raw">点积，不缩放</button><button id="att-score-dot">点积 ÷ √dₖ</button></div><p class="sim-note">Q = (2, 0)，每个键有两个分量，所以 dₖ = 2。</p><div id="att-score-read" role="status"></div></div>')+
+   attFrame(3,"改公式能换赢家；除以同一个正数不能",
+    '<p>这里距离选 K₁，点积选 K₂。给一行点积都除以 √2，分数次序不变，但差距缩小，softmax 权重不像原先那么集中。</p>'+
+    '<p id="att-score-invariant"></p>'+
+    '<p>按原论文的解释，当维度较大时，未经缩放的点积可能把 softmax 推到过于饱和的区域，得到很小的梯度。缩放是为了控制这类分数量级，不是为了保证每一行的权重都均匀。</p>'+
     '<p class="att-next">'+attLink("matrix","下一节：并排比较两条查询")+'</p>'+
     '<p class="sim-note">阅读：<a href="https://arxiv.org/abs/1706.03762">Attention Is All You Need · §3.2.1</a></p>');
-  function paint(dot){
-   const score=dot?[2/Math.sqrt(2),8/Math.sqrt(2)]:[-.5,-6.5],m=Math.max(...score),z=score.map(s=>Math.exp(s-m));
-   const alpha=z.map(v=>v/(z[0]+z[1]));
-   E("att-score-distance").setAttribute("aria-pressed",String(!dot));E("att-score-dot").setAttribute("aria-pressed",String(dot));
-   E("att-score-read").innerHTML='<div class="att-gloss">'+[[1,0],[4,3]].map(([u,v],i)=>
-    '<div><dt>K'+(i+1)+' = ('+u+', '+v+') · V'+(i+1)+' = '+[10,30][i]+'</dt><dd>分数 '+attNum(score[i])+'　权重 '+attNum(alpha[i]*100,1)+'%</dd></div>').join("")+'</div><p><strong>汇总值 '+attNum(10*alpha[0]+30*alpha[1])+'</strong>。两个键不动，只是权重换了。</p>';
+  const q=[2,0],keys=[[1,0],[4,3]],values=[10,30],dk=keys[0].length;
+  const methods=["distance","raw","dot"];
+  function result(mode){
+   const raw=keys.map(k=>k.reduce((sum,v,j)=>sum+(mode==="distance"?-.5*(q[j]-v)**2:q[j]*v),0));
+   const score=mode==="dot"?raw.map(s=>s/Math.sqrt(dk)):raw;
+   const m=Math.max(...score),z=score.map(s=>Math.exp(s-m)),alpha=z.map(v=>v/(z[0]+z[1]));
+   return {score,alpha,output:alpha[0]*values[0]+alpha[1]*values[1],win:score[0]>score[1]?0:1,gap:Math.abs(score[1]-score[0])};
   }
-  E("att-score-distance").onclick=()=>paint(false);E("att-score-dot").onclick=()=>paint(true);paint(false);return;
+  function paint(mode){
+   const {score,alpha,output,win,gap}=result(mode),el=E("att-score-read");
+   for(const m of methods)E("att-score-"+m).setAttribute("aria-pressed",String(m===mode));
+   el.innerHTML='<dl class="att-gloss">'+keys.map(([u,v],i)=>
+    '<div><dt>K'+(i+1)+' = ('+u+', '+v+') · V'+(i+1)+' = '+values[i]+
+    '</dt><dd data-score="'+score[i]+'" data-weight="'+alpha[i]+'">分数 '+attNum(score[i])+'　权重 '+attNum(alpha[i]*100,2)+'%'+(i===win?' <strong>· 最高</strong>':'')+'</dd></div>').join("")+
+    '</dl><p><strong data-output="'+output+'">汇总值 '+attNum(output)+'</strong>；两个分数相差 '+attNum(gap)+'。</p>';
+  }
+  const raw=result("raw"),scaled=result("dot");
+  E("att-score-invariant").textContent="相比不缩放，K₂ 的权重由 "+attNum(raw.alpha[1]*100,2)+"% 变为 "+attNum(scaled.alpha[1]*100,2)+"%；它依然最高。";
+  for(const m of methods)E("att-score-"+m).onclick=()=>paint(m);
+  paint("distance");return;
  }
  root.innerHTML=attFrame(1,"同一批值，为什么查询一动，输出就变？",
    '<p>把四个测站的位置当键 K，测得的数值当值 V。要估算某个位置，就把那个位置当查询 Q。比较同一批数据的两种汇总方式。</p>')+
