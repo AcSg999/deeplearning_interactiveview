@@ -5373,8 +5373,8 @@ function setupRnnFuture(host){
   rebuild();paint(0);
 }
 const lstmWh=Object.freeze([.43,.25,-.48,.57]);
-function lstmMemoryTrace(intervene=false){
-  const xs=[.8,-.50,.40],wx=[.85,-.62,1.15,.76],wh=lstmWh,b=[-.15,.85,.02,.18],
+function lstmMemoryTrace(intervene=false,hiddenFeedback=true){
+  const xs=[.8,-.50,.40],wx=[.85,-.62,1.15,.76],wh=hiddenFeedback?lstmWh:[0,0,0,0],b=[-.15,.85,.02,.18],
     sig=v=>1/(1+Math.exp(-v));
   let h=.10,c=.53;
   return xs.map((x,t)=>{
@@ -5520,19 +5520,27 @@ print("仅直路", ${q.f}**4, "全部路径", dx.item())`;
 }
 
 function makeLstmEvidence(){
-  const a=lstmMemoryTrace(),b=lstmMemoryTrace(true);
   const reading=document.createElement("section");reading.className="sim-card epoch-panel";reading.id="lstm-reading";
   const fmt=x=>x.toFixed(4).replace("-","−");
   const cells=(label,vals)=>'<div class="future-row"><b>'+label+'</b>'+vals.map(v=>"<span><code>"+v+"</code></span>").join("")+"</div>";
   const pair=(q,r)=>[fmt(q),fmt(r),Math.abs(r-q)<1e-10?"相同":fmt(r-q)];
   reading.innerHTML=`<div class="epoch-title"><div><h3>只把输出门关小，为什么下一拍的记忆会变？</h3></div></div>
-    <p class="rs-flow">在 t = 2，输出门只控制从 <code>c₂</code> 读出多少，因此 <code>c₂</code> 不动。但下一拍重算门值时用的是 <code>h₂</code>，这个读出差异可以绕回来改写 <code>c₃</code>。</p>
-    <div id="lstm-causal-table" aria-label="原算例与只压低第二拍输出门的数值对照">
-      <div class="future-row future-axis"><b>量</b><span>原算例</span><span>压低 o₂</span><span>差值</span></div>
-      ${cells("c₂ · 本拍记忆",pair(a[1].cell,b[1].cell))}
-      ${cells("h₂ · 本拍读出",pair(a[1].hidden,b[1].hidden))}
-      ${cells("c₃ · 下一拍记忆",pair(a[2].cell,b[2].cell))}
-    </div><p class="epoch-note">两次用的是同一组输入、初态和参数；只有第二拍输出门的预激活减 3。若后续各门不依赖 <code>h₂</code>，这条反馈路径就不存在。</p>`;
+    <p class="rs-flow">在 t = 2，输出门只控制从 <code>c₂</code> 读出多少。但下一拍重算门值时会用 <code>h₂</code>；试着切断这条反馈，看看哪一行的差值消失。</p>
+    <div class="controls res-mode"><label><input type="checkbox" id="lstm-cut-feedback"> 去掉隐藏反馈 <code>Wₕₕ = 0</code></label></div>
+    <div id="lstm-causal-table" aria-label="原算例与只压低第二拍输出门的数值对照"></div>
+    <p class="epoch-note" id="lstm-feedback-result" aria-live="polite"></p>
+    <p class="epoch-note">每种设置内，两列的输入、初态和参数都相同；只有干预列在第二拍给输出门的预激活减 3。</p>`;
+  const off=reading.querySelector("#lstm-cut-feedback"),table=reading.querySelector("#lstm-causal-table"),result=reading.querySelector("#lstm-feedback-result");
+  function update(){
+    const a=lstmMemoryTrace(false,!off.checked),b=lstmMemoryTrace(true,!off.checked);
+    table.innerHTML='<div class="future-row future-axis"><b>量</b><span>不干预</span><span>压低 o₂</span><span>差值</span></div>'+
+      cells("c₂ · 本拍记忆",pair(a[1].cell,b[1].cell))+
+      cells("h₂ · 本拍读出",pair(a[1].hidden,b[1].hidden))+
+      cells("c₃ · 下一拍记忆",pair(a[2].cell,b[2].cell));
+    result.textContent=off.checked?"隐藏反馈已切断：h₂ 仍不同，但 c₃ 不再跟着变。记忆 c₂ → c₃ 的直连还在。":
+      "隐藏反馈保留：h₂ 的差异绕回下一拍，c₃ 也不同。";
+  }
+  off.addEventListener("change",update);update();
   return reading;
 }
 function setupLstmMemory(host){
