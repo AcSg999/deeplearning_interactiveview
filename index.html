@@ -2626,7 +2626,7 @@ body .top .wrap {max-width:1130px;width:calc(100% - 48px);gap:22px}
 .nn-res-article .nn-res-training :is(th,td) {padding:8px 15px}
 .nn-res-article .nn-res-training thead th {font-size:.84rem;color:var(--muted);font-weight:600}
 .nn-res-article .nn-res-training :is(th,td):not(:first-child) {text-align:right;font-variant-numeric:tabular-nums}
-.nn-res-article .nn-res-training tbody:not(#nn-res-target-rows) tr:first-child {color:var(--nn-cool);background:var(--nn-cool-bg);font-weight:600}
+.nn-res-article .nn-res-training tbody:not(#nn-res-target-rows,#nn-res-paper-rows) tr:first-child {color:var(--nn-cool);background:var(--nn-cool-bg);font-weight:600}
 #nn-res-main .nn-res-ref {color:var(--fine);font-size:.86rem;margin-bottom:.9rem}
 #nn-res-replay {margin:.7rem 0 1rem}
 #nn-res-replay > details {margin:0;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
@@ -29955,7 +29955,7 @@ function mountResnetPrinciple(root){
   article.innerHTML=`<header aria-labelledby="nn-res-why">
     <span class="micro">NNLAB / RESNET / 核心原理</span>
     <h2 id="nn-res-why">为什么 ResNet 更容易训练深层网络？</h2>
-    <p>越堆越深，不等于越好训练。<b>恒等捷径让新块可以先不改输入，只学习有用的增量；梯度也不用全挤过卷积分支。</b></p>
+    <p>原论文里，34 层普通网连训练集都没拟合到 18 层那样好。这叫<b>训练退化</b>，不能只用「测试集没见过」来解释。<b>恒等捷径让新块可以先不改输入，只学习有用的增量；梯度也不用全挤过卷积分支。</b></p>
   </header>
   <section class="nn-res-chapter" aria-labelledby="nn-res-forward">
     <span class="micro">01 / 前向 · 学什么</span>
@@ -29984,6 +29984,17 @@ function mountResnetPrinciple(root){
     </tbody></table>
     <p class="nn-res-ref">半均方误差，来自云端 PyTorch 复算。相同权重不等于相同初始输出：加入 x 正是这次改变。这个例子不保证捷径永不衰减，也不代表所有任务的精度都会更高。</p>
     <div id="nn-res-replay"></div>
+    <details class="stack-code" id="nn-res-paper">
+      <summary>看原论文：加深后究竟是哪种误差变坏？</summary>
+      <p><b>先看训练误差。</b>图 4 中，34 层普通网的训练误差比 18 层普通网高；同样是 34 层，加入无额外参数的捷径后，训练误差下降。这不同于过拟合常见的「训练更好、验证却更差」；只看验证集无法区分两者。</p>
+      <table class="nn-res-training" aria-label="ImageNet 验证集 Top-1 错误率"><caption>ImageNet 验证集 Top-1 错误率 · 10 裁剪</caption>
+        <thead><tr><th scope="col">网络深度</th><th scope="col">普通网络</th><th scope="col">ResNet（参数量相同）</th></tr></thead>
+        <tbody id="nn-res-paper-rows"><tr><th scope="row">18 层</th><td>27.94%</td><td>27.88%</td></tr>
+        <tr><th scope="row">34 层</th><td>28.54%</td><td><strong>25.03%</strong></td></tr></tbody>
+      </table>
+      <p><b>横着读：</b>同为 34 层，验证错误率低了 3.51 个百分点。<b>竖着读：</b>从 18 加深到 34 层，普通网络高了 0.60 个百分点，ResNet 低了 2.85 个百分点。</p>
+      <p class="nn-res-ref">这里引用作者的 ImageNet 实验，不是上面的五轮算例。捷径在增加维度处补零，不另加投影权重。训练退化本身不能证明梯度消失；作者在这个实验里使用了 BN，并检查了梯度量级。<a href="https://openaccess.thecvf.com/content_cvpr_2016/papers/He_Deep_Residual_Learning_CVPR_2016_paper.pdf#page=5">He 等，CVPR 2016，§4.1 图 4、表 2</a>。</p>
+    </details>
     <p><a href="#resnet/coding">去手写残差块 →</a></p>
   </section>`;
   const addon=nnLabFold("进阶专题","到这里已经知道为什么加捷径。想继续追投影、末端 ReLU、归一化或五轮算例，再展开。");
