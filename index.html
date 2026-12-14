@@ -2445,7 +2445,16 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 }
 </style>
 <style id="nn-inception-reading">
-#nn-inception-main #in-player,#nn-inception-main #in-morph-root {scroll-margin-top:78px}
+#nn-inception-main #in-player,#nn-inception-main #in-morph-root,#im-play-window {scroll-margin-top:78px}
+#im-play-window .in-transport{margin-block:4px 5px}
+#im-play-window .im-proof{display:flex;align-items:baseline;gap:5px 12px;flex-wrap:wrap;
+  padding:7px 10px;border-left:2px solid var(--teal);background:var(--wash);
+  color:var(--ink);font-size:.83rem}
+#im-play-window .im-proof[hidden]{display:none}
+#im-play-window .im-proof b{font-variant-numeric:tabular-nums}
+#im-play-window .im-proof span{color:var(--ink-2)}
+#im-play-window #im-note{min-height:2.5em}
+@media(min-width:900px){#im-play-window .im-readouts{min-height:117px}}
 #nn-inception-main .nn-in-evidence {margin-top:16px;padding:9px 15px;border-left:3px solid var(--teal);background:var(--surface);font-variant-numeric:tabular-nums}
 #nn-inception-main .nn-in-evidence p {margin:6px 0}
 </style>
@@ -19331,17 +19340,20 @@ function setupInceptionFeatureFlow(){
     }).join("")+'</optgroup>').join("");
   host.innerHTML='<div class="in-morph-head"><div><span class="micro">INCEPTION v1 / FEATURE FLOW</span><h2>同一个输入，四套不同特征</h2></div>'+
     '<div class="in-morph-options"><label><input id="im-reverse" type="checkbox"> 反向追梯度</label><button type="button" id="im-show-paper">论文宽度对照</button><label><input id="im-perturb" type="checkbox"> 加强中心像素</label><label>取样 <select id="im-probe" aria-label="输出格坐标">'+samples+'</select></label></div></div>'+
-    '<canvas id="im-canvas" width="940" height="339" role="img" tabindex="0" aria-describedby="im-pick-help im-coordinate" aria-label="两个输入通道分发给四条支路，每路生成不同特征图。特征图沿原通道顺序移动到拼接结果。"></canvas>'+
+    '<div id="im-play-window">'+
     '<div class="in-transport nn-in-play-control"><button id="im-play" class="primary" type="button">播放</button><button id="im-step" type="button">下一段</button>'+
     '<label class="timeline"><span>播放进度</span><input id="im-seek" type="range" min="0" max="100" step="1" value="0"><span id="im-time"></span></label></div>'+
+    '<canvas id="im-canvas" width="940" height="339" role="img" tabindex="0" aria-describedby="im-pick-help im-coordinate" aria-label="两个输入通道分发给四条支路，每路生成不同特征图。特征图沿原通道顺序移动到拼接结果。"></canvas>'+
+    '<div class="im-readouts">'+
     '<div id="im-inspect"><label>输出通道 <select id="im-code-slot" aria-label="拼接后的通道下标">'+
     ['1×1 · 图 1','1×1 · 图 2','3×3 · 图 1','3×3 · 图 2','5×5 · 图 1','5×5 · 图 2','池化 · 图 1'].map((n,i)=>'<option value="'+i+'">'+i+' · '+n+'</option>').join('')+
     '</select></label><output id="im-coordinate" aria-live="polite"></output><p id="im-grad-value" hidden></p></div>'+
+    '<div class="im-proof" id="im-proof"><span id="im-source" aria-label="支路算出的值"></span><span aria-hidden="true">→</span><b id="im-destination" aria-label="拼接后的值"></b></div>'+
+    '<p class="stack-note" id="im-note"></p></div></div>'+
     '<p id="im-pick-help">点画布最下一排的任一格取样；画布聚焦时，用方向键移动，Shift ＋ 左右键切换通道。</p>'+
     '<details id="im-code"><summary><b>动画 ↔ PyTorch</b> · 追同一个输出格</summary><div class="im-code-split">'+
     '<div><p id="im-code-probe"></p><button type="button" id="im-copy-model">下载此输入的 PyTorch 验证脚本</button></div>'+
     '<pre id="im-code-lines" aria-label="与画面同步的代码片段"></pre></div></details>'+
-    '<p class="stack-note" id="im-note"></p>'+
     '<p class="stack-note"><a href="#cnn/inception?guide=handoff" id="im-handoff">看过四路拼接，再追 3a 的一个通道进 3b →</a></p>'+
     '<p class="stack-note">这里用 2×7×7 的教学输入和原创示例权重；结构对应 <a href="https://openaccess.thecvf.com/content_cvpr_2015/papers/Szegedy_Going_Deeper_With_2015_CVPR_paper.pdf#page=4">原论文图 2(b)</a>，非论文训练结果。选「论文宽度对照」可查看实际 3a/3b。</p>';
   const cv=E("im-canvas"),ctx=cv.getContext("2d"),range=E("im-seek"),play=E("im-play"),note=E("im-note");
@@ -19358,7 +19370,7 @@ function setupInceptionFeatureFlow(){
   const cs=()=>getComputedStyle(host),pieces=[[.11,.40,.33],[.69,.39,.23],[.20,.42,.66],[.47,.32,.55]];
   const mix=(a,b,t)=>a+(b-a)*t,cap=x=>Math.max(0,Math.min(1,x)),smooth=x=>x*x*(3-2*x);
   const geom={tx:[401,476],lx:[105,299,493,687],outX:215,top:22,mid:145,bot:255,pitch:75,tile:44};
-  let step=0,playing=false,raf=0,t0=0,data=inceptionFeatureFlow(),phase="",codeState="",gradKey="",grad=null,coordinateKey="";
+  let step=0,playing=false,raf=0,t0=0,data=inceptionFeatureFlow(),phase="",codeState="",gradKey="",grad=null,coordinateKey="",proofKey="";
   function pick(s,c){
     const C=String(c),S=String(s);
     if(probe.value===C&&slot.value===S)return;
@@ -19576,6 +19588,16 @@ function setupInceptionFeatureFlow(){
       const i=+probe.value;
       E("im-coordinate").textContent="y[0, "+slot.value+", "+Math.floor(i/7)+", "+(i%7)+"]";
     }
+    E("im-proof").hidden=backwards;
+    const visibility=step>=94?2:step>=41?1:0;
+    const readout=[address,tune.checked,visibility].join("/");
+    if(!backwards&&readout!==proofKey){
+      proofKey=readout;
+      const v=inceptionCodeProbe(data,+slot.value,+probe.value);
+      const lane=["1×1","3×3","5×5","池化"][v.branch],pos="("+v.row+", "+v.col+")";
+      E("im-source").textContent=lane+" 支路 · 通道 "+v.local+" "+pos+"："+(visibility?fmt(v.value):"计算中");
+      E("im-destination").textContent="拼接槽 "+slot.value+" "+pos+"："+(visibility===2?fmt(v.joined):"尚未写入");
+    }
     caption.hidden=!backwards;
     if(backwards){
       const v=gradient(),names=["1×1","3×3","5×5","池化"];
@@ -19603,7 +19625,10 @@ function setupInceptionFeatureFlow(){
     activeTimeline?.();if(step===100)step=0;
     if(reducedMotion.matches){step=100;sync();return}
     playing=true;activeTimeline=pause;t0=performance.now()-step*59;
-    sync();raf=requestAnimationFrame(tick);
+    sync();
+    const box=E("im-play-window").getBoundingClientRect();
+    if(!globalThis.NNlabAutoStarting&&(box.top<61||box.bottom>innerHeight-3))framePlayback(E("im-play-window"));
+    raf=requestAnimationFrame(tick);
   };
   range.oninput=()=>{stop();step=+range.value;sync()};
   E("im-step").onclick=()=>{stop();step=(flip.checked?revStops:stops).find(x=>x>step)??100;sync()};
@@ -30026,7 +30051,7 @@ function mountInceptionReadingRoute(){
  root.nnLayerCancel?.();
  root.toggleAttribute("data-nn-no-autoplay",guide==="handoff"||(pin?.entry.route==="cnn/inception"&&pin.params.has("at")));
  if(!root.hasAttribute("data-nn-no-autoplay")){
-   root.nnLayerCancel=nnVerticalAuto(first,"im-play","#im-canvas");
+   root.nnLayerCancel=nnVerticalAuto(first,"im-play","#im-canvas","#im-play-window");
    E("im-show-paper").addEventListener("click",()=>root.nnLayerCancel?.(),{once:true});
    E("im-handoff").addEventListener("click",()=>root.nnLayerCancel?.(),{once:true});
  }
