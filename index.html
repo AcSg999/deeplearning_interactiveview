@@ -2810,6 +2810,12 @@ body .top .wrap {max-width:1130px;width:calc(100% - 48px);gap:22px}
 .att-step{display:grid;grid-template-columns:154px minmax(0,1fr);gap:18px;padding:21px 0;border-top:1px solid var(--line)}
 .att-step h2{font-size:clamp(19px,2vw,27px);margin:0 0 7px;font-weight:760;letter-spacing:-.018em}
 .att-step p{margin:.5rem 0;color:var(--muted);max-width:78ch;line-height:1.63}
+.att-pool-compare{overflow-x:auto;margin:12px 0;border:1px solid var(--line);border-radius:9px;background:var(--paper)}
+.att-pool-compare table{width:100%;border-collapse:collapse;font-size:.84rem;font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.att-pool-compare th,.att-pool-compare td{padding:8px;border-bottom:1px solid var(--line)}
+.att-pool-compare th:first-child{text-align:left}.att-pool-compare thead{background:var(--surface);color:var(--muted)}
+.att-pool-compare tbody td:last-child{font-weight:750;color:var(--teal)}.att-pool-compare [data-closest]{font-weight:750;color:var(--teal)}
+.att-pool-compare tr:last-child>*{border-bottom:0}
 .att-scene,.att-score{border:1px solid var(--line);border-radius:11px;background:var(--paper);padding:8px 12px;margin-top:10px}
 .att-tools.controls,.att-tools.sim-controls{padding:3px 0;margin:1px 0 5px;gap:6px;display:flex;flex-wrap:wrap;align-items:center}
 .att-tools button{min-height:32px;padding:3px 11px}
@@ -30929,14 +30935,16 @@ function setupAttentionLesson(page){
  root.innerHTML=attFrame(1,"同一批值，为什么查询一动，输出就变？",
    '<p>把四个测站的位置当键 K，测得的数值当值 V。要估算某个位置，就把那个位置当查询 Q。比较同一批数据的两种汇总方式。</p>')+
   attFrame(2,"固定 K、V，只移动 Q",
-   '<div id="att-pool-stage" class="att-scene"><div class="att-tools controls"><button id="att-qleft" aria-pressed="true">查询 q = 1</button><button id="att-qright" aria-pressed="false">查询 q = 5</button><label>带宽 σ <select id="att-band"><option value="0.5">0.5</option><option value="1" selected>1</option><option value="2">2</option><option value="4">4</option></select></label></div>'+
+   '<div id="att-pool-stage" class="att-scene" data-nn-quiet-motion><div class="att-tools controls"><button id="att-qleft" aria-pressed="true">查询 q = 1</button><button id="att-qright" aria-pressed="false">查询 q = 5</button><label>带宽 σ <select id="att-band"><option value="0.5">0.5</option><option value="1" selected>1</option><option value="2">2</option><option value="4">4</option></select></label></div>'+
    '<svg id="att-diagram" viewBox="0 0 800 296" role="img" aria-label="查询、四个键、四个权重以及累加结果"></svg>'+
    '<div id="att-pool-line" aria-live="polite"></div><div class="sim-controls att-tools"><button id="att-play" class="primary">播放</button><button id="att-next">下一步</button>'+timelineMarkup("att")+'</div></div>')+
-  attFrame(3,"平均池化和注意力池化只差在哪？",
-   '<p><strong>平均池化：每个值都用 ¼，查询动了也不变。</strong> 注意力池化也在做加权和，但权重取决于查询与键的匹配。一个值本身很大，不代表它一定会得到更大权重。权重非负、和为 1（显示值四舍五入）；这只是固定高斯打分的小实验，不是在训练。</p>'+
+  attFrame(3,"两次查询都用同四个值：到底什么变了？",
+   '<p>对照同一个带宽 <strong id="att-pool-sigma"></strong>。列标题是 <strong>位置 K / 读数 V</strong>；每行数字是权重。加粗标出离查询最近的测站。</p><div class="att-pool-compare"><table aria-label="相同键和值下两次查询及平均池化的对照"><thead id="att-pool-comp-head"></thead><tbody id="att-pool-comp"></tbody></table></div>'+
+   '<p id="att-pool-difference"></p>'+
+   '<p>平均池化不看查询；注意力池化不是把值改了，而是按查询重新分配权重。例如 q = 1 时，读数 30 虽然最大，却离查询最远。调大 σ 会缩小分数差，把权重推向均分。这是固定高斯打分的演示，不是在训练；显示值四舍五入。</p>'+
    '<details class="stack-code"><summary>用 PyTorch 复算这一个例子</summary><pre><code id="att-code"></code></pre></details>'+
    '<p class="att-next">'+attLink("scoring","下一节：把距离打分换成点积")+'</p>'+
-   '<p class="sim-note">阅读：<a href="https://classic.d2l.ai/chapter_attention-mechanisms/nadaraya-watson.html">Dive into Deep Learning · Nadaraya–Watson Attention Pooling</a></p>');
+   '<p class="sim-note">阅读：<a href="https://d2l.ai/chapter_attention/queries-keys-values.html">Dive into Deep Learning · Queries, Keys, and Values</a></p>');
  E("att-code").textContent='import torch\nk = torch.tensor([0., 2., 4., 6.], dtype=torch.float64)\nv = torch.tensor([11., 23., 16., 30.], dtype=torch.float64)\nq, sigma = 1., 1.\nscores = -0.5 * ((q - k) / sigma).square()\nw = scores.softmax(dim=0)\nprint(w, w @ v, v.mean())';
  const diag=E("att-diagram"),seek=E("att-seek"),play=E("att-play"),band=E("att-band"),note=E("att-pool-line");
  let q=1,qFrom=1,pathStart=0,progress=0,playing=false,id=0,stamp=0,begin=0,stepShown=-1;
@@ -31003,8 +31011,20 @@ function setupAttentionLesson(page){
   E("att-qleft").setAttribute("aria-pressed",String(q===1));E("att-qright").setAttribute("aria-pressed",String(q===5));
  }
  E("att-qleft").onclick=()=>change(1);E("att-qright").onclick=()=>change(5);
- band.onchange=()=>{qFrom=q;set(100);};
- set(0);
+ function poolCompare(){
+  const sigma=+band.value,left=nnAttentionPool(1,sigma),right=nnAttentionPool(5,sigma);
+  E("att-pool-sigma").textContent="σ = "+sigma;
+  E("att-pool-comp-head").innerHTML='<tr><th scope="col">对照</th>'+left.keys.map((k,i)=>'<th scope="col">'+k+' / '+left.values[i]+'</th>').join("")+'<th scope="col">汇总</th></tr>';
+  function row(name,weights,output,distances){
+   const nearest=Math.min(...distances);
+   return '<tr><th scope="row">'+name+'</th>'+weights.map((weight,i)=>'<td'+(distances[i]===nearest?' data-closest':'')+'>'+attNum(weight*100,2)+'%</td>').join("")+'<td>'+attNum(output)+'</td></tr>';
+  }
+  E("att-pool-comp").innerHTML=[left,right].map(a=>row("q = "+a.q,a.weights,a.pooled,a.keys.map(k=>Math.abs(a.q-k)))).join("")+
+   row("平均池化",left.keys.map(()=>1/left.keys.length),left.mean,[]);
+  E("att-pool-difference").textContent="只把 q 从 1 移到 5：注意力汇总由 "+attNum(left.pooled)+" 变为 "+attNum(right.pooled)+"（+"+attNum(right.pooled-left.pooled)+"），平均池化仍为 "+attNum(left.mean)+"。";
+ }
+ band.onchange=()=>{qFrom=q;set(100);poolCompare();};
+ set(0);poolCompare();
  nnVerticalAuto(E("att-pool-stage"),"att-play","#att-diagram");
 }
 
