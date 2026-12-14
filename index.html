@@ -30275,28 +30275,38 @@ function nnAttentionMatrix(q,k,v){
 }
 function setupAttMatrix(root){
  root.innerHTML=attFrame(1,"两条查询，会不会抢同一份权重？",
- '<p>不会。每条查询都独立看同一组键，对自己的那一行做 softmax，再各自用权重汇总值。把上一节的「一条查询」放两次，就得到一个注意力矩阵。</p>')+
- attFrame(2,"只改第二条查询，看哪一行会变",
- '<div class="att-score" id="att-matrix-stage"><div class="att-tools controls" role="group" aria-label="第二条查询"><button id="att-matrix-left">Q₂ = (1, 0)</button><button id="att-matrix-right">Q₂ = (0, 1)</button></div><div id="att-matrix-grid"></div><p id="att-matrix-status" role="status"></p></div>')+
- attFrame(3,"行是查询，列是键",
+ '<p>不会。每条查询都独立看同一组键，对自己的那一行做 softmax，再各自用权重汇总值。同一个值可以被两行同时读取，而且读取的比例可以不同。</p>')+
+ attFrame(2,"改查询和改值，分别会动哪一部分？",
+ '<div class="att-score" id="att-matrix-stage"><div class="att-tools controls" role="group" aria-label="比较查询和数值"><button id="att-matrix-left">Q₂ = (1, 0)</button><button id="att-matrix-right">Q₂ = (0, 1)</button><label><input id="att-matrix-value" type="checkbox"> 只给 V₂ 的第二项加 12</label></div><div id="att-matrix-grid"></div><p id="att-matrix-status" role="status"></p></div>')+
+ attFrame(3,"Q 决定各行怎么读；V 决定读到什么",
  '<p>有 2 条查询、3 个键，权重就是 <b>2×3</b>；每个值包含 2 个特征，所以输出是 <b>2×2</b>。softmax 沿键维度做，求和为 1 的是每一行，不是每一列。</p>'+
+ '<p>只改 Q₂，分数、权重和输出都只在第二行变化。固定 Q、K 再改 V₂，各行权重原样保留；每条输出的第二项加上 <code>12 × 这行给 V₂ 的权重</code>。</p>'+
  '<p>这里 Q、K、V 是直接给出的数字。下一节再看它们怎样从同一个序列得到。' + attLink("self","下一节：自注意力") + '</p>'+
- '<details class="stack-code"><summary>PyTorch 复算：逐行 softmax</summary><pre><code id="att-matrix-code"></code></pre></details><p class="att-next">'+attLink("scoring","回看缩放点积")+'</p>');
+ '<details class="stack-code"><summary>PyTorch 复算：逐行 softmax 与值的变化</summary><pre><code id="att-matrix-code"></code></pre></details><p class="att-next">'+attLink("scoring","回看缩放点积")+'</p>');
  const k=[[2,0],[0,2],[0,0]],v=[[2,10],[8,20],[4,0]],cols=['匹配 K₁','匹配 K₂','匹配 K₃'];
  const vec=r=>'('+r.map(x=>attNum(x)).join(', ')+')';
- const render=(second)=>{
-  const q=[[1,0],second?[0,1]:[1,0]],x=nnAttentionMatrix(q,k,v);
+ const more=E("att-matrix-value");
+ let second=false;
+ const render=()=>{
+  const q=[[1,0],second?[0,1]:[1,0]],raw=nnAttentionMatrix(q,k,v);
+  const values=more.checked?[v[0],[v[1][0],v[1][1]+12],v[2]]:v;
+  const x=more.checked?nnAttentionMatrix(q,k,values):raw;
   E("att-matrix-left").setAttribute("aria-pressed",String(!second));E("att-matrix-right").setAttribute("aria-pressed",String(second));
   E("att-matrix-grid").innerHTML='<table class="att-matrix"><caption>分数 → 同行权重 → 加权汇总</caption><thead><tr><th scope="col">查询</th>'+
-   cols.map((c,i)=>'<th scope="col">'+c+'<small>K = '+vec(k[i])+'<br>V = '+vec(v[i])+'</small></th>').join('')+
+   cols.map((c,i)=>'<th scope="col">'+c+'<small>K = '+vec(k[i])+'<br>V = '+vec(values[i])+'</small></th>').join('')+
    '<th scope="col">该条输出</th></tr></thead><tbody>'+
    x.weights.map((r,i)=>'<tr><th scope="row">Q'+(i?'₂':'₁')+'<small>'+vec(q[i])+'</small></th>'+
-    r.map((w,j)=>'<td><small>s = '+attNum(x.scores[i][j])+'</small><strong>'+attNum(w*100,1)+'%</strong><span aria-hidden="true" class="att-matrix-bar"><i style="width:'+(w*100)+'%"></i></span></td>').join('')+
-    '<td class="att-matrix-out">'+vec(x.output[i])+'</td></tr>').join('')+'</tbody></table>';
-  E("att-matrix-status").textContent=second?'只改 Q₂，第二行权重和输出变了；第一行没有动。':'两条查询一样，两行算出来也一样。现在换一次 Q₂。';
-  E("att-matrix-code").textContent='import torch\nQ = torch.tensor('+JSON.stringify(q)+', dtype=torch.float64)\nK = torch.tensor('+JSON.stringify(k)+', dtype=torch.float64)\nV = torch.tensor('+JSON.stringify(v)+', dtype=torch.float64)\nS = Q @ K.T / K.shape[-1] ** 0.5\nA = S.softmax(dim=-1)\nprint(A, A.sum(dim=-1), A @ V)';
+    r.map((w,j)=>'<td data-score="'+x.scores[i][j]+'" data-weight="'+w+'"><small>s = '+attNum(x.scores[i][j])+'</small><strong>'+attNum(w*100,1)+'%</strong><span aria-hidden="true" class="att-matrix-bar"><i style="width:'+(w*100)+'%"></i></span></td>').join('')+
+    '<td class="att-matrix-out" data-output="'+x.output[i].join(',')+'">'+vec(x.output[i])+
+     (more.checked?'<small>第二项 +'+attNum(x.output[i][1]-raw.output[i][1])+'</small>':'')+'</td></tr>').join('')+'</tbody></table>';
+  E("att-matrix-status").textContent=more.checked?
+   '与同一组查询的原值对比：权重都不变。Q₁ 的输出第二项增加 '+attNum(12*x.weights[0][1])+'，Q₂ 增加 '+attNum(12*x.weights[1][1])+'。':
+   second?'只改 Q₂，第二行权重和输出变了；第一行没有动。':'两条查询一样，两行算出来也一样。现在换一次 Q₂。';
+  E("att-matrix-code").textContent='import torch\nQ = torch.tensor('+JSON.stringify(q)+', dtype=torch.float64)\nK = torch.tensor('+JSON.stringify(k)+', dtype=torch.float64)\nV0 = torch.tensor('+JSON.stringify(v)+', dtype=torch.float64)\nV = torch.tensor('+JSON.stringify(values)+', dtype=torch.float64)\nS = Q @ K.T / K.shape[-1] ** 0.5\nA = S.softmax(dim=-1)\nprint(A, A.sum(dim=-1), A @ V, A @ (V - V0))';
  };
- E("att-matrix-left").onclick=()=>render(false);E("att-matrix-right").onclick=()=>render(true);render(false);
+ E("att-matrix-left").onclick=()=>{second=false;render();};
+ E("att-matrix-right").onclick=()=>{second=true;render();};
+ more.onchange=render;render();
 }
 
 function nnSelfAttention(x){
