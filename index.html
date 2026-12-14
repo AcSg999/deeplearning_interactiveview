@@ -2815,6 +2815,7 @@ body .top .wrap {max-width:1130px;width:calc(100% - 48px);gap:22px}
 <style>.att-matrix{width:100%;border-collapse:collapse;text-align:left;font-size:.87rem}.att-matrix caption{text-align:left;font-weight:750;margin:8px 0}.att-matrix :is(th,td){padding:7px;border-bottom:1px solid var(--line);vertical-align:middle}.att-matrix small{display:block;color:var(--muted);font-size:.78rem;font-weight:400}.att-matrix tbody tr:nth-child(2){background:var(--wash)}.att-matrix-bar{display:block;width:92%;height:5px;background:var(--line);border-radius:4px;margin-top:4px}.att-matrix-bar i{display:block;height:100%;border-radius:inherit;background:var(--attention-tone)}.att-matrix-out{font-family:var(--mono);font-weight:700}</style>
 <style>.att-matrix td.att-masked{background:repeating-linear-gradient(135deg,var(--wash) 0 7px,var(--paper) 7px 14px);color:var(--muted)}.att-matrix td.att-masked strong{font-weight:400}</style>
 <style>#att-heads-status{font-size:.84rem;padding:5px 0;min-height:2em}.att-scene svg .att-heads-a{fill:var(--attention-tone);font-weight:760}.att-scene svg .att-heads-b{fill:var(--teal);font-weight:760}</style>
+<style>#att-pos-status{font-size:.84rem;padding:5px 0;min-height:2em}.att-pos-slot{fill:var(--wash);stroke:var(--line);stroke-dasharray:3 3}</style>
 </head>
 <body>
 <header class="top"><div class="wrap"><a class="brand" href="#map"><svg class="brand-mark" viewBox="0 0 25 23" aria-hidden="true"><path d="M4 5L13 11L21 4M4 18L13 11L21 19" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="4" cy="5" r="2.6"/><circle cx="4" cy="18" r="2.6"/><circle cx="13" cy="11" r="3.2"/><circle cx="21" cy="4" r="2.6"/><circle cx="21" cy="19" r="2.6"/></svg><span>NNlab</span></a><nav class="crumbs" id="crumbs" aria-label="当前位置"></nav><div class="top-actions"><button id="search-open" class="search-trigger" type="button" aria-label="搜索章节" aria-haspopup="dialog"><b aria-hidden="true">⌕</b><span>搜索</span><kbd>Ctrl K</kbd></button><a class="button symbols-link" href="#symbols">图例</a><button id="theme" type="button" aria-label="切换明暗主题">☾</button></div></div></header>
@@ -28085,7 +28086,7 @@ const tracks=[
   ["resnet","03","残差",[["start","结构 · 恒等与投影"],["lab","实验 · 捷径上的梯度"],["merge","实验 · 相加或拼接"],["bn","实验 · BN 训练与评估"],["coding","代码 · 手写 BasicBlock"]]],
   ["densenet","04","密集连接",[["start","结构 · Concat 与通道来源"],["lab","实验 · 多层特征流和反向"],["growth","实验 · 逐层保留通道"],["transition","实验 · 压通道与降采样"],["bottleneck","实验 · 4k 瓶颈"],["coding","代码 · 手写 DenseBlock"],["examples","代码 · 结构示例"]]],
   ["rnn","05","序列",[["start","结构与实验 · 双向及深层 RNN"],["lstm","原理与实验 · LSTM 记忆门"],["pyramid","实验 · 金字塔 RNN"],["length","实验 · 变长序列"],["coding","代码 · 手写 StackedBiRNN"],["examples","代码 · 结构示例"]]],
-  ["attention","06","按查询",[["start","线索 · 意志性与非意志性"],["pooling","实验 · Attention Pooling"],["scoring","原理 · 距离与缩放点积"],["matrix","实验 · 多查询与权重矩阵"],["self","实验 · 自注意力"],["causal","实验 · 因果遮罩"],["heads","实验 · 多头注意力"]]]
+  ["attention","06","按查询",[["start","线索 · 意志性与非意志性"],["pooling","实验 · Attention Pooling"],["scoring","原理 · 距离与缩放点积"],["matrix","实验 · 多查询与权重矩阵"],["self","实验 · 自注意力"],["causal","实验 · 因果遮罩"],["heads","实验 · 多头注意力"],["position","实验 · 位置编码"]]]
 ];
 function saved(key,fallback){
   try{
@@ -29895,7 +29896,7 @@ function nnAttentionPool(q,bandwidth=1){
   return {q,bandwidth,keys:attKeys.slice(),values:attValues.slice(),scores,weights,terms,
     mean:attValues.reduce((a,b)=>a+b,0)/attValues.length,pooled:terms.reduce((a,b)=>a+b,0)};
 }
-globalThis.NNlabAttention=Object.freeze({pool:nnAttentionPool,matrix:nnAttentionMatrix,self:nnSelfAttention,causal:nnCausalAttention,heads:nnTwoAttentionHeads});
+globalThis.NNlabAttention=Object.freeze({pool:nnAttentionPool,matrix:nnAttentionMatrix,self:nnSelfAttention,causal:nnCausalAttention,heads:nnTwoAttentionHeads,position:nnPositionAttention});
 const attNum=(x,n=2)=>Math.abs(x)<.5*10**-n?(0).toFixed(n):x.toFixed(n);
 const attLink=(href,label)=>'<a href="#attention/'+href+'">'+label+' →</a>';
 function attFrame(n,title,body){
@@ -30023,7 +30024,7 @@ function setupAttHeads(root){
   '<p>这里投影固定为取第一或第二个坐标，每头维度为 1，因此缩放除数 √1 = 1。真实模型中各头投影可学习，头不保证自动分工。本例把两个头的输出 <code>[h₁, h₂]</code> 拼在一起；拼接只排位置，随后 Wᴼ 才会线性混合。</p>'+
   '<p>只改 Q 的第二坐标时，h₁ 不受影响；Wᴼ 把两头都用于两个输出坐标，因此两个最终坐标都可能变。这不是把两个头的权重一起做 softmax。</p>'+
   '<details class="stack-code"><summary>用 PyTorch MultiheadAttention 复算</summary><pre><code id="att-heads-code"></code></pre></details>'+
-  '<p class="att-next">'+attLink("causal","回看单头的因果遮罩")+' <a href="https://arxiv.org/abs/1706.03762">原论文 §3.2.2</a></p>');
+  '<p class="att-next">'+attLink("causal","回看单头的因果遮罩")+"　"+attLink("position","下一节：位置编码")+' <a href="https://arxiv.org/abs/1706.03762">原论文 §3.2.2</a></p>');
  const k=[[2,0],[0,2]],v=[[10,2],[30,8]];
  const svg=E("att-heads-diagram"),note=E("att-heads-status"),seek=E("att-heads-seek"),play=E("att-heads-play");
  const cap=(x,l=0,h=1)=>Math.max(l,Math.min(h,x)), smooth=u=>u*u*(3-2*u), beats=[0,28,55,82,100];
@@ -30072,12 +30073,85 @@ function setupAttHeads(root){
  choice(false);set(0);nnVerticalAuto(E("att-heads-stage"),"att-heads-play","#att-heads-diagram");
 }
 
+function nnPositionAttention(keys,values,position,order){
+ const K=order.map((token,i)=>[keys[token]+position[i]]),V=order.map(token=>[values[token]]);
+ const {scores,weights,output}=nnAttentionMatrix([[1]],K,V);
+ return {keys:K.flat(),values:V.flat(),scores:scores[0],weights:weights[0],output:output[0][0]};
+}
+function setupAttPosition(root){
+ root.innerHTML=attFrame(1,"只交换两个词，为什么第一个输出可能完全不变？",
+ '<p>没有位置线索时，无遮罩自注意力把每个键和值作为一对汇总。换顺序会把两对键值连同权重一起重排；只要第一个词没动，它的查询和加权和就不变。</p>')+
+ attFrame(2,"A 留在第 1 格，只交换 B 和 C",
+ '<div class="att-scene" id="att-pos-stage"><div class="att-tools controls" role="group" aria-label="位置线索">'+
+ '<button id="att-pos-off">仅词内容</button><button id="att-pos-on">加固定位置向量</button></div>'+
+ '<svg id="att-pos-diagram" viewBox="0 0 760 243" role="img" aria-label="三个固定槽位，交换第二和第三个词，并比较第一个词的加权和"></svg>'+
+ '<div id="att-pos-status" aria-live="polite"></div><div class="sim-controls att-tools"><button id="att-pos-play" class="primary">播放</button><button id="att-pos-next">下一步</button>'+timelineMarkup("att-pos")+'</div></div>')+
+ attFrame(3,"位置留在格子里，词才是移动的对象",
+ '<p>这是一组固定线性投影的缩小例子：每个输入是 <code>[k, v, q]</code>，Q 读第三维、K 读第一维、V 读第二维。位置向量只加到第一维，所以只改变 K。没有位置向量时，交换两个词只会重排权重；加入位置向量后，位置不随词移动，交换会改变分数和第一个词的输出。</p>'+
+ '<p>结论针对<b>无位置、无 mask</b>的自注意力：完整输出会跟着输入重新排序，并不意味着整条输出矩阵原封不动。实际 Transformer 可以用正弦位置编码、学习的位置向量等；这里的数字只是用来显示先后顺序怎样进入计算。</p>'+
+ '<details class="stack-code"><summary>用 PyTorch 复算两种词序</summary><pre><code id="att-pos-code"></code></pre></details>'+
+ '<p class="att-next">'+attLink("heads","回看多头注意力")+' <a href="https://arxiv.org/abs/1706.03762">原论文 §3.5 · Positional Encoding</a></p>');
+ const keys=[0,Math.log(2),Math.log(4)],values=[10,20,40],zero=[0,0,0],pos=[0,Math.log(4),-Math.log(2)];
+ const before=[0,1,2],after=[0,2,1],slots=[94,233,372],beats=[0,28,64,82,100];
+ const svg=E("att-pos-diagram"),note=E("att-pos-status"),seek=E("att-pos-seek"),play=E("att-pos-play");
+ const cap=(x,l=0,h=1)=>Math.max(l,Math.min(h,x)),smooth=u=>u*u*(3-2*u);
+ const label=(x,y,s,c="")=>'<text x="'+x+'" y="'+y+'" class="'+c+'">'+s+'</text>';
+ const rect=(x,y,w,h,c)=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="5" class="'+c+'"/>';
+ const sign=a=>a>0?"+"+attNum(a):attNum(a);
+ let on=false,t=0,playing=false,id=0,start=0,from=0,notePrev="";
+ function paint(){
+  const p=on?pos:zero,z0=nnPositionAttention(keys,values,p,before),z1=nnPositionAttention(keys,values,p,after);
+  const u=smooth(cap((t-28)/36)),live=t>=64?z1:z0,show=t<28||t>=82;
+  const stage=beats.findLastIndex(x=>t>=x);
+  const notes=["A 的 Q = 1 始终不动。先看交换前的分数、权重和输出。","B、C 沿两条线换位；每个词的内容键 k 和值 v 都一起走。","换位完成。"+(on?"位置增量仍在原槽位，不跟着词走。":"槽位不提供额外分数。"),"把换位后的键与位置增量相加，再对三个槽位做 softmax。",on?"加入位置后：C 移到更受偏好的第 2 格，A 的输出提高。":"仅词内容：B、C 的权重交换位置，A 的加权和仍是 30。"];
+  let g='<path class="att-axis" d="M460 22V221"/>'+label(230,23,"槽位固定 · 词的键和值一起走","att-caption")+label(609,23,"只看 A 的输出（Q = 1）","att-query-label");
+  for(let i=0;i<3;i++){
+   const x=slots[i],j=after.indexOf(i),xx=x+(slots[j]-x)*u;
+   const cy=122+(i===1?-1:i===2?1:0)*27*Math.sin(Math.PI*u),color=i===1?"att-heads-a":i===2?"att-heads-b":"att-query-label";
+   g+=rect(x-55,101,110,44,"att-pos-slot")+label(x,52,"第 "+(i+1)+" 格","att-caption")+label(x,70,"位置增量 "+sign(p[i]),on?"att-heads-a":"att-caption");
+   if(show){
+    g+=label(x,173,"分数 "+attNum(live.scores[i]),"att-caption");
+    g+=rect(x-47,181,94,5,"att-bar-base")+'<rect x="'+(x-47)+'" y="181" width="'+(94*live.weights[i])+'" height="5" rx="2" class="att-bar"/>';
+    g+=label(x,207,attNum(live.weights[i]*100,1)+"%","att-number");
+   }else if(t>=64)g+=label(x,191,"重新打分…","att-caption");
+  }
+  for(let i=0;i<3;i++){
+   const x=slots[i],xx=x+(slots[after.indexOf(i)]-x)*u,cy=122+(i===1?-1:i===2?1:0)*27*Math.sin(Math.PI*u);
+   const color=i===1?"att-heads-a":i===2?"att-heads-b":"att-query-label";
+   g+='<g class="att-pos-word" data-token="'+i+'" transform="translate('+xx+' '+cy+')">'+rect(-53,-19,106,38,"att-result")+
+    label(0,-3,["A","B","C"][i]+" · v "+values[i],color)+label(0,13,"内容键 "+attNum(keys[i]),"att-caption")+'</g>';
+  }
+  const row=(y,caption,result,tone)=>rect(475,y,268,58,"att-average")+label(609,y+19,caption,"att-caption")+label(609,y+44,result,tone);
+  g+=row(43," A B C · 交换前",attNum(z0.output),"att-number")+row(119,"A C B · 交换后",t>=100?attNum(z1.output):"待汇总",t>=100&&on?"att-heads-b":"att-number")+
+   label(609,211,t>=100?(on?"顺序进入了计算":"同样的加权和"):"输出 = Σ 权重 × 值","att-caption");
+  svg.innerHTML=g;svg.dataset.result=t>=100?JSON.stringify([z0.output,z1.output]):"";
+  if(notes[stage]!==notePrev){note.textContent=notes[stage];notePrev=notes[stage];}
+  seek.value=Math.round(t);seek.nextElementSibling.textContent=Math.round(t)+"%";seek.setAttribute("aria-valuetext",notes[stage]);
+ }
+ function stop(){cancelAnimationFrame(id);playing=false;id=0;if(activeTimeline===stop)activeTimeline=null;play.textContent=t>=100?"重播":"播放";}
+ function set(x){stop();t=cap(x,0,100);paint();}
+ function tick(now){if(!playing||!svg.isConnected||svg.closest("[hidden]")){stop();return;}if(!start)start=now;t=cap(from+(now-start)/35,0,100);paint();if(t>=100)stop();else id=requestAnimationFrame(tick);}
+ seek.max=100;seek.oninput=()=>set(+seek.value);
+ E("att-pos-next").onclick=()=>set(beats.find(x=>x>t+.1)??100);
+ play.onclick=()=>{if(playing){stop();return;}activeTimeline?.();if(reducedMotion.matches){set(beats.find(x=>x>t+.1)??0);return;}if(t>=100)t=0;from=t;start=0;playing=true;activeTimeline=stop;play.textContent="暂停";id=requestAnimationFrame(tick);};
+ function choice(enabled){
+  on=enabled;E("att-pos-off").setAttribute("aria-pressed",String(!on));E("att-pos-on").setAttribute("aria-pressed",String(on));
+  E("att-pos-code").textContent='import torch\nimport torch.nn.functional as F\nt = lambda x: torch.tensor(x, dtype=torch.float64)\nX = t([[0., 10., 1.], [0., 20., 1.], [0., 40., 1.]])\nX[:, 0] = t([1., 2., 4.]).log()\nP = torch.zeros_like(X)\n'+(on?'P[:, 0] = t([1., 4., 0.5]).log()\n':'')+
+   'for order in ([0, 1, 2], [0, 2, 1]):\n    Z = X[order] + P\n    Q, K, V = Z[:1, 2:3], Z[:, 0:1], Z[:, 1:2]\n    print(F.scaled_dot_product_attention(Q[None], K[None], V[None]).item())';
+ }
+ for(const [name,enabled] of [["off",false],["on",true]])E("att-pos-"+name).onclick=()=>{choice(enabled);set(reducedMotion.matches?100:0);if(!reducedMotion.matches)play.click();};
+ choice(false);set(0);
+ if(reducedMotion.matches)nnAutoRegistered.add(play);
+ else nnVerticalAuto(E("att-pos-stage"),"att-pos-play","#att-pos-diagram");
+}
+
 function setupAttentionLesson(page){
  const root=E("overview");
  if(page==="matrix"){setupAttMatrix(root);return;}
  if(page==="self"){setupAttSelf(root);return;}
  if(page==="causal"){setupAttCausal(root);return;}
  if(page==="heads"){setupAttHeads(root);return;}
+ if(page==="position"){setupAttPosition(root);return;}
  // Use the same Article cadence as the other chapters: one question, one
  // controlled change, then the conclusion. No scrolling determines time.
  if(page==="start"){
@@ -30249,7 +30323,7 @@ function route(){
     return;
   }
   const exampleTab=["examples","结构示例"];
-  const available=routeModel==="attention"?[["start","01 注意线索"],["pooling","02 注意力池化"],["scoring","03 打分函数"],["matrix","04 注意力矩阵"],["self","05 自注意力"],["causal","06 因果遮罩"],["heads","07 多头注意力"]]:routeModel==="mlp"?[chapters[0],chapters[1],["xor","03 异或与非线性"],["coding","04 手写 PyTorch"]]:routeModel==="rnn"?[chapters[0],["lstm","02 LSTM 记忆门"],["pyramid","03 金字塔 RNN"],["length","04 变长序列"],["coding","05 手写 PyTorch"],exampleTab]:routeModel==="cnn"?[chapters[0],chapters[1],["padding","03 空间采样"],["stack","04 层叠与感受野"],["groups","05 通道分组"],["lenet","06 LeNet-5"],["inception","07 Inception"],["coding","08 手写 PyTorch"],exampleTab]:routeModel==="resnet"?[chapters[0],chapters[1],["merge","03 相加或拼接"],["bn","04 BN 训练与评估"],["coding","05 手写 PyTorch"],exampleTab]:[chapters[0],chapters[1],["growth","03 逐层保留通道"],["transition","04 过渡层"],["bottleneck","05 4k 瓶颈"],["coding","06 手写 PyTorch"],exampleTab];
+  const available=routeModel==="attention"?[["start","01 注意线索"],["pooling","02 注意力池化"],["scoring","03 打分函数"],["matrix","04 注意力矩阵"],["self","05 自注意力"],["causal","06 因果遮罩"],["heads","07 多头注意力"],["position","08 位置编码"]]:routeModel==="mlp"?[chapters[0],chapters[1],["xor","03 异或与非线性"],["coding","04 手写 PyTorch"]]:routeModel==="rnn"?[chapters[0],["lstm","02 LSTM 记忆门"],["pyramid","03 金字塔 RNN"],["length","04 变长序列"],["coding","05 手写 PyTorch"],exampleTab]:routeModel==="cnn"?[chapters[0],chapters[1],["padding","03 空间采样"],["stack","04 层叠与感受野"],["groups","05 通道分组"],["lenet","06 LeNet-5"],["inception","07 Inception"],["coding","08 手写 PyTorch"],exampleTab]:routeModel==="resnet"?[chapters[0],chapters[1],["merge","03 相加或拼接"],["bn","04 BN 训练与评估"],["coding","05 手写 PyTorch"],exampleTab]:[chapters[0],chapters[1],["growth","03 逐层保留通道"],["transition","04 过渡层"],["bottleneck","05 4k 瓶颈"],["coding","06 手写 PyTorch"],exampleTab];
   routePage=available.some(([v])=>v===requestedPage)?requestedPage:"start";
   E("lesson").dataset.layout=["start","coding","examples"].includes(routePage)?"reading":"lab";
   visited.add(routeModel+"/"+routePage);save("nnlab-visited",[...visited].join("|"));
@@ -30398,7 +30472,7 @@ function route(){
 }
 function installChapterSearch(){
   const sheet=E("nnlab-search"),button=E("search-open"),input=E("search-input"),list=E("search-list");
-  const extra={"attention/start":"volitional nonvolitional attention cues 意志性 非意志性 查询 键 值 Q K V","attention/pooling":"attention pooling 平均池化 加权池化 Nadaraya Watson kernel regression softmax","attention/heads":"multi head attention 多头注意力 分头 拼接 投影", "attention/causal":"causal mask attention 遮罩 因果 未来词", "attention/self":"self attention 自注意力 同源投影 QKV","attention/matrix":"多查询 注意力权重矩阵 attention matrix softmax QK", "attention/scoring":"scaled dot product 缩放点积 高斯 距离 评分 打分 QK", "mlp/xor":"异或 XOR ReLU 非线性 线性不可分","rnn/length":"变长 序列 补齐 掩码 padding pack_padded_sequence batch_sizes","mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward 优化器 SGD momentum 动量 缓冲","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","cnn/lab":"互相关 卷积核 共享 梯度 cnn convolution backward","cnn/padding":"padding same valid 填充 边界 补零 偶数核 张量尺寸 stride dilation 步幅 膨胀 空洞卷积", "cnn/stack":"感受野 层叠 stride pooling receptive field 尺寸 通道 maxpool 池化反向 argmax 梯度累加 分类头 全局平均池化 flatten logits","cnn/groups":"分组 通道 混合 groups depthwise 逐通道 点卷积 1x1", "cnn/lenet":"LeNet-5 1998 C3 C5 RBF 部分连接 早期卷积 分类","cnn/inception":"googlenet inception v1 bottleneck 3a 4a 4d concat 辅助头 降通道","cnn/coding":"cnn conv2d notebook 编辑器 torch pytorch 手写分类器","resnet/start":"捷径 残差 加法 shortcut","resnet/lab":"残差 恒等 投影 梯度 加法 projection shortcut SE squeeze excitation 通道门控","resnet/bn":"BatchNorm BN 归一化 训练评估 方差 running_var 运行均值 momentum train eval","resnet/coding":"手写 basicblock 残差 工作台 conv2d batchnorm2d","densenet/start":"concat 拼接 通道 growth","densenet/lab":"梯度 汇总 增长率 denseblock concat","densenet/growth":"feature reuse concat 通道保留 新增通道 增长 逐层","densenet/coding":"手写 denseblock concat 通道 pytorch 代码 工作台","densenet/bottleneck":"DenseNet-B 4k 1x1 瓶颈 卷积参数 乘加 增长率", "densenet/transition":"压缩 过渡层 降采样 average pooling avgpool transition 1×1 反向传播 权重共享 倒流 梯度","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度爆炸 梯度裁剪 clip_grad_norm","rnn/lstm":"lstm long short-term memory 记忆 遗忘门 输入门 输出门 细胞状态", "rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell","rnn/coding":"双向 RNN 手写 stackedbirnn 序列梯度 torch 工作台"};
+  const extra={"attention/start":"volitional nonvolitional attention cues 意志性 非意志性 查询 键 值 Q K V","attention/pooling":"attention pooling 平均池化 加权池化 Nadaraya Watson kernel regression softmax","attention/heads":"multi head attention 多头注意力 分头 拼接 投影","attention/position":"位置编码 positional encoding token permutation 顺序 换位 置换等变", "attention/causal":"causal mask attention 遮罩 因果 未来词", "attention/self":"self attention 自注意力 同源投影 QKV","attention/matrix":"多查询 注意力权重矩阵 attention matrix softmax QK", "attention/scoring":"scaled dot product 缩放点积 高斯 距离 评分 打分 QK", "mlp/xor":"异或 XOR ReLU 非线性 线性不可分","rnn/length":"变长 序列 补齐 掩码 padding pack_padded_sequence batch_sizes","mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward 优化器 SGD momentum 动量 缓冲","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","cnn/lab":"互相关 卷积核 共享 梯度 cnn convolution backward","cnn/padding":"padding same valid 填充 边界 补零 偶数核 张量尺寸 stride dilation 步幅 膨胀 空洞卷积", "cnn/stack":"感受野 层叠 stride pooling receptive field 尺寸 通道 maxpool 池化反向 argmax 梯度累加 分类头 全局平均池化 flatten logits","cnn/groups":"分组 通道 混合 groups depthwise 逐通道 点卷积 1x1", "cnn/lenet":"LeNet-5 1998 C3 C5 RBF 部分连接 早期卷积 分类","cnn/inception":"googlenet inception v1 bottleneck 3a 4a 4d concat 辅助头 降通道","cnn/coding":"cnn conv2d notebook 编辑器 torch pytorch 手写分类器","resnet/start":"捷径 残差 加法 shortcut","resnet/lab":"残差 恒等 投影 梯度 加法 projection shortcut SE squeeze excitation 通道门控","resnet/bn":"BatchNorm BN 归一化 训练评估 方差 running_var 运行均值 momentum train eval","resnet/coding":"手写 basicblock 残差 工作台 conv2d batchnorm2d","densenet/start":"concat 拼接 通道 growth","densenet/lab":"梯度 汇总 增长率 denseblock concat","densenet/growth":"feature reuse concat 通道保留 新增通道 增长 逐层","densenet/coding":"手写 denseblock concat 通道 pytorch 代码 工作台","densenet/bottleneck":"DenseNet-B 4k 1x1 瓶颈 卷积参数 乘加 增长率", "densenet/transition":"压缩 过渡层 降采样 average pooling avgpool transition 1×1 反向传播 权重共享 倒流 梯度","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度爆炸 梯度裁剪 clip_grad_norm","rnn/lstm":"lstm long short-term memory 记忆 遗忘门 输入门 输出门 细胞状态", "rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell","rnn/coding":"双向 RNN 手写 stackedbirnn 序列梯度 torch 工作台"};
   const index=tracks.flatMap(([model,,info,stops])=>stops.filter(([slug])=>slug).map(([slug,title])=>{
     const key=model+"/"+slug;
     return {path:"#"+key,name:names[model],title,terms:(title+" "+names[model]+" "+info+" "+(extra[key]??"")).toLowerCase()};
