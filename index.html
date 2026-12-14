@@ -10683,7 +10683,7 @@ for u in (x, x_shift):
 }
 
 function traceMaxTie(mode,up){
- const x=[5,[5,5.01,4.99][mode],2,1,5,4],g=[[6,-4],[6,4],[-6,4]][up];
+ const x=[5,[5,5.01,4.99][mode],2,1,5,4],g=[[6,-4],[6,4],[-6,4],[6,-6]][up];
  const w=[[0,1,3,4],[1,2,4,5]].map((idx,j)=>{
   const value=Math.max(...idx.map(k=>x[k])),hits=idx.filter(k=>x[k]===value);
   return {idx,value,hits,pick:hits[0],g:g[j]};
@@ -10703,12 +10703,49 @@ function setupMaxTie(){
  <header class="epoch-title"><div><span class="micro">NNLAB / CNN / MAXIMUM TIES</span><h3>最大值一样，反向不一定一样</h3></div><strong id="mt-stage"></strong></header>
  <div class="epoch-control"><button id="mt-prev" type="button">上一拍</button><button id="mt-play" type="button" class="primary">播放完整过程</button><button id="mt-next" type="button">下一拍</button>
  <label>中间像素 <select id="mt-mode"><option value="0">5：并列</option><option value="1">5.01：打破并列</option><option value="2">4.99：一侧仍并列</option></select></label>
- <label>上游梯度 <select id="mt-up"><option value="0">+6 / −4</option><option value="1">+6 / +4</option><option value="2">−6 / +4</option></select></label>
+ <label>上游梯度 <select id="mt-up"><option value="0">+6 / −4</option><option value="1">+6 / +4</option><option value="2">−6 / +4</option><option value="3">+6 / −6：等量反号</option></select></label>
  <input aria-label="最大值并列实验进度" type="range" id="mt-seek" min="0" max="100"></div>
  <svg id="mt-board" viewBox="0 0 860 330" role="img" aria-label="两个重叠窗口，最大池化只回传给被选中的格，amax 平分给所有并列格"></svg>
- <p class="epoch-note" id="mt-note"></p><details><summary>用 PyTorch 复算，并查看前向保存的坐标</summary><pre><code id="mt-code"></code></pre>
+ <p class="epoch-note" id="mt-note"></p><details><summary>用 PyTorch 复算当前窗口与上游梯度</summary><p id="mt-code-summary" class="sim-note"></p><button id="mt-download" type="button">下载 .py</button><pre><code id="mt-code"></code></pre>
  <p>每个 2×2 窗口分别算最大值，无补边。只保证这里验证过的 CPU 运行结果，不把并列时选择的坐标当作其他设备的约定。<a href="https://docs.pytorch.org/docs/stable/generated/torch.amax.html">PyTorch amax</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.MaxPool2d.html">MaxPool2d</a></p></details>`;
- G('code').textContent="import torch\nimport torch.nn.functional as F\nx = torch.tensor([[5., 5., 2.], [1., 5., 4.]], requires_grad=True)\ng = torch.tensor([6., -4.])\npool, who = F.max_pool2d(x[None, None], 2, 1, return_indices=True)\nwindows = x.unfold(0, 2, 1).unfold(1, 2, 1)\nmaxima = windows.amax(dim=(-2, -1)).flatten()\ntorch.testing.assert_close(pool.flatten(), maxima)\nleft, = torch.autograd.grad(pool.flatten(), x, g, retain_graph=True)\nright, = torch.autograd.grad(maxima, x, g)\nprint(left, right, who)\n";
+ function selected(){return traceMaxTie(+G('mode').value,+G('up').value);}
+ function codeFor(d){
+  return [
+   "import json",
+   "import torch",
+   "import torch.nn.functional as F",
+   "",
+   "dtype = torch.float64",
+   "x = torch.tensor("+JSON.stringify([d.x.slice(0,3),d.x.slice(3)])+",",
+   "                 dtype=dtype, requires_grad=True)",
+   "g = torch.tensor("+JSON.stringify(d.g)+", dtype=dtype)",
+   "pool, indices = F.max_pool2d(x[None, None], 2, 1,",
+   "                             return_indices=True)",
+   "windows = x.unfold(0, 2, 1).unfold(1, 2, 1)",
+   "p = pool.flatten()",
+   "a = windows.amax(dim=(-2, -1)).flatten()",
+   "torch.testing.assert_close(p, a)",
+   "dx_pool, = torch.autograd.grad(p, x, g, retain_graph=True)",
+   "dx_amax, = torch.autograd.grad(a, x, g)",
+   "print(json.dumps(dict(forward=p.tolist(),",
+   "                      indices=indices.flatten().tolist(),",
+   "                      dx_pool=dx_pool.tolist(),",
+   "                      dx_amax=dx_amax.tolist())))",
+   ""
+  ].join("\n");
+ }
+ function refreshCode(){
+  const d=selected();
+  G('code').textContent=codeFor(d);
+  G('code-summary').textContent="与当前选择一致：中间像素 "+d.x[1]+"，上游梯度 "+d.g.map(v=>v>0?"+"+v:String(v)).join("、")+"。下载后在本地用 PyTorch 运行。";
+ }
+ G('download').onclick=()=>{
+  const url=URL.createObjectURL(new Blob([codeFor(selected())],{type:"text/x-python;charset=utf-8"}));
+  const a=document.createElement("a");
+  a.href=url;a.download="nnlab-maxpool-m"+G('mode').value+"-g"+G('up').value+".py";a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+ };
+
  const ink='#282b24',paper='#eee5d6',pale='#fbf6eb',line='#c5b7a1',muted='#70695e',green='#366b5d',rust='#9b593c',vTint='#dce8dc',rTint='#f0ddca';
  const fmt=v=>String(Math.abs(v)<1e-8?0:Number(v.toFixed(3))).replace('-','−');
  const rect=(a,b,w,h,fill,ex='')=>`<rect x="${a}" y="${b}" width="${w}" height="${h}" rx="3" fill="${fill}" stroke="${line}" ${ex}/>`;
@@ -10718,7 +10755,7 @@ function setupMaxTie(){
  const cap=x=>Math.max(0,Math.min(1,x)),ease=v=>{const t=cap(v);return t*t*(3-2*t)};
  const at=G('seek'),play=G('play'),beats=[0,27,44,70,100];let t=0,raf=0,playing=false;
  function paint(p){
-  t=p;at.value=p;const d=traceMaxTie(+G('mode').value,+G('up').value);
+  t=p;at.value=p;const d=selected();
   G('stage').textContent=p<27?'01 / 两次取最大值':p<44?'02 / 上游梯度':p<70?'03 / 左窗回传':p<100?'04 / 右窗累加':'04 / 比较输入梯度';
   let s='';
   for(let side=0;side<2;side++){
@@ -10757,7 +10794,7 @@ function setupMaxTie(){
    s+=text(bx+232,257,side?'每个窗口内分摊':'记录每窗一个坐标',11,muted)+text(bx+232,278,'重叠格把两窗贡献相加',11,muted);
   }
   G('board').innerHTML=s;
-  G('note').textContent=p<27?'两个算子都对同两个窗口取最大值，前向数值相同。':p<44?'接下来同一上游梯度分别沿两种规则回传。':p<70?'跟着左窗梯度：只有并列最大值可参与，amax 的分母是并列格数。':p<95?'右窗梯度落在同一格时相加，符号相反时可以抵消。':d.dx[0].every((n,i)=>n===d.dx[1][i])?'两窗都只有一个最大值，两种反向结果也一致。':'前向输出相同，反向路径不同。把中间像素调高 0.01，再比较两条路。';
+  G('note').textContent=p<27?'两个算子都对同两个窗口取最大值，前向数值相同。':p<44?'接下来同一上游梯度分别沿两种规则回传。':p<70?'跟着左窗梯度：只有并列最大值可参与，amax 的分母是并列格数。':p<95?'右窗梯度落在同一格时相加，符号相反时可以抵消。':d.dx[0].every(n=>n===0)&&d.dx[1].every(n=>n===0)?'两窗都选中同一格，它先收到 +6，后收到 −6；最终为 0，不代表没有反传。':d.dx[0].every((n,i)=>n===d.dx[1][i])?'两窗都只有一个最大值，两种反向结果也一致。':'前向输出相同，反向路径不同。把中间像素调高 0.01，再比较两条路。';
  }
  function stop(){cancelAnimationFrame(raf);playing=false;play.textContent=t===100?'重播':'播放完整过程';play.setAttribute('aria-pressed','false')}
  function go(v){paint(v);stop()}
@@ -10770,7 +10807,7 @@ function setupMaxTie(){
   raf=requestAnimationFrame(run);
  };
  at.oninput=()=>go(+at.value);G('prev').onclick=()=>go(beats.filter(x=>x<t).pop()??0);G('next').onclick=()=>go(beats.find(x=>x>t)??100);
- for(const k of ['mode','up'])G(k).onchange=()=>go(t);fold.addEventListener('toggle',()=>{if(!fold.open)stop()});paint(0);
+ for(const k of ['mode','up'])G(k).onchange=()=>{refreshCode();go(t)};fold.addEventListener('toggle',()=>{if(!fold.open)stop()});refreshCode();paint(0);
  return {pause:stop};
 }
 const lrnSample=[[1,3],[3,2],[-2,2],[.4,4],[2,1]];
