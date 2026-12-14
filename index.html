@@ -3153,28 +3153,39 @@ function outline(key){
     (key==="densenet"?'<section class="reader-card dense-lesson" id="dense-demo"></section>':"")+
     '<div class="reader-finish"><p>'+m.chapters+'</p>'+((key==="mlp"||key==="cnn"||key==="resnet"||key==="densenet")?'<a class="button primary" href="#'+key+'/lab">进入数值实验 →</a>' :'<a class="button" href="#map">返回线路图</a>')+'</div>';
 }
+function denseChannelRead(a,b,weights){
+  const concat=[...a,...b],sum=a.map((x,i)=>x+b[i]);
+  return {concat,sum,y:dot(weights,concat)};
+}
 function denseDemo(){
-  const same=[["A",[2,5]],["B",[7,1]]];
-  const next=[[1,1,0,0],[0,0,1,1],[1,1,1,1]];
+  const pairs=[[[2,5],[7,1]],[[4,5],[5,1]]];
+  const filters=[[1,1,0,0],[0,0,1,1],[1,1,-1,1]];
+  const wrap=E("dense-demo");if(!wrap)return;
   let mode=0;
-  const wrap=E("dense-demo");
-  if(!wrap)return;
-  wrap.innerHTML='<h3>小实验 · 拼接之后还能分别读两组吗？</h3><p>只看同一个空间位置的通道值。整张特征图在每个位置都按同样的顺序拼接。</p>'+
-    '<div class="flow" aria-label="输入两组特征"></div><div class="dense-choices" role="group" aria-label="下一层读取哪些通道"><button data-read="0">只取 A</button><button data-read="1">只取 B</button><button data-read="2">同时用两组</button></div>'+
-    '<div class="dense-result" aria-live="polite"></div>';
-  const data=same.flatMap(x=>x[1]);
+  wrap.innerHTML='<h3>相加结果相同，下一层还能分辨输入吗？</h3>'+
+    '<p>只看一个空间位置。把第 1 个通道的 2 从 B 移给 A：两组都变了，但 A+B 保持不变。</p>'+
+    '<p class="att-tools controls"><label for="dense-source-pair">输入对照 <select id="dense-source-pair">'+
+    '<option value="0">原始输入</option><option value="1">A₁ +2、B₁ −2</option></select></label></p>'+
+    '<div class="flow" aria-label="当前两组输入"></div>'+
+    '<div class="dense-choices" role="group" aria-label="下一层读取哪些通道"><button type="button" data-read="0">只取 A</button><button type="button" data-read="1">只取 B</button><button type="button" data-read="2">混合 A 与 B</button></div>'+
+    '<div class="dense-result" aria-live="polite" aria-atomic="true"></div>'+
+    '<p class="stack-note">这里只比较一处合并，不是比较整网精度。<a href="https://arxiv.org/abs/1608.06993">DenseNet 原论文 §3</a></p>';
+  const picker=E("dense-source-pair"),buttons=[...wrap.querySelectorAll("[data-read]")];
   const lane=(name,values)=>'<div class="dense-lane '+name+'"><strong>'+name+'</strong> '+values.map(v=>'<b>'+v+'</b>').join(" ")+'</div>';
-  wrap.querySelector(".flow").innerHTML=lane("A",same[0][1])+lane("B",same[1][1]);
   function read(){
-    const weights=next[mode],sum=dot(weights,data);
-    const shown=data.map((n,i)=>'<span class="'+(i<2?"origin-a":"origin-b")+(weights[i]?"":" muted-channel")+'">'+n+'</span>').join("");
-    wrap.querySelector(".dense-result").innerHTML='<div><strong>Concat</strong> <code class="channel-view" aria-label="二、五属于 A；七、一属于 B">'+shown+'</code></div>'+
-      '<p>下一层 1×1 卷积的一个输出通道：<code>['+weights.join(", ")+'] = 权重</code>，输出 <b>'+sum+'</b>。'+
-      (mode===0?"只读取 A 的两个通道。":mode===1?"只读取 B 的两个通道。":"卷积也可以选择把两组混合。")+'</p>'+
-      '<p class="dense-add"><strong>对照 · Add</strong> <code>A + B = [9, 6]</code>。如果你只看到 [9, 6]，无法唯一恢复两组各是什么；这不等于谁更好，两种连接的目的不同。</p>';
-    wrap.querySelectorAll("[data-read]").forEach(b=>b.setAttribute("aria-pressed",String(Number(b.dataset.read)===mode)));
+    const which=Number(picker.value),[a,b]=pairs[which],weights=filters[mode];
+    const [{sum,y:before},{y:after}]=pairs.map(([a,b])=>denseChannelRead(a,b,weights));
+    const {concat,y}=denseChannelRead(a,b,weights);
+    wrap.querySelector(".flow").innerHTML=lane("A",a)+lane("B",b);
+    const shown=concat.map((n,i)=>'<span class="'+(i<2?"origin-a":"origin-b")+(weights[i]?"":" muted-channel")+'">'+n+'</span>').join("");
+    wrap.querySelector(".dense-result").innerHTML=
+      '<div><strong>Concat</strong> <code class="channel-view" aria-label="A：'+a.join("、")+'；B：'+b.join("、")+'">'+shown+'</code></div>'+
+      '<p>固定 1×1 卷积权重 <code>['+weights.join(", ").replaceAll("-","−")+']</code>，当前输出 <b id="dense-read-now">'+y+'</b>。原始输入 → 移动后：<b id="dense-read-compare">'+before+' → '+after+'</b>。</p>'+
+      '<p class="dense-add"><strong>对照 · Add</strong> <code>A+B = ['+sum.join(", ")+']</code>（两次相同）。只拿到这个和，下一层无法区分这两组输入。</p>';
+    buttons.forEach(b=>b.setAttribute("aria-pressed",String(Number(b.dataset.read)===mode)));
   }
-  wrap.querySelectorAll("[data-read]").forEach(b=>b.onclick=()=>{mode=Number(b.dataset.read);read()});read();
+  buttons.forEach(b=>b.onclick=()=>{mode=Number(b.dataset.read);read()});
+  picker.addEventListener("change",read);read();
 }
 // A single spatial position: each new feature is produced by a 1×1 cross-correlation.
 const denseX=[.8,-.3],denseY=.4,denseRate=.12;
@@ -29369,7 +29380,7 @@ const nnVerticalSpecs={
  "resnet/start":["overview",".reader-card,.reader-note","为什么新增一块网络可以先什么都不改变？","恒等捷径直接送出 x，卷积支路学习 F(x)。两路相加，F(x)=0 时输出仍是 x。","在架构图里只找三件事：分岔、做变换的那条路、逐格相加。","这不是层更少；而是多出来的层可以先保留已有特征，也有一条直接的反向路径。","resnet/lab"],
  "resnet/merge":["resnet-merge",".merge-sheet","相加和拼接，保留下来的东西一样吗？","相加把同一位置的两个值变成一个；拼接保持两组数值原样，但把它们放在不同通道。","追中心格，给一条路加 2，然后切换相加和拼接。","相加之后不能一般地反推出两路原值；拼接之后此时还能拆回两组。","resnet/bn","rm-play",".merge-sheet"],
  "resnet/bn":["resnet-bn","#bn-lesson,.bn-lesson","为什么训练和推理的 BN 可以给出不同结果？","训练用当前批次的均值、方差；常见配置的推理用累计的运行统计。归一化用什么统计，与 γ、β 能不能训练是两回事。","固定观察样本，只改同批伙伴；切到评估模式，复查输出是否还跟着变。","eval() 不会自动冻结 γ、β 的梯度；它主要改变前向使用的统计量。","resnet/coding","bn-play",".bn-lesson"],
- "densenet/start":["overview",".reader-card,.reader-note","DenseNet 为什么把旧特征并排保存？","每块只产出新的 k 个通道。原有各通道不相加，按原顺序拼到下一层输入。","框图里只找每块新增的通道数，以及哪些通道从更早的块绕过来。","分开保留不等于分开使用。下一层卷积仍可同时读取新旧通道。","densenet/growth"],
+ "densenet/start":["overview",".reader-card,.reader-note","DenseNet 为什么把旧特征并排保存？","同一位置上，两组不同的输入可能相加得到同一个值。拼接保留各组的位置，下一层可以分开读，也可以混合。","先用同和的两组输入做对照，再看真实 Dense Block 如何把每层新增的 k 个通道接到末尾。","保留通道不是强制分开计算。卷积仍能混合各组，代价是后续输入越来越宽。","densenet/growth"],
  "densenet/growth":["densenet-growth",".dr-modes,#dg-forward-view,#dg-reverse-view","旧通道没被覆盖，为什么还能影响新通道？","拼接只决定通道的存放位置；卷积决定计算时读取哪些通道。原值和它的影响可以同时存在。","给旧通道 A 一次扰动：看 A 仍在原来的位置，同时看后面的新通道改变。","反传时，一个旧通道被多次读取，对应的所有梯度贡献要加起来。","densenet/lab","dg-play","#dg-forward-view"],
  "densenet/lab":["densenet-lab","#dense-manual-panel,.lab-lead","为什么 Dense Block 越叠越宽？","一层把新通道追加到末尾，不替换旧通道。原来有 C 个通道、每层新增 k 个，L 层后就是 C+Lk。","在 2→3→4 的小例子里，固定追踪最初的一列和第二层新增的一列。","增长率 k 是每层新增量，不是最后总量。多梯度路线和五轮训练可以在进阶展开。","densenet/transition","dense-play","#dense-manual-panel"],
  "densenet/transition":["densenet-transition",".lab,.lab-lead,.mlp-lenses","过渡层在哪里缩通道，又在哪里缩高宽？","先用 1×1 卷积在每个位置混合并减少通道，再用池化把相邻位置合并。两个操作解决不同维度。","只追踪一个输出格：先算各输入通道的乘加，再看四个空间位置如何平均。","1×1、步幅 1 不缩空间；2×2 平均池化、步幅 2 不改通道数。","densenet/bottleneck","tr-play","#tr-motion-board"],
