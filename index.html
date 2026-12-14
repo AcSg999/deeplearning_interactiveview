@@ -2316,19 +2316,24 @@ let activeTimeline=null,mlpTimeline=null;
 function timelineMarkup(prefix){
   return '<label class="timeline" for="'+prefix+'-seek"><span>播放进度</span><input id="'+prefix+'-seek" type="range" min="0" max="1" step="1" value="0"><span class="timeline-position" aria-hidden="true"></span></label>';
 }
-function connectTimeline({prefix,playId,prevId,nextId,position,end,render,interval,label,onStart,onPause,holdLast=false,advance=render}){
+function connectTimeline({prefix,playId,prevId,nextId,position,end,render,interval,label,onStart,onPause,holdLast=false,advance=render,resumable=false,onResume}){
   const button=E(playId),range=E(prefix+"-seek"),counter=range.nextElementSibling;
-  let timer=null;
+  let timer=null,deadline=0,remaining=null;
   function sync(){
     const i=position(),last=end(),part=(i+1)+" / "+(last+1);
     E(prevId).disabled=i===0;E(nextId).disabled=i>=last;
-    button.textContent=timer!==null?"暂停":i===last?"重播":"连续播放";
+    button.textContent=timer!==null?"暂停":remaining!==null?"继续播放":i===last?"重播":"连续播放";
     range.max=last;range.value=i;
     counter.textContent=part;
     range.setAttribute("aria-valuetext","第 "+(i+1)+" 步，共 "+(last+1)+" 步："+label(i));
   }
-  function pause(){
-    if(timer!==null){clearInterval(timer);timer=null}
+  function pause(keepPhase=false){
+    const hadPhase=timer!==null||remaining!==null;
+    if(timer!==null){
+      if(resumable&&keepPhase)remaining=Math.max(0,deadline-performance.now());
+      clearInterval(timer);timer=null;
+    }
+    if(resumable&&!keepPhase){remaining=null;if(hadPhase&&range.isConnected)render(position());}
     if(activeTimeline===pause)activeTimeline=null;
     sync();
   }
@@ -2338,11 +2343,22 @@ function connectTimeline({prefix,playId,prevId,nextId,position,end,render,interv
     sync();
   }
   button.onclick=()=>{
-    if(timer!==null){pause();onPause?.();return}
+    if(timer!==null){pause(resumable);onPause?.();return}
     activeTimeline?.();
-    if(position()>=end())render(0);
+    const resume=resumable&&remaining!==null;
+    if(!resume&&position()>=end())render(0);
     activeTimeline=pause;
-    onStart?.();
+    if(resume)onResume?.();else onStart?.();
+    if(resumable){
+      const tick=()=>{
+        if(!range.isConnected||range.closest("[hidden]")||(holdLast&&position()>=end())){pause();return;}
+        advance(Math.min(end(),position()+1));
+        if(!holdLast&&position()>=end()){pause();return;}
+        schedule(interval);sync();
+      };
+      const schedule=delay=>{deadline=performance.now()+delay;timer=setTimeout(tick,delay)};
+      schedule(remaining??interval);remaining=null;sync();return;
+    }
     timer=setInterval(()=>{
       if(!range.isConnected||range.closest("[hidden]")){pause();return}
       if(holdLast&&position()>=end()){pause();return;}
@@ -10887,7 +10903,7 @@ function setupPoolGrad(){
     '<header class="stack-head"><div><span class="micro">03 / POOLING BACKWARD</span><h2 id="pool-title">池化：梯度回到哪一格？</h2></div>'+
     '<div class="head-controls"><label>算子<select id="pool-kind"><option value="max">最大池化</option><option value="avg">平均池化</option></select></label><label>步幅<select id="pool-stride"><option>1</option><option>2</option></select></label>'+
     '<label>输入<select id="pool-tie"><option value="0">原始特征图</option><option value="1">加一个并列最大值</option></select></label></div></header>'+
-    '<p class="stack-note">同一特征图、同一组上游梯度。最大池化选一格；平均池化把梯度平分给四格。连续播放可看到数值移动；暂停或拖动可查看本拍结果。</p>'+
+    '<p class="stack-note">同一特征图、同一组上游梯度。最大池化选一格；平均池化把梯度平分给四格。连续播放可看到数值移动；暂停可定格正在移动的数值，继续时从原处出发；拖动进度条可看任一拍的计算结果。</p>'+
     '<div class="pool-phase" role="group" aria-label="跳到阶段"><button id="pool-start">01 前向计算池化值</button><button id="pool-back">02 反向累加梯度</button><button id="pool-probe" type="button">追踪输入 (1, 1)</button></div>'+
     '<div class="pad-flow pool-arc"><figure><figcaption><span>输入 x</span><b>3 × 4</b></figcaption><div id="pool-x"></div></figure>'+
     '<figure><figcaption><span>输出 y / 上游梯度</span><b id="pool-output-shape"></b></figcaption><div id="pool-y"></div></figure>'+
@@ -10924,6 +10940,7 @@ function setupPoolGrad(){
       }).join("")).join("")+'</g></svg>';
   }
   const transfers=E("cnn-pool-player").querySelector(".pool-transfers");
+  const flights=new Set();
   function animateTransfer(q,p,avg){
     if(matchMedia("(prefers-reduced-motion: reduce)").matches||!transfers.animate)return;
     const back=p.back;
@@ -10957,7 +10974,9 @@ function setupPoolGrad(){
         {transform:place(x+.76*(a-x),y+.76*(b-y)+lane),opacity:1,offset:.76},
         {transform:place(a,b),opacity:0}
       ],{duration:415,delay:avg?i*42:0,fill:"backwards",easing:"cubic-bezier(.25,.2,.2,1)"});
+      flights.add(flight);
       flight.onfinish=()=>{
+        flights.delete(flight);
         if(!chip.isConnected)return;
         chip.remove();
         if(!avg||i===paths.length-1)for(const [e,v] of restore)e.textContent=v;
@@ -10965,7 +10984,8 @@ function setupPoolGrad(){
     }
   }
   function render(at,moving=false){
-    transfers.replaceChildren();
+    for(const flight of flights)flight.cancel();
+    flights.clear();transfers.replaceChildren();
     frame=at;
     const {x,ops,passes,rows,cols}=data,p=passes[at],q=ops[p.i],back=p.back,avg=kind==="avg";
     const hit=(r,c)=>q.hits.some(([a,b])=>a===r&&b===c);
@@ -11014,7 +11034,9 @@ function setupPoolGrad(){
   const t=connectTimeline({prefix:"pool",playId:"pool-play",prevId:"pool-prev",nextId:"pool-next",
     position:()=>frame,end:()=>data.passes.length-1,render,interval:690,
     label:i=>{const p=data.passes[i],q=data.ops[p.i];return (p.back?"反向累加，来源 ":"前向窗口，输出 ")+pair(q.row,q.col)},
-    onPause:()=>render(frame),holdLast:true,advance:i=>render(i,true),
+    resumable:true,holdLast:true,advance:i=>render(i,true),
+    onPause:()=>{for(const flight of flights)flight.pause()},
+    onResume:()=>{for(const flight of flights)flight.play()},
     onStart:()=>{
       if(E("cnn-pool-player").getBoundingClientRect().bottom>innerHeight)framePlayback(E("cnn-pool-player"));
       render(frame,true);
