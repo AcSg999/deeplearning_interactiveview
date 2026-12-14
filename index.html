@@ -168,6 +168,24 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 @keyframes res-trace{from{opacity:.3}to{opacity:1}}
 @media(prefers-reduced-motion:reduce){.res-connect .res-wire.res-hot{animation:none}}
 #resnet-lab .lab>section{min-width:0}@media(max-width:450px){#res-graph{overflow-x:auto}.res-connect{min-width:395px}}
+/* A chapter is a reading column, not a gallery of equally weighted players. */
+.nn-layer-article{max-width:1040px;width:100%;box-sizing:border-box;margin:0 auto 12px}
+.nn-layer-intro{padding:27px clamp(18px,4vw,42px);background:var(--surface);border:1px solid var(--line);border-radius:14px}
+.nn-layer-intro h2{font-size:clamp(1.25rem,2.55vw,1.9rem);margin:.38rem 0 .45rem}
+.nn-layer-intro p,.nn-layer-step>p{max-width:72ch;line-height:1.65;margin:0}
+.nn-layer-step{margin-top:18px;padding:16px 0 8px;border-top:1px solid var(--line);scroll-margin-top:70px}
+.nn-layer-step h3{margin:.36rem 0 .45rem}
+.nn-layer-step>a{display:inline-block;margin:.8rem 1rem .05rem 0;color:var(--accent);font-weight:680}
+.nn-layer-core{margin-top:12px;scroll-margin-top:74px}
+.nn-layer-more{max-width:1040px;margin:12px auto 22px}
+.nn-layer-more>.mlp-lenses,.nn-layer-more nav{margin:10px 0}
+.nn-layer-visual{scroll-margin-top:77px}
+.nn-layer-step svg.nn-layer-visual{max-height:min(47vh,340px)}
+#torch-cards.nn-layer-torch{display:block}
+.nn-layer-torch-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.nn-layer-torch>section{border-top:1px solid var(--line);padding:13px 0 19px;margin-top:13px}
+.nn-layer-torch>section>h3{font-size:1.1rem}
+@media(max-width:620px){.nn-layer-torch-cards{grid-template-columns:1fr}}
 /* The ResNet principle reads top-to-bottom; only the selected explanation moves. */
 .nn-res-article{max-width:970px;margin:0 auto}
 .nn-res-article section,.nn-res-article>header{scroll-margin-top:76px}
@@ -3727,6 +3745,7 @@ function symbolicNew(trace){
   return {l,i,j,joined};
 }
 function framePlayback(stage){
+  if(globalThis.NNlabAutoStarting)return;
   // Align once so even later frames with more numeric rows have room.
   stage.scrollIntoView({block:"start",behavior:"instant"});
 }
@@ -26818,7 +26837,7 @@ const tracks=[
   ["cnn","02","空间",[["start","结构 · 局部连接与权重共享"],["lab","实验 · 滑窗与梯度累加"],["padding","实验 · 空间采样"],["stack","实验 · 层叠与感受野"],["groups","实验 · 卷积通道分组"],["lenet","结构 · LeNet-5"],["inception","结构 · GoogLeNet / Inception v1"],["coding","代码 · 手写 TinyCNN"]]],
   ["resnet","03","残差",[["start","结构 · 恒等与投影"],["lab","实验 · 捷径上的梯度"],["merge","实验 · 相加或拼接"],["bn","实验 · BN 训练与评估"],["coding","代码 · 手写 BasicBlock"]]],
   ["densenet","04","密集连接",[["start","结构 · Concat 与通道来源"],["lab","实验 · 多层特征流和反向"],["growth","实验 · 逐层保留通道"],["transition","实验 · 压通道与降采样"],["bottleneck","实验 · 4k 瓶颈"],["coding","代码 · 手写 DenseBlock"],["examples","代码 · 结构示例"]]],
-  ["rnn","05","序列",[["start","结构与实验 · 双向及深层 RNN"],["pyramid","实验 · 金字塔 RNN"],["length","实验 · 变长序列"],["coding","代码 · 手写 StackedBiRNN"],["examples","代码 · 结构示例"]]]
+  ["rnn","05","序列",[["start","结构与实验 · 双向及深层 RNN"],["lstm","原理与实验 · LSTM 记忆门"],["pyramid","实验 · 金字塔 RNN"],["length","实验 · 变长序列"],["coding","代码 · 手写 StackedBiRNN"],["examples","代码 · 结构示例"]]]
 ];
 function saved(key,fallback){
   try{
@@ -27968,6 +27987,180 @@ const nnDensePath=[
  {title:"区分压缩与下采样",goal:"1×1 改通道，平均池化改高宽。用一对输入找出差异消失在哪一步。",links:[["transition","过渡层"]]},
  {title:"自己搭出 Dense Block",goal:"先写出每层输入的通道数，再手写拼接并验证输出。",links:[["coding","PyTorch 工作台"]]}
 ];
+
+const nnVerticalSpecs={
+ "mlp/start":["overview",".reader-card,.reader-note","线性层堆起来，为什么还需要激活？","两次线性变换仍可合成一次。ReLU 按输入打开或关掉不同单元，让同一组权重在不同区域表现为不同的线性规则。","先顺着框图看形状，再指出哪一步引入非线性；不要把增加层数本身当作原因。","下一章用一条样本把预测、损失、梯度、更新连起来。","mlp/lab"],
+ "mlp/lab":["lab",".lab","网络是怎么从一次错误中改参数的？","先算预测与损失；反传算出每个参数的梯度，优化器才按梯度改参数。三步不是一件事。","只跟一条样本和一个权重：看误差从输出回到这个权重，然后看更新前后。","一轮是遍历整个数据；一次参数更新只是一步。连续五轮放在下面进阶。","mlp/xor","play",".lab"],
+ "mlp/xor":["overview","#mlp-xor","为什么一条线分不开异或？","两个正例位于对角线，单条直线无法把它们和另两个点分开。两个 ReLU 可先把输入投到新坐标，再由线性输出分开。","用同样四个点，对照原坐标和两个隐藏单元的读数。","真正改变的是表示，不是多画一条输出边界。","mlp/coding","xor-play","#mlp-xor"],
+ "cnn/start":["overview",".reader-card,.reader-note","图像上的同一种特征，为什么只需要一组权重？","卷积核是沿全图移动的同一个检测器。位置换了，看到的像素换了，但核里的参数不换。","沿架构图从局部窗口走到整张特征图，分清空间位置与输出通道。","局部连接限制每次看哪里，共享权重决定不同位置用的是同一套参数。","cnn/lab"],
+ "cnn/lab":["cnn-lab","#cwflow-focus,.lab-lead","一次卷积到底在算什么？","窗口像素与固定卷积核逐项相乘并求和，形成输出的一格。同一个核被各个窗口复用，反传要汇总它从各位置收到的贡献。","先看一个窗口的部分和如何落入一格，再跟着窗口移动。","前向每个位置各算各的，反向同一个核参数把所有位置的贡献加起来。","cnn/padding","conv-play","#cwflow-focus"],
+ "cnn/padding":["cnn-padding",".spatial-lenses,.nn-layer-picked","卷积到了边缘，没覆盖到的像素怎么办？","填充先规定窗口在图像外读取什么。SAME 是输出大小的目标，不等于每边固定填一格。","2×2 核看右下角：保持输入不变，比较 SAME 和四边补一格。","4×5 输入用 2×2 核、步幅 1 时，SAME 输出 4×5，每边都补一格则输出 5×6。","cnn/stack","pad-play","#pad-player .pad-flow"],
+ "cnn/stack":["cnn-stack",".spatial-lenses,.nn-layer-picked","卷积层叠起来，为什么后面的格子能看到更远？","上层的一个窗口会读取下层多个位置，每个下层位置又对应输入的一个窗口。逐层合并这些范围，感受野变大。","跟一张图经过三层；每次只看高宽、通道数和这格在原图覆盖的范围。","池化减少空间格数，但通道并不因此消失。聚合成分类输入是后续的另一件事。","cnn/groups","stack-play",".stack-map-stage"],
+ "cnn/groups":["cnn-group","#group-player","分组之后，改一个输入通道会影响谁？","每组输出只从自己那组输入读值。组间没有连接，而不是存在一条权重碰巧为零的连接。","固定 X₁ 的改变量，只切换 1、2 或 4 组，盯住 Y₃。","四进四出 1×1 卷积：1 组 16 个权重，2 组 8 个；不计偏置。","cnn/lenet","group-play","#group-player"],
+ "cnn/lenet":["cnn-lenet",".lenet-sheet","LeNet-5 怎么把一张图变成类别？","卷积先抽特征，下采样收缩网格。原版 C5 在 32×32 输入下恰好覆盖 S4 的整张 5×5 特征图。","只沿整网前向看一次尺寸变化；先别跳到各层的历史版本与参数细节。","32×32 输入时 C5 是 1×1；输入换成 36×36 时，C5 可以滑成 2×2。","cnn/inception","lenet-play",".lenet-sheet"],
+ "cnn/inception":["cnn-inception","#in-morph-root,#in-player","同一张特征图，为什么让它走四条路？","并行分支用不同范围分析同一输入，再沿通道拼接。拼接保留各路的输出位置，下一块才混合它们。","跟同一个输入格走过四条分支，看哪一步是变换、哪一步只是拼接。","空间尺寸先对齐，输出通道数等于四路通道数之和。","cnn/coding","im-play","#in-morph-root"],
+ "resnet/start":["overview",".reader-card,.reader-note","为什么新增一块网络可以先什么都不改变？","恒等捷径直接送出 x，卷积支路学习 F(x)。两路相加，F(x)=0 时输出仍是 x。","在架构图里只找三件事：分岔、做变换的那条路、逐格相加。","这不是层更少；而是多出来的层可以先保留已有特征，也有一条直接的反向路径。","resnet/lab"],
+ "resnet/merge":["resnet-merge",".merge-sheet","相加和拼接，保留下来的东西一样吗？","相加把同一位置的两个值变成一个；拼接保持两组数值原样，但把它们放在不同通道。","追中心格，给一条路加 2，然后切换相加和拼接。","相加之后不能一般地反推出两路原值；拼接之后此时还能拆回两组。","resnet/bn","rm-play",".merge-sheet"],
+ "resnet/bn":["resnet-bn","#bn-lesson,.bn-lesson","为什么训练和推理的 BN 可以给出不同结果？","训练用当前批次的均值、方差；常见配置的推理用累计的运行统计。归一化用什么统计，与 γ、β 能不能训练是两回事。","固定观察样本，只改同批伙伴；切到评估模式，复查输出是否还跟着变。","eval() 不会自动冻结 γ、β 的梯度；它主要改变前向使用的统计量。","resnet/coding","bn-play",".bn-lesson"],
+ "densenet/start":["overview",".reader-card,.reader-note","DenseNet 为什么把旧特征并排保存？","每块只产出新的 k 个通道。原有各通道不相加，按原顺序拼到下一层输入。","框图里只找每块新增的通道数，以及哪些通道从更早的块绕过来。","分开保留不等于分开使用。下一层卷积仍可同时读取新旧通道。","densenet/growth"],
+ "densenet/growth":["densenet-growth",".dr-modes,#dg-forward-view,#dg-reverse-view","旧通道没被覆盖，为什么还能影响新通道？","拼接只决定通道的存放位置；卷积决定计算时读取哪些通道。原值和它的影响可以同时存在。","给旧通道 A 一次扰动：看 A 仍在原来的位置，同时看后面的新通道改变。","反传时，一个旧通道被多次读取，对应的所有梯度贡献要加起来。","densenet/lab","dg-play","#dg-forward-view"],
+ "densenet/lab":["densenet-lab","#dense-manual-panel,.lab-lead","为什么 Dense Block 越叠越宽？","一层把新通道追加到末尾，不替换旧通道。原来有 C 个通道、每层新增 k 个，L 层后就是 C+Lk。","在 2→3→4 的小例子里，固定追踪最初的一列和第二层新增的一列。","增长率 k 是每层新增量，不是最后总量。多梯度路线和五轮训练可以在进阶展开。","densenet/transition","dense-play","#dense-manual-panel"],
+ "densenet/transition":["densenet-transition",".lab,.lab-lead","过渡层在哪里缩通道，又在哪里缩高宽？","先用 1×1 卷积在每个位置混合并减少通道，再用池化把相邻位置合并。两个操作解决不同维度。","只追踪一个输出格：先算各输入通道的乘加，再看四个空间位置如何平均。","1×1、步幅 1 不缩空间；2×2 平均池化、步幅 2 不改通道数。","densenet/bottleneck","tr-play",".lab"],
+ "densenet/bottleneck":["densenet-bottleneck","#dbm-detail","为什么先用 1×1 再做 3×3？","1×1 只改变新特征这条支路的通道数，3×3 再读空间邻域；旧特征绕过这两步，最后原样拼接。","比较直接 3×3 与先过 4k 瓶颈的乘加量，再追同一旧通道。","输入通道很少时，额外的 1×1 不一定省计算，不要把瓶颈当万能提速。","densenet/coding","db-play","#dbm-board"],
+ "rnn/start":["rnn-demo","#rnn-player","同一个时刻，为什么能同时利用左右上下文？","正向读前缀，反向读后缀。两边都是前向计算，同一时刻的两个状态都到齐才拼接。","固定中间位置，看两条链怎样送来状态。切成双层时，上层每个位置收到下层对应位置的拼接向量。","倒着扫数据不等于反向传播；损失算出来以后，才分别回传梯度。","rnn/lstm","rnn-play",".rnn-board"],
+ "rnn/lstm":["lstm-chapter","#lstm-panel","LSTM 怎样做到记住了，但暂时不说出来？","遗忘门决定旧记忆留多少，输入门决定新内容写多少，输出门只决定当前读出多少。记忆 cₜ 和读出 hₜ 不是同一个量。","固定输入与权重，只在第 2 拍压低输出门。对照这一拍的 c₂ 和 h₂。","此刻改输出门直接改 h₂，不直接改 c₂。但 h₂ 可影响下一拍的门，后面不能一概说完全不变。","rnn/pyramid","lstm-play","#lstm-board"],
+ "rnn/pyramid":["rnn-pyramid","#pyr-flow","时间步变少了，原来的两帧去哪了？","把相邻状态按特征拼成一个新位置，序列变短；配对这一步没有直接丢其中一帧。","追 c₄ 从 8 个位置到 4 个，再到 2 个；分清扰动是被搬到新位置，还是后来被递推扩散。","拼接负责整理位置；双向递推才在新序列上建立跨位置联系。","rnn/length","pf-play","#pf-stage"],
+ "rnn/length":["rnn-length","#packed-morph-stage","补齐只是放几个 0，为什么还会改变真实状态？","普通反向扫描会先经过右侧的 PAD。即便 PAD 值为 0，递推还有旧状态和偏置，不能把这一步当作没发生。","保持真实输入不变，只改 PAD；比较直接补齐和按实际长度打包的反向状态。","掩掉 PAD 的损失，不能阻止 PAD 改变状态；打包或显式按长度跳过更新才可以。","rnn/coding","packed-play","#packed-morph-art"]
+};
+const nnWorkSteps={
+ mlp:["TinyMLP","Linear → ReLU → Linear","核对最后一维与输出宽度，别把 ReLU 漏掉。"],
+ cnn:["TinyCNN","局部卷积 → 激活与下采样 → 分类","先写出每一层的 C、H、W，再核对分类头输入。"],
+ resnet:["BasicBlock","主路 F(x) 与捷径 → 同形状相加","相加之前先核对通道、高、宽；不能靠广播掩盖形状错误。"],
+ densenet:["DenseBlock","保留旧通道 → 算新通道 → 拼接","每次拼完多 k 个通道，下一层卷积的输入宽度也要跟着变。"],
+ rnn:["StackedBiRNN","分别运行前后方向 → 同一时间位拼接 → 堆下一层","下一层每个位置的输入宽度是 2H；层数增加不等于序列变长。"]
+};
+
+
+function nnVerticalAuto(slot,id,selector){
+ const play=E(id), reduced=matchMedia("(prefers-reduced-motion: reduce)");
+ if(!play||reduced.matches||nnExperimentLocation)return;
+ // Match a single diagram and its controls, not the whole chapter or its notes.
+ const requested=selector&&slot.querySelector(selector);
+ let diagram=requested&&requested!==slot?requested:null;
+ if(!diagram||diagram.contains(play)){
+   diagram=[...slot.querySelectorAll("svg,canvas,.rnn-board,.pad-flow,.diagram,.sim-diagram")]
+     .filter(n=>{const box=n.getBoundingClientRect();return box.width>=200&&box.height>=75&&!n.closest("[hidden],details:not([open])");})
+     .sort((a,b)=>b.getBoundingClientRect().height-a.getBoundingClientRect().height)[0]??slot;
+ }
+ diagram.classList.add("nn-layer-visual");
+ let raf=0,settle=0,closed=false,observer;
+ const controls=play.closest(".controls,.epoch-control,.pad-transport,.stack-transport,.tc-controls,.merge-controls,.lab-frame-controls,.seq-transport")||play;
+ const stop=()=>{
+   closed=true;cancelAnimationFrame(raf);clearTimeout(settle);
+   observer?.disconnect();removeEventListener("scroll",queue);removeEventListener("resize",queue);
+ };
+ function inFrame(){
+   if(!play.isConnected||!slot.isConnected){stop();return false;}
+   if(closed||reduced.matches||play.closest("[hidden],details:not([open])"))return false;
+   const a=diagram.getBoundingClientRect(),b=controls.getBoundingClientRect();
+   return a.height>0&&b.height>0&&Math.min(a.top,b.top)>=62&&Math.max(a.bottom,b.bottom)<=innerHeight-4;
+ }
+ function check(){
+   raf=0;if(!inFrame()){clearTimeout(settle);settle=0;return;}
+   if(!settle)settle=setTimeout(()=>{
+     settle=0;if(!inFrame())return;
+     stop();globalThis.NNlabAutoStarting=true;
+     try{play.click();}finally{globalThis.NNlabAutoStarting=false;}
+   },160);
+ }
+ function queue(){if(!closed&&!raf)raf=requestAnimationFrame(check);}
+ observer=new IntersectionObserver(queue,{threshold:[0,.25,.65,.95,1]});
+ observer.observe(diagram);if(controls!==diagram)observer.observe(controls);
+ addEventListener("scroll",queue,{passive:true});addEventListener("resize",queue,{passive:true});
+ for(const e of ["pointerdown","keydown","input","change"])
+   slot.addEventListener(e,stop,{once:true});
+ queue();
+ return stop;
+}
+function nnLayerText(n,phase,title,copy){
+ const section=document.createElement("section");section.className="nn-layer-step";
+ section.append(nnLabText("span",n+" / "+phase,"micro"),nnLabText("h3",title),nnLabText("p",copy));
+ return section;
+}
+function nnLayerLayout(root,sp,{extra=null,nextLabel="下一章 →",mode="graph"}={}){
+ if(!root||root.querySelector(":scope > .nn-layer-article"))return;
+ const [rootId,selectors,question,why,tryIt,result,next,play,diagram]=sp;
+ const original=[...root.children];
+ const core=original.filter(n=>n.matches(selectors));
+ if(!core.length)return;
+ const article=document.createElement("article");article.className="nn-layer-article";
+ const intro=document.createElement("header");intro.className="nn-layer-intro";
+ intro.append(nnLabText("span","NNLAB / "+(rootId==="torch-start"?"PYTORCH":"原理主线"),"micro"),
+   nnLabText("h2",question),nnLabText("p",why));
+ const stage=nnLayerText("01",mode==="work"?"动手":mode==="sample"?"例子":"看一个对照",mode==="work"?"按结构写，再实际验证":mode==="sample"?"一块一块读":"这一段只盯住一个变化",tryIt);
+ stage.append(...core);
+ const evidence=nnLayerText("02","结论",mode==="work"?"用这个条件验收":"带走这个结论",result);
+ if(extra)evidence.append(extra);
+ if(next){const a=nnLabText("a",nextLabel);a.href="#"+next;evidence.append(a);}
+ article.append(intro,stage,evidence);
+ const supporting=nnLabFold("更多实验与章节导航","主线读完再选；原有实验和练习都保留。");
+ supporting.classList.add("nn-layer-more");
+ const extras=original.filter(n=>!core.includes(n));
+ if(extras.length)supporting.append(...extras);
+ root.append(article);if(extras.length)root.append(supporting);
+ const headline=stage.querySelector("h3");headline.tabIndex=-1;
+ for(const node of core)node.classList.add("nn-layer-core");
+ root.nnLayerCancel?.();root.nnLayerCancel=nnVerticalAuto(stage,play,diagram);
+ const link=nnExperimentLocation?.entry;
+ if(link?.root===root.id){nnLabReveal(E(link.open));nnLabReveal(E(link.id));}
+}
+function extraLstmEquation(root){
+ const strip=nnLabText("p","cₜ = fₜ × cₜ₋₁ + iₜ × gₜ；hₜ = oₜ × tanh(cₜ)","epoch-note");
+ const body=root.querySelector("#lstm-panel");
+ body.insertBefore(strip,body.querySelector("#lstm-flow"));
+}
+function mountNNVerticalReading(key){
+ if(key==="resnet/lab")return;
+ const [course,chapter]=key.split("/");
+ if(chapter==="coding"&&nnWorkSteps[course]){
+   const [name,flow,check]=nnWorkSteps[course];
+   nnLayerLayout(E("coding"),["coding",".ide","怎样把结构图写成 "+name+"？",
+     "先从形状和数据流读图，再写代码。核心顺序："+flow+"。", "选择一个结构示例读懂，再收起来手敲。编辑器不自动替你补完整答案。",
+     check+" 浏览器可离线编辑；真实 PyTorch 测试需要本地运行服务。",course+"/start"],{mode:"work",nextLabel:"回结构图 →"});
+   return;
+ }
+ if(chapter==="examples"&&nnWorkSteps[course]){
+   const [name,flow,check]=nnWorkSteps[course];
+   nnLayerLayout(E("overview"),["overview","#architecture-examples",name+" 的结构怎么落到代码？",
+     "读代码时按架构图找输入、输出和每段职责："+flow+"。","先选一个结构块，读示例代码和输出形状；看完去练习页，不用把示例整份复制。",
+     check,course+"/coding"],{mode:"sample",nextLabel:"进入工作台 →"});
+   return;
+ }
+ const sp=nnVerticalSpecs[key];if(!sp)return;
+ const root=E(sp[0]);if(!root||root.querySelector(":scope > .nn-layer-article"))return;
+ if(chapter==="padding"||chapter==="stack"){
+   const curr=[...root.children].find(n=>!n.hidden&&n.querySelector("button[id*='play']")&&!n.matches(".nn-guide-hub,details,.nn-guide"));
+   if(curr)curr.classList.add("nn-layer-picked");
+ }
+ if(key==="rnn/length")E("packed-morph-stage").open=true;
+ if(key==="densenet/bottleneck")E("dbm-detail").open=true;
+ if(key==="rnn/lstm"){
+   if(E("lp-detail")?.parentElement!==root)root.append(E("lp-detail"));
+   extraLstmEquation(root);
+ }
+ let extra=null;
+ if(key==="rnn/start"){
+    const link=nnLabText("a","专章：LSTM 怎么记忆和读出 →");link.href="#rnn/lstm";extra=link;
+ }
+ nnLayerLayout(root,sp,{extra});
+ if(key==="rnn/start"){
+   const top=E("overview"),extras=[...top.children].filter(n=>n!==root),fold=root.querySelector(":scope > .nn-layer-more");
+   if(fold)fold.append(...extras);
+ }
+}
+function mountNNTorchReading(){
+ const root=E("torch-start"),cards=E("torch-cards");
+ if(!root||root.querySelector(":scope > .nn-layer-article"))return;
+ const headings=["数据：先看张量怎样组成批次","搭层：只定义模型和前向","训练：先算梯度，再更新参数","使用：推理和保存不等于训练"];
+ const buckets=[[],[],[],[]];
+ [...cards.children].forEach((n,i)=>buckets[i<4?0:i===4?1:i<8?2:3].push(n));
+ cards.classList.add("nn-layer-torch");
+ for(let i=0;i<4;i++){
+   const block=document.createElement("section"),row=document.createElement("div");row.className="nn-layer-torch-cards";
+   block.append(nnLabText("h3",headings[i]),row);row.append(...buckets[i]);cards.append(block);
+ }
+ nnLayerLayout(root,["torch-start","#torch-cards,#torch-accum","怎么把数据变成一次可验证的训练？",
+   "张量和批次 → 模型前向 → 反传得到梯度 → 优化器更新。下面按这个顺序读，卡片正面讲概念、背面看代码。",
+   "先逐组翻卡；到训练实验时，观察两条样本的梯度在哪里累加、什么时候清零。",
+   "backward 算并累加梯度，step 才改权重，zero_grad 不会改权重。","mlp/start","ta-play","#ta-stage"],
+   {mode:"sample",nextLabel:"进入 MLP 结构 →"});
+ const stage=root.querySelector(".nn-layer-step"),accum=E("torch-accum");
+ const training=nnLayerText("02","训练演示","两次反传，只更新一次","固定同一组权重，先看两个微批的梯度怎样累加，再看 SGD 真正写回参数。");
+ const end=root.querySelector(".nn-layer-article > section:last-child");
+ end.querySelector(".micro").textContent="03 / 结论";
+ stage.after(training);training.append(accum);
+}
+
 function mountNNLabStudyPath(model,page){
   const id=model+"-study-path";
   const previous=document.getElementById(id);
@@ -27979,7 +28172,7 @@ function mountNNLabStudyPath(model,page){
     stack:"cnn-stack",lenet:"cnn-lenet",inception:"cnn-inception",coding:"coding"})[page];
   const root=rootId&&E(rootId);
   if(!root||root.hidden){previous?.remove();return;}
-  if(previous?.parentElement===root&&previous.dataset.studyPage===page){
+  if(root.contains(previous)&&previous?.dataset.studyPage===page){
     if(model==="resnet"){
       const rep=previous.querySelector('a[href="#resnet/merge/repvgg-fuse"]');
       if(location.hash.split("?")[0]===rep?.hash)rep.setAttribute("aria-current","page");
@@ -28028,7 +28221,7 @@ function mountNNLabStudyPath(model,page){
     extra.append(a);nav.append(extra);
   }
   const guide=root.querySelector(":scope > .nn-guide");
-  const resExtra=page==="lab"&&model==="resnet"?E("nn-res-addon"):null;
+  const resExtra=(page==="lab"&&model==="resnet"?E("nn-res-addon"):null)||root.querySelector(":scope > .nn-layer-more");
   if(resExtra)resExtra.append(nav);
   else if(guide)guide.before(nav);
   else root.prepend(nav);
@@ -28093,7 +28286,7 @@ function mountResnetPrinciple(root){
 }
 function mountNNLabReadingRoute(key){
   const base=nnLabReadingRoutes[key],root=base&&E(base.root);
-  if(!root||root.querySelector(":scope > .nn-guide"))return;
+  if(!root||root.querySelector(":scope > .nn-guide,:scope > .nn-layer-article"))return;
   if(key==="resnet/lab"){mountResnetPrinciple(root);return;}
   const poolLens=key==="cnn/stack"&&E("lens-pool")?.getAttribute("aria-pressed")==="true";
   const spec=poolLens?{...base,question:"池化时，哪些格会收到梯度？",model:"固定 3×4 输入，比较最大池化和平均池化。",watch:"先播放一次，再追输入 (1, 1)。把步幅从 1 改为 2，核对梯度贡献是怎么变少的。",next:"去看 LeNet-5 的 S2 下采样"}:base;
@@ -28349,6 +28542,7 @@ function watchNNLabLenses(){
     queueMicrotask(()=>{
       mountNNLabReadingRoute(lastRoute);
       mountNNLabStudyPath(routeModel,routePage);
+      mountNNVerticalReading(lastRoute);
       bindNNLabTools(nnExperiments.filter(q=>q.route===lastRoute));
     });
   });
@@ -28368,7 +28562,7 @@ function route(){
     document.documentElement.style.setProperty("--accent","var(--torch-accent)");
     E("crumbs").innerHTML='<a href="#map">地图</a><span aria-hidden="true">›</span><b>PyTorch</b>';
     lastRoute="pytorch";
-    setupTorchStart();
+    setupTorchStart();mountNNTorchReading();
     if(previous&&previous!==lastRoute)appearUi("lesson-content",E("torch-cards"));
     return;
   }
@@ -28384,7 +28578,7 @@ function route(){
     return;
   }
   const exampleTab=["examples","结构示例"];
-  const available=routeModel==="mlp"?[chapters[0],chapters[1],["xor","03 异或与非线性"],["coding","04 手写 PyTorch"]]:routeModel==="rnn"?[chapters[0],["pyramid","02 金字塔 RNN"],["length","03 变长序列"],["coding","04 手写 PyTorch"],exampleTab]:routeModel==="cnn"?[chapters[0],chapters[1],["padding","03 空间采样"],["stack","04 层叠与感受野"],["groups","05 通道分组"],["lenet","06 LeNet-5"],["inception","07 Inception"],["coding","08 手写 PyTorch"],exampleTab]:routeModel==="resnet"?[chapters[0],chapters[1],["merge","03 相加或拼接"],["bn","04 BN 训练与评估"],["coding","05 手写 PyTorch"],exampleTab]:[chapters[0],chapters[1],["growth","03 逐层保留通道"],["transition","04 过渡层"],["bottleneck","05 4k 瓶颈"],["coding","06 手写 PyTorch"],exampleTab];
+  const available=routeModel==="mlp"?[chapters[0],chapters[1],["xor","03 异或与非线性"],["coding","04 手写 PyTorch"]]:routeModel==="rnn"?[chapters[0],["lstm","02 LSTM 记忆门"],["pyramid","03 金字塔 RNN"],["length","04 变长序列"],["coding","05 手写 PyTorch"],exampleTab]:routeModel==="cnn"?[chapters[0],chapters[1],["padding","03 空间采样"],["stack","04 层叠与感受野"],["groups","05 通道分组"],["lenet","06 LeNet-5"],["inception","07 Inception"],["coding","08 手写 PyTorch"],exampleTab]:routeModel==="resnet"?[chapters[0],chapters[1],["merge","03 相加或拼接"],["bn","04 BN 训练与评估"],["coding","05 手写 PyTorch"],exampleTab]:[chapters[0],chapters[1],["growth","03 逐层保留通道"],["transition","04 过渡层"],["bottleneck","05 4k 瓶颈"],["coding","06 手写 PyTorch"],exampleTab];
   routePage=available.some(([v])=>v===requestedPage)?requestedPage:"start";
   E("lesson").dataset.layout=["start","coding","examples"].includes(routePage)?"reading":"lab";
   visited.add(routeModel+"/"+routePage);save("nnlab-visited",[...visited].join("|"));
@@ -28424,6 +28618,10 @@ function route(){
     E("lesson-title").textContent="Pyramid RNN：合并相邻时间步";
     E("lesson-intro").textContent="和普通深层 BiRNN 用同一个双向结构，区别在跨层时怎样组织序列。";
   }
+  if(routePage==="lstm"){
+    E("lesson-title").textContent="LSTM：把记忆和读出分开";
+    E("lesson-intro").textContent="让一拍的输出变小，对照细胞状态有没有丢掉已保存的内容。";
+  }
   if(routePage==="length"){
     E("lesson-title").textContent="BiRNN：补位不是跳过";
     E("lesson-intro").textContent="同样的短序列，普通扫描与按真实长度扫描从哪里开始？";
@@ -28456,13 +28654,14 @@ function route(){
     if(dx||dy||ratio!==1)finishUiMotion("chapter-indicator",marker,
       [{transform:"translate("+dx+"px,"+dy+"px) scaleX("+ratio+")"},{transform:"none"}],250);
   }
-  E("overview").innerHTML=routePage==="examples"?'<div id="architecture-examples"></div>':routePage==="pyramid"?'<section class="reader-card" id="rnn-pyramid"></section>':routePage==="length"?'<section class="sim-card epoch-panel" id="rnn-length"></section>':routePage==="xor"?'<div id="mlp-xor"></div>':outline(routeModel);
+  E("overview").innerHTML=routePage==="examples"?'<div id="architecture-examples"></div>':routePage==="pyramid"?'<section class="reader-card" id="rnn-pyramid"></section>':routePage==="length"?'<section class="sim-card epoch-panel" id="rnn-length"></section>':routePage==="lstm"?'<section id="lstm-chapter"><section class="sim-card epoch-panel" id="lstm-panel" aria-label="LSTM 记忆与读出"></section></section>':routePage==="xor"?'<div id="mlp-xor"></div>':outline(routeModel);
   if(routePage==="xor")setupXorLesson();
   if(routePage==="examples")structureExamples(E("architecture-examples"),routeModel);
   if(routeModel==="densenet")denseDemo();
   if(routePage==="length")setupRnnLength();
+  if(routePage==="lstm"){setupLstmMemory(E("lstm-panel"));mountLstmPaths(E("lstm-panel"));}
   if(routePage==="pyramid")pyramidDemo();else if(routeModel==="rnn"&&routePage==="start")recurrentDemo();
-  E("overview").hidden=routePage!=="start"&&routePage!=="pyramid"&&routePage!=="length"&&routePage!=="xor"&&routePage!=="examples";E("lab").hidden=routePage!=="lab"||routeModel!=="mlp";E("coding").hidden=routePage!=="coding";
+  E("overview").hidden=routePage!=="start"&&routePage!=="pyramid"&&routePage!=="length"&&routePage!=="lstm"&&routePage!=="xor"&&routePage!=="examples";E("lab").hidden=routePage!=="lab"||routeModel!=="mlp";E("coding").hidden=routePage!=="coding";
   E("cnn-lab").hidden=routePage!=="lab"||routeModel!=="cnn";
   if(routePage==="coding"&&workbenchModel!==routeModel)setupCoding(routeModel);
   const codeSource=routePage==="coding"&&routeModel==="cnn"?new URLSearchParams(location.hash.split("?")[1]||"").get("examples"):null;
@@ -28514,6 +28713,7 @@ function route(){
   lastRoute=routeModel+"/"+routePage;
   mountNNLabReadingRoute(lastRoute);
   mountNNLabStudyPath(routeModel,routePage);
+  mountNNVerticalReading(lastRoute);
   mountNNLabIndex(lastRoute);
   if(lastRoute==="cnn/inception"&&new URLSearchParams(location.hash.split("?")[1]||"").get("guide")==="handoff")openInceptionHandoff();
   if(nnExperimentLocation?.entry.route===lastRoute)openNNLab(nnExperimentLocation);
@@ -28524,7 +28724,7 @@ function route(){
 }
 function installChapterSearch(){
   const sheet=E("nnlab-search"),button=E("search-open"),input=E("search-input"),list=E("search-list");
-  const extra={"mlp/xor":"异或 XOR ReLU 非线性 线性不可分","rnn/length":"变长 序列 补齐 掩码 padding pack_padded_sequence batch_sizes","mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward 优化器 SGD momentum 动量 缓冲","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","cnn/lab":"互相关 卷积核 共享 梯度 cnn convolution backward","cnn/padding":"padding same valid 填充 边界 补零 偶数核 张量尺寸 stride dilation 步幅 膨胀 空洞卷积", "cnn/stack":"感受野 层叠 stride pooling receptive field 尺寸 通道 maxpool 池化反向 argmax 梯度累加 分类头 全局平均池化 flatten logits","cnn/groups":"分组 通道 混合 groups depthwise 逐通道 点卷积 1x1", "cnn/lenet":"LeNet-5 1998 C3 C5 RBF 部分连接 早期卷积 分类","cnn/inception":"googlenet inception v1 bottleneck 3a 4a 4d concat 辅助头 降通道","cnn/coding":"cnn conv2d notebook 编辑器 torch pytorch 手写分类器","resnet/start":"捷径 残差 加法 shortcut","resnet/lab":"残差 恒等 投影 梯度 加法 projection shortcut SE squeeze excitation 通道门控","resnet/bn":"BatchNorm BN 归一化 训练评估 方差 running_var 运行均值 momentum train eval","resnet/coding":"手写 basicblock 残差 工作台 conv2d batchnorm2d","densenet/start":"concat 拼接 通道 growth","densenet/lab":"梯度 汇总 增长率 denseblock concat","densenet/growth":"feature reuse concat 通道保留 新增通道 增长 逐层","densenet/coding":"手写 denseblock concat 通道 pytorch 代码 工作台","densenet/bottleneck":"DenseNet-B 4k 1x1 瓶颈 卷积参数 乘加 增长率", "densenet/transition":"压缩 过渡层 降采样 average pooling avgpool transition 1×1 反向传播 权重共享 倒流 梯度","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度爆炸 梯度裁剪 clip_grad_norm","rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell","rnn/coding":"双向 RNN 手写 stackedbirnn 序列梯度 torch 工作台"};
+  const extra={"mlp/xor":"异或 XOR ReLU 非线性 线性不可分","rnn/length":"变长 序列 补齐 掩码 padding pack_padded_sequence batch_sizes","mlp/start":"线性层 relu linear","mlp/lab":"梯度 损失 参数 backward 优化器 SGD momentum 动量 缓冲","mlp/coding":"ide notebook 编辑器 torch pytorch 提示","cnn/start":"卷积 滑窗 convolution","cnn/lab":"互相关 卷积核 共享 梯度 cnn convolution backward","cnn/padding":"padding same valid 填充 边界 补零 偶数核 张量尺寸 stride dilation 步幅 膨胀 空洞卷积", "cnn/stack":"感受野 层叠 stride pooling receptive field 尺寸 通道 maxpool 池化反向 argmax 梯度累加 分类头 全局平均池化 flatten logits","cnn/groups":"分组 通道 混合 groups depthwise 逐通道 点卷积 1x1", "cnn/lenet":"LeNet-5 1998 C3 C5 RBF 部分连接 早期卷积 分类","cnn/inception":"googlenet inception v1 bottleneck 3a 4a 4d concat 辅助头 降通道","cnn/coding":"cnn conv2d notebook 编辑器 torch pytorch 手写分类器","resnet/start":"捷径 残差 加法 shortcut","resnet/lab":"残差 恒等 投影 梯度 加法 projection shortcut SE squeeze excitation 通道门控","resnet/bn":"BatchNorm BN 归一化 训练评估 方差 running_var 运行均值 momentum train eval","resnet/coding":"手写 basicblock 残差 工作台 conv2d batchnorm2d","densenet/start":"concat 拼接 通道 growth","densenet/lab":"梯度 汇总 增长率 denseblock concat","densenet/growth":"feature reuse concat 通道保留 新增通道 增长 逐层","densenet/coding":"手写 denseblock concat 通道 pytorch 代码 工作台","densenet/bottleneck":"DenseNet-B 4k 1x1 瓶颈 卷积参数 乘加 增长率", "densenet/transition":"压缩 过渡层 降采样 average pooling avgpool transition 1×1 反向传播 权重共享 倒流 梯度","rnn/start":"循环 序列 双向 深层 bidirectional birnn bptt 梯度爆炸 梯度裁剪 clip_grad_norm","rnn/lstm":"lstm long short-term memory 记忆 遗忘门 输入门 输出门 细胞状态", "rnn/pyramid":"金字塔降采样 相邻时间步 pblstm listen attend spell","rnn/coding":"双向 RNN 手写 stackedbirnn 序列梯度 torch 工作台"};
   const index=tracks.flatMap(([model,,info,stops])=>stops.filter(([slug])=>slug).map(([slug,title])=>{
     const key=model+"/"+slug;
     return {path:"#"+key,name:names[model],title,terms:(title+" "+names[model]+" "+info+" "+(extra[key]??"")).toLowerCase()};
