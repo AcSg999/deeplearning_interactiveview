@@ -20963,13 +20963,13 @@ function setupResStack(el){
     <svg id="rx-board" viewBox="0 0 900 256" role="img" aria-label="从右向左反传：上排残差块的梯度分别沿恒等捷径和主路返回，相加后进入上一块；下排普通块只经过主路。">
       <g id="rx-layout"></g>
     </svg>
-    <div class="merge-controls in-transport"><button id="rx-play" type="button" class="primary">播放</button><button id="rx-next" type="button">回传一块</button>
+    <div class="merge-controls in-transport"><button id="rx-play" type="button" class="primary">播放</button><button id="rx-next" type="button">回传一块</button><button id="rx-focus" type="button">只播第 2 块</button>
       <label class="timeline"><span>播放进度</span><input id="rx-seek" type="range" min="0" max="100" value="0"><span id="rx-time"></span></label></div>
     <p class="stack-note" id="rx-detail" aria-live="polite"></p>
     <p class="stack-note">两行使用相同的标量 F，输出端梯度固定为 1；不含 BN、投影或相加后的激活。演示链式法则，不更新权重。<a href="https://arxiv.org/abs/1603.05027">Identity Mappings §2</a></p>
   </section>`);
   const play=E("rx-play"),svg=E("rx-layout"),slider=E("rx-seek"),select=E("rx-case"),dsel=E("rx-depth");
-  let n,position=0,replay=0,playing=false,start=0,layout=[],data=[];
+  let n,position=0,replay=0,playing=false,start=0,end=100,focused=false,layout=[],data=[];
   const board=E("rx-board"),num=x=>Number(x.toFixed(4)).toString().replace("-","−");
   const clamp=x=>Math.min(1,Math.max(0,x)),ease=x=>clamp(x)**2*(3-2*clamp(x));
   const write=(id,text)=>{const node=E(id);if(node.textContent!==text)node.textContent=text};
@@ -21031,7 +21031,12 @@ function setupResStack(el){
       </g>`).join("");
   }
   function draw(){
-    const f=position*n/100,done=Math.min(n,Math.floor(f+1e-8)),k=n-done-1,t=f-done;
+    const f=position*n/100,done=Math.min(n,Math.floor(f+1e-8));
+    const focusDone=focused&&position>=end;
+    // Keep the finished multiplication and sum on screen when the one-
+    // block comparison stops; otherwise the active column jumps left.
+    const k=focusDone?1:n-done-1,t=focusDone?1:f-done;
+    board.dataset.focus=focusDone?"done":focused?"active":"";
     const a=data[0].layers[k],b=data[1].layers[k];
     // Dwell at the multiplier, then arrive at the addition *before*
     // replacing the destination dot or + with the resulting gradient.
@@ -21083,7 +21088,13 @@ function setupResStack(el){
         a.d<0?"主路把 "+num(a.upstream)+" 变成 "+num(a.main)+"，捷径保留正号。两路即将相加。":
         "主路乘 "+num(a.d)+"，捷径不变。下一步把 "+num(a.direct)+" 和 "+num(a.main)+" 加起来。"):
       tag+"残差块两路相加："+num(a.direct)+" + "+(a.main<0?"("+num(a.main)+")":num(a.main))+" = "+num(a.down)+"。普通块传回 "+num(b.down)+"。";
-    write("rx-detail",note);
+    if(focusDone){
+      const [g,h]=[data[0].layers[1],data[1].layers[1]],signed=v=>v<0?"("+num(v)+")":num(v);
+      const meaning=select.value==="closed"?"主路是 0，梯度仍能走捷径。":select.value==="cancel"?
+        "两路都有数，但相加恰好抵消。":"两路同号，捷径把传回的梯度放大。";
+      write("rx-detail","第 2 块传回：残差 "+num(g.direct)+" + "+signed(g.main)+" = "+num(g.down)+
+        "；普通 "+num(h.upstream)+" × "+signed(h.d)+" = "+num(h.down)+"。"+meaning);
+    }else write("rx-detail",note);
     write("rx-summary",done===n?"输入梯度  "+data.map(v=>num(v.inputGrad)).join(" / "):"已回传 "+done+" / "+n+" 块");
     write("rx-play",playing?"暂停":position>=100?"重播":"播放");
     const pct=position>=100?100:Math.min(99,Math.round(position));
@@ -21091,17 +21102,26 @@ function setupResStack(el){
     write("rx-time",pct+"%");
   }
   function stop(){playing=false;cancelAnimationFrame(replay);draw();}
-  function seek(v){position=v;stop();}
+  function seek(v){focused=false;position=v;stop();}
   const ms=()=>n===2?52:76;
   function tick(now){
-    position=Math.max(0,Math.min(100,(now-start)/ms()));
-    if(position>=100)stop();else{draw();replay=requestAnimationFrame(tick)}
+    position=Math.max(0,Math.min(end,(now-start)/ms()));
+    if(position>=end)stop();else{draw();replay=requestAnimationFrame(tick)}
+  }
+  function run(to,oneBlock){
+    cancelAnimationFrame(replay);
+    end=to;focused=oneBlock;
+    if(reducedMotion.matches){position=end;stop();return;}
+    playing=true;start=performance.now()-position*ms();activeTimeline=stop;draw();replay=requestAnimationFrame(tick);
   }
   play.onclick=()=>{
     if(playing){stop();return;}
-    if(reducedMotion.matches){seek(100);return;}
     if(position>=100)position=0;
-    playing=true;start=performance.now()-position*ms();activeTimeline=stop;draw();replay=requestAnimationFrame(tick);
+    run(100,false);
+  };
+  E("rx-focus").onclick=()=>{
+    position=100*(n-2)/n;
+    run(100*(n-1)/n,true);
   };
   slider.oninput=()=>seek(+slider.value);
   const manual=v=>{if(reducedMotion.matches&&play.textContent==="暂停")play.click();seek(v)};
@@ -30136,7 +30156,7 @@ function mountResnetPrinciple(root){
   <section class="nn-res-chapter" id="nn-res-backward" aria-labelledby="nn-res-backward-title">
     <span class="micro">02 / 反向 · 梯度怎么走</span>
     <h3 id="nn-res-backward-title">卷积分支走不通时，捷径还能传梯度</h3>
-    <p>从右侧送入梯度 <b>1</b>，只看第 2 块。两组的主路都被 ReLU 截成 0；普通块就断了，恒等捷径则把 <b>1</b> 原样传回。这一格是关键，不是比较谁的梯度数字更大。</p>
+    <p>从最右侧送入梯度 <b>1</b>。点「只播第 2 块」，看同一份梯度分到主路和捷径，再在左端相加。先看默认的主路归零，再把主路斜率换成 −1：两路各有数，相加仍可能等于 0。换成四块时，进第 2 块的梯度已被右侧两块改变。</p>
   </section>
   <section class="nn-res-chapter" aria-labelledby="nn-res-evidence">
     <span class="micro">03 / 验证 · 六块卷积</span>
