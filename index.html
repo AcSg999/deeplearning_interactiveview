@@ -2316,6 +2316,10 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .nn-lesson-frame-fold{margin-top:8px;border-top:1px solid var(--line);padding:7px 0 4px;font-size:.78rem;color:var(--ink-2)}
 .nn-lesson-frame-fold>summary{cursor:pointer}
 #group-player,#conv-epoch-panel{scroll-margin-top:64px}
+#nn-cnn-main .nn-cnn-stops{display:flex;flex-wrap:wrap;gap:.5rem .85rem;margin:.95rem 0}
+#nn-cnn-main .nn-cnn-stops a{margin:0;padding:.28rem .55rem;border:1px solid var(--line);border-radius:4px}
+#nn-cnn-main #conv-epoch-panel .epoch-control{margin-top:.65rem}
+#nn-cnn-main #conv-epoch-panel h3{margin-bottom:.12rem}
 .nn-find-empty{margin:12px 24px;color:var(--ink-2);font-size:.82rem}
 .nn-study-extra{margin:9px 0 0;padding-top:6px;border-top:1px solid var(--line);color:var(--ink-2);font-size:.77rem}.nn-study-extra a{margin-inline-start:9px}
 .lab-index-list a{min-width:0}
@@ -19930,10 +19934,8 @@ function convEpochTraining(rate=.15){
 }
 globalThis.NNlabConvEpochTrace=convEpochTraining;
 function setupConvEpochs(wrap){
-  const manual=wrap.querySelector(".lab"),intro=wrap.querySelector(".lab-lead");
-  intro.insertAdjacentHTML("beforebegin",'<div class="mlp-lenses" role="group" aria-label="卷积实验模式">'+
-    '<button id="conv-view-step" aria-pressed="true">拆解一步 · 共享梯度</button><button id="conv-view-epochs" aria-pressed="false">连续训练 · 5 个 epoch</button></div>'+
-    '<section id="conv-epoch-panel" class="sim-card epoch-panel" hidden aria-label="CNN 五轮训练">'+
+  const manual=wrap.querySelector(".lab");
+  manual.insertAdjacentHTML("afterend",'<section id="conv-epoch-panel" class="sim-card epoch-panel" aria-label="CNN 五轮训练">'+
     '<div class="epoch-title"><div><span class="micro">训练实验 / CONV2D</span><h3>同一个核如何从两张图学习？</h3></div><span id="conv-epoch-badge" class="phase-tag"></span></div>'+
     '<p class="epoch-intro">每轮依次看 A、B 两张 5×5 图。一个 3×3 卷积核在每张图的九个窗口间共享。每图计算梯度后做一次 SGD，轮末只评估。</p>'+
     '<div class="epoch-body conv-epoch-body"><figure><figcaption>训练集平均损失 · 轮末评估</figcaption><div id="conv-epoch-chart"></div><div class="epoch-gradient"><b>从 9 个输出位置，汇入 1 个共享权重</b><svg id="conv-epoch-flow" viewBox="0 0 394 120" role="group" aria-label="共享权重的梯度来源"></svg><p id="conv-epoch-flow-note"></p><p class="eg-example" id="conv-epoch-contribution"><span></span><code></code></p></div></figure>'+
@@ -20060,15 +20062,6 @@ function setupConvEpochs(wrap){
   position.onchange=()=>{timeline.pause();k=+position.value;paint(at)};
   kernel.onclick=e=>{const b=e.target.closest("[data-epoch-weight]");
     if(b){position.value=b.dataset.epochWeight;position.onchange();}};
-  function view(show){
-    activeTimeline?.();
-    E("conv-epoch-panel").hidden=!show;
-    manual.hidden=show;intro.hidden=show;
-    E("conv-view-step").setAttribute("aria-pressed",String(!show));
-    E("conv-view-epochs").setAttribute("aria-pressed",String(show));
-  }
-  E("conv-view-step").onclick=()=>view(false);
-  E("conv-view-epochs").onclick=()=>view(true);
   E("conv-epoch-reset").onclick=()=>timeline.seek(0);
   paint(0);
 }
@@ -28916,7 +28909,7 @@ addEventListener("resize",()=>{uiMotion.get("chapter-indicator")?.cancel();chapt
 // Stable IDs are independent of duplicate legacy DOM IDs and display text.
 // Each lab declares only parameters that can be restored without executing code.
 const nnExperiments=[
- {key:"conv-five",route:"cnn/lab",root:"cnn-lab",id:"conv-epoch-panel",seek:"conv-epoch-seek",open:"conv-view-epochs",focus:"#conv-epoch-panel h3",opts:{weight:"conv-epoch-choice"},kind:"五轮训练",title:"共享核：九个窗口的梯度怎样变成五轮更新？",tags:"CNN 卷积 共享权重 梯度 训练 SGD epoch 初值 学习率"},
+ {key:"conv-five",route:"cnn/lab",root:"cnn-lab",id:"conv-epoch-panel",seek:"conv-epoch-seek",focus:"#conv-epoch-panel h3",opts:{weight:"conv-epoch-choice"},kind:"五轮训练",title:"共享核：九个窗口的梯度怎样变成五轮更新？",tags:"CNN 卷积 共享权重 梯度 训练 SGD epoch 初值 学习率"},
  {key:"group-routing",route:"cnn/groups",root:"cnn-group",id:"group-player",seek:"group-seek",focus:"#group-title",ranges:["delta"],opts:{groups:"group-count",input:"group-input",delta:"group-delta"},kind:"连接对照",title:"普通、分组、逐通道：哪些输出读得到 X₁？",tags:"CNN 卷积 通道 接线 分组 groups depthwise 逐通道 1×1 参数 Δ 梯度"},
  {key:"transition-loss",route:"densenet/transition",root:"densenet-transition",id:"dx-detail",seek:"dx-seek",opts:{axis:"dx-axis",width:"dx-width"},kind:"机制演示",title:"过渡层：差异在哪一步消失？",tags:"DenseNet 过渡层 通道 空间 池化"},
  {key:"lora-rank",route:"cnn/stack",root:"cnn-stack",id:"lrp-detail",seek:"lrp-seek",opts:{ratio:"lrp-ratio",mode:"lrp-mode",probe:"lrp-probe"},kind:"整网结构",title:"LoRA：秩一与秩二的几何差别",tags:"LoRA SVD Eckart Young 低秩 方向"},
@@ -29159,7 +29152,7 @@ const nnLabReadingRoutes={
     ["学习率与优化器","固定任务，换更新规则，看步幅、动量和缓存怎样改变路径。","show-bias show-momentum show-adam show-decay show-schedule"],
     ["为什么梯度走不通","看激活、初始化和共享参数在哪一步改变反传。","show-activation show-he show-shared show-symmetry show-checkpoint show-gelu"]
   ]},
-  "cnn/lab":{root:"cnn-lab",question:"同一个卷积核，怎么从九个窗口一起学习？",model:"5×5 输入 → 一个 3×3 卷积核 → 3×3 输出。",watch:"先盯住输出的一格，看九个乘积相加；反向时反过来盯住一个权重，看九个位置的贡献怎样汇总。",next:"去看卷积层叠",to:"#cnn/stack",core:["conv-view-step","conv-view-epochs"]},
+  "cnn/lab":{root:"cnn-lab",question:"同一个卷积核，怎么从九个窗口一起学习？",model:"5×5 输入 → 一个 3×3 卷积核 → 3×3 输出。",watch:"先盯住输出的一格，看九个乘积相加；反向时反过来盯住一个权重，看九个位置的贡献怎样汇总。",next:"去看卷积层叠",to:"#cnn/stack"},
   "resnet/lab":{root:"resnet-lab",question:"捷径能让梯度绕过哪些计算？",model:"同一个 x 分给 F(x) 和捷径，两路逐项相加。",watch:"先跟一份梯度走过加法分支。下面的对照先看末端 ReLU 能否挡住梯度，再进入另一个六块卷积算例看五轮训练。",next:"去手写残差块",to:"#resnet/coding",core:["res-lens-step","res-lens-epochs"],series:[
     ["形状与层顺序","先解决能不能相加，再看步幅与激活放在哪一侧。","res-lens-spatial res-lens-bottleneck res-lens-order"],
     ["深层的梯度和门控","把块堆起来，观察归一化、通道门和捷径的作用。","res-lens-stack res-lens-norm res-lens-se"]
@@ -29540,8 +29533,53 @@ function mountMLPTrainingRoute(){
   nnVerticalAuto(five,"epoch-play","#epoch-motion svg");
  }
 }
+function mountCNNTrainingRoute(){
+ const root=E("cnn-lab"),one=E("cwflow-focus"),five=E("conv-epoch-panel");
+ if(!one||!five||E("nn-cnn-main"))return;
+ const original=[...root.children],lead=root.querySelector(":scope > .lab-lead"),refs=root.querySelector(":scope > .sim-note");
+ const article=document.createElement("article");
+ article.id="nn-cnn-main";article.className="nn-layer-article";
+ const intro=document.createElement("header");
+ intro.append(nnLabText("span","NNLAB / CNN / 训练主线","micro"),
+  nnLabText("h2","卷积核滑过九个窗口，为什么只更新一组权重？"),
+  nnLabText("p","前向：同一套权重读不同窗口，得到不同位置的输出。反向：九个位置对同一个权重的贡献先相加，再做一次 SGD。"));
+ const first=nnLayerText("01","一次更新","看一个窗口，再追一格权重",
+  "跟着滑窗看九项乘积怎样写进输出的一格。到反传时，点核的中心格，看九个输出怎样把梯度汇回这一个参数。播放只演示；点「应用一次 SGD」才写回。");
+ const replay=nnLayerText("02","五轮训练","九个窗口不是九次更新",
+  "这是独立的固定算例，不接续上面的手动实验。每张图汇总九个窗口的梯度后只更新一次；遍历 A、B 才算一轮。五轮共十次写回，轮末只测平均损失。");
+ const result=nnLayerText("03","读结果","先汇总位置，再跨样本连续更新",
+  "注意两次不同的累计：同一张图的九路贡献先合为一份梯度；每写回一次，下一张图才用新的核。两者都不是复制九套权重。");
+ const loss=convEpochTraining().filter(f=>f.phase==="eval");
+ result.append(nnLabText("p","固定的两图算例：初始平均损失 "+loss[0].mean.toFixed(5)+"，五轮后 "+loss.at(-1).mean.toFixed(5)+"。这是训练集平均，不是分类准确率或验证集表现。","nn-mlp-evidence"));
+ const stops=document.createElement("nav");stops.className="nn-cnn-stops";stops.setAttribute("aria-label","五轮训练的关键停点");
+ for(const [at,label] of [[1,"先看 A 的梯度"],[2,"再看 A 写回"],[25,"找第 5 轮结果"]]){
+  const a=nnLabText("a",label);a.href="#cnn/lab/conv-five?at="+at+"&weight=4";stops.append(a);
+ }
+ result.append(stops);
+ for(const [to,label] of [["padding","下一章：尺寸与边界 →"],["examples","看 PyTorch 结构示例 →"]]){
+  const a=nnLabText("a",label);a.href="#cnn/"+to;result.append(a);
+ }
+ if(refs)result.append(refs);
+ if(lead)first.append(lead);
+ first.append(one);replay.append(five);
+ for(const sec of [first,replay])sec.setAttribute("data-nn-quiet-motion","");
+ for(const panel of [one,five])panel.classList.add("nn-layer-core");
+ article.append(intro,first,replay,result);
+ const extra=nnLabFold("更多章节导航","主线看完再按问题选。");
+ extra.classList.add("nn-layer-more");
+ const extras=original.filter(n=>![one,five,lead,refs].includes(n));
+ if(extras.length)extra.append(...extras);
+ root.append(article);if(extras.length)root.append(extra);
+ const pin=nnExperimentLocation;
+ if(pin?.entry.route==="cnn/lab"&&pin.params.has("at"))article.setAttribute("data-nn-no-autoplay","");
+ else{
+  nnVerticalAuto(first,"conv-play","#cwflow-view");
+  nnVerticalAuto(replay,"conv-epoch-play",".conv-epoch-body");
+ }
+}
 function mountNNVerticalReading(key){
  if(key==="mlp/lab"){mountMLPTrainingRoute();return;}
+ if(key==="cnn/lab"){mountCNNTrainingRoute();return;}
  if(key==="resnet/lab")return;
  const [course,chapter]=key.split("/");
  if(chapter==="coding"&&nnWorkSteps[course]){
@@ -29724,6 +29762,7 @@ function mountNNLabReadingRoute(key){
   const base=nnLabReadingRoutes[key],root=base&&E(base.root);
   if(!root||root.querySelector(":scope > .nn-guide,:scope > .nn-layer-article"))return;
   if(key==="resnet/lab"){mountResnetPrinciple(root);return;}
+ if(key==="cnn/lab")return; // CNN uses its continuous article below.
   const poolLens=key==="cnn/stack"&&E("lens-pool")?.getAttribute("aria-pressed")==="true";
   const spec=poolLens?{...base,question:"池化时，哪些格会收到梯度？",model:"固定 3×4 输入，比较最大池化和平均池化。",watch:"先播放一次，再追输入 (1, 1)。把步幅从 1 改为 2，核对梯度贡献是怎么变少的。",next:"去看 LeNet-5 的 S2 下采样"}:base;
   const guide=document.createElement("section");guide.className="nn-guide";guide.setAttribute("aria-label","本章学习路线");
@@ -29759,10 +29798,6 @@ function mountNNLabReadingRoute(key){
   if(key==="cnn/groups")nnLabMountComparisons(right,next,key,"对照：同一个输入变化，三种接线",[
     ["只改分组数","保持 X₁+2、观察 Y₃；判断哪条边存在，不要把「不连接」当成数值为 0。","group-routing",[
       ["普通 · 1 组",{at:2,groups:1,input:0,delta:2}],["分组 · 2 组",{at:2,groups:2,input:0,delta:2}],["逐通道 · 4 组",{at:2,groups:4,input:0,delta:2}]]]
-  ]);
-  if(key==="cnn/lab")nnLabMountComparisons(right,next,key,"对照：同一个核先算梯度，再写入",[
-    ["固定核的中心格","第 1 轮先对图 A 求梯度、再更新同一份核；五轮后读的是轮末评估，不是第 5 次 SGD。","conv-five",[
-      ["第 1 轮 · A 的梯度",{at:1,weight:4}],["第 1 轮 · A 更新后",{at:2,weight:4}],["第 5 轮 · 轮末评估",{at:25,weight:4}]]]
   ]);
   if(key==="cnn/stack"&&!poolLens)nnLabMountComparisons(right,next,key,"分类头：先看尺寸，再追分数从哪来",[
     ["01 · 固定权重，只换图像尺寸","两路都在 9×9 上训练五轮。固定中央横线样本，把图换到 13×13：卷积仍能算；展平从 162 变成 338 个数，原线性层接不上。全局平均仍送出 2 个数，但均值和分数都会变。","gap-transfer",[
