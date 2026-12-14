@@ -268,6 +268,13 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .birnn-packet[data-direction="g"]{--packet:var(--violet)}
 .birnn-packet[data-direction^="grad"]{--packet:var(--backward)}
 .birnn-ring{fill:var(--paper);stroke:var(--packet);stroke-width:2.5}
+@media(min-width:850px){#rnn-scheme[data-depth="1"] .seq-reference{max-height:min(34dvh,236px)}}
+.birnn-token-bg{stroke:var(--packet);stroke-width:2;fill:var(--paper)}
+.birnn-token-value{fill:var(--ink);font:750 22px var(--mono);text-anchor:middle;dominant-baseline:central;font-variant-numeric:tabular-nums}
+#rnn-lanes [data-birnn-until] code{visibility:hidden}
+#rnn-lanes [data-birnn-until]::before{content:'…';position:absolute;color:var(--muted)}
+#rnn-lanes [data-birnn-until]{position:relative;display:grid;place-items:center}
+
 #rnn-packet-note{margin:.35rem 0 0;font-size:.77rem;color:var(--muted);min-height:2.4em}
 
 .rnn-board .seq-reference{min-width:0;height:auto;max-height:min(24dvh,204px)}
@@ -7033,71 +7040,91 @@ function setupRecurrentEpochs(el){
   E("rnn-epoch-reset").onclick=()=>timeline.seek(0);
   paint(0);
 }
-// Links in bowed order are drawn in the same coordinates as referenceBiRNN.
-// These packets show dependency routing; the value table remains the numerical trace.
-function moveBiRNNPackets(host,{depth,frame,end,animate=false}){
+// Use the trace values, not an unrelated marker. Destination cells in the
+// numerical ledger are published on arrival; before that they show an ellipsis.
+function moveBiRNNPackets(host,{depth,frame,end,trace,animate=false}){
   const drawings=[...host.querySelectorAll(".seq-reference")];
   const still=!animate||matchMedia("(prefers-reduced-motion: reduce)").matches;
   const tag=(name,attrs={})=>{
     const el=document.createElementNS("http://www.w3.org/2000/svg",name);
     Object.entries(attrs).forEach(([k,v])=>el.setAttribute(k,v));return el;
   };
-  const x=t=>171+204*(t-1);
+  const x=t=>171+204*(t-1), print=v=>Array.isArray(v)?v.map(q=>q.toFixed(2)).join(" | "):v.toFixed(3);
   const groups=drawings.map(svg=>svg.appendChild(tag("g",{"aria-hidden":"true",class:"birnn-packets"})));
-  function send(layer,type,d,route,delay=0,duration=320){
-    const g=groups[layer],svg=drawings[layer],line=g.appendChild(tag("path",{d:route,class:"birnn-guide","data-band":type}));
+  const routes=[];
+  function send(layer,type,d,route,delay=0,duration=320,value=null,hold=0){
+    const g=groups[layer],line=g.appendChild(tag("path",{d:route,class:"birnn-guide","data-band":type}));
     const node=g.appendChild(tag("g",{class:"birnn-packet","data-stage":type,"data-direction":d}));
-    node.appendChild(tag("circle",{class:"birnn-ring",r:10}));
-    node.appendChild(tag("circle",{r:5}));
-    const len=line.getTotalLength();
-    const point=u=>line.getPointAtLength(len*u);
-    const go=u=>{const p=point(u);node.setAttribute("transform","translate("+p.x+" "+p.y+")")};
-    if(still){go(.82);return}
-    go(0);node.style.opacity=delay?"0":"1";
-    const start=performance.now()+delay; 
-    function tick(now){
-      if(!node.isConnected||!svg.isConnected)return;
-      if(now<start){requestAnimationFrame(tick);return}
-      node.style.opacity="1";
-      const t=Math.min(1,(now-start)/duration);
-      go(t*t*(3-2*t));
-      if(t<1)requestAnimationFrame(tick);
+    if(value!==null){
+      const shown=print(value),w=Math.max(77,shown.length*13+20);
+      node.dataset.value=JSON.stringify(value);
+      node.appendChild(tag("rect",{x:-w/2,y:-16,width:w,height:32,rx:7,class:"birnn-token-bg"}));
+      const txt=node.appendChild(tag("text",{class:"birnn-token-value"}));txt.textContent=shown;
+    }else{
+      node.appendChild(tag("circle",{class:"birnn-ring",r:10}));
+      node.appendChild(tag("circle",{r:5}));
     }
-    requestAnimationFrame(tick);
+    const len=line.getTotalLength(),go=u=>{
+      const p=line.getPointAtLength(len*u);
+      node.setAttribute("transform","translate("+p.x+" "+p.y+")");
+    };
+    routes.push({node,go,delay,duration,hold});
+    if(still){go(type==="join"?.58:.82);node.style.opacity=["state-out","readout-in","joined"].includes(type)?"0":"1";}
+    else{go(0);node.style.opacity="0";}
   }
   if(frame>0&&frame<=end){
-    const l=Math.floor((frame-1)/3),s=(frame-1)%3+1, f=x(s),b=x(4-s);
-    // The old state first enters the cell, then the new state and output leave.
-    send(l,"scan","h","M "+(f-102)+" 292 H "+(f+102));
-    send(l,"scan","g","M "+(b+102)+" 81 H "+(b-102));
-    send(l,"output","h","M "+f+" 283 V 239",235,165);
-    send(l,"output","g","M "+b+" 92 V 135",235,165);
-    // c is the lower layer's feature pair at exactly this time position.
-    // The repeated upper-layer input ports display the points where each scan reads it.
-    send(l,l?"relay":"input","h","M "+f+" 345 V 310",20,225);
-    send(l,l?"relay":"input","g","M "+b+" 28 V 63",20,225);
+    const l=Math.floor((frame-1)/3),s=(frame-1)%3+1,tg=4-s,f=x(s),g=x(tg),layer=trace.states[l];
+    const h=layer.rows[0][s-1],z=layer.rows[1][tg-1];
+    send(l,"state-in","h","M "+(f-102)+" 292 H "+f,0,207,layer.rows[0][s-2]??0);
+    send(l,"state-in","g","M "+(g+102)+" 81 H "+g,0,207,layer.rows[1][tg]??0);
+    send(l,l?"relay":"input","h","M "+f+" 345 V 315",0,197,layer.input[s-1]);
+    send(l,l?"relay":"input","g","M "+g+" 28 V 58",0,197,layer.input[tg-1]);
+    // Only after both arguments reach the cell can the new state leave it.
+    // The example gives y=h and z=g, so the fork carries the exact same value.
+    send(l,"state-out","h","M "+f+" 292 H "+(f+102),235,176,h);
+    send(l,"state-out","g","M "+g+" 81 H "+(g-102),235,176,z);
+    send(l,"output","h","M "+f+" 292 V 238",262,161,h,8);
+    send(l,"output","g","M "+g+" 81 V 135",262,161,z,8);
     const ready=s===2?[2]:s===3?[1,3]:[];
     ready.forEach(t=>{
       const cx=x(t);
-      send(l,"join","h","M "+cx+" 238 L "+(cx-8)+" 190",430,225);
-      send(l,"join","g","M "+cx+" 135 L "+(cx+8)+" 184",430,225);
-      if(l<depth-1)send(l,"joined","both","M "+cx+" 187 H "+(cx+79),650,210);
+      send(l,"join","h","M "+cx+" 238 L "+cx+" 205",465,195,layer.rows[0][t-1]);
+      send(l,"join","g","M "+cx+" 135 L "+cx+" 170",465,195,layer.rows[1][t-1]);
+      if(l<depth-1)send(l,"joined","both","M "+cx+" 187 H "+(cx+79),674,170,layer.joined[t-1],40);
     });
   }else if(frame===end+1){
-    [1,2,3].forEach(t=>send(depth-1,"readout","both","M "+x(t)+" 187 H "+(x(t)+79),37*t,450));
+    [1,2,3].forEach(t=>{
+      const cx=x(t),pair=trace.states.at(-1).joined[t-1];
+      send(depth-1,"readout-in","h","M "+cx+" 238 V 204",0,260,pair[0]);
+      send(depth-1,"readout-in","g","M "+cx+" 135 V 170",0,260,pair[1]);
+      send(depth-1,"readout","both","M "+cx+" 187 H "+(cx+79),286,230,trace.pred[t-1],260);
+    });
   }else if(frame===end+3){
-    // A gradient front marks dependency order, not gradient magnitudes or all branches.
-    // Training is still computed by rnnSample; forward/backwards each receive local readout derivatives.
+    // Orange fronts show dependency order, not magnitudes or all branches.
     for(let l=depth-1;l>=0;l--){
       const gap=(depth-1-l)*355;
       if(l===depth-1)[1,2,3].forEach(t=>send(l,"seed","grad","M "+(x(t)+79)+" 187 H "+x(t),0,165));
-      const f=x(3),b=x(1);
-      send(l,"bptt","grad-h","M "+f+" 187 V 292 H "+(x(1)-90),gap+145,345);
-      send(l,"bptt","grad-g","M "+b+" 187 V 81 H "+(x(3)+90),gap+145,345);
+      send(l,"bptt","grad-h","M "+x(3)+" 187 V 292 H "+(x(1)-90),gap+145,345);
+      send(l,"bptt","grad-g","M "+x(1)+" 187 V 81 H "+(x(3)+90),gap+145,345);
     }
   }
+  if(still||!routes.length)return;
+  const pending=[...E("rnn-lanes").querySelectorAll("[data-birnn-until]")];
+  const start=performance.now(),stop=Math.max(...routes.map(q=>q.delay+q.duration+q.hold),...pending.map(e=>+e.dataset.birnnUntil));
+  function tick(now){
+    if(!groups[0].isConnected)return;
+    if(host.closest("[hidden]")){pending.forEach(e=>e.removeAttribute("data-birnn-until"));return;}
+    const dt=now-start;
+    routes.forEach(({node,go,delay,duration,hold})=>{
+      const p=Math.max(0,Math.min(1,(dt-delay)/duration));
+      go(p*p*(3-2*p));
+      node.style.opacity=dt>=delay&&dt<=delay+duration+hold?"1":"0";
+    });
+    for(const e of pending)if(dt>=+e.dataset.birnnUntil)e.removeAttribute("data-birnn-until");
+    if(dt<stop)requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
 }
-
 function recurrentDemo(){
   const el=E("rnn-demo");if(!el)return;
   el.innerHTML='<div id="rnn-player" class="seq-player"><div class="seq-topline"><div class="sim-heading"><div><span class="micro">TRAINING TRACE / 训练时间线</span><h2>同一条序列，两种深度</h2></div><span class="phase-tag" id="rnn-count"></span></div>'+
@@ -7120,8 +7147,9 @@ function recurrentDemo(){
     frame=Math.max(0,Math.min(total-1,frame));
     const titles=labelsForDepth();
     const cls=(fresh,back)=>fresh?' class="rnn-active'+(back?' rnn-grad':'')+'"':'';
-    const row=(label,vals,fresh,back=false,dir="")=>'<div class="rnn-row" data-dir="'+dir+'"><strong>'+label+'</strong>'+vals.map((v,t)=>
-      '<div'+cls(fresh(t),back)+'><code>'+v+'</code></div>').join("")+'</div>';
+    const motion=animate&&!matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const row=(label,vals,fresh,back=false,dir="",until=0)=>'<div class="rnn-row" data-dir="'+dir+'"><strong>'+label+'</strong>'+vals.map((v,t)=>
+      '<div'+cls(fresh(t),back)+(motion&&until&&fresh(t)?' data-birnn-until="'+until+'"':'')+'><code>'+v+'</code></div>').join("")+'</div>';
     const after=frame===total-1,back=frame===total-2;
     const s=after?b:a;
     let grid=row("序列",sequence.map(([v],i)=>"x"+(i+1)+"="+fmt(v)),()=>frame===0);
@@ -7131,16 +7159,17 @@ function recurrentDemo(){
       grid+='<div class="rnn-layer-title">'+label+(l===0?' · 每个方向读 xₜ':' · 每个方向读下层同刻的 [→, ←]')+'</div>';
       rows.forEach((values,d)=>{
         const i=t=>d?2-t:t;
-        grid+=row(d?"← 右到左":"→ 左到右",values.map((v,t)=>scans>i(t)?fmt(v):"·"),t=>which===i(t),false,d?"left":"right");
+        grid+=row(d?"← 右到左":"→ 左到右",values.map((v,t)=>scans>i(t)?fmt(v):"·"),t=>which===i(t),false,d?"left":"right",423);
       });
-      grid+=row("拼接 2H",joined.map((v,t)=>scans>Math.max(t,2-t)?"["+v.map(fmt).join(",")+"]":"·"),t=>scans===Math.max(t,2-t)+1);
+      grid+=row("拼接 2H",joined.map((v,t)=>scans>Math.max(t,2-t)?"["+v.map(fmt).join(",")+"]":"·"),t=>scans===Math.max(t,2-t)+1,false,"",l<depth-1?844:660);
       if(back)a.grads[l].forEach(({dw},d)=>{grid+=row(d?"∂w ← 贡献":"∂w → 贡献",dw.map(v=>v.toFixed(5)),()=>true,true)});
     });
-    grid+=row("预测 pₜ",s.pred.map(v=>frame>end?fmt(v):"·"),()=>frame===end+1||after);
+    grid+=row("预测 pₜ",s.pred.map(v=>frame>end?fmt(v):"·"),()=>frame===end+1||after,false,"",frame===end+1?516:0);
     E("rnn-lanes").innerHTML=grid;
     const widths=layers.map(()=>3),shown=Math.min(end,frame),symbolic=symbolicNew(sequenceBeats(widths,shown));
+    E("rnn-scheme").dataset.depth=depth;
     E("rnn-scheme").innerHTML=referenceBiRNN(depth,frame,back?"back":"forward");
-    moveBiRNNPackets(E("rnn-scheme"),{depth,frame,end,animate});
+    moveBiRNNPackets(E("rnn-scheme"),{depth,frame,end,trace:s,animate});
     const note=frame===0?"下行青色 h 向右，上行紫色 g 向左。连续播放看数据沿线移动；拖动可看定格。":
       frame<=end?(frame%3===1?(frame===1?"两边从各自的边界状态出发。先算当前单元，再送出它的状态与输出。":"第二层开始：两路分别读取下层同一位置的 c；时间位仍是三个。"):
         frame%3===2?"只有中间位置的 y、z 先到齐；两端还各缺一路。":"等两端的另一份输出也到齐，再各自拼接。"):
@@ -7175,7 +7204,7 @@ function recurrentDemo(){
   }
   const timeline=connectTimeline({prefix:"rnn",playId:"rnn-play",prevId:"rnn-prev",nextId:"rnn-next",
     position:()=>frame,end:()=>3*depth+4,render:i=>{frame=i;redraw()},interval:1050,label:i=>labelsForDepth()[i],
-    advance:i=>{frame=i;redraw(true)},holdLast:true,
+    advance:i=>{frame=i;redraw(true)},holdLast:true,onPause:()=>redraw(),
     onStart:()=>framePlayback(E("rnn-player"))});
   E("rnn-reset").onclick=()=>timeline.seek(0);
   E("rnn-film").onclick=e=>{
