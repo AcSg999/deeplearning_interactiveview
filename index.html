@@ -1469,6 +1469,8 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 #lstm-reverse-board .operand{font:600 13.5px var(--mono);fill:var(--lane)}
 #lstm-reverse-board .label{font:650 13px system-ui,sans-serif;fill:var(--lm)}
 #lstm-panel .future-row{grid-template-columns:minmax(114px,1.12fr) repeat(3,minmax(0,1fr))}
+#lstm-causal-table .future-row{grid-template-columns:minmax(133px,1.4fr) repeat(3,minmax(0,1fr))}
+#lstm-reading h3{margin:4px 0}
 #lstm-panel[data-lstm-back] .future-row{grid-template-columns:minmax(114px,1.12fr) repeat(4,minmax(0,1fr))}
 #lstm-panel .future-row b,#lstm-panel .future-row span{padding-top:5px;padding-bottom:5px}
 #lstm-panel .rs-flow{margin:7px 0 9px}
@@ -5517,6 +5519,22 @@ print("仅直路", ${q.f}**4, "全部路径", dx.item())`;
   program();render(0);
 }
 
+function makeLstmEvidence(){
+  const a=lstmMemoryTrace(),b=lstmMemoryTrace(true);
+  const reading=document.createElement("section");reading.className="sim-card epoch-panel";reading.id="lstm-reading";
+  const fmt=x=>x.toFixed(4).replace("-","−");
+  const cells=(label,vals)=>'<div class="future-row"><b>'+label+'</b>'+vals.map(v=>"<span><code>"+v+"</code></span>").join("")+"</div>";
+  const pair=(q,r)=>[fmt(q),fmt(r),Math.abs(r-q)<1e-10?"相同":fmt(r-q)];
+  reading.innerHTML=`<div class="epoch-title"><div><h3>只把输出门关小，为什么下一拍的记忆会变？</h3></div></div>
+    <p class="rs-flow">在 t = 2，输出门只控制从 <code>c₂</code> 读出多少，因此 <code>c₂</code> 不动。但下一拍重算门值时用的是 <code>h₂</code>，这个读出差异可以绕回来改写 <code>c₃</code>。</p>
+    <div id="lstm-causal-table" aria-label="原算例与只压低第二拍输出门的数值对照">
+      <div class="future-row future-axis"><b>量</b><span>原算例</span><span>压低 o₂</span><span>差值</span></div>
+      ${cells("c₂ · 本拍记忆",pair(a[1].cell,b[1].cell))}
+      ${cells("h₂ · 本拍读出",pair(a[1].hidden,b[1].hidden))}
+      ${cells("c₃ · 下一拍记忆",pair(a[2].cell,b[2].cell))}
+    </div><p class="epoch-note">两次用的是同一组输入、初态和参数；只有第二拍输出门的预激活减 3。若后续各门不依赖 <code>h₂</code>，这条反馈路径就不存在。</p>`;
+  return reading;
+}
 function setupLstmMemory(host){
   host.innerHTML='<div class="epoch-title"><div><span class="micro">LSTM / CELL STATE</span><h3>记忆与读出是两回事</h3></div><span class="phase-tag" id="lstm-beat"></span></div>'+
     '<div class="controls res-mode lstm-switch" role="group" aria-label="LSTM 计算方向"><button id="lstm-forward" aria-pressed="true">前向 · 记忆与读出</button><button id="lstm-back" aria-pressed="false">反向 · 梯度两路</button><label class="future-freeze"><input type="checkbox" id="lstm-intervene"> 只在 t = 2 压低输出门（logit − 3）</label></div>'+
@@ -29810,6 +29828,7 @@ function mountNNVerticalReading(key){
  if(key==="rnn/lstm"){
    if(E("lp-detail")?.parentElement!==root)root.append(E("lp-detail"));
    extraLstmEquation(root);
+   nnLayerLayout(root,sp,{extra:makeLstmEvidence()});return;
  }
  nnLayerLayout(root,sp);
 }
