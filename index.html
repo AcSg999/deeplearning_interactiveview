@@ -2626,6 +2626,29 @@ body .top .wrap {max-width:1130px;width:calc(100% - 48px);gap:22px}
 .nn-res-article .nn-res-training :is(th,td) {padding:8px 15px}
 .nn-res-article .nn-res-training thead th {font-size:.84rem;color:var(--muted);font-weight:600}
 .nn-res-article .nn-res-training :is(th,td):not(:first-child) {text-align:right;font-variant-numeric:tabular-nums}
+#cnn-shared-kernel{--sq:29px;--gap:3px}
+#cnn-shared-kernel :is(h3,p){margin:.25rem 0 .6rem}
+#cnn-shared-kernel .csk-tools{margin:.6rem 0 .7rem;display:flex;align-items:center;gap:.65rem;flex-wrap:wrap}
+#cnn-shared-kernel .csk-tools input{width:min(180px,34vw);margin:0}
+#cnn-shared-kernel .csk-board{display:grid;grid-template-columns:max-content minmax(215px,298px);gap:14px 25px;align-items:start}
+#cnn-shared-kernel .csk-slices{display:grid;gap:9px;justify-items:start}
+#cnn-shared-kernel figure{margin:0}
+#cnn-shared-kernel figcaption{margin:0 0 4px;font-size:.83rem;color:var(--fine);font-weight:650}
+#cnn-shared-kernel .csk-grid{position:relative;display:grid;grid-template-columns:repeat(var(--cols),var(--sq));gap:var(--gap);width:max-content;min-width:0}
+#cnn-shared-kernel .csk-cell{height:var(--sq);display:grid;place-items:center;background:var(--paper);border:1px solid var(--line);border-radius:3px;font:650 .82rem var(--mono);color:var(--fine)}
+#cnn-shared-kernel .csk-out{margin-left:calc(var(--sq) + var(--gap))}
+#cnn-shared-kernel .csk-source{color:var(--nn-warm);background:var(--nn-warm-bg);border-color:color-mix(in srgb,var(--nn-warm) 28%,var(--line))}
+#cnn-shared-kernel .csk-active{color:var(--nn-cool);background:var(--nn-cool-bg);border:2px solid var(--nn-cool);font-weight:800}
+#cnn-shared-kernel .csk-nonzero{color:var(--ink)}
+#cnn-shared-kernel .csk-frame{pointer-events:none;position:absolute;top:calc(var(--sq) + var(--gap));left:0;width:calc(3 * var(--sq) + 2 * var(--gap));height:calc(3 * var(--sq) + 2 * var(--gap));border:2px solid var(--nn-warm);border-radius:4px}
+#cnn-shared-kernel .csk-readout{border-left:1px solid var(--line);padding-left:20px}
+#cnn-shared-kernel .csk-math{color:var(--ink);margin-top:14px;line-height:1.5}
+#cnn-shared-kernel .csk-math span{display:block;font-size:.83rem;font-weight:650;color:var(--fine)}
+#cnn-shared-kernel .csk-math b{display:block;color:var(--nn-cool);font:750 1.5rem/1.35 var(--mono);font-variant-numeric:tabular-nums}
+#cnn-shared-kernel .csk-math p{margin:.4rem 0;font-size:.87rem}
+#cnn-shared-kernel .csk-math code{font-size:.82rem}
+#cnn-shared-kernel .csk-ref{color:var(--fine);font-size:.81rem;margin-bottom:0}
+@media(max-width:740px){#cnn-shared-kernel{--sq:24px}#cnn-shared-kernel .csk-board{grid-template-columns:1fr;gap:8px}#cnn-shared-kernel .csk-readout{border-left:0;padding-left:0}}
 .nn-res-article #mlp-affine-gate figure{margin:12px 0 4px;max-width:660px}#mlp-affine-gate svg{display:block;width:100%;background:var(--surface);border:1px solid var(--line);border-radius:8px}
 .affine-gate-grid path{stroke:var(--line);stroke-width:1;fill:none}.affine-gate-grid .major{stroke:var(--muted);opacity:.65}.affine-gate-grid text{fill:var(--muted);font:12px var(--mono)}.affine-gate-hinge{fill:none;stroke:var(--nn-cool);stroke-dasharray:2 5;opacity:.55}
 .affine-gate-lin,.affine-gate-rel{fill:none;stroke-linecap:round;stroke-linejoin:round}.affine-gate-lin{stroke:var(--nn-warm);stroke-width:2;stroke-dasharray:5 6}.affine-gate-rel{stroke:var(--nn-cool);stroke-width:4}
@@ -3151,13 +3174,58 @@ function outline(key){
   const figure=key==="resnet"?'<div class="graph" style="margin-top:12px">'+residualDiagram()+'</div>':
     '<div class="topology" style="--stops:'+m.flow.length+'" aria-label="按顺序排列的架构与张量形状">'+
     m.flow.map(([title,shape])=>'<div class="topology-step"><strong>'+title+'</strong><code>'+shape+'</code></div>').join("")+'</div>';
-  return '<section class="reader-card"><span class="micro">架构图 / ARCHITECTURE</span><h2>沿着数据流看每一层</h2>'+figure+'</section>'+
+  return (key==="cnn"?'<section class="reader-card" id="cnn-shared-kernel"></section>':"")+
+    '<section class="reader-card"><span class="micro">架构图 / ARCHITECTURE</span><h2>沿着数据流看每一层</h2>'+figure+'</section>'+
     '<div class="reader-note"><section class="reader-card"><span class="micro">关键洞见 / IDEA</span><h2>这一步解决什么？</h2><p>'+m.insight+'</p></section>'+
     '<section class="reader-card"><span class="micro">边界 / TRADE-OFF</span><h2>什么时候不够用？</h2><p>'+m.limit+'</p></section></div>'+
     (key==="rnn"?'<section class="reader-card" id="rnn-demo"></section>':"")+
     (key==="mlp"?'<section class="reader-card" id="mlp-affine-gate"></section>':"")+
     (key==="densenet"?'<section class="reader-card dense-lesson" id="dense-demo"></section>':"")+
     '<div class="reader-finish"><p>'+m.chapters+'</p>'+((key==="mlp"||key==="cnn"||key==="resnet"||key==="densenet")?'<a class="button primary" href="#'+key+'/lab">进入数值实验 →</a>' :'<a class="button" href="#map">返回线路图</a>')+'</div>';
+}
+function mountSharedKernel(){
+  const host=E("cnn-shared-kernel");if(!host)return;
+  // One single-channel, valid Conv2d. The same correlation weights are
+  // applied at every output position; only the location of the patch moves.
+  const kernel=[[-1,0,1],[-1,0,1],[-1,0,1]],patch=[[1,0,3],[1,0,3],[1,0,3]];
+  const data=shift=>{
+    const col=1+shift,row=1;
+    const x=Array.from({length:5},(_,r)=>Array.from({length:9},(_,c)=>patch[r-row]?.[c-col]??0));
+    const y=Array.from({length:3},(_,r)=>Array.from({length:7},(_,c)=>
+      kernel.reduce((acc,line,i)=>acc+line.reduce((sum,k,j)=>sum+k*x[r+i][c+j],0),0)));
+    return {x,y,row,col};
+  };
+  const print=n=>String(n).replace("-","−");
+  host.innerHTML=`<h3>同一块图样搬到右边，卷积还认得出来吗？</h3>
+    <p>只移动橙框内的原始像素。右边这组核权重始终不换；绿框是这块图样对应的输出格。</p>
+    <div class="csk-tools"><label for="csk-shift">向右移动</label><input id="csk-shift" type="range" min="0" max="4" step="1" value="0"><b id="csk-count" aria-hidden="true">0 格</b></div>
+    <div class="csk-board">
+     <div class="csk-slices">
+      <figure><figcaption id="csk-input-label">输入 · 5 × 9</figcaption><div id="csk-input" class="csk-grid" role="group" aria-labelledby="csk-input-label" style="--cols:9"></div></figure>
+      <figure><figcaption id="csk-output-label">输出 · 3 × 7（按窗口中心对齐）</figcaption><div id="csk-output" class="csk-grid csk-out" role="group" aria-labelledby="csk-output-label" style="--cols:7"></div></figure>
+     </div>
+     <div class="csk-readout"><figure><figcaption id="csk-kernel-label">固定卷积核 · 3 × 3</figcaption><div id="csk-kernel" class="csk-grid" role="group" aria-labelledby="csk-kernel-label" style="--cols:3"></div></figure>
+      <div class="csk-math" id="csk-proof" role="status" aria-atomic="true"></div></div>
+    </div>
+    <p class="csk-ref">步幅 1、无补边、无偏置；只比较完整窗口。移动的是响应的位置，不是让整张输出不变。<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Conv2d.html">Conv2d 定义</a></p>`;
+  const input=E("csk-shift"),panel=E("csk-input"),output=E("csk-output");
+  const cells=(grid,classes=()=>"",active=()=>false)=>grid.map((row,r)=>row.map((v,c)=>
+    '<span class="csk-cell '+classes(v,r,c)+'" data-r="'+r+'" data-c="'+c+'"'+
+    (active(r,c)?' aria-label="行 '+(r+1)+' 列 '+(c+1)+'，对应响应 '+v+'"':'')+'>'+print(v)+'</span>').join("")).join("");
+  E("csk-kernel").innerHTML=cells(kernel,()=> "csk-source");
+  const initial=data(0).y[1][1];
+  function paint(){
+    const s=Number(input.value),{x,y,row,col}=data(s);
+    E("csk-count").textContent=s+" 格";input.setAttribute("aria-valuetext","向右移动 "+s+" 格");
+    const inp=(r,c)=>r>=row&&r<row+3&&c>=col&&c<col+3,out=(r,c)=>r===row&&c===col;
+    panel.innerHTML=cells(x,(v,r,c)=>inp(r,c)?"csk-source":v?"csk-nonzero":"")+
+      '<span class="csk-frame" aria-hidden="true" style="left:calc('+col+' * (var(--sq) + var(--gap)))"></span>';
+    output.innerHTML=cells(y,(v,r,c)=>out(r,c)?"csk-active":v?"csk-nonzero":"",out);
+    E("csk-proof").innerHTML='<span>位置变了，窗口读数不变</span><b>'+initial+' → '+y[row][col]+'</b>'+
+      '<p>输出格：第 '+(row+1)+' 行，第 2 列 → 第 '+(col+1)+' 列。</p>'+
+      '<code>3 × (−1 × 1 + 0 × 0 + 1 × 3) = '+y[row][col]+'</code>';
+  }
+  input.addEventListener("input",paint);paint();
 }
 function mountAffineGate(){
   const host=E("mlp-affine-gate");if(!host)return;
@@ -29412,7 +29480,7 @@ const nnDensePath=[
 const nnVerticalSpecs={
  "mlp/start":["overview",".reader-card,.reader-note","线性层堆起来，为什么还需要激活？","两次线性变换仍可合成一次。ReLU 按输入打开或关掉不同单元，让同一组权重在不同区域表现为不同的线性规则。","先顺着框图看形状，再拖动下方的 x：两层参数不动，只在中间加 ReLU，看看哪半边发生变化。","下一章用一条样本把预测、损失、梯度、更新连起来。","mlp/lab"],
  "mlp/xor":["overview","#mlp-xor","为什么一条线分不开异或？","两个正例位于对角线，单条直线无法把它们和另两个点分开。两个 ReLU 可先把输入投到新坐标，再由线性输出分开。","用同样四个点，对照原坐标和两个隐藏单元的读数。","真正改变的是表示，不是多画一条输出边界。","mlp/coding","xor-play","#mlp-xor"],
- "cnn/start":["overview",".reader-card,.reader-note","图像上的同一种特征，为什么只需要一组权重？","卷积核是沿全图移动的同一个检测器。位置换了，看到的像素换了，但核里的参数不换。","沿架构图从局部窗口走到整张特征图，分清空间位置与输出通道。","局部连接限制每次看哪里，共享权重决定不同位置用的是同一套参数。","cnn/lab"],
+ "cnn/start":["overview",".reader-card,.reader-note","图像上的同一种特征，为什么只需要一组权重？","卷积核是沿全图移动的同一个检测器。位置换了，看到的像素换了，但核里的参数不换。","把同一块图样往右移，看绿框响应搬到哪格。核、步幅、输入和输出的大小全都不变。","局部连接限制每次看哪里，共享权重决定不同位置用的是同一套参数。","cnn/lab"],
  "cnn/lab":["cnn-lab","#cwflow-focus,.lab-lead","一次卷积到底在算什么？","窗口像素与固定卷积核逐项相乘并求和，形成输出的一格。同一个核被各个窗口复用，反传要汇总它从各位置收到的贡献。","先看一个窗口的部分和如何落入一格，再跟着窗口移动。","前向每个位置各算各的，反向同一个核参数把所有位置的贡献加起来。","cnn/padding","conv-play","#cwflow-focus"],
  "cnn/padding":["cnn-padding",".spatial-lenses,.nn-layer-picked","卷积到了边缘，没覆盖到的像素怎么办？","填充先规定窗口在图像外读取什么。SAME 是输出大小的目标，不等于每边固定填一格。","2×2 核看右下角：保持输入不变，比较 SAME 和四边补一格。","4×5 输入用 2×2 核、步幅 1 时，SAME 输出 4×5，每边都补一格则输出 5×6。","cnn/stack","pad-play","#pad-player .pad-flow"],
  "cnn/stack":["cnn-stack",".spatial-lenses,.nn-layer-picked","卷积层叠起来，为什么后面的格子能看到更远？","上层的一个窗口会读取下层多个位置，每个下层位置又对应输入的一个窗口。逐层合并这些范围，感受野变大。","跟一张图经过三层；每次只看高宽、通道数和这格在原图覆盖的范围。","池化减少空间格数，但通道并不因此消失。聚合成分类输入是后续的另一件事。","cnn/groups","stack-play",".stack-map-stage"],
@@ -31290,6 +31358,7 @@ function route(){
   if(routePage==="xor")setupXorLesson();
   if(routePage==="examples")structureExamples(E("architecture-examples"),routeModel);
   if(routeModel==="mlp"&&routePage==="start")mountAffineGate();
+  if(routeModel==="cnn"&&routePage==="start")mountSharedKernel();
   if(routeModel==="densenet")denseDemo();
   if(routePage==="length")setupRnnLength();
   if(routePage==="lstm"){setupLstmMemory(E("lstm-panel"));mountLstmPaths(E("lstm-panel"));}
