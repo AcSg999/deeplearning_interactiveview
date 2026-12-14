@@ -2626,7 +2626,12 @@ body .top .wrap {max-width:1130px;width:calc(100% - 48px);gap:22px}
 .nn-res-article .nn-res-training :is(th,td) {padding:8px 15px}
 .nn-res-article .nn-res-training thead th {font-size:.84rem;color:var(--muted);font-weight:600}
 .nn-res-article .nn-res-training :is(th,td):not(:first-child) {text-align:right;font-variant-numeric:tabular-nums}
-.nn-res-article .nn-res-training tbody:not(#nn-res-target-rows,#nn-res-paper-rows) tr:first-child {color:var(--nn-cool);background:var(--nn-cool-bg);font-weight:600}
+.nn-res-article #mlp-affine-gate figure{margin:12px 0 4px;max-width:660px}#mlp-affine-gate svg{display:block;width:100%;background:var(--surface);border:1px solid var(--line);border-radius:8px}
+.affine-gate-grid path{stroke:var(--line);stroke-width:1;fill:none}.affine-gate-grid .major{stroke:var(--muted);opacity:.65}.affine-gate-grid text{fill:var(--muted);font:12px var(--mono)}.affine-gate-hinge{fill:none;stroke:var(--nn-cool);stroke-dasharray:2 5;opacity:.55}
+.affine-gate-lin,.affine-gate-rel{fill:none;stroke-linecap:round;stroke-linejoin:round}.affine-gate-lin{stroke:var(--nn-warm);stroke-width:2;stroke-dasharray:5 6}.affine-gate-rel{stroke:var(--nn-cool);stroke-width:4}
+#affine-gate-plain{stroke:var(--nn-warm);stroke-width:2;fill:var(--surface)}#affine-gate-relu{fill:var(--nn-cool)}#affine-gate-cursor{stroke:var(--muted);stroke-width:1;opacity:.62}
+#mlp-affine-gate figcaption{display:flex;gap:.35rem 1.1rem;flex-wrap:wrap;padding:7px 2px 1px}.affine-gate-key::before{content:"";display:inline-block;width:18px;margin:0 6px 3px 0;border-bottom:3px solid var(--nn-cool)}.affine-gate-key-lin::before{border-bottom:2px dashed var(--nn-warm)}
+.nn-res-training tbody:not(#nn-res-target-rows,#nn-res-paper-rows) tr:first-child {color:var(--nn-cool);background:var(--nn-cool-bg);font-weight:600}
 #nn-res-main .nn-res-ref {color:var(--fine);font-size:.86rem;margin-bottom:.9rem}
 #nn-res-replay {margin:.7rem 0 1rem}
 #nn-res-replay > details {margin:0;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
@@ -3150,8 +3155,45 @@ function outline(key){
     '<div class="reader-note"><section class="reader-card"><span class="micro">关键洞见 / IDEA</span><h2>这一步解决什么？</h2><p>'+m.insight+'</p></section>'+
     '<section class="reader-card"><span class="micro">边界 / TRADE-OFF</span><h2>什么时候不够用？</h2><p>'+m.limit+'</p></section></div>'+
     (key==="rnn"?'<section class="reader-card" id="rnn-demo"></section>':"")+
+    (key==="mlp"?'<section class="reader-card" id="mlp-affine-gate"></section>':"")+
     (key==="densenet"?'<section class="reader-card dense-lesson" id="dense-demo"></section>':"")+
     '<div class="reader-finish"><p>'+m.chapters+'</p>'+((key==="mlp"||key==="cnn"||key==="resnet"||key==="densenet")?'<a class="button primary" href="#'+key+'/lab">进入数值实验 →</a>' :'<a class="button" href="#map">返回线路图</a>')+'</div>';
+}
+function mountAffineGate(){
+  const host=E("mlp-affine-gate");if(!host)return;
+  const h=x=>2*x+1,plain=x=>3*h(x)-2,active=x=>3*Math.max(0,h(x))-2;
+  const X=x=>54+(x+1.5)*156,Y=y=>17+(10-y)*8.6;
+  const pt=(x,y)=>X(x).toFixed(2)+','+Y(y).toFixed(2);
+  const labels=[-1.5,-1,-.5,0,.5,1,1.5],heightLabels=[-8,-4,0,4,8];
+  const fmt=v=>(Math.abs(v)<1e-9?0:+v.toFixed(2)).toString().replace('-','−');
+  const path=(fn,xs)=>xs.map((x,i)=>(i===0?'M':'L')+pt(x,fn(x))).join(' ');
+  host.innerHTML='<h3>只加 ReLU：直线在哪一处折弯？</h3>'+
+    '<p>锁定第一层 <code>z = 2x + 1</code>、第二层 <code>y = 3h − 2</code>。两路唯一的区别是中间取 <code>h = z</code>，还是取 <code>h = max(0, z)</code>。</p>'+
+    '<div class="att-tools controls"><label for="affine-gate-x">输入 x <input id="affine-gate-x" type="range" min="-1.5" max="1.5" step="0.1" value="-1"></label> <span id="affine-gate-read" aria-hidden="true">−1</span></div>'+
+    '<figure><svg viewBox="0 0 556 213" role="img" aria-label="相同的两层，去掉激活时是一条直线；加入 ReLU 后，左侧平坦，右侧与原直线重合">'+
+    '<g class="affine-gate-grid">'+heightLabels.map(y=>'<path d="M54 '+Y(y)+'H522"/><text x="43" y="'+(Y(y)+4)+'" text-anchor="end">'+fmt(y)+'</text>').join('')+
+    '<path d="M'+X(0)+' 17V172" class="major"/><path d="M54 '+Y(0)+'H522" class="major"/>'+
+    labels.map(x=>'<path d="M'+X(x)+' 174v4"/><text x="'+X(x)+'" y="196" text-anchor="middle">'+fmt(x)+'</text>').join('')+'<text x="537" y="196">x</text><text x="35" y="20">y</text></g>'+
+    '<path class="affine-gate-hinge" d="M'+X(-.5)+' 18V172"/>'+
+    '<path class="affine-gate-rel" d="'+path(active,[-1.5,-.5,1.5])+'"/><path class="affine-gate-lin" d="'+path(plain,[-1.5,1.5])+'"/>'+
+    '<line id="affine-gate-cursor" y1="17" y2="173"/>'+
+    '<circle id="affine-gate-plain" r="7"/><circle id="affine-gate-relu" r="4.5"/>'+
+    '</svg><figcaption><span class="affine-gate-key affine-gate-key-lin">不加激活 · 6x + 1</span><span class="affine-gate-key affine-gate-key-rel">加 ReLU · 左平右斜</span></figcaption></figure>'+
+    '<p id="affine-gate-result" role="status" aria-atomic="true"></p>'+
+    '<p class="stack-note">折点由 <code>2x + 1 = 0</code> 决定：<code>x = −0.5</code>。左侧输出一直是 <code>−2</code>，右侧仍是 <code>6x + 1</code>。折弯来自 ReLU，不是来自再加一层。<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Linear.html">Linear</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.ReLU.html">ReLU</a></p>';
+  const slider=E("affine-gate-x"),cursor=E("affine-gate-cursor");
+  function paint(){
+    const x=Number(slider.value),z=h(x),r=Math.max(0,z);
+    E("affine-gate-read").textContent=fmt(x);
+    for(const [id,y] of [["affine-gate-plain",plain(x)],["affine-gate-relu",active(x)]]){
+      const node=E(id);node.setAttribute("cx",X(x));node.setAttribute("cy",Y(y));
+    }
+    cursor.setAttribute("x1",X(x));cursor.setAttribute("x2",X(x));
+    E("affine-gate-result").textContent="第一层 z = "+fmt(z)+"；ReLU 后 h = "+fmt(r)+
+      "。不加激活输出 "+fmt(plain(x))+"，加 ReLU 输出 "+fmt(active(x))+"。"+
+      (x===-.5?"正好在折点。":x<-.5?"ReLU 将负值截为 0。":"此处两条线重合。");
+  }
+  slider.addEventListener("input",paint);paint();
 }
 function denseChannelRead(a,b,weights){
   const concat=[...a,...b],sum=a.map((x,i)=>x+b[i]);
@@ -29368,7 +29410,7 @@ const nnDensePath=[
 ];
 
 const nnVerticalSpecs={
- "mlp/start":["overview",".reader-card,.reader-note","线性层堆起来，为什么还需要激活？","两次线性变换仍可合成一次。ReLU 按输入打开或关掉不同单元，让同一组权重在不同区域表现为不同的线性规则。","先顺着框图看形状，再指出哪一步引入非线性；不要把增加层数本身当作原因。","下一章用一条样本把预测、损失、梯度、更新连起来。","mlp/lab"],
+ "mlp/start":["overview",".reader-card,.reader-note","线性层堆起来，为什么还需要激活？","两次线性变换仍可合成一次。ReLU 按输入打开或关掉不同单元，让同一组权重在不同区域表现为不同的线性规则。","先顺着框图看形状，再拖动下方的 x：两层参数不动，只在中间加 ReLU，看看哪半边发生变化。","下一章用一条样本把预测、损失、梯度、更新连起来。","mlp/lab"],
  "mlp/xor":["overview","#mlp-xor","为什么一条线分不开异或？","两个正例位于对角线，单条直线无法把它们和另两个点分开。两个 ReLU 可先把输入投到新坐标，再由线性输出分开。","用同样四个点，对照原坐标和两个隐藏单元的读数。","真正改变的是表示，不是多画一条输出边界。","mlp/coding","xor-play","#mlp-xor"],
  "cnn/start":["overview",".reader-card,.reader-note","图像上的同一种特征，为什么只需要一组权重？","卷积核是沿全图移动的同一个检测器。位置换了，看到的像素换了，但核里的参数不换。","沿架构图从局部窗口走到整张特征图，分清空间位置与输出通道。","局部连接限制每次看哪里，共享权重决定不同位置用的是同一套参数。","cnn/lab"],
  "cnn/lab":["cnn-lab","#cwflow-focus,.lab-lead","一次卷积到底在算什么？","窗口像素与固定卷积核逐项相乘并求和，形成输出的一格。同一个核被各个窗口复用，反传要汇总它从各位置收到的贡献。","先看一个窗口的部分和如何落入一格，再跟着窗口移动。","前向每个位置各算各的，反向同一个核参数把所有位置的贡献加起来。","cnn/padding","conv-play","#cwflow-focus"],
@@ -31247,6 +31289,7 @@ function route(){
   if(routeModel==="attention"){setupAttentionLesson(routePage);attentionContinuity(routePage);}
   if(routePage==="xor")setupXorLesson();
   if(routePage==="examples")structureExamples(E("architecture-examples"),routeModel);
+  if(routeModel==="mlp"&&routePage==="start")mountAffineGate();
   if(routeModel==="densenet")denseDemo();
   if(routePage==="length")setupRnnLength();
   if(routePage==="lstm"){setupLstmMemory(E("lstm-panel"));mountLstmPaths(E("lstm-panel"));}
