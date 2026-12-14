@@ -168,6 +168,27 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 @keyframes res-trace{from{opacity:.3}to{opacity:1}}
 @media(prefers-reduced-motion:reduce){.res-connect .res-wire.res-hot{animation:none}}
 #resnet-lab .lab>section{min-width:0}@media(max-width:450px){#res-graph{overflow-x:auto}.res-connect{min-width:395px}}
+/* The ResNet principle reads top-to-bottom; only the selected explanation moves. */
+.nn-res-article{max-width:970px;margin:0 auto}
+.nn-res-article section,.nn-res-article>header{scroll-margin-top:76px}
+.nn-res-article>header{padding:34px clamp(17px,4vw,48px);border:1px solid var(--line);border-radius:14px;background:var(--surface)}
+.nn-res-article h2{margin:.35rem 0;font-size:clamp(1.2rem,2.4vw,1.75rem)}
+.nn-res-article h3{margin:.25rem 0 .4rem}
+.nn-res-article p{max-width:72ch;line-height:1.6;margin:.35rem 0}
+.nn-res-chapter{padding:22px 0 12px;margin:12px 0 2px;border-top:1px solid var(--line)}
+.nn-res-chapter h3{font-size:1.27rem}
+.nn-res-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:15px 0 9px}
+.nn-res-example{border:1px solid var(--line);border-left:3px solid #9f654e;border-radius:7px;padding:12px 16px;background:var(--surface)}
+.nn-res-example+div{border-left-color:#527e73}
+.nn-res-example p:last-child{margin:0}
+.nn-res-example strong{display:block;font-size:1.14rem;margin:.42rem 0}
+.nn-res-training{border:1px solid var(--line);border-collapse:collapse;margin:.68rem 0 .5rem;min-width:min(100%,370px);font-variant-numeric:tabular-nums}
+.nn-res-training th,.nn-res-training td{padding:6px 12px;text-align:left;border-bottom:1px solid var(--line)}
+.nn-res-article #res-stack-panel{margin:10px 0 0;scroll-margin-top:74px}
+.nn-res-article .rx-compare{align-items:center}
+.nn-res-ref{font-size:.84em;color:var(--ink-2)}
+#nn-res-addon .mlp-lenses{margin:.55rem 0}
+@media(max-width:560px){.nn-res-pair{grid-template-columns:1fr}.nn-res-chapter{padding-top:14px}}
 /* Continuous two-way vector trace in the core residual experiment. */
 #resnet-lab .rvm-shell{display:grid;grid-template-columns:minmax(0,1fr);gap:0;margin:0}
 .rvm-shell .sim-diagram{padding:12px 15px 9px}
@@ -19510,8 +19531,8 @@ function setupResStack(el){
   E("res-lens-bottleneck").insertAdjacentHTML("afterend",'<button id="res-lens-stack" aria-pressed="false">多块堆叠 · 梯度</button>');
   el.insertAdjacentHTML("beforeend",`<section id="res-stack-panel" class="merge-sheet" hidden aria-labelledby="rx-title">
     <header class="merge-head"><div><span class="micro">RESNET / CHAIN RULE</span><h2 id="rx-title">叠多层之后，捷径能保住梯度吗？</h2></div>
-      <label>深度 <select id="rx-depth"><option value="4">4 块</option><option value="2">2 块</option></select></label></header>
-    <div class="merge-readout rx-compare"><label>第 2 块 <select id="rx-case"><option value="base">主路斜率 0.4</option><option value="closed">主路 ReLU 关闭 · 0</option><option value="cancel">主路斜率 −1</option></select></label><output id="rx-summary"></output></div>
+      <label>深度 <select id="rx-depth"><option value="2" selected>2 块</option><option value="4">4 块</option></select></label></header>
+    <div class="merge-readout rx-compare"><label>第 2 块 <select id="rx-case"><option value="closed" selected>主路 ReLU 关闭 · 0</option><option value="base">主路斜率 0.4</option><option value="cancel">主路斜率 −1</option></select></label><output id="rx-summary"></output></div>
     <svg id="rx-board" viewBox="0 0 880 237" role="img" aria-label="两行对照，从输出向输入逐块反传">
       <path d="M20 120H860" class="merge-divider"/><g id="rx-layout"></g>
     </svg>
@@ -19912,7 +19933,7 @@ function setupResEpochs(el){
     E("res-order-panel").hidden=mode!=="order";
     E("res-norm-panel").hidden=mode!=="norm";
     E("res-bottleneck-panel").hidden=mode!=="bottleneck";
-    E("res-stack-panel").hidden=mode!=="stack";E("res-se-panel").hidden=mode!=="se";
+    E("res-stack-panel").hidden=mode!=="stack"&&!E("nn-res-main");E("res-se-panel").hidden=mode!=="se";
     E("res-scope-note").hidden=mode==="norm"||mode==="spatial"||mode==="order"||mode==="bottleneck"||mode==="stack"||mode==="se";
     manual.hidden=mode!=="step";lead.hidden=mode!=="step";
     ["step","epochs","spatial","order","norm","bottleneck","stack","se"].forEach(name=>E("res-lens-"+name).setAttribute("aria-pressed",String(mode===name)));
@@ -28007,12 +28028,73 @@ function mountNNLabStudyPath(model,page){
     extra.append(a);nav.append(extra);
   }
   const guide=root.querySelector(":scope > .nn-guide");
-  if(guide)guide.before(nav);
+  const resExtra=page==="lab"&&model==="resnet"?E("nn-res-addon"):null;
+  if(resExtra)resExtra.append(nav);
+  else if(guide)guide.before(nav);
   else root.prepend(nav);
+}
+function mountResnetPrinciple(root){
+  if(E("nn-res-main"))return;
+  const demo=E("res-stack-panel"),nodes=[...root.children].filter(n=>n!==demo);
+  const article=document.createElement("article");
+  article.id="nn-res-main";article.className="nn-res-article";
+  const losses=resStackRealTrace.lanes.map(lane=>[lane[0].loss,lane.at(-1).loss].map(v=>v.toFixed(5)));
+  article.innerHTML=`<header aria-labelledby="nn-res-why">
+    <span class="micro">NNLAB / RESNET / 核心原理</span>
+    <h2 id="nn-res-why">为什么 ResNet 更容易训练深层网络？</h2>
+    <p>越堆越深，不等于越好训练。<b>恒等捷径让新块可以先不改输入，只学习有用的增量；梯度也不用全挤过卷积分支。</b></p>
+  </header>
+  <section class="nn-res-chapter" aria-labelledby="nn-res-forward">
+    <span class="micro">01 / 前向 · 学什么</span>
+    <h3 id="nn-res-forward">保留已有特征，只学要改的部分</h3>
+    <p>假设输入是 <b>1.0</b>，这一块希望输出 <b>1.2</b>。两种块的目标相同，交给可训练分支的任务不同。</p>
+    <div class="nn-res-pair">
+      <div class="nn-res-example"><span class="micro">普通块</span><strong>H(x) = 1.2</strong><p>分支负责整个输出。要原样传递，它得学成恒等映射。</p></div>
+      <div class="nn-res-example"><span class="micro">残差块</span><strong>x + F(x) = 1.0 + 0.2</strong><p>原值走捷径，分支只学差值。若 F(x) = 0，这一块就原样传递。</p></div>
+    </div>
+  </section>
+  <section class="nn-res-chapter" id="nn-res-backward" aria-labelledby="nn-res-backward-title">
+    <span class="micro">02 / 反向 · 梯度怎么走</span>
+    <h3 id="nn-res-backward-title">卷积分支走不通时，捷径还能传梯度</h3>
+    <p>从右侧送入梯度 <b>1</b>，只看第 2 块。两组的主路都被 ReLU 截成 0；普通块就断了，恒等捷径则把 <b>1</b> 原样传回。这一格是关键，不是比较谁的梯度数字更大。</p>
+  </section>
+  <section class="nn-res-chapter" aria-labelledby="nn-res-evidence">
+    <span class="micro">03 / 验证 · 六块卷积</span>
+    <h3 id="nn-res-evidence">只改一处：有没有恒等捷径</h3>
+    <p>同样的卷积层、初始权重、数据和优化器，训练五轮。这个算例的目标接近复制输入，正好检验「保留再修改」是否有用。</p>
+    <table class="nn-res-training" aria-label="同初值六块卷积训练损失对照"><thead><tr><th scope="col">网络</th><th scope="col">训练前</th><th scope="col">五轮后</th></tr></thead><tbody>
+     <tr><th scope="row">有捷径</th><td>${losses[0][0]}</td><td>${losses[0][1]}</td></tr>
+     <tr><th scope="row">无捷径</th><td>${losses[1][0]}</td><td>${losses[1][1]}</td></tr>
+    </tbody></table>
+    <p class="nn-res-ref">半均方误差，来自云端 PyTorch 复算。相同权重不等于相同初始输出：加入 x 正是这次改变。这个例子不保证捷径永不衰减，也不代表所有任务的精度都会更高。</p>
+    <p><a href="#resnet/lab/resnet-stack-real?at=0">展开五轮过程与 PyTorch 代码</a>　<a href="#resnet/coding">去手写残差块 →</a></p>
+  </section>`;
+  const addon=nnLabFold("进阶专题","到这里已经知道为什么加捷径。想继续追投影、末端 ReLU、归一化或五轮算例，再展开。");
+  addon.id="nn-res-addon";addon.append(...nodes);root.append(article,addon);
+  E("nn-res-backward").append(demo);
+  E("res-lens-stack").hidden=true;
+  root.residualView("stack");
+  addon.addEventListener("toggle",()=>{if(!addon.open)root.residualView("stack");else if(E("res-lens-stack").getAttribute("aria-pressed")==="true")root.residualView("step");});
+  // Observe the entire compact player, not the chapter. Scrolling does not set
+  // time, and reaching a manually touched player cannot restart it.
+  const controls=[E("rx-play"),E("rx-next"),E("rx-seek"),E("rx-case"),E("rx-depth")],play=controls[0];
+  const reduce=matchMedia("(prefers-reduced-motion: reduce)");
+  root.resAutoplay?.disconnect();
+  const io=root.resAutoplay=new IntersectionObserver(([entry])=>{
+    if(!demo.isConnected){io.disconnect();return;}
+    if(!entry.isIntersecting||entry.intersectionRatio<.97)return;
+    io.disconnect();if(!reduce.matches&&!nnExperimentLocation)play.click();
+  },{threshold:[.97],rootMargin:"-64px 0px 0px 0px"});
+  if(!reduce.matches){
+    for(const c of controls)for(const ev of ["pointerdown","keydown","input"])
+      c.addEventListener(ev,()=>io.disconnect(),{once:true});
+    io.observe(demo);
+  }
 }
 function mountNNLabReadingRoute(key){
   const base=nnLabReadingRoutes[key],root=base&&E(base.root);
   if(!root||root.querySelector(":scope > .nn-guide"))return;
+  if(key==="resnet/lab"){mountResnetPrinciple(root);return;}
   const poolLens=key==="cnn/stack"&&E("lens-pool")?.getAttribute("aria-pressed")==="true";
   const spec=poolLens?{...base,question:"池化时，哪些格会收到梯度？",model:"固定 3×4 输入，比较最大池化和平均池化。",watch:"先播放一次，再追输入 (1, 1)。把步幅从 1 改为 2，核对梯度贡献是怎么变少的。",next:"去看 LeNet-5 的 S2 下采样"}:base;
   const guide=document.createElement("section");guide.className="nn-guide";guide.setAttribute("aria-label","本章学习路线");
@@ -28052,18 +28134,6 @@ function mountNNLabReadingRoute(key){
   if(key==="cnn/lab")nnLabMountComparisons(right,next,key,"对照：同一个核先算梯度，再写入",[
     ["固定核的中心格","第 1 轮先对图 A 求梯度、再更新同一份核；五轮后读的是轮末评估，不是第 5 次 SGD。","conv-five",[
       ["第 1 轮 · A 的梯度",{at:1,weight:4}],["第 1 轮 · A 更新后",{at:2,weight:4}],["第 5 轮 · 轮末评估",{at:25,weight:4}]]]
-  ]);
-  if(key==="resnet/lab")nnLabMountComparisons(right,next,key,"先看一块的 ReLU 门，再走六块的五轮训练",[
-    ["01 · 加法之后的 ReLU 卡在哪？",
-      "固定输入 [−1, 0.8]。把输出梯度 1 送给第一个通道：原始块要先过和之后的 ReLU，完整预激活块不经过这道末端门。停在第六拍，看梯度有没有到达加法。",
-      "resnet-activation-order",[["第 1 通道 · 梯度到加法之前",{at:5,input:0,axis:0}]]],
-    ["02 · 同一个输入，只换读取的输出通道",
-      "分别读取两个输出的梯度。第一个通道在原始块被门截住，第二个不被截住。最后一拍看的是输入总梯度，不是单独的捷径贡献。",
-      "resnet-activation-order",[["第 1 通道 · 输入梯度",{at:7,input:0,axis:0}],["第 2 通道 · 输入梯度",{at:7,input:0,axis:1}]]],
-    ["03 · 六块对照：第 1 轮反传到第一块","两组卷积从同样权重出发。对照第一块中心格的三项：卷积分支贡献、恒等分支贡献、输入收到的和。无捷径时第二项为 0；两组经过的前向已不同，不要把它们的卷积支路梯度当作同一个数。","resnet-stack-real",[
-      ["有捷径 · 第 1 块反传",{at:55,lane:0,block:0}],["无捷径 · 第 1 块反传",{at:55,lane:1,block:0}]]],
-    ["04 · 看一次写回，再去五轮末","第 1 轮把四条样本作为一批，只更新一次。最后一帧重新计算梯度与损失，便于复核，但不会再更新成第 6 轮。这个接近输入的目标是教学对照，不代表任何任务都更适合恒等捷径。","resnet-stack-real",[
-      ["第 1 轮 · 写回首层权重",{at:60,lane:0,block:0}],["第 5 轮后 · 只读结果",{at:350,lane:0,block:0}]]]
   ]);
   if(key==="cnn/stack"&&!poolLens)nnLabMountComparisons(right,next,key,"分类头：先看尺寸，再追分数从哪来",[
     ["01 · 固定权重，只换图像尺寸","两路都在 9×9 上训练五轮。固定中央横线样本，把图换到 13×13：卷积仍能算；展平从 162 变成 338 个数，原线性层接不上。全局平均仍送出 2 个数，但均值和分数都会变。","gap-transfer",[
