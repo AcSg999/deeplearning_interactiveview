@@ -2814,6 +2814,41 @@ body .top .wrap {max-width:1130px;width:calc(100% - 48px);gap:22px}
 </style>
 <style>.att-matrix{width:100%;border-collapse:collapse;text-align:left;font-size:.87rem}.att-matrix caption{text-align:left;font-weight:750;margin:8px 0}.att-matrix :is(th,td){padding:7px;border-bottom:1px solid var(--line);vertical-align:middle}.att-matrix small{display:block;color:var(--muted);font-size:.78rem;font-weight:400}.att-matrix tbody tr:nth-child(2){background:var(--wash)}.att-matrix-bar{display:block;width:92%;height:5px;background:var(--line);border-radius:4px;margin-top:4px}.att-matrix-bar i{display:block;height:100%;border-radius:inherit;background:var(--attention-tone)}.att-matrix-out{font-family:var(--mono);font-weight:700}</style>
 <style>.att-matrix td.att-masked{background:repeating-linear-gradient(135deg,var(--wash) 0 7px,var(--paper) 7px 14px);color:var(--muted)}.att-matrix td.att-masked strong{font-weight:400}</style>
+<style>
+/* Keep the current question in view; show the full syllabus only on demand. */
+#lesson #tabs.att-route-tabs{display:grid;grid-template-columns:minmax(0,1fr);gap:0;width:100%;position:relative;border-bottom:1px solid var(--line);margin-bottom:12px}
+.att-route-groups{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;border-block:1px solid var(--line)}
+#lesson #tabs.att-route-tabs .att-route-groups a{display:flex;align-items:center;gap:11px;padding:7px 12px;min-width:0;min-height:45px;border:0;border-radius:0;text-decoration:none}
+#lesson #tabs.att-route-tabs .att-route-groups a+a{border-left:1px solid var(--line)}
+#lesson #tabs.att-route-tabs .att-route-groups a[aria-current=step]{background:color-mix(in srgb,var(--attention-tone) 10%,var(--paper));color:var(--attention-tone);font-weight:750;box-shadow:inset 0 2px var(--attention-tone)}
+.att-route-groups small,.att-route-next small{font-family:var(--mono,monospace);font-variant-numeric:tabular-nums;font-size:.71rem;color:var(--muted);white-space:nowrap}
+.att-route-groups span{font-weight:660}
+.att-route-bottom{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding-inline:12px}
+.att-route-stops{display:flex;align-items:center;flex-wrap:wrap;gap:18px}
+#lesson #tabs.att-route-tabs .att-route-stops a{display:block;padding:8px 0 10px;border:0;border-radius:0;background:none;line-height:1.45;white-space:nowrap;text-decoration:none}
+#lesson #tabs.att-route-tabs .att-route-stops a[aria-current=page]{color:var(--attention-tone);font-weight:750}
+#lesson #tabs.att-route-tabs .chapter-indicator{transform-origin:left center}
+.att-route-full{flex:none;margin-left:auto;position:static}
+.att-route-full .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.att-route-full summary{cursor:pointer;color:var(--muted);padding:8px 0 10px;line-height:1.45;font-size:.83rem;white-space:nowrap}
+.att-route-full>div{position:absolute;inset-inline-end:0;top:100%;z-index:20;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:min(100%,660px);background:var(--paper);padding:15px 19px 12px;border:1px solid var(--line);box-shadow:0 9px 24px #0002;border-radius:7px;gap:13px}
+.att-route-full>div>section+section{border-left:1px solid var(--line);padding-left:12px}
+.att-route-full b{font-size:.79rem;color:var(--attention-tone)}
+.att-route-full ul{list-style:none;margin:7px 0 0;padding:0}
+#lesson #tabs.att-route-tabs .att-route-full a{display:inline-block;padding:4px 3px;min-height:26px;line-height:1.3;border:0;background:none;border-radius:0}
+#lesson #tabs.att-route-tabs a:focus-visible,.att-route-full summary:focus-visible,.att-route-next a:focus-visible{outline:2px solid var(--attention-tone);outline-offset:2px}
+.att-route-next{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:8px;padding:14px 0 4px;border-top:1px solid var(--line)}
+.att-route-next a{display:grid;justify-items:start;gap:4px;color:var(--attention-tone);text-decoration:none}
+.att-route-next a:last-child{justify-items:end;text-align:right}
+.att-route-next a:is(:hover,:focus-visible) b{text-decoration:underline}
+@media(max-width:700px){
+ #lesson #tabs.att-route-tabs{margin-bottom:5px}
+ #lesson #tabs.att-route-tabs .att-route-groups a{display:grid;gap:3px;padding:7px}
+ .att-route-bottom{padding-inline:6px}.att-route-stops{gap:6px 12px}
+ .att-route-full>div{grid-template-columns:1fr;max-height:58vh;overflow:auto}
+ .att-route-full>div>section+section{border-left:0;padding-left:0}
+}
+</style>
 <style>#att-dec-status,#att-cross-status{font-size:.84rem;min-height:2em;padding:5px 0}#att-heads-status{font-size:.84rem;padding:5px 0;min-height:2em}.att-scene svg .att-heads-a{fill:var(--attention-tone);font-weight:760}.att-scene svg .att-heads-b{fill:var(--teal);font-weight:760}</style>
 <style>#att-pos-status,#att-block-status{font-size:.84rem;padding:5px 0;min-height:2em}.att-pos-slot{fill:var(--wash);stroke:var(--line);stroke-dasharray:3 3}</style>
 </head>
@@ -30554,6 +30589,46 @@ function setupAttentionLesson(page){
  nnVerticalAuto(E("att-pool-stage"),"att-play","#att-diagram");
 }
 
+// Single Attention syllabus shared by the three-step chapter navigation.
+const attSyllabus=[
+ {title:"一次查询如何取值？",range:"01–04",items:[["start","注意线索"],["pooling","注意力池化"],["scoring","打分函数"],["matrix","注意力矩阵"]]},
+ {title:"词与词如何传信息？",range:"05–08",items:[["self","自注意力"],["causal","因果遮罩"],["heads","多头注意力"],["position","位置编码"]]},
+ {title:"如何组成 Transformer？",range:"09–11",items:[["block","编码器块"],["cross","交叉注意力"],["decoder","解码器两条读路"]]}
+];
+const attAvailable=attSyllabus.flatMap(({items})=>items).map(([v,l],i)=>[v,String(i+1).padStart(2,"0")+" "+l]);
+function attentionTabs(page){
+ const active=attSyllabus.findIndex(x=>x.items.some(([v])=>v===page));
+ const id=attAvailable.findIndex(([v])=>v===page);
+ const groups=attSyllabus.map(({title,range,items},i)=>{
+  const key=i===active?page:items[0][0];
+  return '<a href="#attention/'+key+'"'+(i===active?' aria-current="step"':'')+'><small>'+range+'</small><span>'+title+'</span></a>';
+ }).join("");
+ const nodes=attSyllabus[active].items.map(([v])=>{
+  const title=attAvailable.find(([k])=>k===v)[1];
+  return '<a href="#attention/'+v+'"'+(v===page?' aria-current="page"':'')+'>'+title+'</a>';
+ }).join("");
+ const index=attSyllabus.map(({title,items})=>'<section><b>'+title+'</b><ul>'+items.map(([v])=>
+  '<li><a href="#attention/'+v+'"'+(v===page?' aria-current="true"':'')+'>'+attAvailable.find(([k])=>k===v)[1]+'</a></li>').join("")+'</ul></section>').join("");
+ return '<span class="chapter-indicator" aria-hidden="true"></span>'+
+ '<div class="att-route-groups" role="group" aria-label="按问题选一段">'+groups+'</div>'+
+ '<div class="att-route-bottom"><div class="att-route-stops" role="group" aria-label="本段的课程">'+nodes+'</div>'+
+ '<details class="att-route-full"><summary>全部 11 节 <span class="sr-only">（当前第 '+(id+1)+' 节）</span></summary><div>'+index+'</div></details></div>';
+}
+function attentionContinuity(page){
+ const i=attAvailable.findIndex(([id])=>id===page);
+ const link=(j,label)=>'<a href="#attention/'+attAvailable[j][0]+'"><small>'+label+'</small><b>'+attAvailable[j][1]+'</b></a>';
+ const left=i>0?link(i-1,"上一节"):'<a href="#map"><small>NNlab</small><b>返回学习地图</b></a>';
+ const right=i<attAvailable.length-1?link(i+1,"下一节"):'<a href="#attention/start"><small>已到本单元末尾</small><b>回到 01 注意线索</b></a>';
+ E("overview").insertAdjacentHTML("beforeend",'<nav class="att-route-next" aria-label="Attention 顺序阅读">'+left+right+'</nav>');
+}
+// Escape returns the reader to the index toggle without changing chapter.
+tabs.addEventListener("keydown",ev=>{
+ if(ev.key!=="Escape")return;
+ const index=ev.target.closest(".att-route-full[open]");
+ if(!index)return;
+ ev.stopPropagation();index.open=false;index.querySelector("summary").focus();
+});
+
 function route(){
   activeTimeline?.();
   const priorTab=tabs.querySelector(".chapter-indicator")?.getBoundingClientRect();
@@ -30585,7 +30660,7 @@ function route(){
     return;
   }
   const exampleTab=["examples","结构示例"];
-  const available=routeModel==="attention"?[["start","01 注意线索"],["pooling","02 注意力池化"],["scoring","03 打分函数"],["matrix","04 注意力矩阵"],["self","05 自注意力"],["causal","06 因果遮罩"],["heads","07 多头注意力"],["position","08 位置编码"],["block","09 Transformer 编码器块"],["cross","10 交叉注意力"],["decoder","11 解码器两条读路"]]:routeModel==="mlp"?[chapters[0],chapters[1],["xor","03 异或与非线性"],["coding","04 手写 PyTorch"]]:routeModel==="rnn"?[chapters[0],["lstm","02 LSTM 记忆门"],["pyramid","03 金字塔 RNN"],["length","04 变长序列"],["coding","05 手写 PyTorch"],exampleTab]:routeModel==="cnn"?[chapters[0],chapters[1],["padding","03 空间采样"],["stack","04 层叠与感受野"],["groups","05 通道分组"],["lenet","06 LeNet-5"],["inception","07 Inception"],["coding","08 手写 PyTorch"],exampleTab]:routeModel==="resnet"?[chapters[0],chapters[1],["merge","03 相加或拼接"],["bn","04 BN 训练与评估"],["coding","05 手写 PyTorch"],exampleTab]:[chapters[0],chapters[1],["growth","03 逐层保留通道"],["transition","04 过渡层"],["bottleneck","05 4k 瓶颈"],["coding","06 手写 PyTorch"],exampleTab];
+  const available=routeModel==="attention"?attAvailable:routeModel==="mlp"?[chapters[0],chapters[1],["xor","03 异或与非线性"],["coding","04 手写 PyTorch"]]:routeModel==="rnn"?[chapters[0],["lstm","02 LSTM 记忆门"],["pyramid","03 金字塔 RNN"],["length","04 变长序列"],["coding","05 手写 PyTorch"],exampleTab]:routeModel==="cnn"?[chapters[0],chapters[1],["padding","03 空间采样"],["stack","04 层叠与感受野"],["groups","05 通道分组"],["lenet","06 LeNet-5"],["inception","07 Inception"],["coding","08 手写 PyTorch"],exampleTab]:routeModel==="resnet"?[chapters[0],chapters[1],["merge","03 相加或拼接"],["bn","04 BN 训练与评估"],["coding","05 手写 PyTorch"],exampleTab]:[chapters[0],chapters[1],["growth","03 逐层保留通道"],["transition","04 过渡层"],["bottleneck","05 4k 瓶颈"],["coding","06 手写 PyTorch"],exampleTab];
   routePage=available.some(([v])=>v===requestedPage)?requestedPage:"start";
   E("lesson").dataset.layout=["start","coding","examples"].includes(routePage)?"reading":"lab";
   visited.add(routeModel+"/"+routePage);save("nnlab-visited",[...visited].join("|"));
@@ -30595,7 +30670,9 @@ function route(){
   E("lesson-num").textContent=model[routeModel].n;
   E("lesson-title").textContent=model[routeModel].title;
   E("lesson-intro").textContent=model[routeModel].lead;
-  tabs.innerHTML='<span class="chapter-indicator" aria-hidden="true"></span>'+available.map(([v,l])=>
+  tabs.classList.toggle("att-route-tabs",routeModel==="attention");
+  tabs.innerHTML=routeModel==="attention"?attentionTabs(routePage):
+    '<span class="chapter-indicator" aria-hidden="true"></span>'+available.map(([v,l])=>
     '<a href="#'+routeModel+'/'+v+'"'+(v===routePage?' aria-current="page"':'')+'>'+l+'</a>').join("");
   if(routePage==="xor"){
     E("lesson-title").textContent="MLP：一条线为什么分不开异或？";
@@ -30663,7 +30740,7 @@ function route(){
   }
   E("overview").classList.toggle("att-page",routeModel==="attention");
   E("overview").innerHTML=routeModel==="attention"?"":routePage==="examples"?'<div id="architecture-examples"></div>':routePage==="pyramid"?'<section class="reader-card" id="rnn-pyramid"></section>':routePage==="length"?'<section class="sim-card epoch-panel" id="rnn-length"></section>':routePage==="lstm"?'<section id="lstm-chapter"><section class="sim-card epoch-panel" id="lstm-panel" aria-label="LSTM 记忆与读出"></section></section>':routePage==="xor"?'<div id="mlp-xor"></div>':outline(routeModel);
-  if(routeModel==="attention")setupAttentionLesson(routePage);
+  if(routeModel==="attention"){setupAttentionLesson(routePage);attentionContinuity(routePage);}
   if(routePage==="xor")setupXorLesson();
   if(routePage==="examples")structureExamples(E("architecture-examples"),routeModel);
   if(routeModel==="densenet")denseDemo();
