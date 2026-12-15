@@ -28849,18 +28849,33 @@ loss = w.square()
 loss.backward()
 opt.step()
 print(round(w.item(), 2))`},
- {group:"使用模型",title:"只推理，不跟踪梯度",key:"eval · no_grad",doc:"saveloadrun_tutorial.html",
-  brief:"eval 改变 Dropout、BatchNorm 等层的行为；no_grad 不记录梯度。二者管的不是同一件事。",
-  flow:["eval()","no_grad()","预测"],answer:"eval 后 Dropout 不再随机丢弃；输出为 1.0，且不需要梯度。",
+ {group:"使用模型",title:"eval() 会关掉梯度吗？",key:"eval · no_grad",
+  reference:"https://docs.pytorch.org/docs/2.7/notes/autograd.html#evaluation-mode-nn-module-eval",
+  brief:"不会。eval() 切换层的前向行为；no_grad() 才让这段计算不建反传图，也不会替你关闭 Dropout。用同一个输入，把两个开关各试一遍。",
+  flow:["层：train / eval","记录：开 / 关","结果：值与梯度"],
+  answer:"为避免随机掩码，这里故意让 Dropout 的 p=1。训练时输出 0，评估时输出 1；评估时平方运算仍能反传。关闭记录得到的是「没有梯度」，不是「梯度为 0」。输出顺序：模式、记录、输出、输入梯度。",
   code:`import torch
 from torch import nn
 
-model = nn.Sequential(nn.Dropout(0.5), nn.ReLU())
-model.eval()
-x = torch.ones(1, requires_grad=True)
-with torch.no_grad():
-    y = model(x)
-print(y.item(), y.requires_grad)`},
+x = torch.tensor([1.], requires_grad=True)
+drop = nn.Dropout(p=1.)  # 确定性边界，不是训练建议
+
+for training in (True, False):
+    drop.train(training)  # False 等同于 drop.eval()
+    mode = "train" if training else "eval"
+    for record in (True, False):
+        with torch.set_grad_enabled(record):
+            y = drop(x).square()
+        dx = None
+        if record:
+            (g,) = torch.autograd.grad(y.sum(), x)
+            dx = g.item()
+        print(mode, record, y.item(), dx)
+
+# train True  0.0  0.0
+# train False 0.0  None
+# eval  True  1.0  2.0
+# eval  False 1.0  None`},
  {group:"使用模型",title:"保存与恢复参数",key:"state_dict",doc:"saveloadrun_tutorial.html",
   brief:"state_dict 保存参数和持久缓冲区，不保存你的模型类。恢复前先创建相同结构。",
   flow:["参数","权重快照","相同结构"],answer:"只加载自己刚写入的权重，输出 True。为方便独立运行，用内存替代磁盘文件。",
