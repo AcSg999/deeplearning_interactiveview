@@ -1150,6 +1150,8 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .lenet-field-outline{stroke:var(--line);stroke-width:.16}
 .lenet-field-active{fill:color-mix(in srgb,var(--accent) 20%,transparent);stroke:var(--accent);stroke-width:.46}
 .lenet-field-neighbor{fill:none;stroke:var(--ink);stroke-width:.36;stroke-dasharray:1 .75}
+.lenet-field-overlap{fill:color-mix(in srgb,var(--accent) 47%,var(--surface));stroke:none}
+.lenet-field #lenet-field-axis{margin-left:.25rem}
 .lenet-field[data-empty="true"] svg{opacity:.48}
 .lenet-field h3{font-size:1rem;margin:1px 0 4px}
 .lenet-field label{font-size:.79rem;color:var(--muted);margin-right:9px}
@@ -17717,13 +17719,25 @@ function lenetShape(size){
   });
 }
 // Valid convolution/pooling only: integer pixel indices, inclusive bounds.
-function lenetField(size,layer,row,col){
+function lenetField(size,layer,row,col,axis="x"){
   const stage=lenetShape(size)[layer];
   if(!stage?.w||![layer,row,col].every(Number.isInteger)||Math.min(row,col)<0||Math.max(row,col)>=stage.w)
     throw RangeError("LeNet spatial position");
   const jump=lenetOps.slice(1,layer+1).reduce((j,op)=>j*op.s,1);
   const box=(r,c)=>[r*jump,c*jump,r*jump+stage.rf-1,c*jump+stage.rf-1];
-  return {jump,bounds:box(row,col),neighbor:stage.w>1?box(row,col+1<stage.w?col+1:col-1):null};
+  if(axis!=="x"&&axis!=="y")throw RangeError("LeNet neighbor axis");
+  const n=axis==="x"?col:row,other=n+1<stage.w?n+1:n-1;
+  return {jump,bounds:box(row,col),neighbor:stage.w>1?axis==="x"?box(row,other):box(other,col):null};
+}
+// The shared rectangle describes possible dependency, not gradient strength.
+function lenetSharedField(size,layer,row,col,axis="x"){
+  const {jump,bounds,neighbor}=lenetField(size,layer,row,col,axis);
+  const [a,b,c,d]=bounds,area=(c-a+1)*(d-b+1);
+  if(!neighbor)return {jump,bounds,neighbor,area,common:null,shared:null,next:null};
+  const [u,v,w,z]=neighbor;
+  const M=Math.max(a,u),N=Math.max(b,v),U=Math.min(c,w),V=Math.min(d,z);
+  const common=M<=U&&N<=V?[M,N,U,V]:null;
+  return {jump,bounds,neighbor,area,common,shared:common?(U-M+1)*(V-N+1):0,next:[u/jump,v/jump]};
 }
 const lenetPrototypes=[[-1,-1],[1,-1],[-1,1]];
 function lenetReadout(x,y){
@@ -17736,7 +17750,7 @@ function lenetReadout(x,y){
   const best=Math.min(...rows.map(r=>r.distance));
   return {h,norm,rows,winners:rows.filter(r=>Math.abs(r.distance-best)<1e-10).map(r=>r.label)};
 }
-globalThis.NNlabLeNet=Object.freeze({shape:lenetShape,field:lenetField,readout:lenetReadout,
+globalThis.NNlabLeNet=Object.freeze({shape:lenetShape,field:lenetField,sharedField:lenetSharedField,readout:lenetReadout,
   connections:lenetC3.map(row=>Object.freeze(row.slice()))});
 function setupLeNetReadout(){
   const sheet=E("lr-player"),steps=["读取特征","平方距离","比较类别","同序线性分数"];
@@ -19085,8 +19099,9 @@ function setupLeNet(){
     '<figure class="lenet-wires"><figcaption>第 <select id="lenet-output" aria-label="C3 输出通道">'+lenetC3.map((_,i)=>'<option value="'+i+'">'+(i+1)+'</option>').join("")+'</select> 个 C3 输出读取哪些 S2 通道？</figcaption>'+
     '<div id="lenet-channels"></div><small id="lenet-count"></small></figure></div>'+
     '<div class="lenet-field" id="lenet-field"><svg id="lenet-field-map" role="img"></svg>'+
-    '<div><span class="micro">SPATIAL FOOTPRINT</span><h3>这个输出看到了原图的哪一块？</h3>'+
-    '<p id="lenet-field-text"></p><p id="lenet-field-jump"></p></div></div>'+
+    '<div><span class="micro">SPATIAL FOOTPRINT</span><h3>相邻输出看的是原图的同一块吗？</h3>'+
+    '<label id="lenet-field-compare">对照 <select id="lenet-field-axis" aria-label="选择相邻输出方向"><option value="x">同一行的邻格</option><option value="y">同一列的邻格</option></select></label>'+
+    '<p id="lenet-field-text"></p><p id="lenet-field-jump" aria-live="polite"></p></div></div>'+
     '<p class="stack-note">空间动画以数值算例演示滑窗和通道连接，不显示训练过程。显示格式：通道数 × 高 × 宽（省略批次）。<a href="https://bottou.org/papers/lecun-98h">原论文：第 II-B 节、图 2、表 I</a></p></section>'+
     '<details class="stack-code" id="le2-detail"><summary>全网五轮训练 · 误差怎么传回第一层？</summary><section id="le2-player" class="epoch-panel"></section></details>'+
     '<details class="stack-code" id="ls2-detail"><summary>S2 实验 · 同尺寸，有参数还是无参数？</summary><section class="cnn-stack-sheet" id="ls2-player"></section></details>'+
@@ -19115,7 +19130,8 @@ function setupLeNet(){
       const r=select(+row.value),c=select(+col.value);
       row.innerHTML=col.innerHTML=menu;row.value=r;col.value=c;fieldWidth=w;
     }
-    const size=trace[0].w;
+    const size=trace[0].w,axis=E("lenet-field-axis").value;
+    E("lenet-field-compare").hidden=!w||w<2;
     grid.setAttribute("viewBox","-1 -1 "+(size+2)+" "+(size+2));
     const base='<defs><pattern id="lenet-field-pixels" width="1" height="1" patternUnits="userSpaceOnUse"><path d="M1 0H0V1" fill="none" stroke="var(--line)" stroke-width=".10"/></pattern></defs>'+
       '<rect x="0" y="0" width="'+size+'" height="'+size+'" fill="url(#lenet-field-pixels)" class="lenet-field-outline"/>';
@@ -19127,15 +19143,20 @@ function setupLeNet(){
       field.dataset.empty="true";
       return;
     }
-    const {bounds:[a,b,c,d],neighbor,jump}=lenetField(size,at,+row.value,+col.value);
+    const {bounds:[a,b,c,d],neighbor,jump,common,area,shared,next}=lenetSharedField(size,at,+row.value,+col.value,axis);
     const boxAttr=(r,x,y,z)=>'x="'+x+'" y="'+r+'" width="'+(z-x+1)+'" height="'+(y-r+1)+'"';
     grid.innerHTML=base+'<rect '+boxAttr(a,b,c,d)+' class="lenet-field-active"/>'+
+      (common?'<rect '+boxAttr(...common)+' class="lenet-field-overlap"/>':"")+
       (neighbor?'<rect '+boxAttr(...neighbor)+' class="lenet-field-neighbor"/>':"");
     grid.setAttribute("aria-label","输入 "+size+"×"+size+"；实线覆盖行 "+(a+1)+" 至 "+(c+1)+"，列 "+(b+1)+" 至 "+(d+1));
     E("lenet-field-text").textContent="实线 · 原图第 "+(a+1)+"–"+(c+1)+" 行，第 "+(b+1)+"–"+(d+1)+" 列";
-    E("lenet-field-jump").textContent=neighbor?"虚线 · 横向相邻单元，原图平移 "+jump+" 像素":"只有一个空间位置，没有相邻单元";
+    const side=next&&(axis==="x"?(next[1]>+col.value?"右":"左"):(next[0]>+row.value?"下":"上"));
+    E("lenet-field-jump").textContent=neighbor?
+      "虚线 · "+side+"侧相邻输出，平移 "+jump+" 像素。"+(common?"深色交集 "+shared+" / "+area+" 像素（"+(100*shared/area).toFixed(1).replace(/\.0$/,"")+"%），不代表贡献相同。":"两格无公共输入像素。"):
+      "只有一个空间位置，没有相邻输出可比。";
     field.dataset.empty="false";
   }
+  E("lenet-field-axis").onchange=drawField;
   row.onchange=col.onchange=E("lenet-pin").onclick=()=>morph.pinCell(+row.value,+col.value);
   function drawMask(){
     const wired=lenetC3[selected];
@@ -30199,7 +30220,7 @@ function mountLeNetReadingRoute(){
  const first=nnLayerText("01","跟着前向","先看格子变少，不是通道变少",
   "用 32×32 输入自动播放一次。看窗口里选中的数怎样流入下一层的一格，再看哪些层改变高宽，哪些层改变通道数。");
  const check=nnLayerText("02","改一个条件","同一套 C5 权重，为什么从一格变四格？",
-  "只把输入边长从 32 改成 36。两条路线都用 5×5、步幅 1、无填充的 C5；可放窗口的位置变多，不是多学了参数。");
+  "只把输入边长从 32 改成 36。C5 的 5×5 窗口多了位置，但权重没变。回到上图下方的原图范围，比较相邻两格：每格看 32×32，挪一格只平移 4 像素，重叠远多于新增。");
  const shapeDiff=document.createElement("div");shapeDiff.className="nn-choice-map";
  shapeDiff.setAttribute("role","group");shapeDiff.setAttribute("aria-label","在同一个前向图中对比 C5 的尺寸");
  const format=(q)=>q.c+" × "+q.w+" × "+q.w;
