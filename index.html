@@ -6156,7 +6156,9 @@ function setupLstmMemory(host){
   E("lstm-next").addEventListener("click",pauseReduced,true);
   E("lstm-prev").addEventListener("click",pauseReduced,true);
   function direction(back){
-    pauseReduced();reverse=back;host.toggleAttribute("data-lstm-back",back);
+    // Settle the current packet while its step still belongs to its own timeline.
+    // Forward has nine beats; passing step 4–8 to the reverse painter is invalid.
+    pauseReduced();t.pause();reverse=back;host.toggleAttribute("data-lstm-back",back);
     E("lstm-forward").setAttribute("aria-pressed",String(!back));E("lstm-back").setAttribute("aria-pressed",String(back));
     t.seek(0);
   }
