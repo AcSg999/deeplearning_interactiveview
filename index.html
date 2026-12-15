@@ -5985,22 +5985,22 @@ function rnnClipTrace(w=1.45,maxNorm=1){
 globalThis.NNlabRnnClip=Object.freeze({trace:rnnClipTrace});
 function setupRnnClip(host){
   const sub="₀₁₂₃₄₅₆";
-  host.innerHTML=`<div class="epoch-title"><div><span class="micro">RNN / GRADIENT NORM</span><h3>梯度逆着时间走，裁剪不改这条链</h3></div><span id="rc-badge" class="phase-tag"></span></div>
+  host.innerHTML=`<div class="epoch-title"><div><span class="micro">RNN / GRADIENT NORM</span><h3>状态梯度往回传，参数梯度加起来</h3></div><span id="rc-badge" class="phase-tag"></span></div>
     <div class="controls res-mode"><label>共享循环权重 w <select id="rc-weight"><option value="1.45">1.45 · 放大</option><option value=".55">0.55 · 衰减</option><option value="1">1 · 不变</option></select></label>
     <label>全局阈值 <select id="rc-max"><option value="1">1</option><option value=".25">0.25</option><option value="1e6">不裁剪</option></select></label></div>
     <svg id="rc-chain" viewBox="0 0 850 219" role="img" aria-label="正向状态、反向隐藏状态梯度，以及裁剪前后的参数梯度">
       <path class="merge-divider" d="M14 65H836M14 131H836"/>
       <g class="rc-key"><text x="17" y="28">前向 →</text><text x="17" y="48">状态 h</text><text x="17" y="92">反传 ←</text><text x="17" y="112">梯度 ∂L/∂h</text>
       <text x="17" y="159">共享参数</text><text x="17" y="180">汇总 → 裁剪</text></g>
-      <g class="rc-minor"><text x="176" y="207">反传已汇总 ∂L/∂w</text><text x="379" y="207">原梯度 (w, v)</text><text x="632" y="207">更新用梯度 (w, v)</text>
+      <g class="rc-minor"><text x="176" y="207">已累加到 w 的梯度</text><text x="379" y="207">原梯度 (w, v)</text><text x="632" y="207">更新用梯度 (w, v)</text>
       <text id="rc-scale" x="553" y="158" text-anchor="middle"></text></g>
       <path id="rc-adjust" class="rc-route" d="M487 173H625l-6-5m6 5l-6 5"/>
       <g id="rc-time"></g><g id="rc-boxes"></g><g id="rc-messages"></g>
     </svg>
-    <div class="rc-readout"><b id="rc-label"></b><p id="rc-note"></p></div>
-    <div class="epoch-control"><button id="rc-prev">上一步</button><button id="rc-play" class="primary">播放</button><button id="rc-next">下一步</button><button id="rc-reset">复位</button>${timelineMarkup("rc")}</div>
-    <p class="epoch-note">这是一次反传与 SGD 更新预览，不是完整训练。线性算例：h₀ = 1，hₜ = w hₜ₋₁，ŷ = 0.8h₆。<a href="https://proceedings.mlr.press/v28/pascanu13.html">Pascanu 等</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.utils.clip_grad_norm_.html">PyTorch 全局范数裁剪</a></p>`;
-  const seq=E("rc-time"),layer=E("rc-boxes"),movingLayer=E("rc-messages"),range=E("rc-seek"),play=E("rc-play");
+    <div class="rc-readout"><b id="rc-label"></b><p id="rnclip-note"></p></div>
+    <div class="epoch-control"><button id="rnclip-prev">上一步</button><button id="rnclip-play" class="primary">播放</button><button id="rnclip-next">下一步</button><button id="rnclip-reset">复位</button>${timelineMarkup("rnclip")}</div>
+    <p class="epoch-note">这是一次反传与 SGD 更新预览，不是完整训练。这里 gₜ = ∂L/∂hₜ。只为看清一条链，取 h₀ = 1，hₜ = w hₜ₋₁，ŷ = 0.8h₆；有输入、偏置或非线性时，各时间步的贡献通常不同。<a href="https://proceedings.mlr.press/v28/pascanu13.html">Pascanu 等</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.utils.clip_grad_norm_.html">PyTorch 全局范数裁剪</a></p>`;
+  const seq=E("rc-time"),layer=E("rc-boxes"),movingLayer=E("rc-messages"),range=E("rnclip-seek"),play=E("rnclip-play");
   range.max=100;range.step=1;
   let w=1.45,maxNorm=1,trace=rnnClipTrace(),progress=0,frame=0,t0=0,playing=false;
   const num=x=>Math.abs(x)<.001&&x!==0?x.toExponential(2):Number(x.toFixed(3)).toString();
@@ -6056,10 +6056,10 @@ function setupRnnClip(host){
     if(last!==key){
       last=key;
       E("rc-badge").textContent=phase==="bptt"?"BPTT · t"+sub[lastAt]:({forward:"前向",merge:"汇总",clip:"裁剪",update:"更新"})[phase];
-      E("rc-label").textContent=phase==="forward"?"损失在序列末端":phase==="bptt"?(lastAt===1?"最后一项到齐":"确认一格，再沿共享 w 向左"):phase==="merge"?"先算完两个参数的梯度":phase==="clip"?"同乘一个系数":"使用新梯度更新参数";
-      E("rc-note").textContent=phase==="forward"?`ŷ = ${num(d.pred)}，L = ½ŷ² = ${num(d.loss)}。反传从 ∂L/∂h₆ 开始。`:
-        phase==="bptt"?`∂L/∂h${sub[lastAt]} = ${lastAt===6?num(d.g[6]):num(d.g[lastAt+1])+" × "+num(w)+" ≈ "+num(d.g[lastAt])}。本格给共享 w 加上 ${num(d.contributions[lastAt-1])}。`:
-        phase==="merge"?`原全局范数 ${num(d.norm)}。所有时间步都算完后，才对参数梯度一起做裁剪。`:
+      E("rc-label").textContent=phase==="forward"?"损失在序列末端":phase==="bptt"?(lastAt===1?"第 6 项到齐，共享权重的梯度算完了":"同一个时间步，算两种梯度"):phase==="merge"?"先算完两个参数的梯度":phase==="clip"?"同乘一个系数":"使用新梯度更新参数";
+      E("rnclip-note").textContent=phase==="forward"?`ŷ = ${num(d.pred)}，L = ½ŷ² = ${num(d.loss)}。反传从 ∂L/∂h₆ 开始。`:
+        phase==="bptt"?`向左传：g${sub[lastAt]} × w ≈ ${num(d.g[lastAt-1])}，得到 g${sub[lastAt-1]}。向下加：g${sub[lastAt]} × h${sub[lastAt-1]} = ${num(d.g[lastAt])} × ${num(d.h[lastAt-1])} ≈ ${num(d.contributions[lastAt-1])}，计入同一个 ∂L/∂w（${passed}/6 项）。`:
+        phase==="merge"?`6 项相加得到 ∂L/∂w ≈ ${num(d.raw[0])}，不是把 g₀ 当成参数梯度。接着才用原全局范数 ${num(d.norm)} 裁剪参数梯度。`:
         phase==="clip"?`原范数 ${num(d.norm)}。${d.scale<1?"w 和 v 的梯度一起乘 "+factor+"；上面已算出的隐藏状态梯度不回改。":"未超阈值，梯度不缩也不放大。"}`:
         `SGD 后 (w, v) = (${pair(d.next)})。试试减小 w，裁剪不会把已经衰减的梯度放大。`;
       range.setAttribute("aria-valuetext",E("rc-label").textContent);
@@ -6083,12 +6083,12 @@ function setupRnnClip(host){
     activeTimeline=stop;playing=true;t0=performance.now()-progress*35;
     frame=requestAnimationFrame(tick);setButton();
   };
-  E("rc-prev").onclick=()=>seek(milestones.findLast(n=>n<progress-.01)??0);
-  E("rc-next").onclick=()=>seek(milestones.find(n=>n>progress+.01)??100);
+  E("rnclip-prev").onclick=()=>seek(milestones.findLast(n=>n<progress-.01)??0);
+  E("rnclip-next").onclick=()=>seek(milestones.find(n=>n>progress+.01)??100);
   range.oninput=()=>seek(+range.value);
   E("rc-weight").onchange=e=>{w=+e.target.value;stop();refresh();};
   E("rc-max").onchange=e=>{maxNorm=+e.target.value;stop();refresh();};
-  E("rc-reset").onclick=()=>{w=1.45;maxNorm=1;E("rc-weight").value="1.45";E("rc-max").value="1";seek(0);refresh();};
+  E("rnclip-reset").onclick=()=>{w=1.45;maxNorm=1;E("rc-weight").value="1.45";E("rc-max").value="1";seek(0);refresh();};
   paint();
 }
 const rnnEndpointWeights=[[[[.65],.45],[[-.52],.35]],[[[.43,-.19],.31],[[.38,.57],-.24]]];
