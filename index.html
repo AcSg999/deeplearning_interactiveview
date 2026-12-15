@@ -2347,6 +2347,7 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .mlp-checkpoints .micro{color:var(--ink-2)}
 .mlp-checkpoints button{border:1px solid var(--line);border-radius:4px;background:var(--surface);color:var(--accent);font:inherit;font-weight:650;font-size:.77rem;padding:.25rem .44rem;cursor:pointer}
 .mlp-checkpoints button:hover,.mlp-checkpoints button:focus-visible{border-color:var(--accent)}
+#conv-epoch-checkpoints button[aria-pressed="true"]{background:var(--accent);color:#fff;border-color:var(--accent)}
 .nn-guide p,.nn-guide-topic-note{margin:0 0 4px;color:var(--ink-2);font-size:.83rem;line-height:1.5}
 .nn-guide a{font-size:.83rem;font-weight:700;color:var(--accent)}
 .nn-lenet-comp ol{list-style:none;margin:8px 0;padding:0}
@@ -20572,11 +20573,14 @@ function setupConvEpochs(wrap){
     '<div class="epoch-readout"><p class="micro" id="conv-epoch-counter"></p><strong id="conv-epoch-action"></strong><p id="conv-epoch-explain"></p>'+
     '<div id="conv-epoch-kernel" class="conv-grid" style="--n:3" role="group" aria-label="选择要跟踪的核权重"></div><select hidden aria-hidden="true" id="conv-epoch-choice"><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option></select>'+
     '<p id="conv-epoch-cell"></p></div></div>'+
+    '<div id="conv-epoch-checkpoints" class="mlp-checkpoints" data-nn-manual-playback role="group" aria-label="选择卷积训练轮末"><span class="micro">轮末回看</span>'+
+    Array.from({length:6},(_,e)=>'<button type="button" data-conv-checkpoint="'+e+'" aria-label="'+(e?'第 '+e+' 轮结束':'训练前')+'">'+(e?e+' 轮':'初始')+'</button>').join("")+'</div>'+
     '<div class="epoch-control"><button id="conv-epoch-prev">上一步</button><button id="conv-epoch-play" class="primary">连续播放</button><button id="conv-epoch-next">下一步</button><button id="conv-epoch-reset">回到初始</button>'+timelineMarkup("conv-epoch")+'</div>'+
     '<p class="epoch-note">固定 η = 0.15，无动量。目标由一个固定的教学卷积核生成；这个演示不代表真实图像分类，也没有验证集。</p></section>');
   const trace=convEpochTraining(), points=trace.filter(f=>f.phase==="eval"), scale=Math.max(1e-12,...points.map(f=>f.mean));
   const kernel=E("conv-epoch-kernel");
   kernel.innerHTML=Array.from({length:9},(_,i)=>'<button type="button" data-epoch-weight="'+i+'" class="conv-cell"></button>').join("");
+  const checkpoints=E("conv-epoch-checkpoints");
   let at=0,k=4,timeline;
   const d=n=>n.toFixed(5),flow=E("conv-epoch-flow");
   const flowPoints=cnnRange.map(j=>[39+68*(j%3),29+32*Math.floor(j/3)]);
@@ -20667,6 +20671,8 @@ function setupConvEpochs(wrap){
     const f=trace[i],phase=f.phase,isEval=phase==="eval",isStep=phase==="step";
     E("conv-epoch-badge").textContent=i===0?"训练前":"EPOCH "+f.epoch+" / 5";
     E("conv-epoch-counter").textContent="SGD "+f.n+" / 10";
+    for(const button of checkpoints.querySelectorAll("[data-conv-checkpoint]"))
+      button.setAttribute("aria-pressed",String(isEval&&f.epoch===+button.dataset.convCheckpoint));
     E("conv-epoch-action").textContent=isEval?(i?"轮末平均损失：":"初始平均损失：")+d(f.mean):
       "图 "+f.sample.id+" · "+(isStep?"一次 SGD 已写入":"九个窗口的贡献合成梯度");
     E("conv-epoch-explain").textContent=isEval?"固定当前参数，评估两张图；这一步不更新权重。":
@@ -20697,6 +20703,12 @@ function setupConvEpochs(wrap){
   position.onchange=()=>{timeline.pause();k=+position.value;paint(at)};
   kernel.onclick=e=>{const b=e.target.closest("[data-epoch-weight]");
     if(b){position.value=b.dataset.epochWeight;position.onchange();}};
+  checkpoints.addEventListener("click",e=>{
+    const button=e.target.closest("[data-conv-checkpoint]");
+    if(!button)return;
+    const slot=trace.findIndex(f=>f.phase==="eval"&&f.epoch===+button.dataset.convCheckpoint);
+    if(slot>=0)timeline.seek(slot);
+  });
   E("conv-epoch-reset").onclick=()=>timeline.seek(0);
   paint(0);
 }
