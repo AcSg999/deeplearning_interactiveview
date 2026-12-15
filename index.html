@@ -21174,7 +21174,7 @@ function setupResStack(el){
         "；普通 "+num(h.upstream)+" × "+signed(h.d)+" = "+num(h.down)+"。"+meaning);
     }else write("rx-detail",note);
     write("rx-summary",done===n?"输入梯度  "+data.map(v=>num(v.inputGrad)).join(" / "):"已回传 "+done+" / "+n+" 块");
-    write("rx-play",playing?"暂停":position>=100?"重播":"播放");
+    write("rx-play",playing?"暂停":focusDone?"继续回传":focused?"继续本块":position>=100?"重播":"播放");
     const pct=position>=100?100:Math.min(99,Math.round(position));
     slider.value=pct;slider.setAttribute("aria-valuetext",`已回传 ${done} / ${n} 块`);
     write("rx-time",pct+"%");
@@ -21194,6 +21194,9 @@ function setupResStack(el){
   }
   play.onclick=()=>{
     if(playing){stop();return;}
+    // A paused block keeps its original destination. Only a separate press
+    // after arrival should leave focus mode and continue along the stack.
+    if(focused&&position<end){run(end,true);return;}
     if(position>=100)position=0;
     run(100,false);
   };
