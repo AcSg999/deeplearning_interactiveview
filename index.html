@@ -10909,7 +10909,7 @@ function setupShuffleLab(host){
     '<p class="pad-subtitle">同一输入、同一权重，两次 groups=2 的 1 × 1 卷积。通道里的两个像素一起移动；重排本身不计算新像素。</p>'+
     '<svg id="cs-map" class="unpool-map" viewBox="0 0 730 237" role="img" aria-label="上一层的两组特征通道换位，再进入下一次分组卷积"></svg>'+
     '<p id="cs-note" class="head-detail" aria-live="polite"></p>'+
-    '<div class="pad-transport"><button id="cs-prev">上一步</button><button class="primary" id="cs-play">连续播放</button><button id="cs-next">下一步</button>'+timelineMarkup('cs')+'</div></section>'+
+    '<div class="pad-transport" data-nn-no-autoplay><button id="cs-prev">上一步</button><button class="primary" id="cs-play">连续播放</button><button id="cs-next">下一步</button>'+timelineMarkup('cs')+'</div></section>'+
     '<details class="stack-code"><summary>PyTorch：reshape → transpose → reshape</summary><pre><code id="cs-code"></code></pre>'+
     '<p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.ChannelShuffle.html">PyTorch ChannelShuffle</a> · <a href="https://arxiv.org/abs/1707.01083">ShuffleNet 原论文</a>。这里仅演示数据通路，不是完整 ShuffleNet 模块。</p></details>';
   let at=0,on=true,delta=4,data=traceShuffle(true,4),ticket=0;
@@ -10919,55 +10919,93 @@ function setupShuffleLab(host){
   const tile=(x,y,i,values,live=false)=>'<g transform="translate('+x+' '+y+')" '+(live?'data-cs-moving="'+i+'"':'')+'>'+
     '<rect x="-45" y="-15" width="90" height="30" rx="3" style="fill:var(--surface);stroke:var(--'+(i<2?'accent':'violet')+');stroke-width:1.2"/>'+
     chartText(-28,4,key(i))+chartText(11,4,values.join("  :  "))+'</g>';
-  function paint(i,animate=false){
-    cancelAnimationFrame(ticket);at=i;
-    const moving=animate&&i===1&&!matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const next=i>=2;
-    const base=traceShuffle(on,0);
-    let svg=chartText(130,29,"第一层输出")+chartText(356,29,"第二层读入")+chartText(607,29,"第二层输出 · 组内相加");
-    for(const y of [91,186]){
-      svg+='<rect x="64" y="'+(y-41)+'" width="131" height="82" rx="5" style="fill:none;stroke:var(--line)"/>'+
-        '<rect x="289" y="'+(y-41)+'" width="134" height="82" rx="5" style="fill:none;stroke:var(--line)"/>'+
-        '<path d="M423 '+(y-14)+'L500 '+y+'H557 M423 '+(y+14)+'L500 '+y+'" fill="none" stroke="var(--line)"/>';
+  const panel=E("cs-player"),play=E("cs-play"),range=E("cs-seek"),prev=E("cs-prev"),next=E("cs-next");
+  const reduced=matchMedia("(prefers-reduced-motion: reduce)");
+  const beats=["第一次分组卷积","重排通道","组内求和","扰动回看"];
+  let pos=0,running=false,t0=0,observer,seen=false,shown=-1,movingTiles=[];
+  range.max=3;range.step=".01";
+  const clamp01=x=>Math.max(0,Math.min(1,x));
+  function paint(p,force=false){
+    pos=Math.max(0,Math.min(3,p));at=Math.floor(pos+1e-7);
+    const board=at>=2?2:pos>.18?1:0, state=board===2&&at===3?3:board;
+    if(force||state!==shown){
+      shown=state;
+      const base=traceShuffle(on,0);
+      let svg=chartText(130,29,"第一层输出")+chartText(356,29,"第二层读入")+chartText(607,29,"第二层输出 · 组内相加");
+      for(const y of [91,186]){
+        svg+='<rect x="64" y="'+(y-41)+'" width="131" height="82" rx="5" style="fill:none;stroke:var(--line)"/>'+
+          '<rect x="289" y="'+(y-41)+'" width="134" height="82" rx="5" style="fill:none;stroke:var(--line)"/>'+
+          '<path d="M423 '+(y-14)+'L500 '+y+'H557 M423 '+(y+14)+'L500 '+y+'" fill="none" stroke="var(--line)"/>';
+      }
+      svg+=data.first.map((a,k)=>tile(130,rows[k],k,a)).join("");
+      for(let k=0;k<4;k++){
+        const j=data.order[k],y=rows[k],a=data.first[j];
+        if(board)svg+='<path d="M177 '+rows[j]+'C226 '+rows[j]+' 259 '+y+' 310 '+y+'" fill="none" style="stroke:var(--'+(j<2?'accent':'violet')+');opacity:.35"/>'+
+          tile(356,y,j,a,true);
+        else svg+=chartText(356,y+5,"待重排","font:12px system-ui;fill:var(--muted)");
+      }
+      svg+=data.output.map((v,k)=>chartText(607,k===0?95:190,board===2?"["+v.join(", ")+"]":"等待输入")).join("");
+      S.innerHTML=svg;
+      movingTiles=[...S.querySelectorAll("[data-cs-moving]")];
+      const change=data.output.map(q=>q[0]).map((v,k)=>v-base.output[k][0]);
+      E("cs-note").textContent=[
+        "第一层的 A₁、A₂ 来自 A 组；B₁、B₂ 来自 B 组。",
+        on?"把 [A₁,A₂ | B₁,B₂] 排成 [A₁,B₁ | A₂,B₂]。特征图内部两个数没变。":"不重排，保持 [A₁,A₂ | B₁,B₂]。",
+        "第二层仍只对组内求和。"+(on?"但每组现在都读到 A、B 各一个通道。":"第二组仍然只读 B。"),
+        "与未扰动对照，两个输出的像素 0 分别变化 "+change[0]+"、"+change[1]+"。形状始终保持；重排没有可训练权重。"
+      ][state];
     }
-    svg+=data.first.map((a,k)=>tile(130,rows[k],k,a)).join("");
-    for(let k=0;k<4;k++){
-      const j=data.order[k],y=rows[k],a=data.first[j];
-      if(i)svg+='<path d="M177 '+rows[j]+'C226 '+rows[j]+' 259 '+y+' 310 '+y+'" fill="none" style="stroke:var(--'+(j<2?'accent':'violet')+');opacity:.35"/>'+
-        tile(moving?130:356,moving?rows[j]:y,j,a,true);
-      else svg+=chartText(356,y+5,"待重排","font:12px system-ui;fill:var(--muted)");
+    for(const [k,node] of movingTiles.entries()){
+      const j=+node.dataset.csMoving,offset=j===2?.20:j===1?.29:.22,end=j===1?1:.92;
+      const u=reduced.matches||pos>=1?1:clamp01((pos-offset)/(end-offset)), f=u*u*(3-2*u);
+      node.setAttribute("transform","translate("+(130+226*f)+" "+(rows[j]+(rows[k]-rows[j])*f)+")");
     }
-    svg+=data.output.map((v,k)=>chartText(607,k===0?95:190,next?"["+v.join(", ")+"]":"等待输入")).join("");
-    S.innerHTML=svg;
-    const change=data.output.map((q,k)=>q[0]-base.output[k][0]);
-    E("cs-note").textContent=[
-      "第一层的 A₁、A₂ 来自 A 组；B₁、B₂ 来自 B 组。",
-      on?"把 [A₁,A₂ | B₁,B₂] 排成 [A₁,B₁ | A₂,B₂]。特征图内部两个数没变。":"不重排，保持 [A₁,A₂ | B₁,B₂]。",
-      "第二层仍只对组内求和。"+(on?"但每组现在都读到 A、B 各一个通道。":"第二组仍然只读 B。"),
-      "与未扰动对照，两个输出的像素 0 分别变化 "+change[0]+"、"+change[1]+"。形状始终保持；重排没有可训练权重。"
-    ][i];
-    if(!moving)return;
-    const nodes=[...S.querySelectorAll("[data-cs-moving]")];let start;
-    function tick(t){
-      if(!nodes[0]?.isConnected)return;
-      start??=t;let v=Math.min(1,(t-start)/660);v=v*v*(3-2*v);
-      nodes.forEach((n,k)=>{const y=rows[data.order[k]];n.setAttribute("transform","translate("+(130+226*v)+" "+(y+(rows[k]-y)*v)+")")});
-      if(t-start<660)ticket=requestAnimationFrame(tick);
-    }
+    range.value=pos;range.nextElementSibling.textContent=(state+1)+" / 4";
+    range.setAttribute("aria-valuetext",beats[state]);prev.disabled=pos<=0;next.disabled=pos>=3;
+    play.textContent=running?"暂停":pos>=3?"重播":pos>0?"继续播放":"连续播放";
+  }
+  function stop(){running=false;cancelAnimationFrame(ticket);if(activeTimeline===stop)activeTimeline=null;paint(pos)}
+  function user(){observer?.disconnect();seen=true}
+  function seek(p,force=false){stop();paint(reduced.matches?Math.round(p):p,force)}
+  function tick(now){
+    if(!panel.isConnected||panel.closest("[hidden]")){stop();return}
+    paint((now-t0)/900);
+    if(pos>=3){stop();return}
     ticket=requestAnimationFrame(tick);
   }
-  const t=connectTimeline({prefix:"cs",playId:"cs-play",prevId:"cs-prev",nextId:"cs-next",position:()=>at,end:()=>3,
-    render:paint,advance:i=>paint(i,true),interval:1000,holdLast:true,label:i=>["第一次分组卷积","重排通道","组内求和","扰动回看"][i],
-    onStart:()=>framePlayback(E("cs-player")),onPause:()=>paint(at)});
+  function run(){
+    if(reduced.matches){seek(pos>=3?0:Math.floor(pos)+1);return}
+    activeTimeline?.();activeTimeline=stop;
+    if(pos>=3)paint(0);
+    running=true;t0=performance.now()-pos*900;paint(pos);ticket=requestAnimationFrame(tick);
+  }
+  play.onclick=()=>{user();if(running)stop();else run()};
+  prev.onclick=()=>{user();seek(Math.ceil(pos-1e-7)-1)};
+  next.onclick=()=>{user();seek(Math.floor(pos+1e-7)+1)};
+  range.onpointerdown=()=>{user();stop()};
+  range.oninput=()=>{user();seek(+range.value)};
+  range.onkeydown=e=>{
+    const p={Home:0,End:3,ArrowLeft:Math.ceil(pos-1e-7)-1,ArrowDown:Math.ceil(pos-1e-7)-1,
+      ArrowRight:Math.floor(pos+1e-7)+1,ArrowUp:Math.floor(pos+1e-7)+1}[e.key];
+    if(p!==undefined){e.preventDefault();user();seek(p)}
+  };
+  if(!reduced.matches){
+    observer=new IntersectionObserver(([entry])=>{
+      if(!panel.isConnected){observer.disconnect();return}
+      if(seen||!entry.isIntersecting||entry.intersectionRatio<.99)return;
+      user();run();
+    },{rootMargin:"-60px 0px -3px",threshold:.99});
+    observer.observe(panel);
+  }
   function choose(){
-    on=E("cs-mode").value==="shuffle";delta=+E("cs-delta").value;data=traceShuffle(on,delta);t.seek(0);
+    on=E("cs-mode").value==="shuffle";delta=+E("cs-delta").value;data=traceShuffle(on,delta);seek(0,true);
     E("cs-code").textContent="import torch\nimport torch.nn.functional as F\n\nx = torch.tensor("+JSON.stringify(data.input)+", dtype=torch.float64).reshape(1,4,1,2)\n"+
       "w = x.new_tensor("+JSON.stringify(data.W)+").reshape(4,2,1,1)\na = F.conv2d(x,w,groups=2)\n"+
       (on?"b = a.reshape(1,2,2,1,2).transpose(1,2).reshape_as(a)\n":"b = a\n")+
       "y = F.conv2d(b,x.new_ones(2,2,1,1),groups=2)\nprint(a.flatten(), b.flatten(), y.flatten())";
   }
-  E("cs-mode").onchange=E("cs-delta").onchange=choose;
-  E("cs-back").onclick=()=>{t.pause();setupGroupLab();restoreGroupIndex();E("group-shuffle").focus()};
+  E("cs-mode").onchange=E("cs-delta").onchange=()=>{user();choose();};
+  E("cs-back").onclick=()=>{user();stop();setupGroupLab();restoreGroupIndex();E("group-shuffle").focus()};
   choose();
 }
 
