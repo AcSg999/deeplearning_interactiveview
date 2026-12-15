@@ -3815,6 +3815,7 @@ function setupDenseGrowth(){
 // Stable slot identities: copied channels keep their lane while only the
 // computed feature enters the new lane. Backward has separate packets.
 function makeDenseMotion(){
+  const origins=[.02,.28,.54],travel=.24;
   const host=E("dense-block-lanes"),xs=[169,268,367,466],ys=[45,103,161],names=["x₀·1","x₀·2","x₁","x₂"];
   const group=(a,b,id,tag,k,ww=84)=>'<g '+tag+'="'+id+'" data-df-kind="'+k+'" transform="translate('+a+' '+b+')"><rect x="'+(-ww/2)+'" y="-18" width="'+ww+'" height="36" rx="3"/><text class="df-meta" y="-3" text-anchor="middle"></text><text class="df-value" y="11" text-anchor="middle">·</text></g>';
   host.innerHTML='<svg id="dense-main-motion" viewBox="0 0 650 289" role="img" aria-label="原通道沿相同列向下一行复制，新特征加在最右侧。反向按槽位拆分梯度并在输入处汇合。">'+
@@ -3852,13 +3853,19 @@ function makeDenseMotion(){
     }
     box(ports[0],"卷积→ReLU",fmt(s.h1),beat===1&&t>=.33);
     box(ports[1],"卷积→ReLU",fmt(s.h2),beat===2&&t>=.33);
-    const headline=beat<3?"卷积可混合通道；拼接只保序。":beat===3?"读出把四个位置映成一个预测":beat===4?"Concat 反传：梯度按原槽位拆回":beat===5?"输入 x₀ 获得三路贡献，逐元素相加":"只有点击时才应用一次 SGD";
+    const received=beat===5?origins.filter(from=>t>=from+travel).length:0;
+    const parts=beat===5?[s.dBlock.slice(0,2),s.from2.slice(0,2),s.dx1]:null;
+    // Each gradient packet contributes only when it reaches x0. The
+    // same three vectors also produce the final reverse-mode result.
+    const partial=parts?.slice(0,received).reduce((sum,part)=>sum.map((v,i)=>v+part[i]),[0,0]);
+    if(beat===5)host.dataset.arrivals=received;else delete host.dataset.arrivals;
+    const headline=beat<3?"卷积可混合通道；拼接只保序。":beat===3?"读出把四个位置映成一个预测":beat===4?"Concat 反传：梯度按原槽位拆回":beat===5?"在 x₀ 逐项累加：已到 "+received+" / 3 路":"只有点击时才应用一次 SGD";
     set(E("df-reverse-title"),headline);
-    const q=beat===4?s.dBlock.map(x=>fmt(x)):beat===5?[vec(s.dBlock.slice(0,2)),vec(s.from2.slice(0,2)),vec(s.dx1),vec(s.dx)]:beat===3?["","","",fmt(s.pred)]:[];
-    const labs=beat===5?["直达","经第二层","经第一层","合计"]:beat===3?["","","","预测 ŷ"]:names.map(x=>"g · "+x);
+    const q=beat===4?s.dBlock.map(x=>fmt(x)):beat===5?[...parts.map(vec),vec(partial)]:beat===3?["","","",fmt(s.pred)]:[];
+    const labs=beat===5?["直达","经第二层","经第一层",received===3?"合计":"当前和"]:beat===3?["","","","预测 ŷ"]:names.map(x=>"g · "+x);
     for(let i=0;i<4;i++){
       ports[2+i].style.visibility=beat===4||beat===5||(beat===3&&i===3)?"visible":"hidden";
-      box(ports[i+2],labs[i],q[i],q[i]!==undefined&&q[i]!==""&&(beat===5&&i<3||t>=.80));
+      box(ports[i+2],labs[i],q[i],q[i]!==undefined&&q[i]!==""&&(beat===5||t>=.80));
     }
     if(beat===1||beat===2){
       for(let j=0;j<beat+1;j++)if(t<.72)fly(j,fmt(s.block[j]),[xs[j],ys[beat-1]+9],[xs[j],ys[beat]+9],between(t,.07,.72),Math.max(0,j-1));
@@ -3869,8 +3876,8 @@ function makeDenseMotion(){
       for(let i=0;i<4;i++){const from=.03+i*.15,to=from+.28;if(t>=from&&t<to)fly(i,fmt(s.block[i]),[xs[i],170],[465,244],between(t,from,to),Math.max(0,i-1));}
     }else if(beat===4&&t<.80){
       for(let i=0;i<4;i++)fly(i,fmt(s.dBlock[i]),[xs[i],170],[xs[i],247],between(t,.07,.80),Math.max(0,i-1));
-    }else if(beat===5&&t<.80){
-      for(let i=0;i<3;i++){const from=.01+i*.26,to=from+.24;if(t>=from&&t<to)fly(i,q[i],[xs[i],274],[xs[3],266],between(t,from,to),i);}
+    }else if(beat===5&&received<3){
+      for(let i=0;i<3;i++){const from=origins[i],to=from+travel;if(t>=from&&t<to)fly(i,q[i],[xs[i],274],[xs[3],266],between(t,from,to),i);}
     }
   };
 }
@@ -3942,7 +3949,7 @@ function setupDenseLab(){
       ["第二层同时读取旧与新","它能给所有 3 个通道不同的权重。算完后只增加自己的那个通道。","x₂ = ReLU("+fmt(s.z2)+") = "+fmt(s.h2)+"；[x₀, x₁, x₂] = "+vec(s.block)],
       ["读出使用全部四组数值","用一个线性读出预测目标。它不会改变拼接中各个数的来源。","ŷ = "+fmt(s.pred)+"；目标 = "+fmt(denseY)+"；L = "+s.loss.toFixed(5)],
       ["Concat 反向只按位置拆开","输出轴的前两个梯度给 x₀，第三个给 x₁，第四个给 x₂。x₁ 还收到第 2 层返回的那一份。","∂L/∂块输出 = "+vec(s.dBlock)+"\n∂L/∂x₁ = "+fmt(s.dBlock[2])+"（读出直达）+ "+fmt(s.from2[2])+"（经第 2 层）= "+fmt(s.dh1)],
-      ["x₀ 的梯度来自三处","直接拿前两格，再加第 2 层对 x₀ 的直接贡献，以及先回到 x₁ 再经第 1 层返回的贡献。","∂L/∂x₀ = "+vec(s.dBlock.slice(0,2))+"（直达）\n  + "+vec(s.from2.slice(0,2))+"（经第 2 层）\n  + "+vec(s.dx1)+"（经第 1 层）\n  = "+vec(s.dx)],
+      ["x₀ 的梯度来自三处","每到一份就加进当前和；右侧列出三路都到齐后的结果。关掉第 2 层的门，那一路到达的是零向量。","∂L/∂x₀ = "+vec(s.dBlock.slice(0,2))+"（直达）\n  + "+vec(s.from2.slice(0,2))+"（经第 2 层）\n  + "+vec(s.dx1)+"（经第 1 层）\n  = "+vec(s.dx)],
       ["预览一次 SGD","只更新权重和偏置。回放或拖进度不会改参数；点下面的按钮才应用。","同一样本损失 "+s.loss.toFixed(5)+" → "+after.loss.toFixed(5)]
     ][step];
     const target=E("dense-current");
