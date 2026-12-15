@@ -11780,7 +11780,10 @@ function setupAdaptivePool(){
       "y = nn.AdaptiveAvgPool2d((2, 3))(x[None, None])\ng = x.new_tensor("+JSON.stringify(data.g)+")[None, None]\ny.backward(g)\nprint(y[0, 0])\nprint(x.grad)";
   }
   const t=connectTimeline({prefix:"ap",playId:"ap-play",prevId:"ap-prev",nextId:"ap-next",
-    position:()=>at,end:last,render:paint,advance:i=>paint(i,true),interval:1030,label,onPause:stopFlight,onStart:()=>framePlayback(detail)});
+    position:()=>at,end:last,render:paint,advance:i=>paint(i,true),interval:1030,label,resumable:true,
+    onPause:()=>{for(const c of overlay.children)for(const a of c.getAnimations())a.pause()},
+    onResume:()=>{for(const c of overlay.children)for(const a of c.getAnimations())a.play()},
+    onStart:()=>framePlayback(detail)});
   E("ap-shape").onchange=()=>{shape=+E("ap-shape").value;data=traceAdaptivePool(shape);t.seek(0);example()};
   E("ap-focus").onchange=()=>{focus=+E("ap-focus").value;t.seek(at)};
   detail.querySelector("summary").onclick=()=>{if(!detail.open){activeTimeline?.();requestAnimationFrame(()=>{if(detail.open)framePlayback(detail)})}};
