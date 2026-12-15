@@ -2941,7 +2941,8 @@ body .top .wrap {max-width:1130px;width:calc(100% - 48px);gap:22px}
 #att-bound-fig figcaption{font-size:.83rem;color:var(--muted);margin:4px 0}
 .att-pool-compare table{width:100%;border-collapse:collapse;font-size:.84rem;font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
 .att-pool-compare th,.att-pool-compare td{padding:8px;border-bottom:1px solid var(--line)}
-.att-pool-compare th:first-child{text-align:left}.att-pool-compare thead{background:var(--surface);color:var(--muted)}
+.att-pool-compare th:first-child{text-align:left}
+#att-cross-comparison tbody td:not(.cross-change){color:var(--muted);font-weight:400}#att-cross-comparison .cross-change{background:var(--wash);color:var(--teal);font-weight:740}.att-pool-compare thead{background:var(--surface);color:var(--muted)}
 .att-pool-compare tbody td:last-child{font-weight:750;color:var(--teal)}.att-pool-compare [data-closest]{font-weight:750;color:var(--teal)}
 .att-pool-compare tr:last-child>*{border-bottom:0}
 .att-scene,.att-score{border:1px solid var(--line);border-radius:11px;background:var(--paper);padding:8px 12px;margin-top:10px}
@@ -31255,27 +31256,45 @@ function setupAttCross(root){
  '<button id="att-cross-base">原始记忆</button><button id="att-cross-key">只改 K₁</button><button id="att-cross-value">只改 V₁</button></div>'+
  '<svg id="att-cross-diagram" viewBox="0 0 760 262" role="img" aria-label="固定两条解码器查询。三条编码器记忆的加权值沿三条线路送到第一条查询的输出，第二条查询独立计算。"></svg>'+
  '<div id="att-cross-status" aria-live="polite"></div><div class="sim-controls att-tools"><button id="att-cross-play" class="primary">播放</button><button id="att-cross-next">下一步</button>'+timelineMarkup("att-cross")+'</div></div>')+
- attFrame(3,"权重没变，输出也可以变",
- '<p>只改 <b>V₁</b> 时，QKᵀ 没变，两行权重都不变；但它们读到的新内容不同。只改本例 <b>K₁ 的第一维</b> 时，Q₁ 对它的打分改变，但 Q₂ = [0, 1] 看不到该变化。动画只追踪第一行的三个加权项，第二行显示独立复算的结果。</p>'+
- '<p>这里直接操纵投影后的 K/V 来隔离变量；改编码器某个词的表征通常会同时改 K 和 V。注意不要把「键改变时第二行碰巧不变」当通则。<a href="https://arxiv.org/abs/1706.03762">原论文 §3.2.3</a>说明了编码器—解码器的三路来源；<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.MultiheadAttention.html">PyTorch 对应接口</a>接受不同的目标、源长度。</p>'+
+ attFrame(3,"只改一个键，为什么三项权重都变了？",
+ '<p>只改 K₁ 的第一维，Q₁ 那行只有一个打分改变。softmax 却用同一个总和归一化三个指数，所以连没改打分的两项，权重也会变。Q₂ 和这个改动正交，仍会读取第一条记忆，只是读多少没变。</p>'+
+ '<div id="att-cross-comparison" class="att-pool-compare"></div>'+
+ '<p id="att-cross-finding"></p>'+
+ '<p>只改 V₁ 时，没有打分和权重改变，两条查询的输出却都变了。这里在投影之后分开改 K 或 V；真实编码器的词表征改变时，两者可能一起变化。<a href="https://arxiv.org/abs/1706.03762">原论文 §3.2.3</a>说明了三路输入的来源。</p>'+
  '<details class="stack-code"><summary>用 PyTorch 复算 2 × 3 的注意力权重</summary><pre><code id="att-cross-code"></code></pre></details><p class="att-next">'+attLink("block","回看 Transformer 编码器块")+"　"+attLink("decoder","下一节：解码器两条读路")+'</p>');
  const svg=E("att-cross-diagram"),status=E("att-cross-status"),seek=E("att-cross-seek"),play=E("att-cross-play");
- const clip=(v,a=0,b=1)=>Math.max(a,Math.min(b,v)),steps=[0,26,45,70,89,100];
+ const clip=(v,a=0,b=1)=>Math.max(a,Math.min(b,v)),steps=[0,26,45,70,83,89,95,100];
  const box=(x,y,w,h,c)=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="5" class="'+c+'"/>';
  const txt=(x,y,v,c="")=>'<text x="'+x+'" y="'+y+'" class="'+c+'">'+v+'</text>';
  const vec=v=>"["+v.map(n=>attNum(n)).join(", ")+"]";
- const variants=["base","key","value"];
+ const variants=["base","key","value"],arrive=j=>83+6*j;
+ function compareRows(){
+  const fmt=(v,k)=>k==="weights"?attNum(100*v,1)+"%":attNum(v);
+  const old=(a,b,k)=>Math.abs(a-b)<1e-10?fmt(a,k):fmt(a,k)+" → "+fmt(b,k);
+  const rows=["scores","weights"].map(k=>base[k].map((x,i)=>
+    '<tr><th scope="row">Q'+(i+1)+(k==="scores"?" · 打分":" · 权重")+'</th>'+
+    x.map((a,j)=>{const b=r[k][i][j],changed=Math.abs(a-b)>1e-10;
+      return '<td data-cross-value="'+k+','+i+','+j+'" data-changed="'+changed+'"'+(changed?' class="cross-change"':'')+'>'+old(a,b,k)+'</td>';
+    }).join("")+'</tr>').join("")).join("");
+  E("att-cross-comparison").innerHTML='<table aria-label="原始与当前交叉注意力的打分和权重对照"><thead><tr><th scope="col">原始 → 当前</th><th scope="col">K₁</th><th scope="col">K₂</th><th scope="col">K₃</th></tr></thead><tbody>'+rows+'</tbody></table>';
+  const pct=(i,j)=>fmt(r.weights[i][j],"weights");
+  E("att-cross-finding").textContent=mode===1?"Q₁ 只有 K₁ 的打分变了，三个权重却一起变；Q₂ 的打分不变，仍以 "+pct(1,0)+" 读取 V₁。":
+    mode===2?"两行权重全部不变；Q₁ 输出 "+vec(base.output[0])+" → "+vec(r.output[0])+"，Q₂ 输出 "+vec(base.output[1])+" → "+vec(r.output[1])+"。":
+    "当前是原算例。上方点「只改 K₁」或「只改 V₁」，这里会显示差异。";
+ }
  svg.innerHTML='<g id="att-cross-ink"></g><g id="att-cross-packets"></g>';
  const ink=E("att-cross-ink"),packets=E("att-cross-packets");
- let mode=0,r=base,t=0,playing=false,frame=0,start=0,from=0,lastInk="";
+ let mode=0,r=base,t=0,playing=false,frame=0,start=0,from=0,lastInk="",stopAuto=null;
+ function manual(){stopAuto?.();stopAuto=null;}
  function paint(){
   const show=t>=26, end=t>=100, pct=(j,i=0)=>attNum(100*r.weights[i][j],1)+"%";
-  const landed=r.contributions[0].filter((_,j)=>t>=83+6*j), readout=landed.reduce(([a,b],[x,y])=>[a+x,b+y],[0,0]);
+  const landed=r.contributions[0].filter((_,j)=>t>=arrive(j)), readout=landed.reduce(([a,b],[x,y])=>[a+x,b+y],[0,0]);
+  svg.dataset.arrivals=landed.length;svg.dataset.partial=JSON.stringify(readout);
   let g=txt(111,20,"编码器 · 三条记忆","att-heads-b")+txt(382,20,"从 Q₁ 对 K 打分，再加权 V","att-query-label")+
     txt(648,20,"解码器 · 两条查询","att-heads-a");
   for(let j=0;j<3;j++){
    const y=65+j*62;
-   const d="M217 "+y+" C 313 "+y+" 440 "+(63+j*28)+" 554 "+(63+j*28);
+   const joint=[61,89,117][j],d="M217 "+y+" C 313 "+y+" 440 "+joint+" 555 "+joint;
    g+='<path id="att-cross-path-'+j+'" class="att-wire" d="'+d+'"/>'+
     box(13,y-24,204,48,"att-average")+txt(115,y-4,"K"+(j+1)+" "+vec(r.K[j]),mode===1&&j===0?"att-heads-a":"att-heads-b")+
     txt(115,y+14,"V"+(j+1)+" "+vec(r.V[j]),mode===2&&j===0?"att-heads-a":"att-caption");
@@ -31291,15 +31310,15 @@ function setupAttCross(root){
      txt(544,243,"权重₂  "+(show?r.weights[1].map((_,j)=>pct(j,1)).join("  /  "):"待打分"),"att-caption");
   if(g!==lastInk){ink.innerHTML=g;lastInk=g;}
   for(const [j,node] of [...packets.children].entries()){
-   const shift=5*j, u=clip((t-45-shift)/(38+j)),p=E("att-cross-path-"+j);
-   const show=t>=45+shift&&u<1;
+   const launch=45+5*j,u=clip((t-launch)/(arrive(j)-launch)),p=E("att-cross-path-"+j);
+   const show=!reducedMotion.matches&&t>=launch&&t<arrive(j);
    node.setAttribute("visibility",show?"visible":"hidden");
    if(show){
-    const s=p.getPointAtLength(p.getTotalLength()*(.14+.71*u*u*(3-2*u)));
+    const s=p.getPointAtLength(p.getTotalLength()*u*u*(3-2*u));
     node.setAttribute("transform","translate("+s.x+" "+s.y+")");
    }
   }
-  const message=end?(mode===2?"两行权重与原始完全相同，两个输出都变了。":mode===1?"Q₁ 对 K₁ 的权重变了；Q₂ 的所有权重和输出不变。":"这是基线。现在只动 K₁ 或 V₁，比较两种变化。"):
+  const message=end?(mode===2?"两行权重与原始完全相同，两个输出都变了。":mode===1?"Q₁ 的一个打分变了，softmax 重分三项权重；Q₂ 这一行不变。":"这是基线。现在只动 K₁ 或 V₁，比较两种变化。"):
    landed.length?"已有 "+landed.length+" / 3 项到达。按分量相加得到 Q₁ 的输出。":
    t>=45?"追踪 Q₁ 的三项 pⱼ × Vⱼ：真正进入输出的是加权后的向量。":show?"三条记忆在 Q₁ 的这一行竞争；Q₂ 另做一行 softmax。":"Q 固定来自解码器；K、V 来自另一条序列。";
   if(status.textContent!==message)status.textContent=message;
@@ -31310,20 +31329,20 @@ function setupAttCross(root){
  function set(v){pause();t=clip(v,0,100);paint();}
  function tick(now){if(!playing||!svg.isConnected||svg.closest("[hidden]")){pause();return;}if(!start)start=now;t=clip(from+(now-start)/41,0,100);paint();if(t>=100)pause();else frame=requestAnimationFrame(tick);}
  function step(){set(steps.find(k=>k>t+.1)??0);}
- seek.max=100;seek.oninput=()=>set(+seek.value);
- E("att-cross-next").onclick=step;
- play.onclick=()=>{if(playing){pause();return;}activeTimeline?.();if(reducedMotion.matches){step();return;}if(t>=100)t=0;from=t;start=0;playing=true;activeTimeline=pause;play.textContent="暂停";frame=requestAnimationFrame(tick);};
+ seek.max=100;seek.onpointerdown=()=>{manual();pause();};seek.oninput=()=>{manual();set(+seek.value);};
+ E("att-cross-next").onclick=()=>{manual();step();};
+ play.onclick=()=>{if(!globalThis.NNlabAutoStarting)manual();if(playing){pause();return;}activeTimeline?.();if(reducedMotion.matches){step();return;}if(t>=100)t=0;from=t;start=0;playing=true;activeTimeline=pause;play.textContent="暂停";frame=requestAnimationFrame(tick);};
  function choose(n){
-  mode=n;r=nnCrossMemory(n);
+  mode=n;r=nnCrossMemory(n);compareRows();
   packets.innerHTML=r.contributions[0].map((term,j)=>'<g data-memory="'+j+'" data-term="'+term.join(",")+'">'+
     box(-49,-15,98,30,"att-result")+txt(0,-2,"V"+(j+1)+" × "+attNum(100*r.weights[0][j],1)+"%","att-heads-b")+txt(0,10,vec(term),"att-caption")+'</g>').join("");
   variants.forEach((name,i)=>E("att-cross-"+name).setAttribute("aria-pressed",String(n===i)));
   E("att-cross-code").textContent='import torch\nfrom torch import nn\nt = lambda x: torch.tensor(x, dtype=torch.float64)\nQ, K, V = [t(a)[None] for a in '+JSON.stringify([r.Q,r.K,r.V])+']\nlayer = nn.MultiheadAttention(2, 1, bias=False, batch_first=True, dtype=torch.float64)\nwith torch.no_grad():\n    I = torch.eye(2, dtype=torch.float64)\n    layer.in_proj_weight.copy_(I.repeat(3, 1))\n    layer.out_proj.weight.copy_(I)\n    output, weights = layer(Q, K, V)\nprint(weights[0].tolist())\nprint(output[0].tolist())';
  }
- variants.forEach((name,i)=>E("att-cross-"+name).onclick=()=>{choose(i);set(reducedMotion.matches?100:0);if(!reducedMotion.matches)play.click();});
+ variants.forEach((name,i)=>E("att-cross-"+name).onclick=()=>{manual();choose(i);set(reducedMotion.matches?100:0);if(!reducedMotion.matches)play.click();});
  choose(0);set(reducedMotion.matches?100:0);
  if(reducedMotion.matches)nnAutoRegistered.add(play);
- else nnVerticalAuto(E("att-cross-stage"),"att-cross-play","#att-cross-diagram");
+ else stopAuto=nnVerticalAuto(E("att-cross-stage"),"att-cross-play","#att-cross-diagram");
 }
 
 function nnDecoderStages(T,M){
