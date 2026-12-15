@@ -2369,6 +2369,14 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
   .nn-guide-check p{padding-inline-start:1em;margin:.24rem 0 0}
   .nn-guide-step{margin:.85rem 0 .32rem}
   .nn-guide-step-number{color:var(--accent);font-size:.81em;letter-spacing:.015em}
+
+/* One comparison plate; colour follows the two channel sources. */
+.ds-motion{margin:.48rem 0;color:var(--ink)}.ds-motion svg{display:block;width:min(100%,606px);max-height:132px;margin:auto;font:600 15px var(--mono);overflow:visible}
+.ds-note{fill:var(--muted);font-size:11px}.ds-card{color:var(--forward)}.ds-b{color:var(--backward)}
+.ds-card rect{fill:var(--panel,var(--paper));stroke:currentColor;stroke-width:1.25}.ds-card [data-ds-input]{fill:currentColor}
+.ds-rail{stroke:var(--line);fill:none;stroke-dasharray:4 4;stroke-width:1.3}
+#ds-unit circle{fill:var(--paper);stroke:var(--ink);stroke-width:1.2}#ds-unit text{fill:var(--ink);font-size:12px}
+.ds-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:.42rem;margin-bottom:.38rem}.ds-toolbar label{color:var(--muted);font-size:.76rem}.ds-toolbar input{flex:1;min-width:90px;accent-color:var(--forward)}.ds-toolbar select{max-width:100%}
 </style>
 <style id="nn-cnn-flight">
 /* Local marks only: where the samples come from, what travels, and where they land. */
@@ -3340,34 +3348,90 @@ function denseChannelRead(a,b,weights){
   return {concat,sum,y:dot(weights,concat)};
 }
 function denseDemo(){
-  const pairs=[[[2,5],[7,1]],[[4,5],[5,1]]];
   const filters=[[1,1,0,0],[0,0,1,1],[1,1,-1,1]];
   const wrap=E("dense-demo");if(!wrap)return;
-  let mode=0;
+  const sample=n=>[[2+n,5],[7-n,1]];
+  const reduced=matchMedia("(prefers-reduced-motion: reduce)");
+  let mode=0,pos=0,frame=0,running=false,start=0,seen=false,observer;
   wrap.innerHTML='<h3>相加结果相同，下一层还能分辨输入吗？</h3>'+
-    '<p>只看一个空间位置。把第 1 个通道的 2 从 B 移给 A：两组都变了，但 A+B 保持不变。</p>'+
-    '<p class="att-tools controls"><label for="dense-source-pair">输入对照 <select id="dense-source-pair">'+
-    '<option value="0">原始输入</option><option value="1">A₁ +2、B₁ −2</option></select></label></p>'+
-    '<div class="flow" aria-label="当前两组输入"></div>'+
+    '<p>只看一个空间位置。每到一枚，A₁ 加 1、B₁ 减 1。看哪条分支还能认出这份变化。</p>'+
+    '<div class="ds-viewport"><figure class="ds-motion">'+
+    '<svg viewBox="0 0 606 115" role="img" aria-label="两枚单位沿从 B₁ 到 A₁ 的路径移动，落位时两个通道同时改变。">'+
+    '<text class="ds-note" x="46" y="15">A / 原有通道</text><text class="ds-note" x="458" y="15">B / 新特征</text>'+
+    '<path class="ds-rail" d="M478 67 C435 92 121 92 78 67"/>'+
+    [78,128,478,528].map((x,i)=>'<g class="ds-card '+(i<2?'ds-a':'ds-b')+'" transform="translate('+x+' 45)"><rect x="-21" y="-20" width="42" height="44" rx="4"/><text class="ds-note" y="-5" text-anchor="middle">'+["A₁","A₂","B₁","B₂"][i]+'</text><text data-ds-input="'+i+'" y="15" text-anchor="middle"></text></g>').join("")+
+    '<g id="ds-unit" aria-hidden="true"><circle r="12"/><text text-anchor="middle" y="4">1</text></g>'+
+    '<text class="ds-note" x="303" y="111" text-anchor="middle" id="ds-landed"></text></svg></figure>'+
+    '<div class="ds-toolbar controls" data-nn-no-autoplay><button type="button" class="primary" id="ds-play">播放</button><label for="ds-seek">进度</label><input id="ds-seek" type="range" min="0" max="2" step=".01" value="0"><label for="dense-source-pair">对照</label><select id="dense-source-pair">'+
+    '<option value="0">原始输入</option><option value="1">移动 2 个单位</option><option value="2">移动 1 个单位</option></select></div>'+
     '<div class="dense-choices" role="group" aria-label="下一层读取哪些通道"><button type="button" data-read="0">只取 A</button><button type="button" data-read="1">只取 B</button><button type="button" data-read="2">混合 A 与 B</button></div>'+
-    '<div class="dense-result" aria-live="polite" aria-atomic="true"></div>'+
+    '<div class="dense-result" aria-live="polite" aria-atomic="true"></div></div>'+
     '<p class="stack-note">这里只比较一处合并，不是比较整网精度。<a href="https://arxiv.org/abs/1608.06993">DenseNet 原论文 §3</a></p>';
-  const picker=E("dense-source-pair"),buttons=[...wrap.querySelectorAll("[data-read]")];
-  const lane=(name,values)=>'<div class="dense-lane '+name+'"><strong>'+name+'</strong> '+values.map(v=>'<b>'+v+'</b>').join(" ")+'</div>';
+  const picker=E("dense-source-pair"),buttons=[...wrap.querySelectorAll("[data-read]")],input=E("ds-seek"),play=E("ds-play");
+  const fields=[...wrap.querySelectorAll("[data-ds-input]")],unit=E("ds-unit"),landed=E("ds-landed"),track=wrap.querySelector(".ds-rail"),length=track.getTotalLength();
+  let previous=-1,lastMode=-1;
   function read(){
-    const which=Number(picker.value),[a,b]=pairs[which],weights=filters[mode];
-    const [{sum,y:before},{y:after}]=pairs.map(([a,b])=>denseChannelRead(a,b,weights));
-    const {concat,y}=denseChannelRead(a,b,weights);
-    wrap.querySelector(".flow").innerHTML=lane("A",a)+lane("B",b);
-    const shown=concat.map((n,i)=>'<span class="'+(i<2?"origin-a":"origin-b")+(weights[i]?"":" muted-channel")+'">'+n+'</span>').join("");
-    wrap.querySelector(".dense-result").innerHTML=
-      '<div><strong>Concat</strong> <code class="channel-view" aria-label="A：'+a.join("、")+'；B：'+b.join("、")+'">'+shown+'</code></div>'+
-      '<p>固定 1×1 卷积权重 <code>['+weights.join(", ").replaceAll("-","−")+']</code>，当前输出 <b id="dense-read-now">'+y+'</b>。原始输入 → 移动后：<b id="dense-read-compare">'+before+' → '+after+'</b>。</p>'+
-      '<p class="dense-add"><strong>对照 · Add</strong> <code>A+B = ['+sum.join(", ")+']</code>（两次相同）。只拿到这个和，下一层无法区分这两组输入。</p>';
-    buttons.forEach(b=>b.setAttribute("aria-pressed",String(Number(b.dataset.read)===mode)));
+    const n=Math.min(2,Math.floor(pos+1e-8)), t=pos-n;
+    unit.style.visibility=t>0&&n<2&&!reduced.matches?"visible":"hidden";
+    if(t>0&&n<2&&!reduced.matches){
+      const point=track.getPointAtLength(length*t);
+      unit.setAttribute("transform","translate("+point.x+" "+point.y+")");
+    }
+    input.value=pos;input.setAttribute("aria-valuetext","已到 "+n+" / 2");
+    if(n!==previous||mode!==lastMode){
+      const [a,b]=sample(n),weights=filters[mode];
+      const {y:before}=denseChannelRead(...sample(0),weights);
+      const {y:after}=denseChannelRead(...sample(2),weights);
+      const {concat,sum,y}=denseChannelRead(a,b,weights);
+      fields.forEach((field,i)=>field.textContent=concat[i]);
+      landed.textContent="从 B₁ 到 A₁：已到 "+n+" / 2";
+      picker.value=[0,2,1][n];
+      const shown=concat.map((v,i)=>'<span class="'+(i<2?"origin-a":"origin-b")+(weights[i]?"":" muted-channel")+'">'+v+'</span>').join("");
+      wrap.querySelector(".dense-result").innerHTML=
+        '<div><strong>Concat</strong> <code class="channel-view" aria-label="A：'+a.join("、")+'；B：'+b.join("、")+'">'+shown+'</code></div>'+
+        '<p>固定 1×1 权重 <code>['+weights.join(", ").replaceAll("-","−")+']</code>　当前输出 <b id="dense-read-now">'+y+'</b>　起点 → 终点 <b id="dense-read-compare">'+before+' → '+after+'</b></p>'+
+        '<p class="dense-add"><strong>对照 · Add</strong> <code>A+B = ['+sum.join(", ")+']</code>（始终相同）。只看到这个和，下一层就认不出变化。</p>';
+      buttons.forEach(b=>b.setAttribute("aria-pressed",String(Number(b.dataset.read)===mode)));
+      previous=n;lastMode=mode;
+    }
   }
-  buttons.forEach(b=>b.onclick=()=>{mode=Number(b.dataset.read);read()});
-  picker.addEventListener("change",read);read();
+  function pause(){
+    running=false;cancelAnimationFrame(frame);
+    if(activeTimeline===pause)activeTimeline=null;
+    play.textContent=pos>=2?"重播":pos>0?"继续":"播放";
+  }
+  function interacted(){seen=true;observer?.disconnect()}
+  function seek(v){interacted();pos=reduced.matches?Math.round(v):v;pause();read()}
+  function tick(now){
+    if(!wrap.isConnected||!wrap.getClientRects().length){pause();return}
+    pos=Math.min(2,(now-start)/1220);read();
+    if(pos>=2){pause();return}
+    frame=requestAnimationFrame(tick);
+  }
+  function run(){
+    if(reduced.matches){seek(pos>=2?0:2);return}
+    activeTimeline?.();activeTimeline=pause;
+    if(pos>=2){pos=0;read()}
+    running=true;start=performance.now()-pos*1220;play.textContent="暂停";frame=requestAnimationFrame(tick);
+  }
+  play.onclick=()=>{interacted();if(running)pause();else run()};
+  input.onpointerdown=()=>{interacted();pause()};
+  input.oninput=()=>seek(+input.value);
+  input.onkeydown=e=>{
+    const target={Home:0,End:2,ArrowLeft:Math.ceil(pos-1e-8)-1,ArrowDown:Math.ceil(pos-1e-8)-1,
+      ArrowRight:Math.floor(pos+1e-8)+1,ArrowUp:Math.floor(pos+1e-8)+1}[e.key];
+    if(target!==undefined){e.preventDefault();seek(Math.max(0,Math.min(2,target)))}
+  };
+  buttons.forEach(b=>b.onclick=()=>{interacted();pause();mode=Number(b.dataset.read);read()});
+  picker.addEventListener("change",()=>seek([0,2,1][Number(picker.value)]));
+  if(!reduced.matches){
+    observer=new IntersectionObserver(([entry])=>{
+      if(seen||!entry.isIntersecting||entry.intersectionRatio<.99||!wrap.isConnected)return;
+      interacted();run();
+    },{rootMargin:"-60px 0px -3px",threshold:.99});
+    observer.observe(wrap.querySelector(".ds-viewport"));
+  }
+  read();
 }
 // A single spatial position: each new feature is produced by a 1×1 cross-correlation.
 const denseX=[.8,-.3],denseY=.4,denseRate=.12;
