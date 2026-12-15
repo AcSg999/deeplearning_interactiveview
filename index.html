@@ -31135,7 +31135,14 @@ function setupAttCausal(root){
   '<p>无论上面是否开启遮罩，本表都固定 Q₂ 的因果规则：读 V₁、V₂，不读 V₃。T / F 表示布尔值 True / False。掩码的布尔含义由 API 决定，不是由矩阵形状决定。可用上面的按钮改 V₃，观察哪一行本来不该变却变了。</p>'+
   '<div class="att-pool-compare"><table aria-label="两种 PyTorch API 的布尔遮罩对照"><thead><tr><th scope="col">接口</th><th scope="col">传入的布尔值</th><th scope="col">读取的值</th><th scope="col">Q₂ 输出</th></tr></thead><tbody id="att-mask-api-body"></tbody></table></div>'+
   '<p class="sim-note">这里只比较布尔型 attn_mask。浮点遮罩是加到分数上的偏置，不取反。下表由页面算例生成，不在浏览器中运行 PyTorch。<br><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.MultiheadAttention.html">MultiheadAttention 文档</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.functional.scaled_dot_product_attention.html">SDPA 文档</a></p>'+
-  '<pre><code id="att-mask-code"></code></pre></details><p class="att-next">'+attLink("self","回看自注意力")+"　"+attLink("heads","下一节：多头注意力")+'</p>');
+  '<pre><code id="att-mask-code"></code></pre></details>'+
+  '<details class="stack-code" id="att-key-padding"><summary>实战核对：屏蔽了 padding 键，为什么 padding 位置还有输出？</summary>'+
+  '<p><code>key_padding_mask</code> 屏蔽的是列，不是行。以 V = [10, 20, 90] 为例，把第 3 列遮住后，3 条查询都只能读取 10 和 20，<b>包括第 3 条查询</b>。</p>'+
+  '<div class="att-tools controls"><label for="att-key-padding-mode">第 3 个位置 <select id="att-key-padding-mode"><option value="pad" selected>是 padding</option><option value="all">是有效词</option></select></label></div>'+
+  '<div class="att-pool-compare"><table aria-label="Key 遮罩与 Query 输出对照"><thead><tr><th scope="col">查询行</th><th scope="col">对 K₁ / K₂ / K₃ 的权重</th><th scope="col">MHA 输出</th><th scope="col">逐词损失</th></tr></thead><tbody id="att-key-padding-rows"></tbody></table></div>'+
+  '<p id="att-key-padding-note" role="status"></p>'+
+  '<p class="sim-note">Q、K 的投影设为 0，V 直接读取输入。本表展示算例，网页不执行 PyTorch。<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.MultiheadAttention.html">PyTorch：key_padding_mask</a></p>'+
+  '<details><summary>复算：检查第 3 行和第 3 列</summary><pre><code id="att-key-padding-code"></code></pre></details></details><p class="att-next">'+attLink("self","回看自注意力")+"　"+attLink("heads","下一节：多头注意力")+'</p>');
  const emptyChoice=E("att-mask-empty");
  const emptyDraw=()=>{
   const keep=emptyChoice.value==="keep";
@@ -31150,6 +31157,33 @@ function setupAttCausal(root){
     "第 2 列得到全部权重，读到 V₂ = 20。":"这一行没有可归一化的分布。手写 softmax 得到 NaN；本例 SDPA 约定返回零输出，并不代表它读了一个值为零的来源。";
  };
  emptyChoice.onchange=emptyDraw;emptyDraw();
+ const padMode=E("att-key-padding-mode");
+ const drawKeyPadding=()=>{
+  const padded=padMode.value==="pad",values=[10,20,90],visible=padded?2:3;
+  const weights=values.map((_,i)=>i<visible?1/visible:0);
+  const y=values.reduce((acc,x,i)=>acc+x*weights[i],0);
+  E("att-key-padding-rows").innerHTML=values.map((_,i)=>
+   '<tr><th scope="row">Q'+String.fromCharCode(8321+i)+(padded&&i===2?'（padding）':'')+
+   '</th><td>'+weights.map(w=>w===0?"0":"1/"+visible).join(" / ")+'</td><td data-pad-output="'+y+'"><strong>'+attNum(y,2)+'</strong></td>'+
+   '<td>'+(padded&&i===2?'排除':'保留')+'</td></tr>').join("");
+  E("att-key-padding-note").textContent=padded?
+   "第三列全为 0，第三行却输出 15。计算逐词损失时还要按有效词位置筛选；不能把 key 遮罩当成 query 清零。":
+   "三列都能读，输出是 (10 + 20 + 90) / 3 = 40，三行都参与逐词损失。";
+  E("att-key-padding-code").textContent=`import torch
+from torch import nn
+
+x = torch.tensor([[[10.], [20.], [90.]]], dtype=torch.float64)
+pad = torch.tensor([[False, False, ${padded?'True':'False'}]])
+mha = nn.MultiheadAttention(1, 1, batch_first=True, bias=False, dtype=x.dtype)
+with torch.no_grad():
+    mha.in_proj_weight.copy_(torch.tensor([[0.], [0.], [1.]], dtype=x.dtype))
+    mha.out_proj.weight.fill_(1)
+    y, w = mha(x, x, x, key_padding_mask=pad)
+print(w[0])
+print(y[0, :, 0])
+print(y[~pad])  # 有效 query 的输出；算逐词损失时同样筛选目标`;
+ };
+ padMode.addEventListener("change",drawKeyPadding);drawKeyPadding();
  const q=[[0],[0],[0]],k=[[0],[1],[2]];let masked=false,changed=false;
  const fmt=(n,d)=>attNum(n,d);
  const scene=E("att-mask-stage"),diagram=E("att-mask-route"),play=E("att-mask-play"),seek=E("att-mask-seek");
