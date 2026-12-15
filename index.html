@@ -5044,7 +5044,7 @@ function setupPyramidFlow(){
     '<p class="sim-note">线性 BiRNN 示意，不是 pBLSTM。每格 [a,b,c,d]，两端初态为 0；→ fᵢ = a−b+c−d+½fᵢ₋₁，← bᵢ = a+b−c−d+½bᵢ₊₁。</p>';
   const svg=E("pf-stage"),labels=["下层状态","相邻拼接","双向递推","相邻拼接","双向递推"];
   const x=(i,n)=>146+(i+.5)*794/n,Y=r=>38+r*59;
-  const F=v=>String(Math.round(v*1000)/1000).replace("-","−"),sub=i=>"₁₂₃₄₅₆₇₈"[i];
+  const F=v=>String(Math.round(v*10000)/10000).replace("-","−"),sub=i=>"₁₂₃₄₅₆₇₈"[i];
   let index=3,masked=false,diff=false,evidence=pyramidProvenance(index),data=evidence.original;
   const fmt=(v,d)=>diff?d.map(z=>(z>0?"+":"")+F(z)):v.map(F);
   const nonzero=d=>d.some(z=>Math.abs(z)>1e-12);
@@ -5055,6 +5055,7 @@ function setupPyramidFlow(){
   function paint(at){
     const row=Math.floor(at),f=at-row,live=Math.ceil(at);
     let lines="",items="",moving="";
+    const received=data.map(list=>list.map(()=>[false,false]));
     for(let r=0;r<5;r++){
       const list=data[r],n=list.length,y=Y(r),staged=r===row+1,complete=r<=row;
       const pair=r%2===1;
@@ -5066,6 +5067,7 @@ function setupPyramidFlow(){
       list.forEach((v,i)=>{
         const cx=x(i,n),d=evidence.delta[r][i],values=fmt(v,d);
         if(r===0){
+          received[0][i]=[true,true];
           items+=ink(cx,16,"c"+sub(i),"pm-cap");
           items+=cell(cx,y,83,values.join(", "),"",key(r,i,d),`data-pm-slot="0:${i}"`);
         }else if(pair){
@@ -5078,7 +5080,7 @@ function setupPyramidFlow(){
             lines+=path(`M${from} ${y-44} C${from} ${y-30} ${target} ${y-31} ${target} ${y-15}`,g,.42+.58*rise);
             if(t<1)items+=cell(target,y,w,"","pm-empty");
             const content=values.slice(2*h,2*h+2).join(", ");
-            if(t===1)items+=cell(target,y,w,content,"pm-pair",source,`data-pm-slot="${r}:${i}:${h}"`);
+            if(t===1){received[r][i][h]=true;items+=cell(target,y,w,content,"pm-pair",source,`data-pm-slot="${r}:${i}:${h}"`);}
             else if(t>0){
               const sx=from+(target-from)*t,sy=y-59*(1-t);
               moving+=cell(sx,sy,w,content,"pm-pair",source,`data-pm-copy="${j}"`);
@@ -5106,30 +5108,34 @@ function setupPyramidFlow(){
             }
             const flag=masked&&Math.abs(d[dir])>1e-12?"delta":"";
             const seen=t>=.965;
+            received[r][i][dir]=seen;
             items+=cell(place,y,66,seen?values[dir]:"",seen?cls:"pm-empty",seen?flag:"",`data-pm-slot="${r}:${i}:${dir}"`);
           }
         }
       });
     }
     svg.innerHTML=lines+items+'<g id="pf-packets">'+moving+'</g>';
-    const noteRow=row,changed=evidence.delta[noteRow].filter(nonzero).length;
-    const slot=Math.floor(index/2);
-    const vector=(r,j)=>'['+fmt(data[r][j],evidence.delta[r][j]).join(", ")+']';
-    const prefix=diff?"Δ ":"";
-    const summary=[
-      "c"+sub(index)+" = "+vector(0,index),
-      "u"+sub(slot)+" = "+vector(1,slot),
-      "第 "+(slot+1)+" 格 [→ f, ← b] = "+vector(2,slot),
-      "v₁ = "+vector(3,0),
-      "顶层："+vector(4,0)+"   "+vector(4,1)
-    ];
+    const slot=Math.floor(index/2),upper=Math.floor(slot/2);
+    const selected=[index,slot,slot,upper,upper][live];
+    const name=["c","u","状态 ","v","顶层状态 "][live]+sub(selected);
+    const values=fmt(data[live][selected],evidence.delta[live][selected]);
+    const landed=received[live][selected];
+    const width=values.length/2;
+    const segment=h=>landed[h]?values.slice(h*width,(h+1)*width).join(", "):"…";
+    const touched=received[live].map((pair,j)=>pair.map((here,h)=>here&&nonzero(evidence.delta[live][j].slice(h*width,(h+1)*width))));
+    const count=touched.filter(pair=>pair.some(Boolean)).length;
+    const lane=h=>touched.filter(pair=>pair[h]).length;
     seqSet("pf-phase",names[live]);
-    seqSet("pf-value",prefix+summary[row]+(f>0?(live%2?"  ·  整对搬运，数值不相加":"  ·  青色向右，紫色向左"):""));
+    seqSet("pf-value",(diff?"Δ ":"")+name+" = ["+segment(0)+" | "+segment(1)+"]");
     const scope=E("pf-provenance");
-    seqSet("pf-provenance",!masked?"追踪 c"+sub(index)+"：它先进入第 "+(slot+1)+" 对。勾选「置零」可看影响传播到了哪些时间位。":
-      (diff?"Δ = 置零后 − 原值。":"棕色描边表示值发生变化。")+"第 "+(row+1)+" 行有 "+changed+" / "+data[row].length+" 个位置变化。"+
-      (row%2?" 拼接只重排，不跨位置混合。":row?" 变化由递推带到其他时间位。":" 置零不删除这个位置。"));
-    scope.dataset.changed=String(masked?changed:0);
+    const paired=live%2===1;
+    const stage=live===1?"第 "+(slot+1)+" 对接收 c"+sub(slot*2)+" 和 c"+sub(slot*2+1)+"，不相加。":
+      live===3?"第 "+(upper+1)+" 对接收第 "+(upper*2+1)+"、"+(upper*2+2)+" 格的双向状态，不相加。":
+      live===0?"置零只改数值，不删除时间位。":"两条链分别沿时间递推。";
+    seqSet("pf-provenance",!masked?"追踪 c"+sub(index)+"。"+stage:
+      (diff?"Δ = 置零后 − 原值。":"棕边表示值变化。")+"本行已出现 "+count+" / "+data[live].length+" 个变化位置"+
+      (live&&!paired?"（→ "+lane(0)+"，← "+lane(1)+"；同一位置可能重叠）":"")+"。"+stage);
+    scope.dataset.changed=String(masked?count:0);
   }
   const clock=seqStageClock({id:"pf",root:lab,end:()=>4,ms:k=>[0,1630,2560,1630,1900][k],label:i=>names[i],render:paint});
   function probe(){
