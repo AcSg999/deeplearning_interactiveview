@@ -31371,7 +31371,7 @@ function setupAttPosition(root){
  const label=(x,y,s,c="")=>'<text x="'+x+'" y="'+y+'" class="'+c+'">'+s+'</text>';
  const rect=(x,y,w,h,c)=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="5" class="'+c+'"/>';
  const sign=a=>a>0?"+"+attNum(a):attNum(a);
- let on=false,t=0,playing=false,id=0,start=0,from=0,notePrev="";
+ let on=false,t=0,playing=false,id=0,start=0,from=0,notePrev="",stopAuto;
  function paint(){
   const p=on?pos:zero,z0=nnPositionAttention(keys,values,p,before),z1=nnPositionAttention(keys,values,p,after);
   const u=smooth(cap((t-28)/36)),live=t>=64?z1:z0,show=t<28||t>=82;
@@ -31412,10 +31412,14 @@ function setupAttPosition(root){
   E("att-pos-code").textContent='import torch\nimport torch.nn.functional as F\nt = lambda x: torch.tensor(x, dtype=torch.float64)\nX = t([[0., 10., 1.], [0., 20., 1.], [0., 40., 1.]])\nX[:, 0] = t([1., 2., 4.]).log()\nP = torch.zeros_like(X)\n'+(on?'P[:, 0] = t([1., 4., 0.5]).log()\n':'')+
    'for order in ([0, 1, 2], [0, 2, 1]):\n    Z = X[order] + P\n    Q, K, V = Z[:1, 2:3], Z[:, 0:1], Z[:, 1:2]\n    print(F.scaled_dot_product_attention(Q[None], K[None], V[None]).item())';
  }
- for(const [name,enabled] of [["off",false],["on",true]])E("att-pos-"+name).onclick=()=>{choice(enabled);set(reducedMotion.matches?100:0);if(!reducedMotion.matches)play.click();};
+ for(const [name,enabled] of [["off",false],["on",true]])E("att-pos-"+name).onclick=()=>{
+  // A choice starts its own replay even before the transport is in view.
+  // Don't let the later automatic click pause that user-started replay.
+  stopAuto?.();choice(enabled);set(reducedMotion.matches?100:0);if(!reducedMotion.matches)play.click();
+ };
  choice(false);set(0);
  if(reducedMotion.matches)nnAutoRegistered.add(play);
- else nnVerticalAuto(E("att-pos-stage"),"att-pos-play","#att-pos-diagram");
+ else stopAuto=nnVerticalAuto(E("att-pos-stage"),"att-pos-play","#att-pos-diagram");
 }
 
 const attBlockW1=[[.6,-.4,1,.1],[.4,0,.5,-.8],[-.2,.8,-.35,.7]];
