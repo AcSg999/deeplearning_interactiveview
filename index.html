@@ -22706,6 +22706,46 @@ function bnRunningCode(step,ch,momentum,track,affine){
   return header.concat(body,["print(json.dumps(result))",""]).join("\n");
 }
 
+function bnCumulativeExample(equal=false){
+  const input=[[0,2],equal?[8,10]:[6,8,10,12]], batch=input.map(bnStats), all=bnStats(input.flat());
+  const mean=(batch[0].mean+batch[1].mean)/2,variance=(batch[0].sample+batch[1].sample)/2;
+  const between=input.reduce((sum,row,j)=>sum+row.length*(batch[j].mean-all.mean)**2,0);
+  return {input,batch,all,mean,variance,between};
+}
+function setupBNCumulative(el){
+  const node=document.createElement("details");node.id="bn-cumulative-example";node.className="stack-code";
+  node.innerHTML=`<summary>工程核对 · momentum=None 是全数据统计吗？</summary>
+  <p>不是。PyTorch 把每批统计量各算一份，再按<strong>批次</strong>平均。本例只前向两次，不更新权重。</p>
+  <div class="att-tools controls"><label>第二批数据 <select id="bn-cum-size"><option value="equal">2 项 · [8, 10]</option><option value="unequal">4 项 · [6, 8, 10, 12]</option></select></label></div>
+  <div class="att-pool-compare"><table aria-label="累积批统计与合并统计"><thead><tr><th scope="col">统计范围</th><th scope="col">均值</th><th scope="col">样本方差</th></tr></thead><tbody id="bn-cum-rows"></tbody></table></div>
+  <p id="bn-cum-result" role="status"></p>
+  <p class="sim-note">每批先用本批的 n−1 算样本方差，再平均两批方差。合并时改围绕<strong>全局均值</strong>算平方差，并除以总项数减一。训练前向的方差另用本批 n 作分母。</p>
+  <details><summary>用 PyTorch 复算两种统计</summary><pre><code id="bn-cum-code"></code></pre></details>
+  <p class="sim-note"><a href="https://docs.pytorch.org/docs/2.7/generated/torch.nn.BatchNorm2d.html">PyTorch BatchNorm2d · momentum、前向与运行方差</a></p>`;
+  el.append(node);
+  const select=E("bn-cum-size"),num=x=>Number(x.toFixed(4));
+  const draw=()=>{
+    const equal=select.value==="equal",d=bnCumulativeExample(equal);
+    const rows=d.batch.map((q,j)=>["批 "+(j+1)+" · ["+d.input[j].join(", ")+"]",q.mean,q.sample]);
+    rows.push(["BN 累积的缓冲区",d.mean,d.variance],["合并所有样本后重算",d.all.mean,d.all.sample]);
+    E("bn-cum-rows").innerHTML=rows.map(([label,mu,v])=>'<tr><th scope="row">'+label+'</th><td>'+num(mu)+'</td><td>'+num(v)+'</td></tr>').join("");
+    E("bn-cum-result").textContent=equal?
+      `批次等大，均值都等于 ${num(d.mean)}。但合并时，两批中心之间的平方差还要多计 ${num(d.between)}，所以方差不一样。`:
+      `BN 给两批各一半权重，均值是 ${num(d.mean)}；逐样本计权则是 2/6 和 4/6，均值为 ${num(d.all.mean)}。方差也不同。`;
+    E("bn-cum-code").textContent=`import torch
+from torch import nn
+x = [torch.tensor(a, dtype=torch.float64).view(-1, 1, 1, 1)
+     for a in ${JSON.stringify(d.input)}]
+bn = nn.BatchNorm2d(1, momentum=None, affine=False).double()
+for batch in x:
+    bn(batch)
+all_x = torch.cat(x).flatten()
+print("buffers:", bn.running_mean.item(), bn.running_var.item())
+print("pooled:", all_x.mean().item(), all_x.var(unbiased=True).item())`;
+  };
+  select.addEventListener("change",draw);draw();
+}
+
 function setupBatchNorm(mode="running",openTopics=[],showExtras=false){
   const root=E("resnet-bn");
   activeTimeline?.();
@@ -22748,6 +22788,7 @@ function setupBatchNorm(mode="running",openTopics=[],showExtras=false){
     '<details class="stack-code" id="bn-code-fold"><summary>对应代码 · 用 PyTorch 重跑当前步</summary><p id="bn-code-context" class="sim-note"></p><button type="button" id="bn-code-save">下载 .py</button><pre class="ide-pre"><code id="bn-code-source"></code></pre></details></section>'+
     '<aside><div class="sim-card sim-caption"><span class="micro">THIS STEP</span><div class="step" id="bn-note" aria-live="polite"></div></div>'+
     '<p class="sim-note">γ、β 固定；连续 5 批只演示前向与统计量更新，不做 SGD，也不是 5 个 epoch。 <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.BatchNorm2d.html">PyTorch BatchNorm2d</a></p></aside></div>';
+  setupBNCumulative(el);
   const num=v=>Number(v.toFixed(3)).toString();
   const vals=xs=>xs.map(num).join(" · ");
   const rows=(id,data)=>E(id).innerHTML=data.map(([label,value])=>'<div><b>'+label+'</b><code>'+value+'</code></div>').join("");
