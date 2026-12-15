@@ -31486,6 +31486,40 @@ function nnAttentionBlock(x,edit=null){
  const ffn=hidden.map(v=>linear(v,attBlockW2)),z=ffnIn.map((r,i)=>add(r,ffn[i]));
  return {normalizedInput:n,weights,attention,y,ffnIn,normalized,hidden,ffn,z};
 }
+function nnAttentionDropoutRow(keep,p){
+ const v=[10,30], weights=v.map((_,i)=>p===0?.5:keep[i]?.5/(1-p):0);
+ return {weights,total:weights[0]+weights[1],y:weights[0]*v[0]+weights[1]*v[1]};
+}
+function setupAttDropoutCheck(){
+ const choice=E("att-dropout-draw"), rows=E("att-dropout-cases");
+ const redraw=()=>{
+  const keep=choice.value.split("").map(x=>x==="1");
+  const cases=[["训练 · 传固定 0.5",.5],["评估 · 仍传固定 0.5",.5],["评估 · 传 0",0]];
+  rows.innerHTML=cases.map(([label,p])=>{
+   const d=nnAttentionDropoutRow(keep,p);
+   return '<tr><th scope="row">'+label+'</th><td>'+d.weights.join(" / ")+'</td><td>'+d.total+'</td><td>'+d.y+'</td></tr>';
+  }).join("");
+  E("att-dropout-status").textContent="前两行传给 SDPA 的概率一样，给定同一丢弃结果，读出也一样。正确的评估分支不采样，始终是 0.5 × 10 + 0.5 × 30 = 20。";
+ };
+ choice.addEventListener("change",redraw);redraw();
+ E("att-dropout-code").textContent=`import torch
+from torch import nn
+from torch.nn import functional as F
+
+class Read(nn.Module):
+    def forward(self, q, k, v, fix):
+        p = 0.0 if fix and not self.training else 0.5
+        return F.scaled_dot_product_attention(q, k, v, dropout_p=p)
+
+q, k = torch.zeros(1, 1, 1, 1), torch.zeros(1, 1, 2, 1)
+v = torch.tensor([10., 30.]).view(1, 1, 2, 1)
+reader = Read().eval()
+for seed in (0, 2, 4, 1):
+    torch.manual_seed(seed)
+    print(reader(q, k, v, False).item(), reader(q, k, v, True).item())
+# PyTorch 2.7.1 CPU：左列可变，右列始终 20；具体种子映射依后端而异。`;
+}
+
 function setupAttBlock(root){
  root.innerHTML=attFrame(1,"注意力已经混过了，Transformer 为什么还要 FFN？",
  '<p>它们混合的轴不一样。注意力让一个词读取其他词；FFN 对<b>每个词各自的特征</b>做非线性变换。两段分别有残差，但只有注意力开通词与词之间的通路。</p>')+
@@ -31497,7 +31531,15 @@ function setupAttBlock(root){
  attFrame(3,"同一套 FFN 参数，不等于读别的词",
  '<p>这里是一层 <b>Pre-LN</b> 编码器：<code>Y = X + Attn(LN(X))</code>，<code>Z = Y + FFN(LN(Y))</code>。每行是一个词，K、Q、V 和输出投影都固定为恒等；每个词的 3 个特征通过同一个 <code>3 → 4 → 3</code> ReLU 网络，各行独立做 LayerNorm 和 FFN。权重是教学用常量，不是训练结果。</p>'+
  '<p>「只改交给 FFN 的 B」是人为切在两个子层之间的对照，不是训练配置。它固定住 A 的注意力输出，只替换 B 的接力向量。再往后堆叠另一层注意力，B 的变化就又能影响 A。<a href="https://arxiv.org/abs/1706.03762">原论文 §3.3</a>定义了逐位置 FFN；原论文使用 Post-LN，本页用 <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.TransformerEncoderLayer.html">PyTorch 的 Pre-LN 选项</a>。</p>'+
- '<details class="stack-code"><summary>用 PyTorch 复算注意力与逐词 FFN</summary><pre><code id="att-block-code"></code></pre></details><p class="att-next">'+attLink("position","回看位置编码")+"　"+attLink("cross","下一节：读取编码器记忆")+'</p>');
+ '<details class="stack-code"><summary>用 PyTorch 复算注意力与逐词 FFN</summary><pre><code id="att-block-code"></code></pre></details>'+
+ '<details class="stack-code" id="att-dropout-check"><summary>工程核对 · 为什么调用 eval() 后注意力还会随机？</summary>'+
+ '<p>函数式 SDPA 看的是传入的 <code>dropout_p</code>。<code>eval()</code> 只把模块的 <code>training</code> 切为 False，不会替它改参数。</p>'+
+ '<p>对一个查询，令 Q、K 都为零，softmax 得到 [0.5, 0.5]，值是 [10, 30]。训练时 p = 0.5，保留项乘 2，丢弃项归零；<b>不再做一次 softmax</b>。</p>'+
+ '<div class="att-tools controls"><label for="att-dropout-draw">给定一次采样 <select id="att-dropout-draw"><option value="10">只留读 10 的权重</option><option value="01">只留读 30 的权重</option><option value="11">两项都保留</option><option value="00">两项都丢弃</option></select></label></div>'+
+ '<div class="att-pool-compare"><table aria-label="SDPA 的运行模式和实际权重"><thead><tr><th scope="col">模式与实参</th><th scope="col">本次有效权重</th><th scope="col">权重和</th><th scope="col">输出</th></tr></thead><tbody id="att-dropout-cases"></tbody></table></div>'+
+ '<p id="att-dropout-status" role="status"></p><p class="sim-note">这里手选一种采样结果，以便用同样条件对照，不在浏览器里调用 PyTorch。<a href="https://docs.pytorch.org/docs/2.7/generated/torch.nn.functional.scaled_dot_product_attention.html">PyTorch SDPA 的 dropout 说明</a></p>'+
+ '<details><summary>复算：同一个模块切到 eval 后，比较两种传参</summary><pre><code id="att-dropout-code"></code></pre></details></details><p class="att-next">'+attLink("position","回看位置编码")+"　"+attLink("cross","下一节：读取编码器记忆")+'</p>');
+ setupAttDropoutCheck();
  const X=[[1,0,-1],[0,1,-1]],changed=[-1,0,1],baseline=nnAttentionBlock(X);
  const svg=E("att-block-diagram"),note=E("att-block-status"),seek=E("att-block-seek"),play=E("att-block-play");
  const cap=(x,l=0,h=1)=>Math.max(l,Math.min(h,x)),smooth=u=>u*u*(3-2*u),beats=[0,27,58,73,100];
