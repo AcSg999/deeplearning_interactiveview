@@ -13652,7 +13652,12 @@ function setupCnnStable(){
     '<table class="stable-board"><thead><tr><th scope="col">步骤</th><th scope="col">先求概率、再取 log</th><th scope="col">稳定的 log-softmax</th></tr></thead><tbody id="stable-values"></tbody></table>'+
     '<p class="head-detail" id="stable-explain"></p>'+
     '<div class="stack-transport"><button id="stable-prev">上一步</button><button class="primary" id="stable-play">连续播放</button><button id="stable-next">下一步</button>'+timelineMarkup("stable")+'</div>'+
-    '<p class="stack-note">单样本、固定分数、无权重更新。浏览器演示双精度；实际溢出阈值取决于 dtype。<a href="#cnn/stack/softmax-temp">继续看按温度缩放 →</a></p></section>'+
+    '<p class="stack-note">单样本、固定分数、无权重更新。浏览器演示双精度；实际溢出阈值取决于 dtype。<a href="#cnn/stack/softmax-temp">继续看按温度缩放 →</a></p>'+
+    '<details class="stack-code" id="stable-extra-softmax"><summary>可选对照 · 类别没变，多做一次 Softmax 为什么还是错的？</summary>'+
+    '<p class="stack-note">沿用上面的分数和正确类别。<code>CrossEntropyLoss</code> 会对收到的分数做 <code>log_softmax</code>；先传概率，就等于把概率当分数再归一化一次。</p>'+
+    '<table class="stable-board" aria-label="原始 logits 与误传概率的损失和梯度对照"><thead><tr><th scope="col">观察量</th><th scope="col">正确 · 传入 logits</th><th scope="col">错误 · 先做 Softmax</th></tr></thead><tbody id="stable-extra-values"></tbody></table>'+
+    '<p class="head-detail" id="stable-extra-note"></p>'+
+    '<p class="stack-note">这里固定一个样本，比较对同一组原始分数 z 的梯度，不更新权重。<a href="https://docs.pytorch.org/docs/2.7/generated/torch.nn.CrossEntropyLoss.html">PyTorch 2.7 参数说明</a></p></details></section>'+
     '<details class="stack-code"><summary>PyTorch 对照：从 logits 直接算损失</summary><pre><code id="stable-code"></code></pre>'+
     '<p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.functional.log_softmax.html">PyTorch log_softmax</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.CrossEntropyLoss.html">CrossEntropyLoss</a></p></details>';
   const steps=["读入分数","做指数变换","求和归一化","读正确类的对数","比较损失"];
@@ -13683,6 +13688,22 @@ function setupCnnStable(){
   }
   function sync(){
     result=traceStableLogits(E("stable-case").value,+E("stable-target").value);
+    const direct=result.stable,p=direct.probabilities,extra=traceHeadLoss(p,direct.target);
+    // If probabilities are passed as logits, another softmax sits inside
+    // cross_entropy. Chain the gradient through the external softmax.
+    const dot=p.reduce((acc,q,i)=>acc+q*extra.grad[i],0);
+    const through=p.map((q,i)=>q*(extra.grad[i]-dot));
+    const fields=[
+      ["input","实际传入",arr(result.logits),arr(p)],
+      ["prob","损失使用的概率",arr(p),arr(extra.probabilities)],
+      ["loss","损失",num(direct.loss),num(extra.loss)],
+      ["grad","对原始 z 的梯度",arr(direct.grad),arr(through)]
+    ];
+    E("stable-extra-values").innerHTML=fields.map(([key,label,left,right])=>
+      '<tr data-extra-row="'+key+'"><th scope="row">'+label+'</th><td><code>'+left+'</code></td><td><code>'+right+'</code></td></tr>').join("");
+    const top=p.indexOf(Math.max(...p)),target=direct.target;
+    E("stable-extra-note").textContent="两边都预测类 "+top+"。但对正确类 "+target+" 的原始分数，两边梯度分别是 "+
+      num(direct.grad[target])+" 和 "+num(through[target])+"。只看 argmax 会漏掉这个错误。";
     E("stable-code").textContent="import torch\nfrom torch.nn import functional as F\n\n"+
       "z = torch.tensor(["+result.logits.join(", ")+"], dtype=torch.float64)\n"+
       "y = torch.tensor("+result.stable.target+")\n"+
@@ -13690,7 +13711,7 @@ function setupCnnStable(){
       "print(-F.log_softmax(z, dim=0)[y])\nprint(F.cross_entropy(z, y))  # 直接传 logits";
   }
   const t=connectTimeline({prefix:"stable",playId:"stable-play",prevId:"stable-prev",nextId:"stable-next",
-    position:()=>at,end:()=>steps.length-1,render,label:i=>steps[i],interval:1000,
+    position:()=>at,end:()=>steps.length-1,render,label:i=>steps[i],interval:1000,holdLast:true,
     onStart:()=>{if(E("cnn-stable-player").getBoundingClientRect().bottom>innerHeight)framePlayback(E("cnn-stable-player"))}});
   E("stable-stages").onclick=e=>{const b=e.target.closest("[data-stable-stage]");if(b)t.seek(+b.dataset.stableStage)};
   for(const id of ["stable-case","stable-target"])E(id).onchange=()=>{sync();t.seek(at)};
@@ -13699,6 +13720,8 @@ function setupCnnStable(){
   E("lens-pool").onclick=()=>{t.pause();setupPoolGrad();E("lens-pool").focus()};
   E("lens-head").onclick=()=>{t.pause();setupCnnHead();E("lens-head").focus()};
   sync();render(0);
+  E("cnn-stable-player").setAttribute("data-nn-quiet-motion","");
+  nnVerticalAuto(E("cnn-stable-player"),"stable-play",".stable-board");
 }
 
 // Recorded from torch 2.6 CPU for input [1..12] in shape (1,3,2,2).
@@ -30438,6 +30461,15 @@ function mountNNVerticalReading(key){
    nnLayerLayout(E("overview"),["overview","#architecture-examples",name+" 的结构怎么落到代码？",
      "读代码时按架构图找输入、输出和每段职责："+flow+"。","先选一个结构块，读示例代码和输出形状；看完去练习页，不用把示例整份复制。",
      check,course+"/coding"],{mode:"sample",nextLabel:"进入工作台 →"});
+   return;
+ }
+ if(key==="cnn/stack"&&E("cnn-stable-player")){
+   nnLayerLayout(E("cnn-stack"),["cnn-stack",".spatial-lenses,#cnn-stable-player",
+     "为什么交叉熵直接接 logits？",
+     "相同的分差应该给相同的损失。稳定算法先减共同最大值，再在对数域计算，不把极小概率当成 0 再取对数。",
+     "先把全部分数加 1000，再单独压低正确类。用两条计算路线对照，最后可检查先做 Softmax 会改变什么。",
+     "交叉熵已经在内部归一化。预测类别没变，不表示损失和训练梯度也没变。","cnn/examples","stable-play",".stable-board"],
+     {quietMotion:true,nextLabel:"看 CNN 结构示例 →"});
    return;
  }
  const sp=nnVerticalSpecs[key];if(!sp)return;
