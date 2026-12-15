@@ -32213,7 +32213,7 @@ function setupAttentionLesson(page){
   if(beat!==stepShown){note.textContent=line;stepShown=beat;}
  }
  function stop(){cancelAnimationFrame(id);playing=false;id=0;if(activeTimeline===stop)activeTimeline=null;play.textContent=progress>=100?"重播":"播放";}
- function set(n){stop();progress=cap(n,0,100);paint();}
+ function set(n){progress=cap(n,0,100);stop();paint();}
  function tick(now){
   if(!playing||!diag.isConnected||diag.closest("[hidden]")){stop();return;}
   if(!stamp)stamp=now;
@@ -32229,7 +32229,11 @@ function setupAttentionLesson(page){
   if(progress>=100)progress=0;begin=progress;stamp=0;playing=true;
   activeTimeline=stop;play.textContent="暂停";id=requestAnimationFrame(tick);
  };
+ // The query starts its own replay, and a bandwidth change chooses a
+ // settled result. Either interaction owns the timeline before scrolling.
+ let stopPoolAuto=()=>{};
  function change(newQ){
+  stopPoolAuto();
   const prev=q;if(reducedMotion.matches){q=qFrom=newQ;set(100);}
   else{q=newQ;qFrom=prev;pathStart=0;set(0);play.click();}
   E("att-qleft").setAttribute("aria-pressed",String(q===1));E("att-qright").setAttribute("aria-pressed",String(q===5));
@@ -32266,10 +32270,10 @@ function setupAttentionLesson(page){
   }).join("");
   E("att-pool-difference").textContent="只把 q 从 1 移到 5：注意力汇总由 "+attNum(left.pooled)+" 变为 "+attNum(right.pooled)+"（+"+attNum(right.pooled-left.pooled)+"），平均池化仍为 "+attNum(left.mean)+"。";
  }
- band.onchange=()=>{qFrom=q;set(100);poolCompare();};
+ band.onchange=()=>{stopPoolAuto();qFrom=q;set(100);poolCompare();};
  E("att-compare-band").onchange=e=>{band.value=e.target.value;band.onchange();};
  set(0);poolCompare();
- nnVerticalAuto(E("att-pool-stage"),"att-play","#att-diagram");
+ stopPoolAuto=nnVerticalAuto(E("att-pool-stage"),"att-play","#att-diagram")??stopPoolAuto;
 }
 
 // Single Attention syllabus shared by the three-step chapter navigation.
