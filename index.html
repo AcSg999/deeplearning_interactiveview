@@ -31091,7 +31091,10 @@ function nnTwoAttentionHeads(q,k,v){
  const scores=[0,1].map(d=>k.map(x=>q[d]*x[d]));
  const weights=scores.map(s=>{const m=Math.max(...s),a=s.map(x=>Math.exp(x-m)),z=a.reduce((f,x)=>f+x,0);return a.map(x=>x/z);});
  const heads=weights.map((s,d)=>s.reduce((p,w,i)=>p+w*v[i][d],0));
- return {scores,weights,heads,concat:heads.slice(),output:[heads[0]+heads[1],heads[0]-heads[1]]};
+ const projection=[[1,1],[1,-1]];
+ // h_i scales column i of W^O. Output coordinates sum the two columns.
+ const pieces=heads.map((h,i)=>projection.map(row=>row[i]*h));
+ return {scores,weights,heads,concat:heads.slice(),pieces,output:projection.map((_,j)=>pieces[0][j]+pieces[1][j])};
 }
 function setupAttHeads(root){
  root.innerHTML=attFrame(1,"为什么不是算一次注意力，再把结果切开？",
@@ -31103,13 +31106,18 @@ function setupAttHeads(root){
   '<div id="att-heads-status" aria-live="polite"></div><div class="sim-controls att-tools"><button id="att-heads-play" class="primary">播放</button><button id="att-heads-next">下一步</button>'+timelineMarkup("att-heads")+'</div></div>')+
   attFrame(3,"先各自读取，再拼接，最后混合",
   '<p>这里投影固定为取第一或第二个坐标，每头维度为 1，因此缩放除数 √1 = 1。真实模型中各头投影可学习，头不保证自动分工。本例把两个头的输出 <code>[h₁, h₂]</code> 拼在一起；拼接只排位置，随后 Wᴼ 才会线性混合。</p>'+
-  '<p>只改 Q 的第二坐标时，h₁ 不受影响；Wᴼ 把两头都用于两个输出坐标，因此两个最终坐标都可能变。这不是把两个头的权重一起做 softmax。</p>'+
+  '<p>只改 Q 的第二坐标时，h₁ 不受影响；Wᴼ 把两头都用于两个输出坐标，所以两个结果都可能变。动画依次送出矩阵的两列，是为了看清相加；真实实现不必先算完第一列再算第二列。</p>'+
   '<details class="stack-code"><summary>用 PyTorch MultiheadAttention 复算</summary><pre><code id="att-heads-code"></code></pre></details>'+
   '<p class="att-next">'+attLink("causal","回看单头的因果遮罩")+"　"+attLink("position","下一节：位置编码")+' <a href="https://arxiv.org/abs/1706.03762">原论文 §3.2.2</a></p>');
  const k=[[2,0],[0,2]],v=[[10,2],[30,8]];
  const svg=E("att-heads-diagram"),note=E("att-heads-status"),seek=E("att-heads-seek"),play=E("att-heads-play");
- const cap=(x,l=0,h=1)=>Math.max(l,Math.min(h,x)), smooth=u=>u*u*(3-2*u), beats=[0,28,55,82,100];
- const texts=["每头只取一个坐标：上支看第 1 维，下支看第 2 维。","各自对两个键打分，在各自的行内做 softmax。","两份加权和各沿自己的线路移动，前后位置不会交换。","两头结果到齐：只拼接，还没有混合。","Wᴼ 对两个坐标做和与差，两个输出都可依赖两头。"];
+ const cap=(x,l=0,h=1)=>Math.max(l,Math.min(h,x)), smooth=u=>u*u*(3-2*u), beats=[0,28,55,82,91,100];
+ const projectionPaths=[
+   {begin:82,end:91,points:[[427,123],[427,149],[465,164],[495,193]]},
+   {begin:91,end:100,points:[[563,123],[563,149],[525,164],[495,193]]}
+ ];
+ const pair=vs=>"["+vs.map(x=>attNum(x)).join(", ")+"]";
+ const texts=["每头只取一个坐标：上支看第 1 维，下支看第 2 维。","各自对两个键打分，在各自的行内做 softmax。","两份加权和各沿自己的线路移动，前后位置不会交换。","拼接只保留两格。Wᴼ 的第一列由 h₁ 缩放，给出 [h₁, h₁]。","第一列已到。第二列由 h₂ 缩放，给出 [h₂, −h₂]；两列按坐标相加。","两列都到齐。Wᴼ 做出和与差；两个输出都依赖两个头。"];
  let second=false,t=0,playing=false,id=0,start=0,from=0,stagePrev=-1;
  const label=(x,y,s,c="")=>'<text x="'+x+'" y="'+y+'" class="'+c+'">'+s+'</text>';
  const rect=(x,y,w,h,c)=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="5" class="'+c+'"/>';
@@ -31133,9 +31141,23 @@ function setupAttHeads(root){
    g+=rect(X-56,76,112,47,"att-result")+label(X,105,t>=82?attNum(z.concat[d]):t>=78?'':'h'+(d+1),c);
   }
   g+=label(495,60,"Concat [h₁, h₂]","att-query-label");
-  if(t>=82)g+='<path class="att-wire" d="M495 128V193"/>'+label(547,167,"Wᴼ · 和 / 差","att-caption");
-  g+=rect(367,195,256,43,"att-average")+label(495,221,t>=100?"输出 ["+z.output.map(a=>attNum(a)).join(", ")+"]":"输出待计算","att-out");
+  if(t>=82){
+   g+=label(669,164,"Wᴼ · 和 / 差","att-caption");
+   for(const [i,{begin,end,points}] of projectionPaths.entries()){
+    const [a,b,c,d]=points,ink=i?"att-heads-b":"att-heads-a";
+    g+='<path class="att-wire" d="M'+a.join(" ")+' C'+b.join(" ")+' '+c.join(" ")+' '+d.join(" ")+'"/>';
+    if(t>=begin&&t<end){
+     const u=smooth(cap((t-begin)/(end-begin))),v=1-u;
+     const point=j=>v*v*v*a[j]+3*v*v*u*b[j]+3*v*u*u*c[j]+u*u*u*d[j];
+     packets+='<g class="att-packet att-projection-piece" data-proj-head="'+i+'" data-piece="'+z.pieces[i].join(",")+'" transform="translate('+point(0)+' '+point(1)+')">'+
+       rect(-68,-11,136,22,"att-result")+label(0,4,pair(z.pieces[i]),ink)+'</g>';
+    }
+   }
+  }
+  const indicator=t>=100?"输出 "+pair(z.output):t>=91?"部分和 "+pair(z.pieces[0]):"输出待计算";
+  g+=rect(367,195,256,43,"att-average")+label(495,221,indicator,"att-out");
   svg.innerHTML=g+packets;svg.dataset.out=t>=100?JSON.stringify(z.output):"";
+  svg.dataset.arrived=t>=100?2:t>=91?1:0;
   if(stage!==stagePrev){note.textContent=texts[stage];stagePrev=stage;}
   seek.value=Math.round(t);seek.nextElementSibling.textContent=Math.round(t)+"%";seek.setAttribute("aria-valuetext",texts[stage]);
  }
