@@ -21797,6 +21797,9 @@ function setupResStackReal(){
  <button class="primary" id="rv-play" type="button">播放五轮</button><label>看哪条网 <select id="rv-lane"><option value="0">有恒等捷径</option><option value="1">无捷径</option></select></label>
  <label>拆第几块 <select id="rv-block">${[1,2,3,4,5,6].map(i=>`<option value="${i-1}">${i}</option>`).join("")}</select></label>
  <input type="range" id="rv-seek" min="0" max="350" value="0" style="flex:1;min-width:140px;accent-color:#397d65" aria-label="残差卷积栈五轮总进度"></div>
+ <div class="att-tools controls" data-nn-manual-playback role="group" aria-label="残差栈训练检查点"><span class="micro">轮末读数</span>
+ ${[0,1,2,3,4,5].map(i=>`<button type="button" data-rv-mark="${i}" aria-pressed="false">${i===0?"初始":i+" 轮后"}</button>`).join("")}
+ </div>
  <svg id="rv-board" viewBox="0 0 910 339" role="img" aria-label="六块卷积前向热图与反传汇流" style="width:100%;display:block;border:1px solid var(--line);margin-top:8px;border-radius:8px"></svg>
  <p class="epoch-note" id="rv-note"></p><details><summary>PyTorch 复现实验</summary><pre id="rv-code"></pre></details>
  <p class="epoch-note">对照只移除恒等加法，卷积结构、初值和数据都一致。每轮把 4 个样本整批过一遍做一次 SGD。这里的 6 个块各有两层卷积和一个 Tanh，不是原版 ResNet；目标专门设成接近输入，只看梯度机制，不用这条训练曲线断言实际模型的优劣。<a href="https://arxiv.org/abs/1512.03385">ResNet 原论文</a></p>`;
@@ -21808,14 +21811,19 @@ function setupResStackReal(){
  const path=(d,c,attr="")=>`<path d="${d}" fill="none" stroke="${c}" stroke-width="1.5" ${attr}/>`;
  const rect=(x,y,w,h,c,op=1,attr="")=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${c}" opacity="${op}" ${attr}/>`;
  const heat=(A,x,y,u,op=1)=>A.map((r,j)=>r.map((v,i)=>rect(x+i*u,y+j*u,u-.6,u-.6,v>=0?"#26755f":"#aa5d3e",op*(.075+.925*cap(Math.abs(v)/1.4)))).join("")).join("");
- let f=0,raf=0,offset=0,started=0;
+ let f=0,raf=0,offset=0,started=0,checkpoint=null;
  const rm=matchMedia("(prefers-reduced-motion: reduce)");
  function paint(n){
    f=Math.max(0,Math.min(350,Math.round(n)));seek.value=f;
    const k=Number(lane.value),m=Number(blk.value),r=Math.min(5,Math.floor(f/70)),t=f%70;
-   const row=lanes[k][r],final=r===5,forward=cap(t/25),back=cap((t-27)/28);
-   const running=(!final&&t>=26&&t<56),replace=(!final&&t>=60),sources=["#27785f","#985334"];
-   E("rv-epoch").textContent=final?"五轮结束":`EPOCH ${r+1} / 5`;
+   const row=lanes[k][r],final=r===5,settled=final||checkpoint!==null,forward=settled?1:cap(t/25),back=cap((t-27)/28);
+   const running=(!settled&&t>=26&&t<56),replace=(!settled&&t>=60),sources=["#27785f","#985334"];
+   E("rv-epoch").textContent=checkpoint!==null?(checkpoint===0?"初始 · 0 次 SGD":"第 "+checkpoint+" 轮后 · "+checkpoint+" 次 SGD"):
+     final?"五轮结束":`EPOCH ${r+1} / 5`;
+   for(const button of host.querySelectorAll("[data-rv-mark]"))
+     button.setAttribute("aria-pressed",String(Number(button.dataset.rvMark)===checkpoint));
+   seek.setAttribute("aria-valuetext",checkpoint!==null?E("rv-epoch").textContent:Math.round(f/3.5)+"%");
+   svg.dataset.epochIndex=String(r);
    let s=rect(0,0,910,339,"currentColor",.027);
    for(let i=0;i<7;i++){
     const x=X(i),incoming=i?cap(forward*6-i+1):1,arrived=final||incoming>=.999,v=row.v[i];
@@ -21844,7 +21852,7 @@ function setupResStackReal(){
     if(k===0)s+=`<circle class="rv-back-skip" cx="${x}" cy="${81+32*4*p*(1-p)}" r="4.3" fill="${sources[0]}"/>`;
    }
    s+=path("M24 215 H887","#9b9a8f",'opacity=".35"');
-   const q=row.split[m],seen=final||t>=55;
+   const q=row.split[m],seen=settled||t>=55;
    s+=text(23,240,`块 ${m+1} · 样本 1 / 通道 1 / 中心格`,'font-weight="bold" font-size="13"');
    s+=text(23,264,seen?`卷积支路 ${fmt(q.branch)} + 恒等支路 ${fmt(q.bypass)} = ${fmt(q.merged)}`:`前向：F(x) 的中心格 = ${fmt(row.b[m])}`,'font-size="13"');
    s+=text(23,289,replace?`第一层中心权重：${fmt(row.w)} → ${fmt(lanes[k][r+1].w)}`:`第一层中心权重：${fmt(row.w)}`,'font-size="12"');
@@ -21858,12 +21866,17 @@ function setupResStackReal(){
      s+=text(732,270+h*25,(h?"无捷径  ":"有捷径  ")+fmt(lanes[h][r].loss),'font-size="12"');
    }
    svg.innerHTML=s;
-   E("rv-note").textContent=final?"五轮结束。此处只重新前向与反传来读数，不做第六次更新。":t<25?"特征从左往右走；开启捷径时，每块都实际计算 x + F(x)。":"反传从右往左。"+(k?"无捷径时只能沿卷积支路返回。":"捷径把上游梯度原样递回，再与卷积支路的梯度逐格相加。")+(t>=60?" 再用 SGD 更新第一层权重。":"");
+   E("rv-note").textContent=checkpoint!==null?
+     "用"+(checkpoint===0?"初始参数":"第 "+checkpoint+" 轮写回后的参数")+"重算损失和梯度，只读数，不再更新。两组各完成 "+checkpoint+" 次 SGD。":
+     final?"五轮结束。此处只重新前向与反传来读数，不做第六次更新。":t<25?"特征从左往右走；开启捷径时，每块都实际计算 x + F(x)。":"反传从右往左。"+(k?"无捷径时只能沿卷积支路返回。":"捷径把上游梯度原样递回，再与卷积支路的梯度逐格相加。")+(t>=60?" 再用 SGD 更新第一层权重。":"");
  }
  const stop=()=>{if(raf)cancelAnimationFrame(raf);raf=0;if(activeTimeline===stop)activeTimeline=null;pb.textContent=f===350?"重播五轮":f?"继续播放":"播放五轮"};
  function tick(now){if(!box.open||host.closest("[hidden]")){stop();return}paint(offset+(now-started)/56);if(f===350)stop();else raf=requestAnimationFrame(tick);}
- pb.onclick=()=>{if(raf){stop();return}if(rm.matches){paint(350);return}if(f===350)paint(0);offset=f;started=performance.now();activeTimeline=stop;pb.textContent="暂停";raf=requestAnimationFrame(tick);};
- seek.oninput=()=>{paint(+seek.value);stop()};lane.onchange=blk.onchange=()=>{stop();paint(f)};
+ pb.onclick=()=>{if(raf){stop();return}checkpoint=null;if(rm.matches){paint(350);stop();return}if(f===350)paint(0);else paint(f);offset=f;started=performance.now();activeTimeline=stop;pb.textContent="暂停";raf=requestAnimationFrame(tick);};
+ seek.oninput=()=>{checkpoint=null;paint(+seek.value);stop()};lane.onchange=blk.onchange=()=>{stop();paint(f)};
+ for(const button of host.querySelectorAll("[data-rv-mark]"))button.onclick=()=>{
+  checkpoint=Number(button.dataset.rvMark);paint(70*checkpoint);stop();
+ };
  box.addEventListener("toggle",()=>{if(!box.open)stop()});paint(0);
 }
 function setupResEpochs(el){
