@@ -1672,6 +1672,13 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 #ap-player .dw-caption{margin-block:8px}
 #ap-player .dw-caption{min-height:2.6em}
 #ap-player .dw-caption b{flex:none}
+#re-board{position:relative}
+.re-transfer{position:absolute;z-index:2;top:0;left:0;pointer-events:none;border-radius:4px;padding:2px 7px;
+  color:#fff;background:#0c6274;font:700 .73rem var(--mono);box-shadow:0 0 0 2px var(--wash)}
+.re-transfer[hidden]{display:none}
+#re-flow-1{background:#89583f;color:#fff}
+.re-grid td[data-re-current]{background:var(--wash);box-shadow:inset 0 -2px var(--accent)}
+.re-grid td[data-re-dir="1"][data-re-current]{box-shadow:inset 0 -2px var(--rnn-ochre,#a36748)}
 .re-grid{width:100%;table-layout:fixed;border:1px solid var(--line);border-collapse:collapse;font-size:.78rem}
 .re-grid :is(td,th){text-align:center;padding:6px 3px;border-bottom:1px solid var(--line);border-inline-end:1px solid var(--line)}
 .re-grid thead th,.re-grid tbody th{background:var(--wash);color:var(--muted)}
@@ -6273,31 +6280,60 @@ function setupRnnEndpoints(host){
     '<p class="epoch-intro">沿原序列摆四个时间位。两条扫描从相反端出发，因此也在相反端结束。</p>'+
     '<div class="dw-config"><label for="re-depth">层数 <select id="re-depth"><option value="1">一层双向</option><option value="2">两层双向</option></select></label>'+
     '<label for="re-seed">初始状态 <select id="re-seed"><option value="0">全部为 0</option><option value="1">只改第 1 层 →</option><option id="re-seed-top" value="2" disabled>只改第 2 层 ←</option></select></label></div>'+
-    '<table class="re-grid" aria-label="顶层的两个扫描方向"><thead><tr><th scope="col">原序列</th>'+[1,2,3,4].map(i=>'<th scope="col">t = '+i+'</th>').join("")+'</tr></thead><tbody id="re-rows"></tbody></table>'+
+    '<div id="re-board"><table class="re-grid" aria-label="顶层的两个扫描方向"><thead><tr><th scope="col">原序列</th>'+[1,2,3,4].map(i=>'<th scope="col">t = '+i+'</th>').join("")+'</tr></thead><tbody id="re-rows"></tbody></table><span class="re-transfer" id="re-flow-0" aria-hidden="true" hidden></span><span class="re-transfer" id="re-flow-1" aria-hidden="true" hidden></span></div>'+
     '<div class="re-result" id="re-result"></div><div class="dw-caption"><b id="re-beat"></b><span id="re-note"></span></div>'+
     '<div class="pad-transport" aria-label="双向读出播放控制"><button id="re-prev">上一步</button><button class="primary" id="re-play">连续播放</button><button id="re-next">下一步</button>'+timelineMarkup("re")+'</div>'+
     '<details class="stack-code"><summary>PyTorch 对照 · 拆出层和方向</summary><pre><code id="re-code"></code></pre><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.RNN.html">PyTorch：RNN 输出与隐藏状态</a></details>';
-  const beats=["对齐时间轴","从两端启动","走到各自终点","对照两种读法"];
-  let at=0,depth=1,seed=0;
+  const beats=["对齐时间轴","第 1 次递推","第 2 次递推","第 3 次递推","第 4 次递推","对照两种读法"];
+  let at=0,depth=1,seed=0,travel=[];
+  const reduce=matchMedia("(prefers-reduced-motion: reduce)");
   const fmt=n=>n.toFixed(4),pair=v=>"["+v.map(fmt).join(", ")+"]";
-  function paint(i){
-    at=i;
-    const t=traceRnnEndpoints(depth,seed);
-    const row=(label,values,attr)=>'<tr><th scope="row">'+label+'</th>'+values.map((v,j)=>'<td'+attr(j)+'><code>'+v+'</code></td>').join("")+'</tr>';
-    const mark=(j,d)=>i===3&&((d===0&&j===3)||(d===1&&(j===0||j===3)))?
-      ' data-read="'+(d===1&&j===3?'last':'end')+'"':'';
-    E("re-rows").innerHTML=row(depth===1?"输入 x":"下层拼接",depth===1?t.x.map(fmt):t.rows[0][0].map((v,j)=>pair([v,t.rows[0][1][j]])),()=>"")+
-      t.rows.at(-1).map((v,d)=>row(d?"顶层 ←":"顶层 →",v.map((x,j)=>i>=2||(i===1&&j===(d?3:0))?fmt(x):"·"),j=>mark(j,d))).join("");
-    E("re-result").innerHTML='<div><b>取顶层最后一个时间位</b><code>output[:, -1] = '+(i===3?pair(t.last):"[…]")+'</code></div>'+
-      '<div><b>取顶层两个方向的终态</b><code>hₙ 顶层 = '+(i===3?pair(t.finals.slice(-2)):"[…]")+'</code></div>';
-    E("re-beat").textContent=beats[i];
-    E("re-note").textContent=[
-      depth===2?"顶层两个方向都接收下层同一时刻的拼接；层数增加，原时间轴不变。":"两个方向看同一条序列，初始状态各自独立。",
-      "顶层从 h₀ = "+pair(t.h0.slice(-2))+" 出发：→ 先读 t=1，← 先读 t=4；各只做了一次递推。",
-      "→ 读完 t=4；← 读完 t=1。一层有两个终态，两层则有四个。",
-      "最后一列取 [→t=4, ←t=4]；顶层 hₙ 取 [→t=4, ←t=1]。层数变化不改变这两个取值位置。"
-    ][i];
+  const chip=d=>E("re-flow-"+d),board=E("re-board"),rows=E("re-rows");
+  function clearTravel(){
+    travel.forEach(a=>a.cancel());travel=[];
+    for(let d=0;d<2;d++)chip(d).hidden=true;
   }
+  function paint(i,carry=false){
+    clearTravel();at=i;
+    const t=traceRnnEndpoints(depth,seed),seen=Math.min(i,4),end=i===5;
+    const row=(label,values,attr)=>'<tr><th scope="row">'+label+'</th>'+values.map((v,j)=>'<td'+attr(j)+'><code>'+v+'</code></td>').join("")+'</tr>';
+    const fields=(d,j)=>{
+      const done=d?j>=4-seen:j<seen;
+      const recent=seen>0&&j===(d?4-seen:seen-1);
+      const read=end&&((d===0&&j===3)||(d===1&&(j===0||j===3)))?
+        ' data-read="'+(d===1&&j===3?'last':'end')+'"':'';
+      return {show:done&&!(carry&&recent),attr:' data-re-dir="'+d+'" data-re-col="'+j+'"'+read+
+        (!end&&recent?' data-re-current=""':'')};
+    };
+    rows.innerHTML=row(depth===1?"输入 x":"下层拼接",depth===1?t.x.map(fmt):t.rows[0][0].map((v,j)=>pair([v,t.rows[0][1][j]])),()=>"")+
+      t.rows.at(-1).map((v,d)=>row(d?"顶层 ←":"顶层 →",v.map((x,j)=>fields(d,j).show?fmt(x):"·"),j=>fields(d,j).attr)).join("");
+    E("re-result").innerHTML='<div><b>取顶层最后一个时间位</b><code>output[:, -1] = '+(end?pair(t.last):"[…]")+'</code></div>'+
+      '<div><b>取顶层两个方向的终态</b><code>hₙ 顶层 = '+(end?pair(t.finals.slice(-2)):"[…]")+'</code></div>';
+    E("re-beat").textContent=beats[i];
+    E("re-note").textContent=end?"两种读法都取 → 的最后一格。区别在 ←：最后一列取 t=4，终态取 t=1。":
+      !seen?(depth===2?"先把下层已经算完的拼接摆在时间轴上，接着只跟踪顶层的递推。":"两条扫描从相反端出发，先对齐原序列的四个时间位。"):
+      seen===1?"从各自的 h₀ "+pair(t.h0.slice(-2))+" 出发：→ 读 t=1，← 读 t=4。":
+      (seen===4?"两边都读完了：→ 停在 t=4，← 停在 t=1。":("→ 读 t="+seen+"、← 读 t="+(5-seen)+"。各自用上一步状态和这一格的输入求新状态。"));
+    if(!carry)return;
+    const bounds=board.getBoundingClientRect();
+    const center=el=>{const r=el.getBoundingClientRect();return [r.left+r.width/2-bounds.left,r.top+r.height/2-bounds.top]};
+    const cell=(d,j)=>rows.querySelector('[data-re-dir="'+d+'"][data-re-col="'+j+'"]');
+    let finished=0;
+    for(let d=0;d<2;d++){
+      const j=d?4-i:i-1,k=j+(d?1:-1),token=chip(d),[x,y]=center(cell(d,k)),[X,Y]=center(cell(d,j));
+      const move=(x,y)=>"translate("+x+"px,"+y+"px) translate(-50%,-50%)";
+      token.hidden=false;token.textContent=fmt(t.rows.at(-1)[d][k]);
+      const motion=token.animate([{transform:move(x,y),opacity:1},{transform:move(X,Y),opacity:1}],
+        {duration:490,easing:"cubic-bezier(.22,.65,.28,1)",fill:"both"});
+      travel.push(motion);
+      motion.onfinish=()=>{
+        if(!travel.includes(motion))return;
+        token.hidden=true;cell(d,j).querySelector("code").textContent=fmt(t.rows.at(-1)[d][j]);
+        if(++finished===2)clearTravel();
+      };
+    }
+  }
+  function advance(i){paint(i,i>=2&&i<=4&&!reduce.matches);}
   function example(){
     const t=traceRnnEndpoints(depth,seed);
     E("re-code").textContent=`import torch
@@ -6319,7 +6355,11 @@ top = hn.reshape(layers, 2, 1, 1)[-1, :, 0, 0]
 print(output[0, -1], top)
 assert torch.allclose(top, torch.stack((output[0, -1, 0], output[0, 0, 1])))`;
   }
-  const tl=connectTimeline({prefix:"re",playId:"re-play",prevId:"re-prev",nextId:"re-next",position:()=>at,end:()=>3,render:paint,interval:1150,label:i=>beats[i],onStart:()=>framePlayback(host)});
+  const tl=connectTimeline({prefix:"re",playId:"re-play",prevId:"re-prev",nextId:"re-next",position:()=>at,end:()=>5,
+    render:paint,advance,interval:930,label:i=>beats[i],resumable:true,holdLast:true,
+    onStart:()=>framePlayback(host),onPause:()=>travel.forEach(a=>a.pause()),onResume:()=>travel.forEach(a=>a.play())});
+  host.setAttribute("data-nn-quiet-motion","");
+  nnVerticalAuto(host,"re-play","#re-board");
   E("re-depth").onchange=E("re-seed").onchange=()=>{
     depth=+E("re-depth").value;E("re-seed-top").disabled=depth===1;
     if(depth===1&&E("re-seed").value==="2")E("re-seed").value="0";
