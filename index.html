@@ -30130,7 +30130,12 @@ function nnVerticalAuto(slot,id,selector,fitSelector){
  const stop=()=>{
    closed=true;cancelAnimationFrame(raf);observer?.disconnect();
    removeEventListener("scroll",queue,true);removeEventListener("resize",queue);
+   slot.removeEventListener("click",manualChoice,true);
  };
+ // Some experiment controls start their own playback before the whole
+ // visual is in view. Claim it in capture phase before that replay starts.
+ function manualChoice(e){if(e.target.closest?.("[data-nn-manual-playback] button"))stop();}
+ if(slot.querySelector("[data-nn-manual-playback]"))slot.addEventListener("click",manualChoice,true);
  function inFrame(){
    if(!play.isConnected||!slot.isConnected){stop();return false;}
    if(closed||play.disabled||play.closest("[hidden],details:not([open])"))return false;
@@ -31270,7 +31275,7 @@ function setupAttHeads(root){
  root.innerHTML=attFrame(1,"为什么不是算一次注意力，再把结果切开？",
   '<p>因为每个头在汇总之前就有自己的 Q、K、V 和一组权重。两头可以对同一组位置作出不同选择。</p>')+
   attFrame(2,"只改第二个头的查询，跟踪两份结果",
-  '<div class="att-scene" id="att-heads-stage"><div class="att-tools controls" role="group" aria-label="查询">'+
+  '<div class="att-scene" id="att-heads-stage"><div class="att-tools controls" role="group" aria-label="查询" data-nn-manual-playback>'+
   '<button id="att-heads-a">Q = (1, 1)</button><button id="att-heads-b">Q = (1, −1)</button></div>'+
   '<svg id="att-heads-diagram" viewBox="0 0 760 282" role="img" aria-label="两个头各算自己的加权和，然后拼接并做输出投影"></svg>'+
   '<div id="att-heads-status" aria-live="polite"></div><div class="sim-controls att-tools"><button id="att-heads-play" class="primary">播放</button><button id="att-heads-next">下一步</button>'+timelineMarkup("att-heads")+'</div></div>')+
@@ -31355,7 +31360,7 @@ function setupAttPosition(root){
  root.innerHTML=attFrame(1,"只交换两个词，为什么第一个输出可能完全不变？",
  '<p>没有位置线索时，无遮罩自注意力把每个键和值作为一对汇总。换顺序会把两对键值连同权重一起重排；只要第一个词没动，它的查询和加权和就不变。</p>')+
  attFrame(2,"A 留在第 1 格，只交换 B 和 C",
- '<div class="att-scene" id="att-pos-stage"><div class="att-tools controls" role="group" aria-label="位置线索">'+
+ '<div class="att-scene" id="att-pos-stage"><div class="att-tools controls" role="group" aria-label="位置线索" data-nn-manual-playback>'+
  '<button id="att-pos-off">仅词内容</button><button id="att-pos-on">加固定位置向量</button></div>'+
  '<svg id="att-pos-diagram" viewBox="0 0 760 243" role="img" aria-label="三个固定槽位，交换第二和第三个词，并比较第一个词的加权和"></svg>'+
  '<div id="att-pos-status" aria-live="polite"></div><div class="sim-controls att-tools"><button id="att-pos-play" class="primary">播放</button><button id="att-pos-next">下一步</button>'+timelineMarkup("att-pos")+'</div></div>')+
@@ -31371,7 +31376,7 @@ function setupAttPosition(root){
  const label=(x,y,s,c="")=>'<text x="'+x+'" y="'+y+'" class="'+c+'">'+s+'</text>';
  const rect=(x,y,w,h,c)=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="5" class="'+c+'"/>';
  const sign=a=>a>0?"+"+attNum(a):attNum(a);
- let on=false,t=0,playing=false,id=0,start=0,from=0,notePrev="",stopAuto;
+ let on=false,t=0,playing=false,id=0,start=0,from=0,notePrev="";
  function paint(){
   const p=on?pos:zero,z0=nnPositionAttention(keys,values,p,before),z1=nnPositionAttention(keys,values,p,after);
   const u=smooth(cap((t-28)/36)),live=t>=64?z1:z0,show=t<28||t>=82;
@@ -31413,13 +31418,11 @@ function setupAttPosition(root){
    'for order in ([0, 1, 2], [0, 2, 1]):\n    Z = X[order] + P\n    Q, K, V = Z[:1, 2:3], Z[:, 0:1], Z[:, 1:2]\n    print(F.scaled_dot_product_attention(Q[None], K[None], V[None]).item())';
  }
  for(const [name,enabled] of [["off",false],["on",true]])E("att-pos-"+name).onclick=()=>{
-  // A choice starts its own replay even before the transport is in view.
-  // Don't let the later automatic click pause that user-started replay.
-  stopAuto?.();choice(enabled);set(reducedMotion.matches?100:0);if(!reducedMotion.matches)play.click();
+  choice(enabled);set(reducedMotion.matches?100:0);if(!reducedMotion.matches)play.click();
  };
  choice(false);set(0);
  if(reducedMotion.matches)nnAutoRegistered.add(play);
- else stopAuto=nnVerticalAuto(E("att-pos-stage"),"att-pos-play","#att-pos-diagram");
+ else nnVerticalAuto(E("att-pos-stage"),"att-pos-play","#att-pos-diagram");
 }
 
 const attBlockW1=[[.6,-.4,1,.1],[.4,0,.5,-.8],[-.2,.8,-.35,.7]];
@@ -31440,7 +31443,7 @@ function setupAttBlock(root){
  root.innerHTML=attFrame(1,"注意力已经混过了，Transformer 为什么还要 FFN？",
  '<p>它们混合的轴不一样。注意力让一个词读取其他词；FFN 对<b>每个词各自的特征</b>做非线性变换。两段分别有残差，但只有注意力开通词与词之间的通路。</p>')+
  attFrame(2,"两次都只改 B：放在注意力前，还是放在 FFN 前？",
- '<div class="att-scene" id="att-block-stage"><div class="att-tools controls" role="group" aria-label="修改 B 的位置">'+
+ '<div class="att-scene" id="att-block-stage"><div class="att-tools controls" role="group" aria-label="修改 B 的位置" data-nn-manual-playback>'+
  '<button id="att-block-base">原始输入</button><button id="att-block-before">注意力前改 B</button><button id="att-block-after">只改交给 FFN 的 B</button></div>'+
  '<svg id="att-block-diagram" viewBox="0 0 760 238" role="img" aria-label="两行各代表一个词。自注意力有跨行通路，FFN 在各自行内作用"></svg>'+
  '<div id="att-block-status" aria-live="polite"></div><div class="sim-controls att-tools"><button id="att-block-play" class="primary">播放</button><button id="att-block-next">下一步</button>'+timelineMarkup("att-block")+'</div></div>')+
