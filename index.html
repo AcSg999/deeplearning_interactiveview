@@ -4466,7 +4466,16 @@ function setupTransitionLab(){
     '<div><h3>1×1 卷积 <small>2 × 4 × 4</small></h3><div id="tr-out-choices" class="controls" role="group" aria-label="选择输出通道"></div><div id="tr-mixed" class="conv-grid" style="--n:4"></div></div>'+
     '<div><h3>2×2 池化 <small>2 × 2 × 2</small></h3><p id="tr-select">点格子选窗口</p><div id="tr-pool" class="conv-grid" style="--n:2" aria-label="选择池化窗口"></div></div></div>'+
     '<div class="tr-rail"><span id="tr-operand-label"></span><div id="tr-operands"></div><div id="tr-pool-sum" hidden></div></div><div id="tr-motion" aria-hidden="true"></div></div>'+
-    '<div class="sim-card sim-controls"><button id="tr-prev">上一步</button><button id="tr-play" class="primary">播放</button><button id="tr-next">下一步</button><button id="tr-reset">复位</button>'+timelineMarkup("tr")+'</div></section>'+
+    '<div class="sim-card sim-controls"><button id="tr-prev">上一步</button><button id="tr-play" class="primary">播放</button><button id="tr-next">下一步</button><button id="tr-reset">复位</button>'+timelineMarkup("tr")+'</div>'+
+    '<details id="tr-order" class="stack-code"><summary>可选对照 · 先混通道和先做平均，结果会一样吗？</summary>'+
+    '<p class="stack-note">沿用上面选中的格子与输出通道。不重算 BN，只给两条路线同时加或不加 ReLU。</p>'+
+    '<label class="check-line"><input type="checkbox" id="tr-order-relu"> 加回 ReLU（相对于平均的位置不同）</label>'+
+    '<p id="tr-order-spot" class="stack-note"></p>'+
+    '<table class="stable-board" aria-label="切换平均位置的数值结果"><thead><tr><th scope="col">比较</th><th scope="col">先激活*→混合→平均</th><th scope="col">先平均→激活*→混合</th></tr></thead><tbody>'+
+    '<tr><th scope="row">被追踪通道的等效值</th><td><code id="tr-order-left-p"></code></td><td><code id="tr-order-right-p"></code></td></tr>'+
+    '<tr><th scope="row">汇合全部通道后的输出</th><td><code id="tr-order-left"></code></td><td><code id="tr-order-right"></code></td></tr></tbody></table>'+
+    '<p class="head-detail" id="tr-order-note" aria-live="polite"></p>'+
+    '<p class="stack-note">* 未勾选时换成恒等。右边是教学反例，不是 DenseNet 的实现。<a href="https://docs.pytorch.org/vision/0.22/_modules/torchvision/models/densenet.html">torchvision 过渡层源码</a></p></details></section>'+
     '<aside><div class="sim-card sim-caption"><div class="step" id="tr-explanation" aria-live="polite"></div><div class="tr-ablation"><button id="tr-mute" aria-pressed="false">将所选通道置零</button><output id="tr-delta" aria-live="polite"></output></div></div>'+
     '<p class="sim-note">别混淆：1×1 不看邻格；2×2 平均只在各自通道内看邻格。</p></aside></div>'+
     '<p class="sim-note">结构来源：<a href="https://openaccess.thecvf.com/content_cvpr_2017/papers/Huang_Densely_Connected_Convolutional_CVPR_2017_paper.pdf#page=3">DenseNet 论文 §3</a>。此页用 JavaScript 离线计算。</p>'+
@@ -4475,6 +4484,39 @@ function setupTransitionLab(){
     '<p id="tr-code-context" aria-live="polite"></p></header><div id="tr-code-nav" class="examples-nav" role="group" aria-label="过渡层代码步骤"></div>'+
     '<div class="examples-panel"><code id="tr-code-shape" class="example-shape"></code><p id="tr-code-why" class="example-why"></p><pre><code id="tr-code-text" class="example-snippet"></code></pre></div>'+
     '<footer class="example-tail"><span>只读，不在网页里运行。下载后用 Python + PyTorch 验证。</span><a id="tr-code-download" href="#" download="nnlab_densenet_transition.py">下载当前算例 ↓</a></footer></section></details>';
+  const order=E("tr-order"),useRelu=E("tr-order-relu");
+  let orderKey="";
+  function showOrder(){
+    if(reverse||!order.open)return;
+    const relu=useRelu.checked,key=[out,cell,muted,relu].join("/");
+    if(key===orderKey)return;
+    orderKey=key;
+    const window=poolWindow(cell),weights=transitionWeights[out];
+    const input=transitionPlanes.map((plane,c)=>window.map(j=>c===muted?0:plane[j]));
+    const mean=v=>v.reduce((sum,x)=>sum+x,0)/v.length;
+    const positive=x=>Math.max(0,x),act=relu?positive:x=>x;
+    const avgThenRelu=input.map(row=>act(mean(row)));
+    const reluThenAvg=input.map(row=>mean(row.map(act)));
+    const mixThenPool=mean(window.map((_,i)=>dot(weights,input.map(row=>act(row[i])))));
+    const poolThenMix=dot(weights,avgThenRelu);
+    const gaps=input.map((row,i)=>Math.abs(weights[i]*(mean(row.map(positive))-positive(mean(row)))));
+    const i=gaps.indexOf(Math.max(...gaps));
+    const n=x=>String(Number(x.toFixed(5))).replace("-","−");
+    const seq=row=>"["+row.map(n).join(", ")+"]";
+    E("tr-order-spot").textContent="跟踪 C"+(i+1)+" 的同一个 2×2 输入窗口 "+seq(input[i])+
+      "，对输出 C"+(out+1)+" 的 1×1 权重是 "+n(weights[i])+"。";
+    E("tr-order-left-p").textContent=n(reluThenAvg[i]);
+    E("tr-order-right-p").textContent=n(avgThenRelu[i]);
+    E("tr-order-left").textContent=n(mixThenPool);
+    E("tr-order-right").textContent=n(poolThenMix);
+    E("tr-order-note").textContent=relu?
+      (Math.abs(mixThenPool-poolThenMix)>1e-10?
+        "先截去负值，和先让正负值在平均时抵消，结果不同。这里变的是 ReLU 跨过了平均这一步，不是 1×1 开始看邻格。":
+        "这一格碰巧相同。换一个正负混合的窗口或输出通道看看：ReLU 与平均一般不能交换。"):
+      "没有 ReLU 时，两个顺序结果相同：固定的通道加权和、空间平均都是线性求和。这不意味着可以把真实过渡层的顺序随意重排。";
+  }
+  order.addEventListener("toggle",showOrder);
+  useRelu.addEventListener("change",showOrder);
   setupDenseLoss(el);
   const codeDetail=E("tr-code-detail"),codeNav=E("tr-code-nav");
   let codeStep=0,codeKey="";
@@ -4510,7 +4552,7 @@ function setupTransitionLab(){
   E("tr-pool").innerHTML=baseline.pooled[0].map((_,i)=>'<button data-pool-cell="'+i+'" aria-label="池化位置 '+(i+1)+'"></button>').join("");
   const num=v=>String(Number(v.toFixed(3)));
   function paint(){
-    showCode();
+    showCode();order.hidden=reverse;showOrder();
     const window=poolWindow(cell);
     const trace=muted<0?baseline:transitionTrace(transitionPlanes,transitionWeights,muted);
     const sample=transitionPlanes.map((plane,c)=>c===muted?0:plane[window[0]]);
