@@ -16782,8 +16782,10 @@ function traceAttnMask(kind=0,row=1,variant=0){
  const exp=z.map((x,i)=>allowed[i]?Math.exp(x-max):0),den=exp.reduce((a,b)=>a+b,0);
  const w=exp.map(x=>x/den),contrib=w.map((x,i)=>x*V[i][0]),y=contrib.reduce((a,b)=>a+b,0);
  const dz=w.map((x,i)=>x*(V[i][0]-y)),wrong=w.map((_,i)=>Math.exp(z[i]-Math.max(...z)));
- const full=wrong.reduce((a,b)=>a+b,0),dropSum=wrong.reduce((a,b,i)=>a+(allowed[i]?b/full:0),0);
- return {kind,row,variant,Q,K,V,allowed,z,max,exp,den,w,contrib,y,dz,dropSum};
+ const full=wrong.reduce((a,b)=>a+b,0),postWeights=wrong.map((x,i)=>allowed[i]?x/full:0);
+ const dropSum=postWeights.reduce((a,b)=>a+b,0);
+ const dropOutput=postWeights.reduce((a,b,i)=>a+b*V[i][0],0);
+ return {kind,row,variant,Q,K,V,allowed,z,max,exp,den,w,contrib,y,dz,dropSum,dropOutput};
 }
 globalThis.NNlabAttnMask=traceAttnMask;
 function setupAttnMask(){
@@ -16815,10 +16817,12 @@ function setupAttnMask(){
  let d,pos=0,job=0,at=null,start=0,memo='';const reduced=matchMedia('(prefers-reduced-motion: reduce)');
  function draw(f){
   pos=f;$('seek').value=f;
-  const {row,allowed,z,max,exp,den,w,contrib,y,dz,dropSum}=d;
+  const {row,allowed,z,max,exp,den,w,contrib,y,dz,dropSum,dropOutput}=d;
   let s=R(0,0,900,331,'#f8efe1')+R(18,16,864,114)+R(18,151,864,164)+T(109,43,'01 · 得分',16)+T(109,173,'02 · 重新归一化',15);
   s+=T(109,71,'本行查询 Q'+(row+1),13)+T(109,93,'先决定能看谁',12,muted)+T(109,198,'分母只加保留项',12,muted);
-  s+=R(713,52,148,66,'#f6eadc')+T(787,72,'错误对照：算完才清零',11,muted)+T(787,99,f>=2?`剩余权重和 ${F(dropSum)}`:'权重可能不满 1',12,ink);
+  s+=R(713,47,148,79,'#f6eadc')+T(787,67,'错误对照：算完才清零',11,muted)
+    +T(787,89,f>=2?`剩余权重和 ${F(dropSum)}`:'权重可能不满 1',12,ink)
+    +T(787,112,f>=3?`加权输出 ${F(dropOutput)}`:'输出 ·',13,'#8a493d');
   s+=R(713,187,148,106,'#e6ede6','#a7b9ac')+T(787,211,'∑ αᵢ Vᵢ',16)+T(787,252,f>=3?F(y):'·',27,'#315a57')+T(787,278,f>=3.95?'输出的梯度已返回':'只汇总有效位置',11,muted);
   for(let i=0;i<3;i++){
    const x=X[i],a=allowed[i],c=cs[i];
@@ -16833,7 +16837,7 @@ function setupAttnMask(){
   }
   s+=T(435,307,f>=2?`指数和 ${F(den)}（先减有效最大值 ${F(max)}）；权重和 1.000`:'屏蔽的位置不会进入 softmax 的分母',12,muted);
   $('art').innerHTML=s;
-  const msg=['三个位置先计算得分；因果遮罩随查询位置改变，填充遮罩不随查询移动。','被拦下的位置视作 −∞，指数为 0。','剩下的权重重新分配，归一化后总和仍然是 1。','每个有效位置送出 αV；结果相加，而不是把最大得分直接当输出。','反传完成：被拦位置的得分和 V 都收不到这行输出的梯度。'];
+  const msg=['三个位置先计算得分；因果遮罩随查询位置改变，填充遮罩不随查询移动。','被拦下的位置视作 −∞，指数为 0。','剩下的权重重新分配，归一化后总和仍然是 1。',(allowed.every(Boolean)?'本行没有被屏蔽的位置，两种顺序给出同一个输出。':`正确输出 ${F(y)}，清零后没归一化则是 ${F(dropOutput)}。被屏蔽位置虽然不送 V，却已占了错误算式的分母。`),'反传完成：被拦位置的得分和 V 都收不到这行输出的梯度。'];
   const k=Math.min(4,Math.floor(f+1e-7));$('note').textContent=msg[k];$('stage').textContent=(k+1)+' / 5';
  }
  function update(){
