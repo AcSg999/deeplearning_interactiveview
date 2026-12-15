@@ -134,6 +134,7 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 @media(prefers-reduced-motion:reduce){.conv-grid *{animation:none!important}}
 
 /* Window outline and value packets retain their identities across outputs. */
+#eg-arrivals{fill:var(--ink-2);font-size:11px;text-anchor:middle}
 #cwflow-view{position:relative}
 #cwflow-layer{position:absolute;inset:0;z-index:3;pointer-events:none}
 #cwflow-outline{position:absolute;top:0;left:0;border:2px solid var(--forward);border-radius:6px;box-shadow:0 0 0 2px var(--paper)}
@@ -20217,7 +20218,7 @@ function setupConvEpochs(wrap){
   const target=[317,60],motion=matchMedia("(prefers-reduced-motion: reduce)");
   flow.innerHTML=flowPoints.map(([x,y])=>`<path class="eg-path" d="M${x+30} ${y} L250 60 H265"/>`).join("")+
     flowPoints.map(([x,y],j)=>`<g role="button" data-eg-output="${j}" aria-describedby="conv-epoch-contribution" tabindex="-1"><rect class="eg-tile" x="${x-28}" y="${y-12}" width="56" height="24" rx="4"/><text data-eg-term="${j}" x="${x}" y="${y+4}"></text><title data-eg-detail="${j}"></title></g>`).join("")+
-    '<rect class="eg-dest" x="265" y="37" width="104" height="46" rx="5"/><text class="eg-dest-text" id="eg-label" x="317" y="54"></text><text id="eg-sum" x="317" y="71"></text>'+
+    '<rect class="eg-dest" x="265" y="37" width="104" height="46" rx="5"/><text class="eg-dest-text" id="eg-label" x="317" y="54"></text><text id="eg-sum" x="317" y="71"></text><text id="eg-arrivals" x="317" y="99" aria-hidden="true"></text>'+
     cnnRange.map(j=>`<g class="eg-packet" data-eg-packet="${j}" aria-hidden="true" visibility="hidden"><rect x="-28" y="-10" width="56" height="20" rx="4"/><text y="4"></text></g>`).join("");
   const terms=[...flow.querySelectorAll("[data-eg-term]")],details=[...flow.querySelectorAll("[data-eg-detail]")],packets=[...flow.querySelectorAll("[data-eg-packet]")];
   const sourceButtons=[...flow.querySelectorAll("[data-eg-output]")],proof=E("conv-epoch-contribution");
@@ -20251,7 +20252,8 @@ function setupConvEpochs(wrap){
   function paintFlow(f,animate){
     cancelAnimationFrame(frame);
     const [r,c]=cnnCoord(k),isStep=f.phase==="step",values=f.trace?.contributions[k];
-    const caption=E("conv-epoch-flow-note");
+    const caption=E("conv-epoch-flow-note"),arrivals=E("eg-arrivals");
+    const countLabel=n=>{arrivals.textContent=n===null?"":("已合计 "+n+" / 9");};
     E("eg-label").textContent=values?"∂L/∂w["+r+","+c+"]":"w["+r+","+c+"]";
     terms.forEach((n,j)=>{
       n.textContent=values?d(values[j]):"·";
@@ -20265,15 +20267,15 @@ function setupConvEpochs(wrap){
       packets[j].lastElementChild.textContent=values?d(values[j]):"";
     });
     settle=()=>{cancelAnimationFrame(frame);packets.forEach(n=>n.setAttribute("visibility","hidden"));
-      E("eg-sum").textContent=d(values?f.trace.grad[k]:f.weights[k]);};
+      E("eg-sum").textContent=d(values?f.trace.grad[k]:f.weights[k]);countLabel(values?9:null);};
     settle();explainContribution(f);
     caption.textContent=!values?"轮末只读当前核，不重新合计梯度。":isStep?
       `把同一个和用于更新：${d(f.prior[k])} − 0.15 × (${d(f.trace.grad[k])}) → ${d(f.weights[k])}。`:
-      "九项带正负号累加。点左边任意一格，或用方向键切换。";
+      "损失的 ÷9 已算在每格贡献里。九项带符号直接相加，不再取平均。";
     flow.setAttribute("aria-label",values?`图 ${f.sample.id} 的九项梯度贡献，合计 ${d(f.trace.grad[k])}`:"评估帧不更新权重");
     if(!animate||motion.matches||f.phase!=="gradient"||!values)return;
     let start=null;
-    E("eg-sum").textContent=d(0);
+    E("eg-sum").textContent=d(0);countLabel(0);
     function tick(now){
       if(!flow.isConnected||flow.closest("[hidden]")||motion.matches){settle();return;}
       if(start===null)start=now;
@@ -20286,7 +20288,7 @@ function setupConvEpochs(wrap){
         const e=t*t*(3-2*t),[x,y]=flowPoints[j];
         n.setAttribute("transform",`translate(${x+(target[0]-x)*e} ${y+(target[1]-y)*e})`);
       });
-      E("eg-sum").textContent=d(sum);
+      E("eg-sum").textContent=d(sum);countLabel(count);
       if(count<9)frame=requestAnimationFrame(tick);
     }
     frame=requestAnimationFrame(tick);
