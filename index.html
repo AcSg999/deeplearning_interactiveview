@@ -31537,9 +31537,12 @@ function nnKVCacheTrace(X){
   const prefix=X.slice(0,i+1),Q=prefix.map(v=>project(v,kvQ)),K=prefix.map(v=>project(v,kvK)),V=prefix.map(v=>project(v,kvV));
   const full=Q.map((q,j)=>nnAttentionMatrix([q],K.slice(0,j+1),V.slice(0,j+1)));
   cacheK.push(project(x,kvK));cacheV.push(project(x,kvV));
-  const step=nnAttentionMatrix([project(x,kvQ)],cacheK,cacheV);
+  const q=project(x,kvQ),step=nnAttentionMatrix([q],cacheK,cacheV);
+  // PyTorch SDPA's built-in causal mask is upper-left aligned. In a
+  // 1×prefix call this is row 0, irrespective of the token's real index.
+  const upperLeft=nnAttentionMatrix([q],cacheK.slice(0,1),cacheV.slice(0,1));
   fullKVPairs+=prefix.length;
-  out.push({K,V,cacheK:cacheK.slice(),cacheV:cacheV.slice(),full:full[i],step,
+  out.push({K,V,cacheK:cacheK.slice(),cacheV:cacheV.slice(),full:full[i],step,upperLeft,
     newPair:[cacheK[i],cacheV[i]],fullPairs:prefix.length,cachePairs:1,
     fullRows:prefix.length,cacheRows:1,fullTotal:fullKVPairs,cacheTotal:i+1,fullAllowed:prefix.length*(prefix.length+1)/2,cacheAllowed:prefix.length});
  }
@@ -31556,7 +31559,12 @@ function setupAttKV(root){
  attFrame(3,"省的是重复计算，不是这一拍不用看过去",
  '<p><b>第 4 步</b>，上面重新投影 4 对 K/V，下面只投影 1 对，再用新 Q 对 4 个键打分。示例两种做法输出相同。四步共投影 <b>10 对 vs 4 对</b>，这里只计 K/V 对，不把 Q、FFN 或内核开销算成实测速度。缓存仍要占内存，长上下文下新查询读的旧键也更多。</p>'+
  '<p>这里用一层、一个注意力头、无丢弃；每步给定输入词向量，不演示采样。真实模型每层各存 K/V，若有 RoPE 等位置机制，每步须使用正确的位置索引。<a href="https://huggingface.co/docs/transformers/main/cache_explanation">Transformers 缓存说明</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.functional.scaled_dot_product_attention.html">PyTorch SDPA</a>：下面增量分支只传允许读取的过去和当前，不误用非方阵的左上角因果掩码。</p>'+
- '<details class="stack-code"><summary>用 PyTorch 逐步核对整段与缓存结果</summary><pre><code id="att-kv-code"></code></pre></details>');
+ '<details class="stack-code" id="att-kv-mask"><summary>进阶：一个 Q 为什么不能直接加 is_causal=True？</summary>'+
+ '<p>这组缓存只有过去和当前，没有未来。在 PyTorch SDPA 里，<code>is_causal=True</code> 会从矩阵左上角画下三角。单行 Q 在矩阵里是第 0 行，但它代表的未必是序列第 1 个词。<a href="https://docs.pytorch.org/docs/2.7/generated/torch.nn.functional.scaled_dot_product_attention.html">PyTorch 2.7 的定义</a></p>'+
+ '<p class="att-tools controls" role="group" aria-label="对照第一步和第四步"><button id="att-kv-mask-first" type="button">第 1 步</button><button id="att-kv-mask-last" type="button">第 4 步</button></p>'+
+ '<table class="att-sv-table" aria-label="同一个当前查询，不同遮罩下可访问的键和值"><thead><tr><th scope="col">本步的单行 Q</th><th scope="col">允许读取的位置</th><th scope="col">输出向量</th></tr></thead><tbody id="att-kv-mask-rows"></tbody></table>'+
+ '<p class="sim-note" id="att-kv-mask-read"></p></details>'+
+ '<details class="stack-code"><summary>用 PyTorch 逐步核对整段、缓存和左上角遮罩</summary><pre><code id="att-kv-code"></code></pre></details>');
  const X=[[1,-1],[0,2],[1.5,.5],[-1,1]],cases=nnKVCacheTrace(X);
  const svg=E("att-kv-diagram"),note=E("att-kv-status"),seek=E("att-kv-seek"),play=E("att-kv-play");
  svg.innerHTML='<g id="att-kv-ink"></g><g id="att-kv-packet-row"></g>';
@@ -31607,7 +31615,16 @@ function setupAttKV(root){
    const body=box(-48,-18,96,36,"att-result")+txt(0,-3,"K "+vec(k),lane?"att-heads-b":"att-heads-a")+txt(0,11,"V "+vec(v),"att-caption");
    if(n.dataset.k!==k.join(",")||!n.childNodes.length){n.innerHTML=body;n.dataset.k=k.join(",");n.dataset.v=v.join(",");}
   }
-  if(prevStep!==i){for(let j=0;j<4;j++)E("att-kv-jump-"+j).setAttribute("aria-pressed",String(i===j));prevStep=i;}
+  if(prevStep!==i){
+   for(let j=0;j<4;j++)E("att-kv-jump-"+j).setAttribute("aria-pressed",String(i===j));
+   E("att-kv-mask-first").setAttribute("aria-pressed",String(i===0));
+   E("att-kv-mask-last").setAttribute("aria-pressed",String(i===3));
+   E("att-kv-mask-rows").innerHTML=
+    '<tr><th scope="row">只传合法前缀，不另加遮罩</th><td>词 1'+(i?'–'+(i+1):'')+'</td><td><code>'+vec(r.step.output[0])+'</code></td></tr>'+
+    '<tr><th scope="row">传同一前缀，再加左上角遮罩</th><td>只有词 1</td><td><code>'+vec(r.upperLeft.output[0])+'</code></td></tr>';
+   E("att-kv-mask-read").textContent=i===0?'第 1 步只有一个词，两种写法碰巧一样。切到第 4 步再对照。':'第 '+(i+1)+' 步的 Q 只占调用矩阵的一行。第二种写法把词 2 到词 '+(i+1)+' 错当成未来，连当前词也没读到。这只针对前缀已合法的单行调用；一次传多条 Q 时，应按它们的实际位置构造遮罩。';
+   prevStep=i;
+  }
   const status=result?(i===3?"四步累计：重算 10 对，缓存 4 对。四次输出都一致。":"第 "+(i+1)+" 步：只比较这一位置的向量，两边输出一致。"):
    (i===0?"第一步还没有旧键值；两种做法都投影一个词。":"已有 "+i+" 对旧缓存不动。跟着新词的 K/V 进最后一格。");
   if(note.textContent!==status)note.textContent=status;
@@ -31622,7 +31639,9 @@ function setupAttKV(root){
  E("att-kv-next").onclick=step;seek.max=100;seek.oninput=()=>set(+seek.value);
  play.onclick=()=>{if(playing){stop();return;}activeTimeline?.();if(reducedMotion.matches){step();return;}if(t>=100)t=0;from=t;start=0;playing=true;activeTimeline=stop;play.textContent="暂停";id=requestAnimationFrame(tick);};
  for(let i=0;i<4;i++)E("att-kv-jump-"+i).onclick=()=>{set(i===3?100:i*25+21);};
- E("att-kv-code").textContent='import torch\nimport torch.nn.functional as F\nt = lambda a: torch.tensor(a, dtype=torch.float64)\nX, Wq, Wk, Wv = map(t, '+JSON.stringify([X,kvQ,kvK,kvV])+')\nK = X[:0]\nV = X[:0]\nfull, cached = [], []\nfor i, x in enumerate(X):\n    prefix = X[:i+1]\n    full.append(F.scaled_dot_product_attention(\n        prefix @ Wq, prefix @ Wk, prefix @ Wv, is_causal=True)[-1])\n    K = torch.cat((K, x[None] @ Wk))\n    V = torch.cat((V, x[None] @ Wv))\n    # Cache contains only positions this query may see.\n    cached.append(F.scaled_dot_product_attention(x[None] @ Wq, K, V)[0])\nA, B = torch.stack(full), torch.stack(cached)\ntorch.testing.assert_close(A, B)\nprint(A.tolist())';
+ E("att-kv-mask-first").onclick=()=>set(21);
+ E("att-kv-mask-last").onclick=()=>set(100);
+ E("att-kv-code").textContent='import torch\nimport torch.nn.functional as F\nt = lambda a: torch.tensor(a, dtype=torch.float64)\nX, Wq, Wk, Wv = map(t, '+JSON.stringify([X,kvQ,kvK,kvV])+')\nK = X[:0]\nV = X[:0]\nfull, cached, upper_left = [], [], []\nfor i, x in enumerate(X):\n    prefix = X[:i+1]\n    full.append(F.scaled_dot_product_attention(\n        prefix @ Wq, prefix @ Wk, prefix @ Wv, is_causal=True)[-1])\n    K = torch.cat((K, x[None] @ Wk))\n    V = torch.cat((V, x[None] @ Wv))\n    # Cache contains only positions this query may see.\n    q = x[None] @ Wq\n    cached.append(F.scaled_dot_product_attention(q, K, V)[0])\n    upper_left.append(F.scaled_dot_product_attention(q, K, V, is_causal=True)[0])\nA, B, C = map(torch.stack, (full, cached, upper_left))\ntorch.testing.assert_close(A, B)\ntorch.testing.assert_close(C[0], B[0])\nprint("step 4 correct:", B[-1].tolist(), "upper-left:", C[-1].tolist())';
  set(reducedMotion.matches?100:0);if(reducedMotion.matches)nnAutoRegistered.add(play);
  else nnVerticalAuto(E("att-kv-stage"),"att-kv-play","#att-kv-diagram");
 }
