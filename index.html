@@ -2399,6 +2399,9 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .am-closed-wire,.am-stop{stroke:var(--backward);fill:none;stroke-width:1.3}.am-closed-wire{stroke-dasharray:4 3;opacity:.57}
 #att-mask-route .am-blocked{fill:var(--backward);font-size:11px}.am-carrier{stroke:var(--forward);fill:var(--surface);stroke-width:1.25}
 #att-mask-route #am-current{font-size:18px;fill:var(--forward)}
+
+#epoch-order-note [data-epoch-order-b]{display:grid;gap:2px;border-inline-start:2px solid var(--accent);margin-top:6px;padding-inline-start:8px}
+#epoch-order-note [data-epoch-order-b] span[data-grad]{font-variant-numeric:tabular-nums}
 </style>
 <style id="nn-cnn-flight">
 /* Local marks only: where the samples come from, what travels, and where they land. */
@@ -25562,7 +25565,7 @@ function setupMlpEpochs(){
     '<section id="epoch-panel" class="sim-card epoch-panel" aria-label="MLP 五轮训练">'+
     '<div class="epoch-title"><div><span class="micro">训练实验 / MLP</span><h3>同一组参数，五次遍历</h3></div><span class="phase-tag" id="epoch-badge"></span></div>'+
     '<p class="epoch-intro">每轮按 A → B → C 遍历三条样本。每条样本更新一次；轮末用同一组参数对三条样本重新求平均损失，不更新。</p>'+
-    '<div class="mlp-checkpoints" role="group" aria-label="五轮训练的观察入口"><span class="micro">看懂三件事</span><button type="button" data-epoch-check="update">01 · 第一次参数更新</button><button type="button" data-epoch-check="samples">02 · 平均下降，谁在变差？</button><button type="button" data-epoch-check="order">03 · 只交换样本顺序</button></div>'+
+    '<div class="mlp-checkpoints" role="group" aria-label="五轮训练的观察入口"><span class="micro">看懂三件事</span><button type="button" data-epoch-check="update">01 · 第一次参数更新</button><button type="button" data-epoch-check="samples">02 · 平均下降，谁在变差？</button><button type="button" data-epoch-check="order">03 · 同样是 B，梯度为什么变？</button></div>'+
     '<div id="epoch-motion"></div><p class="em-caption" id="epoch-motion-caption"></p>'+
     '<div class="epoch-body"><figure><figcaption>每轮训练后的平均损失</figcaption><div id="epoch-chart"></div><label style="font-size:.79rem"><input id="epoch-compare" type="checkbox"> 同时看 A、B、C</label> <label style="font-size:.79rem"><input id="epoch-order" type="checkbox"> 对照 C → B → A</label><p id="epoch-samples" class="epoch-note" hidden></p><p id="epoch-order-note" class="epoch-note" hidden></p></figure>'+
     '<div class="epoch-readout"><span class="micro" id="epoch-counter"></span><strong id="epoch-action"></strong><p id="epoch-detail"></p>'+
@@ -25584,6 +25587,8 @@ function setupMlpEpochs(){
   const fmt4=x=>x.toFixed(4),losses=points.map(f=>epochExamples.map(b=>differentiate(f.p,b.x,b.y).loss));
   const series=epochExamples.map((b,i)=>({id:b.id,vals:losses.map(r=>r[i]),stroke:["#176858","#994b38","#43557b"][i],dash:["","4 3","1 3"][i]}));
   const reverseTrace=mlpEpochTrace(.12,true),reversePoints=reverseTrace.filter(f=>f.mean!==undefined);
+  const bPairs=trace.flatMap((f,i)=>f.sample?.id==="B"?
+    [[i,f,reverseTrace.find(g=>g.epoch===f.epoch&&g.sample?.id==="B")]]:[]);
   let lastEpochIndex=0,lastEpochPhase="eval";
   function paintEpoch(i,kind){
     const f=trace[i], evaluation=f.mean!==undefined,applied=kind==="update";
@@ -25615,7 +25620,23 @@ function setupMlpEpochs(){
     orderNote.hidden=!order;
     if(order){
       const primary=points[slot],alternate=reversePoints[slot],gap=p=>p.w[0][0].toFixed(5);
-      orderNote.innerHTML=slot?'同为 '+primary.n+' 次更新，轮末平均：<b>A → B → C</b> '+fmt4(primary.mean)+' · <b>虚线 C → B → A</b> '+fmt4(alternate.mean)+'。W[0,0]：'+gap(primary.p)+' 对 '+gap(alternate.p)+'。两种顺序的下一条样本读到的是各自已更新的权重。':'两种顺序从同一组参数出发，学习率与样本不变。动画演示 A → B → C；虚线只显示反向顺序已经走到的轮末。';
+      const pair=bPairs.findLast(([b])=>i>b||i===b&&(kind==="applying"||kind==="update"));
+      orderNote.innerHTML=slot?'同为 '+primary.n+' 次更新，轮末平均：<b>A → B → C</b> '+fmt4(primary.mean)+' · <b>虚线 C → B → A</b> '+fmt4(alternate.mean)+'。W[0,0]：'+gap(primary.p)+' 对 '+gap(alternate.p)+'。':'两种顺序从同一组参数出发，虚线只画已算完的轮末。';
+      if(pair){
+        const [,a,b]=pair;
+        const evidence=document.createElement("span");
+        evidence.dataset.epochOrderB=a.epoch;
+        const header=nnLabText("b","第 "+a.epoch+" 轮 · 同一个 B（y = "+fmt4(a.sample.y)+"）");
+        const row=(caption,v)=>{
+          const node=nnLabText("span",caption+"：预测 "+fmt4(v.act.pred)+"，c 的梯度 "+fmt4(v.act.grad.c));
+          node.dataset.pred=v.act.pred;node.dataset.grad=v.act.grad.c;
+          return node;
+        };
+        evidence.append(header,row("A 后读 B",a),row("C 后读 B",b),nnLabText("span",
+          a.epoch===1?"B 的数据一样。第一步用 A 或 C 写回了不同的参数，B 读到的预测和梯度就变了。":
+            "B 的数据没变。两条路径继承了各自此前的参数，因此在 B 上也可能算出不同梯度。"));
+        orderNote.append(evidence);
+      }
     }
     if(show){
       const now=losses[slot],prev=losses[Math.max(0,slot-1)],name=slot?"第 "+slot+" 轮测完":"训练前";
@@ -25631,7 +25652,7 @@ function setupMlpEpochs(){
   const checkFrames={
     update:epochBeats.findIndex(q=>q.kind==="update"&&q.f.n===1),
     samples:epochBeats.findIndex(q=>q.kind==="eval"&&q.f===points[divergentSlot]),
-    order:epochBeats.findIndex(q=>q.kind==="eval"&&q.f.epoch===1)
+    order:epochBeats.findIndex(q=>q.kind==="update"&&q.f.epoch===1&&q.f.sample?.id==="B")
   };
   for(const btn of panel.querySelectorAll("[data-epoch-check]")){
     const key=btn.dataset.epochCheck,frame=checkFrames[key];
