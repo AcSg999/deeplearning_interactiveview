@@ -31351,24 +31351,26 @@ function setupAttentionLesson(page){
  E("att-code").textContent='import torch\nk = torch.tensor([0., 2., 4., 6.], dtype=torch.float64)\nv = torch.tensor([11., 23., 16., 30.], dtype=torch.float64)\nq, sigma = 1., 1.\nscores = -0.5 * ((q - k) / sigma).square()\nw = scores.softmax(dim=0)\nprint(w, w @ v, v.mean())';
  const diag=E("att-diagram"),seek=E("att-seek"),play=E("att-play"),band=E("att-band"),note=E("att-pool-line");
  let q=1,qFrom=1,pathStart=0,progress=0,playing=false,id=0,stamp=0,begin=0,stepShown=-1;
- const xs=[131,310,489,668],be=[0,25,50,75,100],lines=[
+ const xs=[131,310,489,668],arrivals=[82,87,92,97],flight=12,
+  phases=[0,25,50,70,97],be=[...phases.slice(0,-1),...arrivals,100],lines=[
   'Q 是要估算的位置；K 是测站位置，V 是该站读数。',
   '比较 q 和每个 k：得分 sᵢ = −(q−kᵢ)² / (2σ²)，距离越近，分数越高。',
   '对四个分数一起做 softmax，得到权重 αᵢ（总和为 1）。',
-  '每条路径搬运的是 αᵢ × vᵢ，不是键，也不是权重本身。',
-  '四项加起来得到注意力池化；右侧均值没有随 q 改变。'
+  '每张数值牌是 αᵢ × vᵢ，只在到达时计入左框。',
+  '四项都已计入；右侧均值没有随 q 改变。'
  ];
  const cap=(x,a=0,b=1)=>Math.max(a,Math.min(b,x)),smooth=x=>x*x*(3-2*x);
  const label=(x,y,t,cls="")=>'<text x="'+x+'" y="'+y+'" class="'+cls+'">'+t+'</text>';
  function paint(){
-  const a=nnAttentionPool(q,+band.value), t=progress,stage=Math.min(4,Math.floor(t/25));
-  const wait=(i)=>75+i*1.65;
+  const a=nnAttentionPool(q,+band.value),t=progress,stage=phases.filter(v=>t>=v).length-1;
+  const count=arrivals.filter(v=>t>=v).length;
+  const sum=a.terms.slice(0,count).reduce((u,v)=>u+v,0);
   const qp=qFrom+(q-qFrom)*smooth(cap((t-pathStart)/22));
   const qx=xs[0]+(xs[3]-xs[0])*qp/6;
   let svg='<path class="att-axis" d="M101 46H690"/><path class="att-axis" d="M28 123H772 M28 200H772"/>'+
     '<circle class="att-query" cx="'+qx+'" cy="46" r="9"/>'+label(qx,28,"Q = "+attNum(qp,1),"att-query-label");
   for(let i=0;i<4;i++){
-   const x=xs[i],u=cap((t-wait(i))/18),p=smooth(u);
+   const x=xs[i],u=cap((t-arrivals[i]+flight)/flight),p=smooth(u);
    svg+='<circle class="att-pin" cx="'+x+'" cy="46" r="4"/>'+label(x,70,"k"+(i+1)+" = "+a.keys[i],"att-key")+
     label(x,98,"v"+(i+1)+" = "+a.values[i],"att-value");
    if(t>=25)svg+=label(x,139,"s = "+attNum(a.scores[i],2),"att-scorelabel");
@@ -31377,19 +31379,24 @@ function setupAttentionLesson(page){
     svg+='<rect class="att-bar-base" x="'+(x-58)+'" y="155" width="116" height="9" rx="4"/>'+
       '<rect class="att-bar" x="'+(x-58)+'" y="155" width="'+W+'" height="9" rx="4"/>'+label(x,181,"α = "+attNum(a.weights[i]*100,1)+"%","att-number");
    }
-   if(t>=75)svg+='<path class="att-wire" style="stroke-width:'+(1+a.weights[i]*4)+'" d="M'+x+' 204 Q'+x+' 238 288 251"/>';
+   if(t>=phases[3])svg+='<path class="att-wire" style="stroke-width:'+(1+a.weights[i]*4)+'" d="M'+x+' 204 Q'+x+' 238 288 251"/>';
    if(u>0&&u<1){
-    const X=(1-p)*(1-p)*x+2*(1-p)*p*x+p*p*288,Y=(1-p)*(1-p)*204+2*(1-p)*p*238+p*p*251;
-    svg+='<g class="att-packet" data-attn-value="'+a.terms[i]+'" transform="translate('+X+' '+Y+')"><rect x="-25" y="-10" width="50" height="20" rx="4"/>'+label(0,4,attNum(a.terms[i]),"att-number")+'</g>';
+    const X=(1-p)*(1-p)*x+2*(1-p)*p*x+p*p*288,Y=(1-p)*(1-p)*204+2*(1-p)*p*238+p*p*241;
+    svg+='<g class="att-packet" data-attn-key="'+i+'" data-attn-value="'+a.terms[i]+'" transform="translate('+X+' '+Y+')"><rect x="-25" y="-10" width="50" height="20" rx="4"/>'+label(0,4,attNum(a.terms[i]),"att-number")+'</g>';
    }
   }
   svg+='<rect class="att-result" x="118" y="251" width="340" height="37" rx="7"/><rect class="att-average" x="487" y="251" width="206" height="37" rx="7"/>'+
-   label(288,275,"注意力池化 "+(t>=99?attNum(a.pooled):"…"),"att-out")+
+   label(260,275,t<phases[3]?"注意力池化 …":(count===4?"注意力池化 ":"暂计 ")+attNum(sum),"att-out")+
+   (t>=phases[3]?label(410,275,count+" / 4 项","att-caption att-number"):"")+
    label(590,275,"平均池化 "+attNum(a.mean),"att-out");
-  diag.innerHTML=svg;diag.dataset.output=t>=99?String(a.pooled):"";
+  diag.innerHTML=svg;
+  diag.dataset.output=count===4?String(sum):"";
+  diag.dataset.collected=String(count);diag.dataset.partial=String(sum);
+  const line=lines[stage]+(stage===3?" 已到 "+count+" / 4 项，暂计 "+attNum(sum)+"。":"");
   seek.value=Math.round(t);seek.nextElementSibling.textContent=Math.round(t)+"%";
-  seek.setAttribute("aria-valuetext",lines[stage]+" "+Math.round(t)+"%");
-  if(stage!==stepShown){note.textContent=lines[stage];stepShown=stage;}
+  seek.setAttribute("aria-valuetext",line+" "+Math.round(t)+"%");
+  const beat=stage+":"+count;
+  if(beat!==stepShown){note.textContent=line;stepShown=beat;}
  }
  function stop(){cancelAnimationFrame(id);playing=false;id=0;if(activeTimeline===stop)activeTimeline=null;play.textContent=progress>=100?"重播":"播放";}
  function set(n){stop();progress=cap(n,0,100);paint();}
