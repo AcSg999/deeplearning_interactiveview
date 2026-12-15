@@ -31117,9 +31117,28 @@ function setupAttCausal(root){
   '<svg id="att-mask-route" viewBox="0 0 740 124" role="img" aria-label="查询 Q₂ 的三个可能读值来源。被遮罩的来源不会传送加权结果。"></svg>'+
   '<div class="att-tools sim-controls" data-nn-no-autoplay><button id="att-mask-play" class="primary">播放读值</button><button id="att-mask-next">下一步</button>'+timelineMarkup("att-mask")+'</div></div>')+
   attFrame(3,"在 softmax 前，先挡住未来列",
-  '<p>被遮罩的分数填 −∞，做 softmax 后权重就是 0。仍然可见的分数会重新分配权重，总和保持 1。先 softmax 再简单清零，剩余权重不会自动重新归一化。</p>'+
+  '<p>被遮罩的分数填 −∞。只要还有至少一列可见，屏蔽列的 softmax 权重就是 0，其余权重重新分配，总和保持 1。先 softmax 再简单清零，剩余权重不会自动重新归一化。</p>'+
   '<p>这里固定 Q、K，只换 V₃ 的值来隔离因果关系：遮罩开启时输出 1、2 不变，输出 3 仍然会变。真实模型可以同时计算所有行，训练时并不需要因此逐行串行。</p>'+
+  '<details class="stack-code"><summary>多遮一格：如果整行都不可见呢？</summary>'+
+  '<p>同一个查询、三个固定 V（10、20、30）。普通因果遮罩不会挡住自己；这个对照模拟额外叠加的遮罩。</p>'+
+  '<div class="att-tools controls"><label for="att-mask-empty">保留的来源 <select id="att-mask-empty"><option value="keep">只保留第 2 列</option><option value="none">一列也不保留</option></select></label></div>'+
+  '<div class="att-pool-compare"><table aria-label="整行遮罩的两种实现结果"><thead><tr><th scope="col">实现</th><th scope="col">结果</th></tr></thead><tbody id="att-empty-results"></tbody></table></div>'+
+  '<p id="att-empty-note" role="status"></p><p class="sim-note">浏览器展示数值对照，并未运行 PyTorch。SDPA 行以 PyTorch 2.7.1 CPU 实测为准；不要把它当成所有注意力 API 的行为。<a href="https://docs.pytorch.org/tutorials/intermediate/transformer_building_blocks.html#fully-masked-rows-no-longer-cause-nans">PyTorch：完全遮罩行</a></p></details>'+ 
   '<details class="stack-code"><summary>PyTorch 复算：上三角屏蔽</summary><pre><code id="att-mask-code"></code></pre></details><p class="att-next">'+attLink("self","回看自注意力")+"　"+attLink("heads","下一节：多头注意力")+'</p>');
+ const emptyChoice=E("att-mask-empty");
+ const emptyDraw=()=>{
+  const keep=emptyChoice.value==="keep";
+  const raw=[-Infinity,keep?0:-Infinity,-Infinity], top=Math.max(...raw);
+  const exp=raw.map(x=>Math.exp(x-top)),sum=exp.reduce((a,b)=>a+b,0),probs=exp.map(n=>n/sum);
+  const values=[10,20,30],weighted=probs.reduce((t,w,i)=>t+w*values[i],0);
+  const rows=[["遮罩后的分数",raw.map(x=>Number.isFinite(x)?x:"−∞").join(" / ")],
+    ["直接做 softmax",probs.join(" / ")],["手动加权和",weighted],["PyTorch SDPA 输出",Number.isFinite(weighted)?weighted:0]];
+  E("att-empty-results").innerHTML=rows.map(([name,v],i)=>
+    '<tr><th scope="row">'+name+'</th><td data-empty-result="'+i+'">'+v+'</td></tr>').join("");
+  E("att-empty-note").textContent=keep?
+    "第 2 列得到全部权重，读到 V₂ = 20。":"这一行没有可归一化的分布。手写 softmax 得到 NaN；本例 SDPA 约定返回零输出，并不代表它读了一个值为零的来源。";
+ };
+ emptyChoice.onchange=emptyDraw;emptyDraw();
  const q=[[0],[0],[0]],k=[[0],[1],[2]];let masked=false,changed=false;
  const fmt=(n,d)=>attNum(n,d);
  const scene=E("att-mask-stage"),diagram=E("att-mask-route"),play=E("att-mask-play"),seek=E("att-mask-seek");
