@@ -19117,7 +19117,7 @@ function setupLeNetFullTraining(){
   <div class="stack-stage" id="le2-board" style="padding:6px 10px">
     <svg id="le2-map" viewBox="0 0 900 306" role="img" aria-labelledby="le2-title le2-note" style="display:block;width:100%;max-height:306px;background:var(--surface)"></svg>
     <p id="le2-note" class="stack-note" style="min-height:2.7em;margin:4px 0"></p>
-    <div class="le2-checkpoints" id="le2-checkpoints" role="group" aria-label="跳到已完成轮次">
+    <div class="le2-checkpoints" id="le2-checkpoints" data-nn-manual-playback role="group" aria-label="跳到已完成轮次">
       <span>回看训练结果</span>${Array.from({length:6},(_,k)=>`<button type="button" data-epoch="${k}" aria-label="${k?"第 "+k+" 轮结束":"训练初值"}">${k?k+" 轮":"初值"}</button>`).join("")}
     </div>
     <div class="pad-transport"><button id="le2-prev">上一步</button><button class="primary" id="le2-play">连续播放五轮</button><button id="le2-next">下一步</button>${timelineMarkup("le2")}</div>
