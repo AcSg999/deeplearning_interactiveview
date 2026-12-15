@@ -526,6 +526,18 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 #na-grids [aria-pressed=true] small{color:inherit}
 #bn-panels{grid-template-columns:1fr 1fr 1fr}
 #bn-panels .res-summary>div{align-items:start;gap:8px}
+#bn-eval-rail{margin-top:.55rem}
+#bn-eval-live{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+#bn-eval-rail .controls{display:flex;gap:4px;margin:0 0 4px}
+#bn-eval-rail button{min-height:29px;padding:2px 8px}
+#bn-eval-rail svg{display:block;width:100%;max-height:116px;border:1px solid var(--line);border-radius:6px;background:var(--paper);overflow:visible;color:var(--muted)}
+#bn-eval-rail text{font:11px var(--mono);fill:currentColor;font-variant-numeric:tabular-nums}
+#bn-eval-rail .bn-rail-guide{stroke:var(--line)}
+#bn-eval-rail .bn-rail-zero{stroke:var(--muted);stroke-dasharray:2 3;opacity:.55}
+#bn-eval-rail .bn-rail-dot{fill:var(--teal);stroke:var(--paper);stroke-width:1.4;transition:transform .32s cubic-bezier(.25,.72,.33,1)}
+#bn-eval-rail .bn-rail-dot[data-bn-output-index="1"]{fill:var(--accent)}
+#bn-eval-rail [data-bn-read]{fill:var(--ink);font-weight:700}
+@media(prefers-reduced-motion:reduce){#bn-eval-rail .bn-rail-dot{transition:none}}
 @media(min-width:761px){#bfx-panels{grid-template-columns:repeat(3,minmax(0,1fr))}}
 #bfx-panels .res-summary>div{display:grid;gap:2px}
 #bfx-panels .res-summary code{font-variant-numeric:tabular-nums}
@@ -22389,10 +22401,10 @@ function setupBatchNorm(mode="running",openTopics=[],showExtras=false){
     fold:setupBatchNormFold,variance:setupTorchVariance,frozen:setupFrozenBN,affine:setupAffineSharing,axes:setupNormAxes};
   if(cases[mode]){cases[mode](el);return}
   const labels=["初始状态","第 1 批","第 2 批","第 3 批","第 4 批","第 5 批","换同伴再评估"];
-  let step=0,ch=0,track=true,momentum=.1,trace=bnDemoTrace(momentum,track);
+  let step=0,ch=0,track=true,momentum=.1,trace=bnDemoTrace(momentum,track),pair=0,railKey="";
   el.innerHTML='<div class="lab"><section><div class="sim-card transition-board"><div class="sim-heading"><div><span class="micro">BATCHNORM / TRAIN → EVAL</span><h3>同一个样本，换个同批伙伴</h3></div><span id="bn-state" class="phase-tag"></span></div>'+
     '<div class="res-mode res-ablation controls"><span role="group" aria-label="通道"><button data-bn-ch="0">C1</button><button data-bn-ch="1">C2</button></span><label>momentum <select id="bn-momentum"><option value=".1">0.1</option><option value=".5">0.5</option></select></label><label><input id="bn-track" type="checkbox" checked> 跟踪统计量</label></div>'+
-    '<div class="transition-panels" id="bn-panels"><div><h3 id="bn-left-title">本批输入</h3><div id="bn-left" class="res-summary"></div></div><div><h3 id="bn-mid-title">归一化</h3><div id="bn-mid" class="res-summary"></div></div><div><h3 id="bn-right-title">缓冲区</h3><div id="bn-right" class="res-summary"></div></div></div></div>'+
+    '<div class="transition-panels" id="bn-panels"><div><h3 id="bn-left-title">本批输入</h3><div id="bn-left" class="res-summary"></div></div><div><h3 id="bn-mid-title">归一化</h3><div id="bn-mid" class="res-summary"></div><div id="bn-eval-rail" hidden><div class="controls" role="group" aria-label="为样本 A 选择同批伙伴"><button type="button" data-bn-pair="0">和 B₁ 同批</button><button type="button" data-bn-pair="1">和 B₂ 同批</button></div><svg id="bn-eval-axis" viewBox="0 0 254 92" role="img" aria-label="同一个 A 的两格输出，共用一把尺度"></svg><span id="bn-eval-live" class="sr-only" aria-live="polite"></span></div></div><div><h3 id="bn-right-title">缓冲区</h3><div id="bn-right" class="res-summary"></div></div></div></div>'+
     '<div class="sim-card sim-controls"><button id="bn-prev">上一步</button><button id="bn-play" class="primary">连续播放</button><button id="bn-next">下一步</button><button id="bn-reset">复位</button>'+timelineMarkup("bn")+'</div>'+
     '<details class="stack-code" id="bn-code-fold"><summary>对应代码 · 用 PyTorch 重跑当前步</summary><p id="bn-code-context" class="sim-note"></p><button type="button" id="bn-code-save">下载 .py</button><pre class="ide-pre"><code id="bn-code-source"></code></pre></details></section>'+
     '<aside><div class="sim-card sim-caption"><span class="micro">THIS STEP</span><div class="step" id="bn-note" aria-live="polite"></div></div>'+
@@ -22400,6 +22412,38 @@ function setupBatchNorm(mode="running",openTopics=[],showExtras=false){
   const num=v=>Number(v.toFixed(3)).toString();
   const vals=xs=>xs.map(num).join(" · ");
   const rows=(id,data)=>E(id).innerHTML=data.map(([label,value])=>'<div><b>'+label+'</b><code>'+value+'</code></div>').join("");
+  const rail=E("bn-eval-rail"), axis=E("bn-eval-axis");
+  function railUpdate(){
+    rail.hidden=step!==6;
+    if(rail.hidden){railKey="";pair=0;return;}
+    const outputs=trace.compare.map(p=>p.out[ch].slice(0,2));
+    const limit=Math.max(1,Math.ceil(Math.max(...outputs.flat().map(Math.abs))));
+    const x=v=>37+150*(v+limit)/(2*limit);
+    const key=ch+":"+track+":"+momentum;
+    if(railKey!==key){
+      railKey=key;pair=0;
+      const ys=[42,70];
+      axis.innerHTML='<path d="M37 21H187 M37 18v6 M112 18v6 M187 18v6" fill="none" class="bn-rail-guide"/>'+
+        '<path d="M112 27V77" class="bn-rail-zero"/>'+
+        [-limit,0,limit].map(v=>'<text x="'+x(v)+'" y="15" text-anchor="middle">'+v+'</text>').join("")+
+        ys.map((y,i)=>'<text x="8" y="'+(y+4)+'">A'+(i+1)+'</text><path d="M37 '+y+'H187" class="bn-rail-guide"/>'+
+          '<circle cx="0" cy="'+y+'" r="5.5" class="bn-rail-dot" data-bn-output-index="'+i+'"/>'+
+          '<text x="245" y="'+(y+4)+'" text-anchor="end" data-bn-read="'+i+'"></text>').join("");
+    }
+    rail.querySelectorAll("[data-bn-pair]").forEach(b=>b.setAttribute("aria-pressed",String(+b.dataset.bnPair===pair)));
+    axis.dataset.extent=String(limit);
+    outputs[pair].forEach((v,i)=>{
+      const dot=axis.querySelector('[data-bn-output-index="'+i+'"]');
+      dot.style.transform='translateX('+x(v)+'px)';
+      dot.dataset.output=String(v);
+      axis.querySelector('[data-bn-read="'+i+'"]').textContent=num(v);
+    });
+    E("bn-eval-live").textContent=(pair?"和 B₂ 同批":"和 B₁ 同批")+"，A 的输出："+vals(outputs[pair]);
+  }
+  rail.querySelectorAll("[data-bn-pair]").forEach(b=>b.onclick=()=>{
+    if(step!==6)return;
+    pair=+b.dataset.bnPair;railUpdate();
+  });
   function paint(){
     const q=trace.training[Math.max(0,Math.min(4,step-1))],st=q.stats[ch],a=trace.affine[ch];
     const titles=step===6?["本批输入","同样本的输出","评估用统计"]:["本批输入","归一化","缓冲区"];
@@ -22435,6 +22479,7 @@ function setupBatchNorm(mode="running",openTopics=[],showExtras=false){
         ["同一个 A，结果变了","没有保存的统计量，eval 也会从当前批算均值和方差。同批的 B 变了，A 的标准化结果也跟着变。",channel+"：eval 不等于总用固定统计量。"];
     }
     E("bn-note").innerHTML='<h3>'+guide[0]+'</h3><p>'+guide[1]+'</p><code class="formula">'+guide[2]+'</code>';
+    railUpdate();
     if(E("bn-code-fold").open)paintBNCode();
   }
   function paintBNCode(){
