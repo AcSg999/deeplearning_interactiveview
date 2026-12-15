@@ -1506,6 +1506,15 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 #lstm-panel .future-row{grid-template-columns:minmax(114px,1.12fr) repeat(3,minmax(0,1fr))}
 #lstm-causal-table .future-row{grid-template-columns:minmax(133px,1.4fr) repeat(3,minmax(0,1fr))}
 #lstm-reading h3{margin:4px 0}
+#lstm-causal-table [data-lstm-term]{border-top:1px solid var(--line)}
+#lstm-causal-table [data-lstm-term="cell"]{background:var(--wash)}
+#lstm-causal-table .lstm-delta-value{display:grid;gap:4px;font-variant-numeric:tabular-nums}
+#lstm-causal-table .lstm-delta-meter{position:relative;justify-self:center;height:6px;width:min(100%,104px);border-radius:2px;background:var(--wash)}
+#lstm-causal-table .lstm-delta-meter::before{content:"";position:absolute;left:50%;top:-2px;bottom:-2px;border-left:1px solid var(--muted)}
+#lstm-causal-table .lstm-delta-meter::after{content:"";position:absolute;left:var(--left);width:var(--span);top:0;bottom:0;border-radius:2px;background:var(--accent)}
+#lstm-causal-table [data-sign="negative"]::after{background:#985d38}
+#lstm-causal-table .lstm-delta-value code{white-space:nowrap}
+
 #lstm-panel[data-lstm-back] .future-row{grid-template-columns:minmax(114px,1.12fr) repeat(4,minmax(0,1fr))}
 #lstm-panel .future-row b,#lstm-panel .future-row span{padding-top:5px;padding-bottom:5px}
 #lstm-play-window{scroll-margin-top:76px}
@@ -5808,24 +5817,34 @@ print("仅直路", ${q.f}**4, "全部路径", dx.item())`;
 
 function makeLstmEvidence(){
   const reading=document.createElement("section");reading.className="sim-card epoch-panel";reading.id="lstm-reading";
-  const fmt=x=>x.toFixed(4).replace("-","−");
-  const cells=(label,vals)=>'<div class="future-row"><b>'+label+'</b>'+vals.map(v=>"<span><code>"+v+"</code></span>").join("")+"</div>";
-  const pair=(q,r)=>[fmt(q),fmt(r),Math.abs(r-q)<1e-10?"相同":fmt(r-q)];
-  reading.innerHTML=`<div class="epoch-title"><div><h3>只把输出门关小，为什么下一拍的记忆会变？</h3></div></div>
-    <p class="rs-flow">在 t = 2，输出门只控制从 <code>c₂</code> 读出多少。但下一拍重算门值时会用 <code>h₂</code>；试着切断这条反馈，看看哪一行的差值消失。</p>
-    <div class="controls res-mode"><label><input type="checkbox" id="lstm-cut-feedback"> 去掉隐藏反馈 <code>Wₕₕ = 0</code></label></div>
-    <div id="lstm-causal-table" aria-label="原算例与只压低第二拍输出门的数值对照"></div>
+  const fmt=x=>x.toFixed(5).replace("-","−");
+  const signed=x=>Math.abs(x)<1e-10?"0":(x>0?"+":"")+fmt(x);
+  const pair=(label,key,a,b,term=false)=>{
+    const d=b-a,neg=d<0;
+    // All three contributions use the same centered ±0.03 scale, so
+    // they are comparable even after the recurrent feedback is removed.
+    const size=50*Math.min(1,Math.abs(d)/.03);
+    const meter=term?`<i class="lstm-delta-meter" aria-hidden="true" data-sign="${neg?"negative":"positive"}" style="--left:${neg?50-size:50}%;--span:${size}%"></i>`:"";
+    return `<div class="future-row" role="row"${term?` data-lstm-term="${key}"`:""}><b role="rowheader">${label}</b><span role="cell"><code>${fmt(a)}</code></span><span role="cell"><code>${fmt(b)}</code></span><span role="cell" class="lstm-delta-value"><code data-lstm-delta="${key}">${signed(d)}</code>${meter}</span></div>`;
+  };
+  reading.innerHTML=`<div class="epoch-title"><div><h3>只关小输出门，第三拍的记忆值为什么反而变大？</h3></div></div>
+    <p class="rs-flow">第二拍只改 <code>o₂</code>，不改 <code>c₂</code>。但第三拍用新的 <code>h₂</code> 重算门值。在这个算例里，旧记忆的保留量和新内容的写入量都变了。把最后三行放在一起看。</p>
+    <div class="controls res-mode"><label><input type="checkbox" id="lstm-cut-feedback"> 切断隐藏状态到各门的反馈 <code>Wₕₕ = 0</code></label></div>
+    <div id="lstm-causal-table" role="table" aria-label="原算例与只压低第二拍输出门的数值对照"></div>
     <p class="epoch-note" id="lstm-feedback-result" aria-live="polite"></p>
-    <p class="epoch-note">每种设置内，两列的输入、初态和参数都相同；只有干预列在第二拍给输出门的预激活减 3。</p>`;
+    <p class="epoch-note">每组内的输入、初态与参数相同；只在干预列把第二拍的输出门预激活减 3。差值 = 干预 − 原算例；三条横条共用 ±0.03 的刻度。这是这个算例的结果，不是输出门的一般规律。</p>`;
   const off=reading.querySelector("#lstm-cut-feedback"),table=reading.querySelector("#lstm-causal-table"),result=reading.querySelector("#lstm-feedback-result");
   function update(){
     const a=lstmMemoryTrace(false,!off.checked),b=lstmMemoryTrace(true,!off.checked);
-    table.innerHTML='<div class="future-row future-axis"><b>量</b><span>不干预</span><span>压低 o₂</span><span>差值</span></div>'+
-      cells("c₂ · 本拍记忆",pair(a[1].cell,b[1].cell))+
-      cells("h₂ · 本拍读出",pair(a[1].hidden,b[1].hidden))+
-      cells("c₃ · 下一拍记忆",pair(a[2].cell,b[2].cell));
-    result.textContent=off.checked?"隐藏反馈已切断：h₂ 仍不同，但 c₃ 不再跟着变。记忆 c₂ → c₃ 的直连还在。":
-      "隐藏反馈保留：h₂ 的差异绕回下一拍，c₃ 也不同。";
+    table.innerHTML='<div class="future-row future-axis" role="row"><b role="columnheader">量</b><span role="columnheader">原算例</span><span role="columnheader">压低 o₂</span><span role="columnheader">差值</span></div>'+
+      pair("c₂ · 本拍记忆","c2",a[1].cell,b[1].cell)+
+      pair("h₂ · 本拍读出","h2",a[1].hidden,b[1].hidden)+
+      pair("f₃c₂ · 旧记忆保留","kept",a[2].kept,b[2].kept,true)+
+      pair("i₃g₃ · 新内容写入","written",a[2].written,b[2].written,true)+
+      pair("c₃ · 两项之和","cell",a[2].cell,b[2].cell,true);
+    const kept=b[2].kept-a[2].kept,written=b[2].written-a[2].written,total=b[2].cell-a[2].cell;
+    result.textContent=off.checked?"h₂ 仍少读出了一截，但它不再参与重算第三拍的门。保留、写入的差值皆为 0；c₂ → c₃ 的记忆直连还在。":
+      `旧记忆少留 ${fmt(-kept)}，新内容多写 ${fmt(written)}。后者更大，所以 c₃ 净增 ${fmt(total)}。`;
   }
   off.addEventListener("change",update);update();
   return reading;
