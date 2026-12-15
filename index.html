@@ -31124,7 +31124,11 @@ function setupAttCausal(root){
   '<div class="att-tools controls"><label for="att-mask-empty">保留的来源 <select id="att-mask-empty"><option value="keep">只保留第 2 列</option><option value="none">一列也不保留</option></select></label></div>'+
   '<div class="att-pool-compare"><table aria-label="整行遮罩的两种实现结果"><thead><tr><th scope="col">实现</th><th scope="col">结果</th></tr></thead><tbody id="att-empty-results"></tbody></table></div>'+
   '<p id="att-empty-note" role="status"></p><p class="sim-note">浏览器展示数值对照，并未运行 PyTorch。SDPA 行以 PyTorch 2.7.1 CPU 实测为准；不要把它当成所有注意力 API 的行为。<a href="https://docs.pytorch.org/tutorials/intermediate/transformer_building_blocks.html#fully-masked-rows-no-longer-cause-nans">PyTorch：完全遮罩行</a></p></details>'+ 
-  '<details class="stack-code"><summary>PyTorch 复算：上三角屏蔽</summary><pre><code id="att-mask-code"></code></pre></details><p class="att-next">'+attLink("self","回看自注意力")+"　"+attLink("heads","下一节：多头注意力")+'</p>');
+  '<details class="stack-code"><summary>PyTorch 复算：同一个布尔遮罩能直接换 API 吗？</summary>'+
+  '<p>无论上面是否开启遮罩，本表都固定 Q₂ 的因果规则：读 V₁、V₂，不读 V₃。T / F 表示布尔值 True / False。掩码的布尔含义由 API 决定，不是由矩阵形状决定。可用上面的按钮改 V₃，观察哪一行本来不该变却变了。</p>'+
+  '<div class="att-pool-compare"><table aria-label="两种 PyTorch API 的布尔遮罩对照"><thead><tr><th scope="col">接口</th><th scope="col">传入的布尔值</th><th scope="col">读取的值</th><th scope="col">Q₂ 输出</th></tr></thead><tbody id="att-mask-api-body"></tbody></table></div>'+
+  '<p class="sim-note">这里只比较布尔型 attn_mask。浮点遮罩是加到分数上的偏置，不取反。下表由页面算例生成，不在浏览器中运行 PyTorch。<br><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.MultiheadAttention.html">MultiheadAttention 文档</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.functional.scaled_dot_product_attention.html">SDPA 文档</a></p>'+
+  '<pre><code id="att-mask-code"></code></pre></details><p class="att-next">'+attLink("self","回看自注意力")+"　"+attLink("heads","下一节：多头注意力")+'</p>');
  const emptyChoice=E("att-mask-empty");
  const emptyDraw=()=>{
   const keep=emptyChoice.value==="keep";
@@ -31217,6 +31221,17 @@ function setupAttCausal(root){
  };
  const render=()=>{
   v=[[10],[20],[changed?90:30]];const z=state=nnCausalAttention(q,k,v,masked),ref=nnCausalAttention(q,k,[[10],[20],[30]],masked);
+  const blocked=[false,false,true],allowed=blocked.map(x=>!x);
+  const apiRows=[
+   ["MultiheadAttention",blocked,allowed],
+   ["SDPA · 忘了取反",blocked,blocked],
+   ["SDPA · 正确取反",allowed,allowed]
+  ];
+  E("att-mask-api-body").innerHTML=apiRows.map(([name,bits,read])=>{
+   const values=v.map(([x])=>x).filter((_,j)=>read[j]);
+   return '<tr><th scope="row">'+name+'</th><td><code>['+bits.map(x=>x?"T":"F").join(", ")+']</code></td><td>'+values.join("、")+'</td><td data-api-out>'+fmt(values.reduce((a,b)=>a+b,0)/values.length,2)+'</td></tr>';
+  }).join("");
+
   for(const [id,on] of [["att-mask-open",!masked],["att-mask-on",masked],["att-mask-value",changed]])E(id).setAttribute("aria-pressed",String(on));
   E("att-mask-value").textContent=changed?"把 V₃ 改回 30":"把 V₃ 从 30 改为 90";
   E("att-mask-grid").innerHTML='<table class="att-matrix"><caption>每个格子：遮罩后的分数、softmax 权重</caption><thead><tr><th scope="col">查询</th>'+
@@ -31226,7 +31241,7 @@ function setupAttCausal(root){
    '<td class="att-matrix-out">'+fmt(z.output[i][0],2)+'</td></tr>').join('')+'</tbody></table>';
   E("att-mask-status").textContent=changed?'Q₂ 输出：'+fmt(ref.output[1][0],2)+' → '+fmt(z.output[1][0],2)+(masked?'。V₃ 虽然变了，Q₂ 读不到它。':'。全可见时 Q₂ 能读到 V₃。'):masked?'上三角被挡住；Q₂ 只读位置 1、2。':'现在三条查询都可以读位置 3。试着改 V₃。';
   inspect();seekTo(reduced.matches?100:0);
-  E("att-mask-code").textContent='import torch\nQ = torch.zeros((3, 1), dtype=torch.float64)\nK = torch.arange(3, dtype=torch.float64)[:, None]\nV = torch.tensor('+JSON.stringify(v)+', dtype=torch.float64)\nS = Q @ K.T\n'+(masked?'future = torch.ones_like(S, dtype=torch.bool).triu(1)\nS = S.masked_fill(future, -torch.inf)\n':'')+'A = S.softmax(dim=-1)\nprint(A)\nprint(A @ V)';
+  E("att-mask-code").textContent='import torch\nfrom torch.nn import functional as F\nQ = torch.zeros((3, 1), dtype=torch.float64)\nK = torch.arange(3, dtype=torch.float64)[:, None]\nV = torch.tensor('+JSON.stringify(v)+', dtype=torch.float64)\nS = Q @ K.T\n'+(masked?'future = torch.ones_like(S, dtype=torch.bool).triu(1)\nS = S.masked_fill(future, -torch.inf)\n':'')+'A = S.softmax(dim=-1)\nprint(A)\nprint(A @ V)' + '\n\n# 两种 API 的布尔约定：固定第二个查询的因果遮罩。\nblock = torch.tensor([[False, False, True]])\nq2 = Q[1:2].unsqueeze(0)\nk, v = K.unsqueeze(0), V.unsqueeze(0)\nmha = torch.nn.MultiheadAttention(1, 1, bias=False, batch_first=True).double()\nwith torch.no_grad():\n    mha.in_proj_weight.fill_(1)\n    mha.out_proj.weight.fill_(1)\nprint(mha(q2, k, v, attn_mask=block)[0].item())\nprint(F.scaled_dot_product_attention(q2, k, v, attn_mask=block).item()) # 含义相反\nprint(F.scaled_dot_product_attention(q2, k, v, attn_mask=~block).item())';
  };
  const refresh=()=>{manual();render();if(!reduced.matches)run()};
  E("att-mask-open").onclick=()=>{masked=false;refresh();};
