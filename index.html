@@ -2142,6 +2142,12 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .tb-map .tb-live rect,.tb-map .tb-total rect{fill:var(--surface);stroke:var(--forward);stroke-width:1.7}
 .tb-map .tb-live.k1 rect,.tb-map .tb-total.k1 rect{stroke:var(--backward)}
 
+.tb-compare{width:100%;border-collapse:collapse;margin:.65rem 0 0;font-size:.82rem}
+.tb-compare caption{text-align:left;color:var(--muted);padding:.18rem 0 .25rem}
+.tb-compare tr{border-bottom:1px solid var(--line)}
+.tb-compare th,.tb-compare td{text-align:left;padding:.20rem .50rem}
+.tb-compare td{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.tb-compare tr[data-mode="detach"]{background:var(--wash)}
 .er-map{max-height:300px}
 .se-map{max-height:306px}
 .se-map .se-caption{font:600 13px system-ui,sans-serif}
@@ -6722,10 +6728,21 @@ function traceRnnTruncate(w=.5,boundary=2){
     }
     return {cut,dh,dw,total:dw.reduce((a,b)=>a+b,0)};
   });
-  return {x,h,w,loss:h[4],lanes};
+  // Reset changes what the next timestep reads. It is not another name for detach.
+  let carry=0,grad=0;
+  for(let i=boundary;i<x.length;i++){
+    grad=carry+w*grad;
+    carry=w*carry+x[i];
+  }
+  return {x,h,w,loss:h[4],lanes,comparison:[
+    {mode:"full",value:h[boundary],loss:h[4],grad:lanes[0].total},
+    {mode:"detach",value:h[boundary],loss:h[4],grad:lanes[1].total},
+    {mode:"reset",value:0,loss:carry,grad}
+  ]};
 }
 globalThis.NNlabRnnTruncate=traceRnnTruncate;
 function setupRnnTruncate(host){
+  host.dataset.nnQuietMotion="";
   host.innerHTML=`<header class="stack-head"><div><span class="micro">RNN / TRUNCATED BACKPROPAGATION</span><h2>切断反传，前向状态还会传过去吗？</h2></div><div class="head-controls">
     <label>共享权重 w<select id="tb-w"><option value="0.5">0.5</option><option value="1">1</option><option value="1.5">1.5</option></select></label>
     <label>片段边界<select id="tb-cut"><option value="1">h₁ → h₂</option><option value="2" selected>h₂ → h₃</option><option value="3">h₃ → h₄</option></select></label></div></header>
@@ -6733,7 +6750,10 @@ function setupRnnTruncate(host){
     <svg class="tb-map" viewBox="0 0 804 260" role="img" aria-labelledby="tb-title tb-desc"><title id="tb-title">相同的前向轨迹，遇到截断时不同的梯度轨迹</title><desc id="tb-desc"></desc><g id="tb-base"></g><g id="tb-dynamic" aria-hidden="true"></g></svg>
     <p id="tb-note" class="head-detail" aria-live="polite"></p>
     <div class="stack-transport"><button id="tb-prev">上一步</button><button class="primary" id="tb-play">连续播放</button><button id="tb-next">下一步</button>${timelineMarkup("tb")}</div>
-    <details class="stack-code"><summary>PyTorch 对照：同一个前向值，不同的 ∂L/∂w</summary><pre><code id="tb-code"></code></pre><p>“—”是本次末端损失没有回传到该状态，不等于参数或前向状态被清零。分段训练通常对每段自身定义损失；本例隔离最后一段的贡献，不是训练 epoch。<a href="https://docs.pytorch.org/docs/stable/generated/torch.Tensor.detach.html">PyTorch detach</a></p></details>`;
+    <table class="tb-compare" id="tb-compare"><caption id="tb-compare-caption"></caption>
+      <thead><tr><th scope="col">边界处理</th><th scope="col">传入下一步的状态</th><th scope="col">末尾 L</th><th scope="col">∂L/∂w</th></tr></thead><tbody id="tb-compare-values"></tbody>
+    </table>
+    <details class="stack-code"><summary>PyTorch 对照：保留、detach、重置</summary><pre><code id="tb-code"></code></pre><p>“—”表示末端损失没有回传到该状态。连续片段可以传值但截断梯度；独立序列才通常重置状态。本例固定输入和权重，只比较末端损失，不执行更新。<a href="https://docs.pytorch.org/docs/stable/generated/torch.Tensor.detach.html">PyTorch detach</a></p></details>`;
   const get=id=>E("tb-"+id),range=get("seek"),play=get("play"),xs=[141,270,399,528,657],ys=[70,142,209];
   const sub="₀₁₂₃₄",marks=[0,9,17,25,33,44,56,68,80,95,100];
   const fmt=v=>v===null?"—":String(Number(v.toFixed(4)));
@@ -6744,7 +6764,7 @@ function setupRnnTruncate(host){
   let data,at=0,active=false,raf,start,last="";
   function build(){
     const cut=+get("cut").value; data=traceRnnTruncate(+get("w").value,cut);
-    let s=text(18,35,"前向","tb-tag")+text(18,141,"完整反传","tb-tag")+text(18,208,"截断反传","tb-tag")+text(752,111,"∂L/∂w","tb-tag");
+    let s=text(18,35,"前向","tb-tag")+text(18,141,"完整反传","tb-tag")+text(18,208,"截断反传","tb-tag")+text(752,123,"∂L/∂w","tb-meta");
     s+='<path d="M16 105H783 M16 174H783" class="tb-rule"/>';
     for(let t=0;t<5;t++){
       const x=xs[t];
@@ -6767,7 +6787,10 @@ function setupRnnTruncate(host){
     get("base").innerHTML=s;
     get("dynamic").innerHTML=slot(0,0,"","tb-live tb-state",'id="tb-token-f"')+
       slot(0,0,"","tb-live tb-grad k0",'id="tb-token-0"')+slot(0,0,"","tb-live tb-grad k1",'id="tb-token-1"');
-    get("code").textContent="import torch\nxs = [1., 2., 1., -1.]\nfor cut in (None, "+cut+"):\n    w = torch.tensor("+data.w.toFixed(1)+", requires_grad=True)\n    h = torch.tensor(1.)\n    for t, x in enumerate(xs, 1):\n        if t - 1 == cut:\n            h = h.detach()\n        h = w * h + x\n    h.backward()\n    print('cut:', cut, 'L:', h.item(), 'grad:', w.grad.item())";
+    get("compare-caption").textContent="终点预览：同一组输入和权重，只改 h"+sub[cut]+" 的接续方式。";
+    const labels={full:"保留状态与梯度",detach:"detach · 只切梯度",reset:"重置 · 状态归零"};
+    get("compare-values").innerHTML=data.comparison.map(q=>`<tr data-mode="${q.mode}"><th scope="row">${labels[q.mode]}</th><td>${fmt(q.value)}</td><td>${fmt(q.loss)}</td><td>${fmt(q.grad)}</td></tr>`).join("");
+    get("code").textContent="import torch\nxs = [1., 2., 1., -1.]\ncut = " + cut + "\nfor mode in ('full', 'detach', 'reset'):\n    w = torch.tensor(" + data.w.toFixed(1) + ", dtype=torch.float64, requires_grad=True)\n    h = w.new_tensor(1.)\n    for t, x in enumerate(xs, 1):\n        if t - 1 == cut:\n            if mode == 'detach':\n                h = h.detach()\n            elif mode == 'reset':\n                h = h.new_zeros(())\n            received = h.item()\n        h = w * h + x\n    h.backward()\n    print(mode, received, h.item(), w.grad.item())";
   }
   function paint(){
     const far=at<33,fw=far?Math.floor(at/8.25)+1:5,elapsed=(at-35)/12,step=Math.max(0,Math.floor(elapsed)),back=4-step;
@@ -6805,7 +6828,7 @@ function setupRnnTruncate(host){
     if(at===100)at=0;active=true;activeTimeline=pause;start=performance.now()-69*at;paint();raf=requestAnimationFrame(tick)};
   get("prev").onclick=()=>seek([...marks].reverse().find(t=>t<at-.1)??0);
   get("next").onclick=()=>seek(marks.find(t=>t>at+.1)??100);
-  get("w").onchange=get("cut").onchange=()=>{build();seek(0)};
+  get("w").onchange=get("cut").onchange=()=>{host.tbStopAuto?.();build();seek(0)};
   range.onpointerdown=pause;range.oninput=()=>seek(+range.value);
   build();paint();
 }
@@ -7631,6 +7654,10 @@ function setupRecurrentEpochs(el){
     activeTimeline?.();
     E("rnn-future-panel").hidden=mode!=="future";
     E("lstm-panel").hidden=mode!=="lstm";E("rnn-clip-panel").hidden=mode!=="clip";E("rnn-tb-panel").hidden=mode!=="truncate";
+    if(mode==="truncate"){
+      const tb=E("rnn-tb-panel");
+      tb.tbStopAuto??=nnVerticalAuto(tb,"tb-play",".tb-map","#tb-compare");
+    }
     E("rnn-endpoints-panel").hidden=mode!=="endpoints";E("gru-panel").hidden=mode!=="gru";E("gru-order-panel").hidden=mode!=="gorder";E("rnn-embedding-panel").hidden=mode!=="embedding";E("rnn-causal-panel").hidden=mode!=="causal";E("rnn-mask-panel").hidden=mode!=="mask";
     for(const key of ["future","lstm","clip","truncate","endpoints","gru","embedding","causal","gorder","mask"])E("rnn-lens-"+key).setAttribute("aria-pressed",String(key===mode));
   }
