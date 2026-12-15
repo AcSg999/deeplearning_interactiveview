@@ -31995,6 +31995,37 @@ function mountAttentionScaleVariance(){
  }
  pick.addEventListener("change",paint);paint();
 }
+function mountAttentionScaleGradient(){
+ const host=E("att-scale-gradient");
+ host.insertAdjacentHTML("beforeend",`<p>固定两个值 V₁ = 10、V₂ = 30；比较同一对原始分数 (2, 2 + 间距)。只微调第二项原始分数，看加权输出 y 会变多少。</p>
+ <div class="att-tools controls">
+  <label for="att-sg-gap">原始分数差
+   <select id="att-sg-gap"><option value="1">1 · 已接近</option><option value="6" selected>6 · 本节算例</option><option value="16">16 · 很悬殊</option></select>
+  </label>
+ </div>
+ <table class="att-matrix" aria-label="同一对原始分数，缩放前后的注意力输出和梯度">
+  <thead><tr><th scope="col">同一把尺</th><th scope="col">直接用原始分数</th><th scope="col">先除以 √2</th></tr></thead>
+  <tbody id="att-sg-rows"></tbody>
+ </table>
+ <p id="att-sg-summary" role="status" aria-atomic="true"></p>
+ <p class="sim-note">若 p 是第二项的权重，则 y = 10 + 20p。两路都对同一个<strong>原始</strong>分数求导，导数是 20p(1−p) ÷ 缩放除数。间距大时 p 贴近 1，继续加分几乎不改变输出；缩放让 p 远离 1，却也有 1/√2 的链式因子，所以不能说梯度必然变大。这是输出对一个分数的局部梯度，不是整网的训练损失梯度。</p>
+ <details><summary>用 PyTorch 复算两路输出和梯度</summary><pre><code id="att-sg-code"></code></pre></details>`);
+ const gapInput=E("att-sg-gap"),fmt=x=>Math.abs(x)<.001?x.toExponential(3):Number(x.toFixed(5)).toString();
+ function paint(){
+  const gap=+gapInput.value,raw=[2,2+gap];
+  const sides=[1,Math.SQRT2].map(divisor=>{
+   const delta=gap/divisor,z=Math.exp(-delta),p=1/(1+z);
+   return [delta,p,10+20*p,20*z/((1+z)**2*divisor)];
+  });
+  const labels=["送进 softmax 的分数差","第二项权重 p","加权输出 y","∂y / ∂第二项原始分数"];
+  E("att-sg-rows").innerHTML=labels.map((label,i)=>`<tr><th scope="row">${label}</th>${sides.map(s=>`<td data-value="${s[i]}">${i===1?fmt(100*s[i])+"%":fmt(s[i])}</td>`).join("")}</tr>`).join("");
+  E("att-sg-summary").textContent=gap===1?
+   "分数原本就接近：缩放虽把权重拉近 50%，但链式因子让对原始分数的梯度变小。":
+   "分差为 "+gap+" 时，缩放将第二项的权重拉离 100%；即使乘了链式因子，输出对原始分数仍更敏感。";
+  E("att-sg-code").textContent="import math\nimport torch\nfor d in (1., math.sqrt(2.)):\n    s = torch.tensor("+JSON.stringify(raw)+", dtype=torch.float64, requires_grad=True)\n    a = (s / d).softmax(dim=0)\n    y = a @ s.new_tensor([10., 30.])\n    y.backward()\n    print(a[1].item(), y.item(), s.grad[1].item())";
+ }
+ gapInput.addEventListener("change",paint);paint();
+}
 function mountRepeatedAttentionPair(){
  const host=E("att-repeat-pair");if(!host)return;
  host.innerHTML=`<p>固定一维查询 <code>Q = 1</code>。A 只有一项，把 B 原样复制，键和值都不变。看它的总权重，而不是只看单项排名。</p>
@@ -32083,11 +32114,12 @@ function setupAttentionLesson(page){
     '<p>这里距离选 K₁，点积选 K₂。给一行点积都除以 √2，分数次序不变，但差距缩小，softmax 权重不像原先那么集中。</p>'+
     '<p id="att-score-invariant"></p>'+
     '<p>按原论文的解释，当维度较大时，未经缩放的点积可能把 softmax 推到过于饱和的区域，得到很小的梯度。缩放是为了控制这类分数量级，不是为了保证每一行的权重都均匀。</p>'+
+    '<details class="stack-code" id="att-scale-gradient"><summary>权重接近 100% 时，梯度究竟变小多少？</summary></details>'+
     '<details class="stack-code" id="att-scale-variance"><summary>为什么是 √dₖ？看独立分量与同号分量的区别</summary></details>'+
     '<p class="sim-note">阅读：<a href="https://arxiv.org/abs/1706.03762">Attention Is All You Need · §3.2.1 脚注 4</a></p>')+
    attFrame(4,"每项分数都没变，结果还会变吗？",
     '<div id="att-repeat-pair"></div><p class="att-next">'+attLink("matrix","下一节：并排比较两条查询")+'</p>');
-  mountRepeatedAttentionPair();mountAttentionScaleVariance();
+  mountRepeatedAttentionPair();mountAttentionScaleVariance();mountAttentionScaleGradient();
   const q=[2,0],keys=[[1,0],[4,3]],values=[10,30],dk=keys[0].length;
   const methods=["distance","raw","dot"];
   function result(mode){
