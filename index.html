@@ -31900,12 +31900,18 @@ function setupAttKV(root){
  function tick(now){if(!playing||!svg.isConnected||svg.closest("[hidden]")){stop();return;}if(!start)start=now;t=cap(from+(now-start)/66,100);paint();if(t>=100)stop();else id=requestAnimationFrame(tick);}
  E("att-kv-next").onclick=step;seek.max=100;seek.oninput=()=>set(+seek.value);
  play.onclick=()=>{if(playing){stop();return;}activeTimeline?.();if(reducedMotion.matches){step();return;}if(t>=100)t=0;from=t;start=0;playing=true;activeTimeline=stop;play.textContent="暂停";id=requestAnimationFrame(tick);};
- for(let i=0;i<4;i++)E("att-kv-jump-"+i).onclick=()=>{set(i===3?100:i*25+21);};
- E("att-kv-mask-first").onclick=()=>set(21);
- E("att-kv-mask-last").onclick=()=>set(100);
+ let stopAuto=()=>{};
+ function chooseStep(i){
+  // Both the diagram and the later mask comparison pick a settled frame.
+  // Bringing the figure into view must not rewind an explicit selection.
+  stopAuto();set(i===3?100:i*25+21);
+ }
+ for(let i=0;i<4;i++)E("att-kv-jump-"+i).onclick=()=>chooseStep(i);
+ E("att-kv-mask-first").onclick=()=>chooseStep(0);
+ E("att-kv-mask-last").onclick=()=>chooseStep(3);
  E("att-kv-code").textContent='import torch\nimport torch.nn.functional as F\nt = lambda a: torch.tensor(a, dtype=torch.float64)\nX, Wq, Wk, Wv = map(t, '+JSON.stringify([X,kvQ,kvK,kvV])+')\nK = X[:0]\nV = X[:0]\nfull, cached, upper_left = [], [], []\nfor i, x in enumerate(X):\n    prefix = X[:i+1]\n    full.append(F.scaled_dot_product_attention(\n        prefix @ Wq, prefix @ Wk, prefix @ Wv, is_causal=True)[-1])\n    K = torch.cat((K, x[None] @ Wk))\n    V = torch.cat((V, x[None] @ Wv))\n    # Cache contains only positions this query may see.\n    q = x[None] @ Wq\n    cached.append(F.scaled_dot_product_attention(q, K, V)[0])\n    upper_left.append(F.scaled_dot_product_attention(q, K, V, is_causal=True)[0])\nA, B, C = map(torch.stack, (full, cached, upper_left))\ntorch.testing.assert_close(A, B)\ntorch.testing.assert_close(C[0], B[0])\nprint("step 4 correct:", B[-1].tolist(), "upper-left:", C[-1].tolist())';
  set(reducedMotion.matches?100:0);if(reducedMotion.matches)nnAutoRegistered.add(play);
- else nnVerticalAuto(E("att-kv-stage"),"att-kv-play","#att-kv-diagram");
+ else stopAuto=nnVerticalAuto(E("att-kv-stage"),"att-kv-play","#att-kv-diagram")??stopAuto;
 }
 
 function mountAttentionScaleVariance(){
