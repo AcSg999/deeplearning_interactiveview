@@ -2377,6 +2377,14 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .ds-rail{stroke:var(--line);fill:none;stroke-dasharray:4 4;stroke-width:1.3}
 #ds-unit circle{fill:var(--paper);stroke:var(--ink);stroke-width:1.2}#ds-unit text{fill:var(--ink);font-size:12px}
 .ds-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:.42rem;margin-bottom:.38rem}.ds-toolbar label{color:var(--muted);font-size:.76rem}.ds-toolbar input{flex:1;min-width:90px;accent-color:var(--forward)}.ds-toolbar select{max-width:100%}
+
+/* One compact receipt strip under the existing causal-weight matrix. */
+#att-mask-route{display:block;width:min(100%,740px);height:auto;max-height:130px;margin:.15rem auto .40rem;color:var(--ink);font:700 12px var(--mono);overflow:visible}
+#att-mask-route text{fill:currentColor}.am-source{fill:var(--surface);stroke:var(--line)}.am-destination{fill:var(--mint);stroke:var(--forward)}
+#att-mask-route .am-key,#att-mask-route .am-received{font-size:10.5px;fill:var(--muted)}.am-closed{fill:var(--wash);stroke-dasharray:3 3}
+.am-closed-wire,.am-stop{stroke:var(--backward);fill:none;stroke-width:1.3}.am-closed-wire{stroke-dasharray:4 3;opacity:.57}
+#att-mask-route .am-blocked{fill:var(--backward);font-size:11px}.am-carrier{stroke:var(--forward);fill:var(--surface);stroke-width:1.25}
+#att-mask-route #am-current{font-size:18px;fill:var(--forward)}
 </style>
 <style id="nn-cnn-flight">
 /* Local marks only: where the samples come from, what travels, and where they land. */
@@ -30847,15 +30855,91 @@ function setupAttCausal(root){
   attFrame(2,"让 Q₂ 试着读取第三个位置",
   '<div class="att-score" id="att-mask-stage"><div class="att-tools controls" role="group" aria-label="遮罩和未来值">'+
   '<button id="att-mask-open">全可见</button><button id="att-mask-on">因果遮罩</button><button id="att-mask-value">把 V₃ 从 30 改为 90</button></div>'+
-  '<div id="att-mask-grid"></div><p id="att-mask-status" role="status"></p></div>')+
+  '<div id="att-mask-grid"></div><p id="att-mask-status" role="status"></p>'+
+  '<svg id="att-mask-route" viewBox="0 0 740 124" role="img" aria-label="查询 Q₂ 的三个可能读值来源。被遮罩的来源不会传送加权结果。"></svg>'+
+  '<div class="att-tools sim-controls" data-nn-no-autoplay><button id="att-mask-play" class="primary">播放读值</button><button id="att-mask-next">下一步</button>'+timelineMarkup("att-mask")+'</div></div>')+
   attFrame(3,"在 softmax 前，先挡住未来列",
   '<p>被遮罩的分数填 −∞，做 softmax 后权重就是 0。仍然可见的分数会重新分配权重，总和保持 1。先 softmax 再简单清零，剩余权重不会自动重新归一化。</p>'+
   '<p>这里固定 Q、K，只换 V₃ 的值来隔离因果关系：遮罩开启时输出 1、2 不变，输出 3 仍然会变。真实模型可以同时计算所有行，训练时并不需要因此逐行串行。</p>'+
   '<details class="stack-code"><summary>PyTorch 复算：上三角屏蔽</summary><pre><code id="att-mask-code"></code></pre></details><p class="att-next">'+attLink("self","回看自注意力")+"　"+attLink("heads","下一节：多头注意力")+'</p>');
  const q=[[0],[0],[0]],k=[[0],[1],[2]];let masked=false,changed=false;
  const fmt=(n,d)=>attNum(n,d);
+ const scene=E("att-mask-stage"),diagram=E("att-mask-route"),play=E("att-mask-play"),seek=E("att-mask-seek");
+ const reduced=matchMedia("(prefers-reduced-motion: reduce)"),start=[10,35,60],end=start.map(s=>s+20),keys=[0,30,55,80,100],ys=[22,61,100];
+ let state,v,pos=0,live=false,frame=0,t0=0,watched=false,observer,parts=[],packets=[],flags=[],sumValue,countValue;
+ function inspect(){
+   const d=state.weights[1],terms=d.map((a,j)=>a*v[j][0]);
+   let svg="";
+   for(let j=0;j<3;j++){
+     const y=ys[j],closed=d[j]===0;
+     svg+='<rect x="14" y="'+(y-15)+'" width="142" height="30" rx="4" class="am-source'+(closed?' am-closed':'')+'"/>'+
+       '<text x="85" y="'+(y+4)+'" class="am-key" text-anchor="middle">V'+String.fromCharCode(8321+j)+' · '+v[j][0]+' × '+fmt(d[j]*100,1)+'%</text>';
+     if(closed)svg+='<path d="M156 '+y+'H290" class="am-closed-wire"/><path d="M290 '+(y-8)+'v16" class="am-stop"/>'+
+       '<text x="303" y="'+(y+4)+'" class="am-blocked">遮罩阻断 · 0</text>';
+     else svg+='<path d="M156 '+y+' C277 '+y+' 457 '+y+' 564 61" class="att-wire"/>'+
+       '<g data-am-packet="'+j+'" aria-hidden="true"><rect x="-21" y="-12" width="42" height="24" rx="3" class="am-carrier"/><text text-anchor="middle" y="4">'+fmt(terms[j],2)+'</text></g>'+
+       '<text x="505" y="'+(y-9)+'" class="am-received" data-am-flag="'+j+'">已到</text>';
+   }
+   svg+='<rect x="564" y="31" width="161" height="60" rx="5" class="am-destination"/>'+
+     '<text x="645" y="51" text-anchor="middle" class="am-key">Q₂ · 当前和</text>'+
+     '<text id="am-current" x="645" y="74" text-anchor="middle">0</text>'+
+     '<text id="am-count" x="645" y="110" text-anchor="middle" class="am-key"></text>';
+   diagram.innerHTML=svg;
+   sumValue=E("am-current");countValue=E("am-count");
+   parts=terms;packets=[...diagram.querySelectorAll("[data-am-packet]")];flags=[...diagram.querySelectorAll("[data-am-flag]")];
+ }
+ function draw(p){
+   pos=Math.max(0,Math.min(100,p));
+   const arrived=state.weights[1].map((a,j)=>a>0&&pos>=end[j]),total=arrived.filter(Boolean).length;
+   const sum=parts.reduce((a,n,j)=>a+(arrived[j]?n:0),0);
+   for(const t of packets){
+     const j=+t.dataset.amPacket,show=!reduced.matches&&pos>=start[j]&&pos<end[j];
+     t.style.visibility=show?"visible":"hidden";
+     if(show){
+       const u=(pos-start[j])/(end[j]-start[j]),w=1-u;
+       const x=w*w*w*156+3*w*w*u*277+3*w*u*u*457+u*u*u*564;
+       const y=(1-u*u*u)*ys[j]+u*u*u*61;
+       t.setAttribute("transform","translate("+x+" "+y+")");
+     }
+   }
+   for(const flag of flags)flag.style.visibility=arrived[+flag.dataset.amFlag]?"visible":"hidden";
+   if(sumValue.textContent!==fmt(sum,2))sumValue.textContent=fmt(sum,2);
+   const allowed=state.weights[1].filter(a=>a>0).length;
+   countValue.textContent="已到 "+total+" / "+allowed;
+   diagram.dataset.sum=sum;
+   seek.value=Math.round(pos);seek.nextElementSibling.textContent=Math.round(pos)+"%";
+   seek.setAttribute("aria-valuetext","已到 "+total+" / "+allowed+"，当前和 "+fmt(sum,2));
+   play.textContent=live?"暂停":pos>=100?"重播读值":pos>0?"继续播放":"播放读值";
+ }
+ function pause(){
+   live=false;cancelAnimationFrame(frame);if(activeTimeline===pause)activeTimeline=null;draw(pos);
+ }
+ function manual(){watched=true;observer?.disconnect()}
+ function seekTo(p){pause();draw(p);}
+ function tick(now){
+   if(!scene.isConnected||scene.closest("[hidden]")){pause();return}
+   draw((now-t0)/28);
+   if(pos>=100){pause();return}
+   frame=requestAnimationFrame(tick);
+ }
+ function run(){
+   if(reduced.matches){seekTo(keys.find(n=>n>pos+.01)??0);return}
+   activeTimeline?.();activeTimeline=pause;
+   if(pos>=100)draw(0);
+   live=true;t0=performance.now()-28*pos;draw(pos);frame=requestAnimationFrame(tick);
+ }
+ seek.max=100;
+ play.onclick=()=>{manual();if(live)pause();else run()};
+ E("att-mask-next").onclick=()=>{manual();seekTo(keys.find(n=>n>pos+.01)??100)};
+ seek.onpointerdown=()=>{manual();pause()};
+ seek.oninput=()=>{manual();seekTo(+seek.value)};
+ seek.onkeydown=e=>{
+   const last=keys.findLast(n=>n<pos-.01)??0,next=keys.find(n=>n>pos+.01)??100;
+   const p={Home:0,End:100,ArrowLeft:last,ArrowDown:last,ArrowRight:next,ArrowUp:next}[e.key];
+   if(p!==undefined){e.preventDefault();manual();seekTo(p)}
+ };
  const render=()=>{
-  const v=[[10],[20],[changed?90:30]],z=nnCausalAttention(q,k,v,masked),ref=nnCausalAttention(q,k,[[10],[20],[30]],masked);
+  v=[[10],[20],[changed?90:30]];const z=state=nnCausalAttention(q,k,v,masked),ref=nnCausalAttention(q,k,[[10],[20],[30]],masked);
   for(const [id,on] of [["att-mask-open",!masked],["att-mask-on",masked],["att-mask-value",changed]])E(id).setAttribute("aria-pressed",String(on));
   E("att-mask-value").textContent=changed?"把 V₃ 改回 30":"把 V₃ 从 30 改为 90";
   E("att-mask-grid").innerHTML='<table class="att-matrix"><caption>每个格子：遮罩后的分数、softmax 权重</caption><thead><tr><th scope="col">查询</th>'+
@@ -30864,11 +30948,21 @@ function setupAttCausal(root){
    r.map((w,j)=>'<td data-mask-cell="'+i+','+j+'"'+(z.scores[i][j]===-Infinity?' class="att-masked"':'')+'><small>分数 '+(z.scores[i][j]===-Infinity?'−∞':'0')+'</small><strong>'+fmt(w*100,1)+'%</strong></td>').join('')+
    '<td class="att-matrix-out">'+fmt(z.output[i][0],2)+'</td></tr>').join('')+'</tbody></table>';
   E("att-mask-status").textContent=changed?'Q₂ 输出：'+fmt(ref.output[1][0],2)+' → '+fmt(z.output[1][0],2)+(masked?'。V₃ 虽然变了，Q₂ 读不到它。':'。全可见时 Q₂ 能读到 V₃。'):masked?'上三角被挡住；Q₂ 只读位置 1、2。':'现在三条查询都可以读位置 3。试着改 V₃。';
+  inspect();seekTo(reduced.matches?100:0);
   E("att-mask-code").textContent='import torch\nQ = torch.zeros((3, 1), dtype=torch.float64)\nK = torch.arange(3, dtype=torch.float64)[:, None]\nV = torch.tensor('+JSON.stringify(v)+', dtype=torch.float64)\nS = Q @ K.T\n'+(masked?'future = torch.ones_like(S, dtype=torch.bool).triu(1)\nS = S.masked_fill(future, -torch.inf)\n':'')+'A = S.softmax(dim=-1)\nprint(A)\nprint(A @ V)';
  };
- E("att-mask-open").onclick=()=>{masked=false;render();};
- E("att-mask-on").onclick=()=>{masked=true;render();};
- E("att-mask-value").onclick=()=>{changed=!changed;render();};render();
+ const refresh=()=>{manual();render();if(!reduced.matches)run()};
+ E("att-mask-open").onclick=()=>{masked=false;refresh();};
+ E("att-mask-on").onclick=()=>{masked=true;refresh();};
+ E("att-mask-value").onclick=()=>{changed=!changed;refresh();};render();
+ if(!reduced.matches){
+   observer=new IntersectionObserver(([hit])=>{
+     if(!scene.isConnected){observer.disconnect();return}
+     if(watched||!hit.isIntersecting||hit.intersectionRatio<.99)return;
+     manual();run();
+   },{rootMargin:"-60px 0px -3px",threshold:.99});
+   observer.observe(scene);
+ }
 }
 
 function nnTwoAttentionHeads(q,k,v){
