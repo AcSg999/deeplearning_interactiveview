@@ -23519,19 +23519,19 @@ function mlpEpochTrace(rate=.12,reverse=false){
 globalThis.NNlabEpochTrace=mlpEpochTrace;
 // Same frozen starting weights for every example: this is a batch, not
 // sequential SGD. Compare two disjoint previews without changing a lesson.
-function mlpReductionTrace(repeat=1,rate=.12){
+function mlpReductionTrace(repeat=1,rate=.12,matchStep=false){
   if(![1,2].includes(repeat)||!Number.isFinite(rate)||rate<0||rate>1)throw RangeError("Reduction teaching settings");
   const rows=Array.from({length:repeat},(_,i)=>epochExamples.map(s=>({
     id:s.id+(i?"′":""),...differentiate(initial,s.x,s.y),y:s.y
   }))).flat();
   const n=rows.length,sumOf=f=>rows.reduce((a,r)=>a+f(r),0);
-  const outcome=div=>{
+  const outcome=(div,stepRate)=>{
     const pick=f=>sumOf(r=>f(r.grad))/div;
     const grad={w:initial.w.map((r,i)=>r.map((_,j)=>pick(g=>g.w[i][j]))),
       b:initial.b.map((_,i)=>pick(g=>g.b[i])),v:initial.v.map((_,i)=>pick(g=>g.v[i])),c:pick(g=>g.c)};
-    return {loss:sumOf(r=>r.loss)/div,grad,next:update(initial,grad,rate)};
+    return {loss:sumOf(r=>r.loss)/div,grad,stepRate,next:update(initial,grad,stepRate)};
   };
-  return {n,rate,initial:copy(initial),rows,mean:outcome(n),sum:outcome(1)};
+  return {n,rate,initial:copy(initial),rows,mean:outcome(n,rate),sum:outcome(1,matchStep?rate/n:rate)};
 }
 globalThis.NNlabReductionTrace=mlpReductionTrace;
 function setupMlpReduction(){
@@ -23545,6 +23545,7 @@ function setupMlpReduction(){
     '<th scope="col" data-red-phase="2">对输出偏置 c 的梯度</th></tr></thead><tbody id="red-rows"></tbody></table></div>'+
     '<div class="red-results" aria-label="同时比较两种归约"><div><b>mean · 除以项数</b><p id="red-mean-loss"></p><p id="red-mean-grad"></p><p id="red-mean-step"></p></div>'+
     '<div><b>sum · 只相加</b><p id="red-sum-loss"></p><p id="red-sum-grad"></p><p id="red-sum-step"></p></div></div></div>'+
+    '<div class="controls res-mode"><label><input type="checkbox" id="red-match"> sum 的学习率除以项数</label></div>'+
     '<p class="red-caption" id="red-caption"></p>'+
     '<div class="epoch-control"><button id="red-prev">上一步</button><button id="red-play" class="primary">连续播放</button>'+
     '<button id="red-next">下一步</button>'+timelineMarkup("red")+'</div>'+
@@ -23554,27 +23555,34 @@ function setupMlpReduction(){
   const f=n=>n.toFixed(4);
   function draw(i){
     at=i;sheet.dataset.phase=String(i);
-    const t=mlpReductionTrace(E("red-repeat").checked?2:1);
+    const match=E("red-match").checked,t=mlpReductionTrace(E("red-repeat").checked?2:1,.12,match);
+    const flatten=p=>[...p.w.flat(),...p.b,...p.v,p.c];
+    const u=flatten(t.mean.next),v=flatten(t.sum.next);
+    const same=u.filter((x,j)=>Math.abs(x-v[j])<=1e-12).length;
     E("red-rows").innerHTML=t.rows.map(r=>'<tr><th scope="row">'+r.id+'</th><td>'+f(r.pred)+" / "+f(r.y)+'</td><td>'+
       (i>=1?f(r.loss):"—")+'</td><td>'+(i>=2?f(r.grad.c):"—")+'</td></tr>').join("");
     for(const mode of ["mean","sum"]){
       const branch=t[mode];
       E("red-"+mode+"-loss").textContent="损失 "+(i>=3?f(branch.loss):"—");
       E("red-"+mode+"-grad").textContent="∂L/∂c "+(i>=3?f(branch.grad.c):"—");
-      E("red-"+mode+"-step").textContent="c 预览 "+(i>=4?f(t.initial.c)+" → "+f(branch.next.c):"—");
+      E("red-"+mode+"-step").textContent=i>=4?
+        "η "+Number(branch.stepRate.toFixed(4))+" · c "+f(t.initial.c)+" → "+f(branch.next.c):"更新 —";
     }
     E("red-caption").textContent=[
       "先用同一组参数做前向。复制只增加样本个数，A′、B′、C′ 的预测与原来完全相同。",
       "先不求平均。每行是一个标量误差；表里一共有 "+t.n+" 项。",
       "每一项都对同一个偏置 c 给出一份梯度。这里只把 c 单独列出来，其余参数同样合并。",
       "sum 把 "+t.n+" 项加起来；mean 再除以 "+t.n+"。切换复制，只有 sum 的损失和梯度会翻倍。",
-      "在同一个起点用 η = 0.12，sum 的参数改变量是 mean 的 "+t.n+" 倍；若 sum 改用 η / "+t.n+"，这一次普通 SGD 更新相同。"
+      match?"第 4 步的损失和梯度没变。最后一步将 sum 的学习率除以 "+t.n+
+        "，刚好抵消梯度多出的这个倍数。更新后 "+same+"/"+u.length+" 个参数一致（浮点误差内）。":
+        "两边 η = 0.12；sum 的改变量是 mean 的 "+t.n+" 倍。勾选上方选项，只改 sum 的学习率，再比同一次普通 SGD 的更新。"
     ][i];
   }
   const timeline=connectTimeline({prefix:"red",playId:"red-play",prevId:"red-prev",nextId:"red-next",
     position:()=>at,end:()=>4,render:draw,label:i=>labels[i],interval:1250,
     onStart:()=>{if(sheet.getBoundingClientRect().bottom>innerHeight)framePlayback(sheet)}});
   E("red-repeat").onchange=()=>timeline.seek(at);
+  E("red-match").onchange=()=>timeline.seek(4);
   draw(0);
 }
 // Only the output bias moves; ReLU states stay fixed, so the batch objective
