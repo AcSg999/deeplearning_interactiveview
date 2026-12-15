@@ -21472,9 +21472,10 @@ function setupResStack(el){
   function draw(){
     const f=position*n/100,done=Math.min(n,Math.floor(f+1e-8));
     const focusDone=focused&&position>=end;
-    // Keep the finished multiplication and sum on screen when the one-
-    // block comparison stops; otherwise the active column jumps left.
-    const k=focusDone?1:n-done-1,t=focusDone?1:f-done;
+    // On a paused step boundary, leave the completed block in view
+    // with its two contributions and sum, not the next block's intro.
+    const stepDone=!playing&&!focused&&done>0&&done<n&&Math.abs(f-done)<1e-8;
+    const k=focusDone?1:stepDone?n-done:n-done-1,t=focusDone||stepDone?1:f-done;
     board.dataset.focus=focusDone?"done":focused?"active":"";
     const a=data[0].layers[k],b=data[1].layers[k];
     // Dwell at the multiplier, then arrive at the addition *before*
@@ -21537,6 +21538,10 @@ function setupResStack(el){
       const [g,h]=[data[0].layers[1],data[1].layers[1]],signed=v=>v<0?"("+num(v)+")":num(v);
       write("rx-detail","第 2 块传回：残差 "+num(g.direct)+" + "+signed(g.main)+" = "+num(g.down)+
         "；普通 "+num(h.upstream)+" × "+signed(h.d)+" = "+num(h.down)+"。"+localFactor(g)+limit(g));
+    }else if(stepDone){
+      const signed=v=>v<0?"("+num(v)+")":num(v);
+      write("rx-detail","第 "+(k+1)+" 块已完成：残差 "+num(a.direct)+" + "+signed(a.main)+" = "+num(a.down)+
+        "；普通 "+num(b.upstream)+" × "+signed(b.d)+" = "+num(b.down)+"。下一拍把结果送进第 "+k+" 块。");
     }else write("rx-detail",note);
     write("rx-summary",done===n?"输入梯度  "+data.map(v=>num(v.inputGrad)).join(" / "):"已回传 "+done+" / "+n+" 块");
     write("rx-play",playing?"暂停":focusDone?"继续回传":focused?"继续本块":position>=100?"重播":"播放");
