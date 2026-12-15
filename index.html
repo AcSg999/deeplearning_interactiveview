@@ -21595,7 +21595,13 @@ function setupResStack(el){
   slider.oninput=()=>seek(+slider.value);
   const manual=v=>{if(reducedMotion.matches&&play.textContent==="暂停")play.click();seek(v)};
   E("rx-next").onclick=()=>manual(position>=100?0:Math.min(100,(Math.floor(position*n/100)+1)*100/n));
-  select.onchange=dsel.onchange=()=>{build();manual(0)};
+  select.onchange=dsel.onchange=()=>{
+    // A chosen counterexample or depth owns the timeline even when its
+    // graph has not yet entered the full-view autoplay boundary.
+    el.resAutoplay?.();
+    el.resAutoplay=null;
+    build();manual(0);
+  };
   E("res-lens-stack").onclick=()=>el.residualView("stack");
   build();draw();
 }
