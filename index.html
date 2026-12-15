@@ -4322,7 +4322,7 @@ function setupDenseLoss(el){
   section.innerHTML=`<summary>深一层 · 两份不同特征，为什么过了过渡层却变成一样？</summary>
   <section class="tc-board" id="dx-board" aria-labelledby="dx-title">
     <header><div><span class="micro">DENSENET / WHAT INFORMATION IS LOST?</span><h3 id="dx-title">看差异在哪一步消失</h3></div><span class="phase-tag" id="dx-badge"></span></header>
-    <div class="tc-options"><label>输入 B 相对 A 的变化 <select id="dx-axis"><option value="channels">两个通道反向变化</option><option value="space">同一通道两格反向变化</option></select></label><label>输出通道数 <select id="dx-width"><option value="2">4 → 2 · θ = 0.5</option><option value="4">4 → 4 · θ = 1</option></select></label></div>
+    <div class="tc-options"><label>输入 B 相对 A 的变化 <select id="dx-axis"><option value="channels">两个通道反向变化</option><option value="space">同一通道两格反向变化</option></select></label><label>输出通道数 <select id="dx-width"><option value="2">4 → 2 · θ = 0.5</option><option value="4">4 → 4 · θ = 1</option></select></label><label>追踪空间格 <select id="dx-site"><option value="0">左上 (1, 1)</option><option value="1">右上 (1, 2)</option><option value="2">左下 (2, 1)</option><option value="3">右下 (2, 2)</option></select></label></div>
     <svg class="tc-map avp-map" viewBox="0 0 840 304" role="img" aria-label="差异值在输入、通道混合与空间平均三层中的移动"><g id="dx-graph"></g></svg>
     <p class="tc-calc" id="dx-note"></p>
     <div class="tc-controls"><button type="button" id="dx-prev">上一拍</button><button type="button" id="dx-play" class="primary">连续播放</button><button type="button" id="dx-next">下一拍</button><label>进度 <input type="range" id="dx-seek" min="0" max="100" value="0" step="1" aria-label="过渡层差异进度"></label></div>
@@ -4339,6 +4339,9 @@ function setupDenseLoss(el){
     const c=value>0?'blue':value<0?'violet':'line';
     return `<rect x="${x-size/2}" y="${y-11}" width="${size}" height="22" rx="3" style="fill:var(--surface);stroke:var(--${visible?c:'line'})"/>`+t(x,y+4,visible?fmt(value):'·',visible&&value?c:'muted','font-size:12px');
   }
+  function cursor(x,y){
+    return `<rect data-dx-probe="" x="${x-13.5}" y="${y-12}" width="27" height="24" rx="4" style="fill:none;stroke:var(--blue);stroke-width:1.8"/>`;
+  }
   function packet(tag,a,b,f,v){
     if(f<=0||f>=1||v===0)return '';
     const z=cap(f),s=z*z*(3-2*z),x=a[0]+(b[0]-a[0])*s,y=a[1]+(b[1]-a[1])*s;
@@ -4346,7 +4349,7 @@ function setupDenseLoss(el){
   }
   let data=denseLossTrace(),p=0,raf=0,start=0,running=false;
   function draw(){
-    const S=p<42?0:p<87?1:2, k=e('width').value==='4'?2:0;
+    const S=p<42?0:p<87?1:2, k=e('width').value==='4'?2:0, site=Number(e('site').value);
     const label=S===0?'1 / 3 · 通道差值':S===1?'2 / 3 · 卷积结果与空间汇合':'3 / 3 · 池化结果';
     e('badge').textContent=label;e('seek').value=Math.round(p);e('seek').setAttribute('aria-valuetext',label+' · '+Math.round(p)+'%');
     e('play').textContent=running?'暂停':p===100?'重播':p?'继续播放':'连续播放';
@@ -4355,18 +4358,18 @@ function setupDenseLoss(el){
       t(83,160,'1×1 通道混合','ink','font-weight:700')+t(83,182,W.length+' × 2 × 2','muted')+
       t(83,259,'2×2 平均池化','ink','font-weight:700')+t(83,280,W.length+' × 1 × 1','muted');
     const X=center[k];
-    W[k].forEach((w,c)=>{if(w)g+=wire(center[c],86,X,131)});
+    W[k].forEach((w,c)=>{if(w){const a=loc(c,site,0),b=loc(k,site,1);g+=wire(a[0],a[1]+11,b[0],b[1]-11);}});
     g+=wire(X,200,X,251);
     input.forEach((row,c)=>{g+=t(center[c],24,'输入 C'+(c+1),'muted');
-      row.forEach((v,i)=>{g+=cell(...loc(c,i,0),v)});
+      row.forEach((v,i)=>{const pt=loc(c,i,0);g+=cell(...pt,v);if(W[k][c]&&i===site)g+=cursor(...pt);});
     });
     mixed.forEach((row,c)=>{
       g+=t(center[c],130,'混合 C'+(c+1),c===k?'blue':'muted',c===k?'font-weight:700':'');
-      row.forEach((v,i)=>{g+=cell(...loc(c,i,1),v,p>=42)});
+      row.forEach((v,i)=>{const pt=loc(c,i,1);g+=cell(...pt,v,p>=42);if(c===k&&i===site)g+=cursor(...pt);});
       g+=cell(center[c],dy[2],pooled[c],p>=87,56);
     });
     if(p<42) W[k].forEach((w,c)=>{
-      if(w)g+=packet('c'+c,loc(c,0,0),loc(k,0,1),(p-2-c*5)/27,w*input[c][0]);
+      if(w)g+=packet('c'+c,loc(c,site,0),loc(k,site,1),(p-2-c*5)/27,w*input[c][site]);
     });
     else if(p<87) mixed[k].forEach((v,i)=>{
       g+=packet('p'+i,loc(k,i,1),[center[k],dy[2]],(p-44-i*3)/26,v);
@@ -4374,9 +4377,11 @@ function setupDenseLoss(el){
     const channelGone=mixed.every(r=>r.every(v=>v===0)),allGone=pooled.every(v=>v===0);
     g+=t(794,172,'Δ '+(p>=42?(channelGone?'全 0':'仍在'):'待算'),channelGone?'muted':'blue','font-size:13px');
     g+=t(794,269,'Δ '+(p>=87?(allGone?'全 0':'仍在'):'待算'),allGone?'muted':'blue','font-size:13px');
-    const local=p<42?`混合 C${k+1} 采用权重 [${W[k].join(', ')}]`:
-      `池化 C${k+1}：(${mixed[k].map(fmt).join('，')}) 的平均${p>=87?' = '+fmt(pooled[k]):''}`;
-    g+=t(463,296,local,'muted','font-size:13px');
+    const coord=`(${(site>>1)+1}, ${site%2+1})`;
+    const terms=W[k].flatMap((w,c)=>w?[`C${c+1}: ${w} × (${fmt(input[c][site])})`]:[]);
+    const mixEq=`同格 ${coord} → C${k+1}：${terms.join(' + ')} = ${fmt(mixed[k][site])}`;
+    const avgEq=`池化 C${k+1}：(${mixed[k].map(v=>'('+fmt(v)+')').join(' + ')}) ÷ 4${p>=87?' = '+fmt(pooled[k]):''}`;
+    g+=t(463,296,p<58?mixEq:avgEq,'ink','font-size:13px').replace('<text ','<text id="dx-equation" ');
     e('graph').innerHTML=g;
     const axis=e('axis').value;
     e('note').textContent=S===0?`同一位置沿通道加权。跟着有颜色的差值看它们流入混合 C${k+1}。`:
@@ -4408,6 +4413,7 @@ print(F.avg_pool2d(v, 2, 2) - F.avg_pool2d(u, 2, 2))`;
   e('prev').onclick=()=>seek(beats.findLast(x=>x<p-.08)??0);
   e('next').onclick=()=>seek(beats.find(x=>x>p+.08)??100);
   e('seek').oninput=()=>seek(+e('seek').value);
+  e('site').onchange=()=>seek(0);
   e('axis').onchange=e('width').onchange=()=>{data=denseLossTrace(e('axis').value,e('width').value==='4');values();seek(0)};
   e('play').onclick=()=>{if(running)return stop();if(reducedMotion.matches)return seek(100);activeTimeline?.();if(p>=100)p=0;framePlayback(e('board'));running=true;activeTimeline=stop;start=performance.now()-p*38;raf=requestAnimationFrame(tick);draw();};
   section.addEventListener('toggle',()=>{if(!section.open&&running)stop();});
@@ -29648,7 +29654,7 @@ addEventListener("resize",()=>{uiMotion.get("chapter-indicator")?.cancel();chapt
 const nnExperiments=[
  {key:"conv-five",route:"cnn/lab",root:"cnn-lab",id:"conv-epoch-panel",seek:"conv-epoch-seek",focus:"#conv-epoch-panel h3",opts:{weight:"conv-epoch-choice"},kind:"五轮训练",title:"共享核：九个窗口的梯度怎样变成五轮更新？",tags:"CNN 卷积 共享权重 梯度 训练 SGD epoch 初值 学习率"},
  {key:"group-routing",route:"cnn/groups",root:"cnn-group",id:"group-player",seek:"group-seek",focus:"#group-title",ranges:["delta"],opts:{groups:"group-count",input:"group-input",delta:"group-delta"},kind:"连接对照",title:"普通、分组、逐通道：哪些输出读得到 X₁？",tags:"CNN 卷积 通道 接线 分组 groups depthwise 逐通道 1×1 参数 Δ 梯度"},
- {key:"transition-loss",route:"densenet/transition",root:"densenet-transition",id:"dx-detail",seek:"dx-seek",opts:{axis:"dx-axis",width:"dx-width"},kind:"机制演示",title:"过渡层：差异在哪一步消失？",tags:"DenseNet 过渡层 通道 空间 池化"},
+ {key:"transition-loss",route:"densenet/transition",root:"densenet-transition",id:"dx-detail",seek:"dx-seek",opts:{axis:"dx-axis",width:"dx-width",site:"dx-site"},kind:"机制演示",title:"过渡层：差异在哪一步消失？",tags:"DenseNet 过渡层 通道 空间 池化"},
  {key:"lora-rank",route:"cnn/stack",root:"cnn-stack",id:"lrp-detail",seek:"lrp-seek",opts:{ratio:"lrp-ratio",mode:"lrp-mode",probe:"lrp-probe"},kind:"整网结构",title:"LoRA：秩一与秩二的几何差别",tags:"LoRA SVD Eckart Young 低秩 方向"},
  {key:"lora-zero",route:"cnn/stack",root:"cnn-stack",id:"lrz-detail",seek:"lrz-seek",opts:{ratio:"lrz-ratio",mode:"lrz-mode"},kind:"整网结构",title:"LoRA 的两侧梯度与零初始化",tags:"LoRA low rank adapter 初始化 冻结 梯度"},
  {key:"dfl-distance",route:"cnn/stack",root:"cnn-stack",id:"dfb-detail",seek:"dfb-seek",opts:{ratio:"dfb-ratio",mode:"dfb-mode"},kind:"整网结构",title:"DFL：用相邻格学习连续距离",tags:"DFL GFL 分布焦点损失 软标签 边框 距离"},
