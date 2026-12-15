@@ -31928,6 +31928,10 @@ function setupAttentionLesson(page){
    '<figcaption>横轴是测站读数 V，不是位置 K。三个点共用一把尺，两条虚线是读数的最小值和最大值。</figcaption></figure>'+
    '<p id="att-pool-difference"></p>'+
    '<p>调大 σ，两个查询的结果都靠近均值。权重非负且加起来等于 1，所以只做这一步加权平均，输出不会跑出读数范围。这条结论只针对池化本身，不约束后续投影或残差。这里的高斯打分是固定公式，没有训练。</p>'+
+   '<details class="stack-code"><summary>超出测站范围：权重接近 100%，就说明很可靠吗？</summary>'+
+   '<p>比较正好站在最右测站上（q = 6）和已走出测站范围（q = 20）。改上面的同一个 σ，两行一起更新。</p>'+
+   '<div class="att-pool-compare"><table aria-label="近查询与超范围查询的对照"><thead><tr><th scope="col">查询</th><th scope="col">离最近键</th><th scope="col">最高原始分</th><th scope="col">最近键权重</th><th scope="col">汇总读数</th></tr></thead><tbody id="att-pool-reach"></tbody></table></div>'+
+   '<p>Softmax 回答的是「现有测站里该读谁」，不会因为所有测站都远就自动拒答。最高权重不等于可靠度；需要拒答时，可以另看覆盖距离，而不是把权重当成置信度。</p></details>'+
    '<details class="stack-code"><summary>用 PyTorch 复算这一个例子</summary><pre><code id="att-code"></code></pre></details>'+
    '<p class="att-next">'+attLink("scoring","下一节：把距离打分换成点积")+'</p>'+
    '<p class="sim-note">阅读：<a href="https://d2l.ai/chapter_attention/queries-keys-values.html">Dive into Deep Learning · Queries, Keys, and Values</a></p>');
@@ -32028,6 +32032,11 @@ function setupAttentionLesson(page){
   }
   E("att-pool-comp").innerHTML=[left,right].map(a=>row("q = "+a.q,a.weights,a.pooled,a.keys.map(k=>Math.abs(a.q-k)))).join("")+
    row("平均池化",left.keys.map(()=>1/left.keys.length),left.mean,[]);
+  E("att-pool-reach").innerHTML=[6,20].map(q=>{
+   const a=nnAttentionPool(q,sigma),distance=Math.min(...a.keys.map(k=>Math.abs(q-k))),score=Math.max(...a.scores),weight=Math.max(...a.weights);
+   return '<tr data-pool-query="'+q+'"><th scope="row">q = '+q+'</th>'+
+    [distance,score,weight,a.pooled].map((v,i)=>'<td data-pool-metric="'+v+'">'+(i===2?(v>.99995?"约 100%":attNum(v*100,2)+"%"):i===0?String(v):attNum(v))+'</td>').join("")+'</tr>';
+  }).join("");
   E("att-pool-difference").textContent="只把 q 从 1 移到 5：注意力汇总由 "+attNum(left.pooled)+" 变为 "+attNum(right.pooled)+"（+"+attNum(right.pooled-left.pooled)+"），平均池化仍为 "+attNum(left.mean)+"。";
  }
  band.onchange=()=>{qFrom=q;set(100);poolCompare();};
