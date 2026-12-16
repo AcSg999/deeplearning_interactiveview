@@ -19437,33 +19437,53 @@ function traceInception(inputWidth,moduleId="3a",reduce=true){
   });
 }
 const inceptionToyWeights=[[[1,2]],[[2,-1],[-1,3]],[[0,2]],[[-2,1]]];
-function traceInceptionBackward(upstream=[3,2,-1,4,1]){
+function traceInceptionBackward(upstream=[3,2,-1,4,1],order=[0,1,2,3]){
+  if(!Array.isArray(order)||order.length!==4||new Set(order).size!==4||
+    !order.every(i=>Number.isInteger(i)&&i>=0&&i<4))throw RangeError("Expected four distinct Inception branches");
   if(!Array.isArray(upstream)||upstream.length!==5||!upstream.every(Number.isFinite))throw RangeError("Expected five finite channel gradients");
   const input=[2,-1],total=[0,0];
   let offset=0;
-  const lanes=inceptionToyWeights.map(weights=>{
-    const grad=upstream.slice(offset,offset+weights.length);
+  const lanes=order.map(branch=>{
+    const weights=inceptionToyWeights[branch],grad=upstream.slice(offset,offset+weights.length);
     const start=offset;offset+=weights.length;
     const output=weights.map(row=>row.reduce((s,w,k)=>s+w*input[k],0));
     const inputGrad=input.map((_,k)=>weights.reduce((s,row,j)=>s+row[k]*grad[j],0));
     inputGrad.forEach((d,k)=>total[k]+=d);
-    return {start,end:offset,grad,output,inputGrad,weights:weights.map(row=>row.slice())};
+    return {branch,start,end:offset,grad,output,inputGrad,weights:weights.map(row=>row.slice())};
   });
   return {input,lanes,joined:lanes.flatMap(lane=>lane.output),total};
 }
-globalThis.NNlabInception=Object.freeze({trace:traceInception,backward:traceInceptionBackward});
+function traceInceptionChannelOrder(mode="original",mask=false){
+  if(!["original","swap","paired"].includes(mode))throw RangeError("Unknown channel-order fixture");
+  const order=mode==="original"?[0,1,2,3]:[1,0,2,3];
+  const byBranch=[[3],[2,-1],[4],[1]];
+  const g=(mode==="paired"?order:[0,1,2,3]).flatMap(i=>byBranch[i]);
+  if(mask){
+    const start=mode==="original"?1:0;
+    g.fill(0,start,start+2);
+  }
+  const trace=traceInceptionBackward(g,order);
+  return {mode,mask,order,g,...trace,loss:g.reduce((s,w,i)=>s+w*trace.joined[i],0)};
+}
+globalThis.NNlabInception=Object.freeze({trace:traceInception,backward:traceInceptionBackward,channelOrder:traceInceptionChannelOrder});
 function setupInceptionBackward(){
   const sheet=E("in-back"),ids=["A","B","C","D"],
     steps=["收到拼接梯度","沿通道切四份","各路回传","汇总到同一输入"],
     notes=[
       "右侧是 ∂L/∂y。梯度共 5 个通道，顺序与前向拼接完全一致。",
-      "cat 不相加。沿原边界切开：A 的 1 个、B 的 2 个、C 和 D 各 1 个。",
+      "cat 不相加。按当前拼接顺序和每路宽度切：B 占两个通道，A、C、D 各占一个。",
       "各路用自己的权重转置乘以切片。即使输出通道数不同，每路也对同一个两通道 x 给出贡献。",
-      "现在才做逐元素求和：四条路读过同一个 x。取消 B 的上游梯度，看片段和总和哪里变。"
+      "现在才做逐元素求和：四条路读过同一个 x。把 B 路移到前面，比较只改拼接和同时重排下游读法。"
     ],vec=v=>"["+v.join(", ")+"]";
-  let at=0,end=3;
+  let at=0,end=3,mode="original";
+  sheet.dataset.nnQuietMotion="";
+  E("in-back-detail").dataset.nnQuietMotion="";
   sheet.innerHTML='<header><div><span class="micro">INCEPTION / BACKWARD</span><h2>先按通道拆，再向同一输入求和</h2></div>'+
     '<label><input id="ig-mask" type="checkbox"> 将 B 路上游梯度置零</label></header>'+
+    '<div class="controls res-mode" role="group" aria-label="分支与下游通道顺序" data-nn-manual-playback>'+
+    '<button type="button" data-ig-order="original" aria-pressed="true">原顺序</button>'+
+    '<button type="button" data-ig-order="swap" aria-pressed="false">只把 B 拼在前面</button>'+
+    '<button type="button" data-ig-order="paired" aria-pressed="false">B 在前，下游一起重排</button></div>'+
     '<p class="stack-note">缩小为同一像素的两个输入通道和四个线性分支。不是 GoogLeNet 训练，也未模拟池化或 ReLU；此处只看拼接与共享输入的反传。</p>'+
     '<div class="in-grad-forward" id="ig-forward"></div>'+
     '<div class="in-grad-board" aria-label="梯度从右往左传播">'+
@@ -19471,24 +19491,52 @@ function setupInceptionBackward(){
       '<div class="in-grad-table"><div class="in-grad-row in-grad-head"><span>本路贡献到 x</span><span>支路权重 W</span><span>从 y 切出</span></div><div id="ig-lanes"></div></div>'+
       '<div class="in-grad-edge" data-phase="0"><b>拼接输出</b><small>∂L/∂y</small><code id="ig-upstream"></code></div>'+
     '</div>'+
-    '<p class="in-caption" id="ig-caption"></p>'+
+    '<p class="in-caption" id="ig-caption"></p><p class="stack-note" id="ig-order-note" aria-live="polite"></p>'+
     '<div class="in-transport"><button id="ig-prev">上一步</button><button id="ig-play" class="primary">连续播放</button><button id="ig-next">下一步</button>'+timelineMarkup("ig")+'</div>'+
-    '<p class="stack-note">这是同一次反传中多个路径对 x 的梯度求和，不是多次 backward() 往 .grad 累加。<a href="https://docs.pytorch.org/docs/main/notes/autograd.html">PyTorch Autograd</a></p>';
+    '<details class="stack-code"><summary>PyTorch 对照：拼接顺序与下游系数</summary><pre><code id="ig-code"></code></pre>'+
+    '<p>下游是一个线性读出 L = g · y，所以 g 也是 ∂L/∂y。这里的求和来自同一次反传的四条路径。<a href="https://docs.pytorch.org/docs/stable/generated/torch.cat.html">torch.cat</a> · <a href="https://docs.pytorch.org/docs/main/notes/autograd.html">PyTorch Autograd</a></p></details>';
   const lanes=E("ig-lanes");
   function paint(i){
     at=i;sheet.dataset.phase=String(i);
-    const g=E("ig-mask").checked?[3,0,0,4,1]:[3,2,-1,4,1],v=traceInceptionBackward(g);
-    E("ig-forward").textContent="前向 → x "+vec(v.input)+" ｜ cat(y_A, y_B, y_C, y_D) = "+vec(v.joined);
+    const v=traceInceptionChannelOrder(mode,E("ig-mask").checked),g=v.g;
+    E("ig-forward").textContent="前向 → x "+vec(v.input)+" ｜ cat("+v.order.map(k=>"y_"+ids[k]).join(", ")+") = "+vec(v.joined)+" ｜ L = "+v.loss;
+    E("ig-order-note").textContent=({
+      original:"固定两通道输入，只看拼接后的 5 个通道如何对上下游系数。",
+      swap:"通道数仍是 5，但下游系数留在原位置。不同的分支读到这些系数，计算可能变了。",
+      paired:"下游系数跟着原通道一起移动，线性读出和回到 x 的总梯度恢复原值。"
+    })[mode];
     E("ig-upstream").textContent=vec(g);E("ig-total").textContent=i===3?vec(v.total):"—";
-    lanes.innerHTML=v.lanes.map((lane,n)=>'<div class="in-grad-row" data-ig-lane="'+ids[n]+'">'+
+    lanes.innerHTML=v.lanes.map(lane=>'<div class="in-grad-row" data-ig-lane="'+ids[lane.branch]+'">'+
       '<code data-phase="2">'+(i>=2?vec(lane.inputGrad):"—")+'</code>'+
-      '<span><b>'+ids[n]+'</b> <code>'+lane.weights.map(vec).join(" ; ")+'</code></span>'+
+      '<span><b>'+ids[lane.branch]+'</b> <code>'+lane.weights.map(vec).join(" ; ")+'</code></span>'+
       '<code data-phase="1" title="输出通道 '+(lane.start+1)+'–'+lane.end+'">'+(i>=1?vec(lane.grad):"—")+'</code></div>').join("");
     E("ig-caption").textContent=notes[i];
   }
   const timeline=connectTimeline({prefix:"ig",playId:"ig-play",prevId:"ig-prev",nextId:"ig-next",
     position:()=>at,end:()=>end,render:paint,label:i=>steps[i],interval:1600,onStart:()=>framePlayback(sheet)});
-  E("ig-mask").onchange=()=>timeline.seek(at);
+  function updateCode(){
+    const v=traceInceptionChannelOrder(mode,E("ig-mask").checked);
+    E("ig-code").textContent=`import torch
+dt = torch.float64
+x = torch.tensor([2., -1.], dtype=dt, requires_grad=True)
+weights = ${JSON.stringify(inceptionToyWeights)}
+order = ${JSON.stringify(v.order)}
+parts = [torch.tensor(W, dtype=dt) @ x for W in weights]
+y = torch.cat([parts[i] for i in order])
+g = torch.tensor(${JSON.stringify(v.g)}, dtype=dt)
+L = g @ y
+contrib = torch.autograd.grad(L, parts, retain_graph=True)
+L.backward()
+print(y.tolist(), L.item(), x.grad.tolist())
+print([c.tolist() for c in contrib])`;
+  }
+  E("ig-mask").onchange=()=>{timeline.seek(at);updateCode()};
+  for(const button of sheet.querySelectorAll("[data-ig-order]"))button.onclick=()=>{
+    mode=button.dataset.igOrder;
+    for(const b of sheet.querySelectorAll("[data-ig-order]"))b.setAttribute("aria-pressed",String(b===button));
+    timeline.seek(at);updateCode();
+  };
+  updateCode();
   E("in-back-detail").ontoggle=e=>{if(!e.target.open)timeline.pause()};
   paint(0);
 }
