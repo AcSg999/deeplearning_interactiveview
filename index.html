@@ -3036,7 +3036,15 @@ body .top .wrap {max-width:1130px;width:calc(100% - 48px);gap:22px}
 }
 </style>
 <style>#att-kv-status,#att-dec-status,#att-cross-status{font-size:.84rem;min-height:2em;padding:5px 0}#att-heads-status{font-size:.84rem;padding:5px 0;min-height:2em}.att-scene svg .att-heads-a{fill:var(--attention-tone);font-weight:760}.att-scene svg .att-heads-b{fill:var(--teal);font-weight:760}</style>
-<style>#att-pos-status,#att-block-status{font-size:.84rem;padding:5px 0;min-height:2em}.att-pos-slot{fill:var(--wash);stroke:var(--line);stroke-dasharray:3 3}</style>
+<style>#att-pos-status,#att-block-status{font-size:.84rem;padding:5px 0;min-height:2em}.att-pos-slot{fill:var(--wash);stroke:var(--line);stroke-dasharray:3 3}/* Same scale in both numeric columns, with the total as the visual anchor. */
+.db-total{max-width:42rem;margin:0 auto;display:grid;gap:.54rem;padding:1rem 1.2rem}
+.db-total h3,.db-total p,.db-total .mlp-lenses{margin:0}
+.db-total table{width:100%;table-layout:fixed;font-variant-numeric:tabular-nums;border-collapse:collapse}
+.db-total th,.db-total td{text-align:right;padding:.48rem .65rem;border-bottom:1px solid var(--line)}
+.db-total th:first-child{text-align:left}
+.db-total tbody tr:last-child{background:var(--paper-soft,#f2f4f5);color:var(--ink,#132536);font-weight:700}
+#db-block-takeaway{padding:.54rem .65rem;border-left:2px solid var(--line);line-height:1.5}
+</style>
 </head>
 <body>
 <header class="top"><div class="wrap"><a class="brand" href="#map"><svg class="brand-mark" viewBox="0 0 25 23" aria-hidden="true"><path d="M4 5L13 11L21 4M4 18L13 11L21 19" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="4" cy="5" r="2.6"/><circle cx="4" cy="18" r="2.6"/><circle cx="13" cy="11" r="3.2"/><circle cx="21" cy="4" r="2.6"/><circle cx="21" cy="19" r="2.6"/></svg><span>NNlab</span></a><nav class="crumbs" id="crumbs" aria-label="当前位置"></nav><div class="top-actions"><button id="search-open" class="search-trigger" type="button" aria-label="搜索章节" aria-haspopup="dialog"><b aria-hidden="true">⌕</b><span>搜索</span><kbd>Ctrl K</kbd></button><a class="button symbols-link" href="#symbols">图例</a><button id="theme" type="button" aria-label="切换明暗主题">☾</button></div></div></header>
@@ -4135,6 +4143,15 @@ function denseBottleneckPixel(layer,delta=0){
   return {center,right,P,R,direct,via:.8*P+.4*R,old:center[0]};
 }
 globalThis.NNlabDenseBottleneck={cost:denseBottleneckCost,pixel:denseBottleneckPixel};
+function denseBottleneckBlock(depth){
+  const totals={direct:0,project:0,local:0};
+  for(let layer=1;layer<=depth;layer++){
+    const cost=denseBottleneckCost(layer);
+    for(const part of Object.keys(totals))totals[part]+=cost[part];
+  }
+  const last=denseBottleneckCost(depth);
+  return {...totals,via:totals.project+totals.local,out:last.next,lastDirect:last.direct,lastVia:last.via};
+}
 function setupDenseBottleneck(){
   const host=E("densenet-bottleneck");
   const beats=[0,34,67,100],titles=["同一输入，两条路线","1×1 只混合支路","3×3 读取邻格","拼接，不覆盖旧通道"];
@@ -4184,6 +4201,21 @@ function setupDenseBottleneck(){
     <div class="dbm-reading" id="dbm-reading"><span>中心格三条输入</span><b id="dbm-input"></b><span>1×1 投影 · 中心 / 右邻</span><b id="dbm-mid"></b><span>拼接后的两条值 · 旧 / 新</span><b id="dbm-output"></b></div>
   </section></details>
   <p class="sim-note">旧通道不经过支路，也不被支路结果覆盖。示例只追踪 C1 和首个新通道的中心像素；其它通道仍计入参数量。为隔离数据流，省略 BN/ReLU，选用配对的稀疏核；实际训练的两条路线不必等价。结构依据：<a href="https://openaccess.thecvf.com/content_cvpr_2017/papers/Huang_Densely_Connected_Convolutional_CVPR_2017_paper.pdf#page=4">DenseNet 论文 §3</a>。</p>
+  <details class="stack-code" id="db-block-detail"><summary>算整块 · 第 7 层开始省，为什么加起来还不省？</summary>
+    <section class="sim-card db-total" aria-label="DenseNet 单层与整块卷积权重对照">
+      <p class="micro">DENSENET / WEIGHT COUNT</p>
+      <h3>最后一层省，不等于整块省</h3>
+      <p>固定起始 24 通道，每层追加 12。只改块深度，比较最后一层和从第 1 层加到现在的卷积权重。</p>
+      <div class="mlp-lenses" role="group" aria-label="块深度">
+        <button type="button" data-db-depth="6" aria-pressed="false">6 层</button><button type="button" data-db-depth="7" aria-pressed="true">7 层</button><button type="button" data-db-depth="12" aria-pressed="false">12 层</button>
+      </div>
+      <table><thead><tr><th scope="col">比较范围</th><th scope="col">普通层</th><th scope="col">带 4k 瓶颈</th></tr></thead>
+        <tbody><tr><th scope="row">最后一层</th><td id="db-last-plain"></td><td id="db-last-b"></td></tr>
+        <tr><th scope="row">整块合计</th><td id="db-all-plain"></td><td id="db-all-b"></td></tr></tbody></table>
+      <p id="db-block-takeaway" aria-live="polite"></p>
+      <p class="sim-note">两路输出同样宽；普通层只算 3×3，瓶颈层算 1×1 + 3×3。此处不计偏置、BN 和过渡层，也不把权重数当耗时。第 7、12 层只对应这组起始通道与增长率。</p>
+    </section>
+  </details>
   <details class="stack-code"><summary>PyTorch 对照 · 手算的像素如何从实际卷积读出</summary><pre><code id="dbm-code"></code></pre></details>`;
   const slider=E("db-seek");slider.max=100;slider.nextElementSibling.id="db-timeline-label";
   let pos=0,running=false,start=0,raf=0,prior=-1,layer=9,delta=0;
@@ -4310,6 +4342,20 @@ print(projection[0, 0, 8, 8:10], out[0, [0, C], 8, 8], out.shape)
   E("db-layer").oninput=e=>{layer=Number(e.target.value);staticReadout();stop();};
   E("dbm-pert").onchange=e=>{delta=Number(e.target.value);staticReadout();stop();};
   E("dbm-detail").ontoggle=()=>{if(!E("dbm-detail").open&&running)stop();};
+  const depths=[...host.querySelectorAll("[data-db-depth]")];
+  function showBlock(depth){
+    const block=denseBottleneckBlock(depth);
+    for(const b of depths)b.setAttribute("aria-pressed",String(Number(b.dataset.dbDepth)===depth));
+    for(const [id,key] of [["db-last-plain","lastDirect"],["db-last-b","lastVia"],["db-all-plain","direct"],["db-all-b","via"]]){
+      E(id).textContent=count(block[key]);
+      E(id).dataset.value=block[key];
+    }
+    const given=block.via-block.direct;
+    const reason=depth===6?"小通道输入时，额外的 1×1 开销还抵不过 3×3 省下的权重。":depth===7?"第 7 层少了 "+count(block.lastDirect-block.lastVia)+" 个权重，但还补不回前六层多花的。":"后几层输入变宽，瓶颈路线的 3×3 仍只读 48 个投影通道，省下的权重终于抵消了前几层的开销。";
+    E("db-block-takeaway").textContent=reason+" 两路都是 "+block.out+" 个输出通道；带瓶颈整块"+(given>0?"多 ":"少 ")+count(Math.abs(given))+" 个权重。";
+  }
+  for(const button of depths)button.onclick=()=>showBlock(Number(button.dataset.dbDepth));
+  showBlock(7);
   staticReadout();paint();
 }
 function denseLossTrace(axis="channels",all=false){
@@ -30729,7 +30775,11 @@ function mountNNVerticalReading(key){
    if(curr)curr.classList.add("nn-layer-picked");
  }
  if(key==="rnn/length")E("packed-morph-stage").open=true;
- if(key==="densenet/bottleneck")E("dbm-detail").open=true;
+ if(key==="densenet/bottleneck"){
+   E("dbm-detail").open=true;
+   const block=E("db-block-detail");block.remove();
+   nnLayerLayout(root,sp,{extra:block});return;
+ }
  if(key==="rnn/lstm"){
    if(E("lp-detail")?.parentElement!==root)root.append(E("lp-detail"));
    extraLstmEquation(root);
