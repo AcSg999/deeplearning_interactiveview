@@ -2189,7 +2189,7 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .im-edge.im-keep{stroke-dasharray:5 4}
 .im-skip{stroke:var(--green);stroke-width:1.7}
 .im-skip.off{stroke:var(--line);stroke-dasharray:4 4}
-#im-note{min-height:2.5em}
+#im-note,#mob2-note{min-height:2.5em}
 
 
 
@@ -11390,22 +11390,22 @@ function traceInvertedMobile(stride=1,clipProjection=false){
 }
 globalThis.NNlabInvertedMobile=traceInvertedMobile;
 function setupInvertedMobile(host){
-  host.innerHTML=`<section id="im-player" class="cnn-stack-sheet">
+  host.innerHTML=`<section id="mob2-player" class="cnn-stack-sheet">
     <header class="stack-head"><div><span class="micro">MOBILENETV2 / INVERTED RESIDUAL</span><h2>为什么先扩通道，最后又压回去？</h2></div><div class="head-controls">
-    <button id="im-back">返回深度可分卷积</button>
-    <label>步幅<select id="im-stride"><option value="1">1 · 同形，可走捷径</option><option value="2">2 · 降采样，无捷径</option></select></label>
-    <label>投影<select id="im-act"><option value="0">线性 · V2</option><option value="1">加 ReLU6 · 对照</option></select></label>
-    <label>输出位置<select id="im-point"><option value="0">左上 (0,0)</option><option value="1" selected>位置 (1,1)</option></select></label></div></header>
+    <button id="mob2-back">返回深度可分卷积</button>
+    <label>步幅<select id="mob2-stride"><option value="1">1 · 同形，可走捷径</option><option value="2">2 · 降采样，无捷径</option></select></label>
+    <label>投影<select id="mob2-act"><option value="0">线性 · V2</option><option value="1">加 ReLU6 · 对照</option></select></label>
+    <label>输出位置<select id="mob2-point"><option value="0">左上 (0,0)</option><option value="1" selected>位置 (1,1)</option></select></label></div></header>
     <p class="stack-note">窄输入先经 1×1 扩到四通道，在宽空间里做逐通道 3×3，再用线性 1×1 压回两通道。这是固定权重的小块，省略 BN，不是完整模型。</p>
-    <svg class="tb-map im-map" viewBox="0 0 865 263" role="img" aria-labelledby="im-title im-desc"><title id="im-title">倒残差块的扩张、逐通道卷积、线性投影和有条件的捷径</title><desc id="im-desc"></desc><g id="im-bg"></g><g id="im-tokens" aria-hidden="true"></g></svg>
-    <p id="im-note" class="head-detail" aria-live="polite"></p>
-    <div class="stack-transport"><button id="im-prev">上一步</button><button id="im-play" class="primary">连续播放</button><button id="im-next">下一步</button>${timelineMarkup("im")}</div>
-    <details class="stack-code"><summary>PyTorch 对照：三个卷积与保留有符号投影</summary><pre><code id="im-code"></code></pre><p>本例刻意追踪单个输出位置，不代表把整个张量压成一格。外层通道相同且步幅为 1 才有恒等捷径。<a href="https://openaccess.thecvf.com/content_cvpr_2018/html/Sandler_MobileNetV2_Inverted_Residuals_CVPR_2018_paper">Sandler 等，MobileNetV2，CVPR 2018</a></p></details>
+    <svg class="tb-map im-map" viewBox="0 0 865 263" role="img" aria-labelledby="mob2-title mob2-desc"><title id="mob2-title">倒残差块的扩张、逐通道卷积、线性投影和有条件的捷径</title><desc id="mob2-desc"></desc><g id="mob2-bg"></g><g id="mob2-tokens" aria-hidden="true"></g></svg>
+    <p id="mob2-note" class="head-detail" aria-live="polite"></p>
+    <div class="stack-transport"><button id="mob2-prev">上一步</button><button id="mob2-play" class="primary">连续播放</button><button id="mob2-next">下一步</button>${timelineMarkup("mob2")}</div>
+    <details class="stack-code"><summary>PyTorch 对照：三个卷积与保留有符号投影</summary><pre><code id="mob2-code"></code></pre><p>本例刻意追踪单个输出位置，不代表把整个张量压成一格。外层通道相同且步幅为 1 才有恒等捷径。<a href="https://openaccess.thecvf.com/content_cvpr_2018/html/Sandler_MobileNetV2_Inverted_Residuals_CVPR_2018_paper">Sandler 等，MobileNetV2，CVPR 2018</a></p></details>
   </section>`;
-  const e=j=>E("im-"+j),fmt=v=>String(+v.toFixed(3)),xs=[80,253,423,602,787],es=[85,116,147,178],small=[103,161],marks=[0,18,24,41,46,64,69,89,100];
+  const mobile=host.querySelector("#mob2-player"),e=j=>mobile.querySelector("#mob2-"+j),fmt=v=>String(+v.toFixed(3)),xs=[80,253,423,602,787],es=[85,116,147,178],small=[103,161],marks=[0,18,24,41,46,64,69,89,100];
   const ease=t=>{t=Math.min(1,Math.max(0,t));return t*t*(3-2*t)};
   const txt=(x,y,t,c="")=>`<text x="${x}" y="${y}" class="${c}">${t}</text>`;
-  const slot=(x,y,id,t,c="",w=64)=>`<g id="im-${id}" class="im-cell ${c}" transform="translate(${x} ${y})"><rect x="${-w/2}" y="-11" rx="4" width="${w}" height="22"/><text y="4">${t}</text></g>`;
+  const slot=(x,y,id,t,c="",w=64)=>`<g id="mob2-${id}" class="im-cell ${c}" transform="translate(${x} ${y})"><rect x="${-w/2}" y="-11" rx="4" width="${w}" height="22"/><text y="4">${t}</text></g>`;
   const edge=(a,b,A,B,c="")=>`<path d="M${a} ${b}C${(a+A)/2} ${b} ${(a+A)/2} ${B} ${A} ${B}" class="im-edge ${c}"/>`;
   let d,p,vals,at=0,on=false,raf,start,last;
   function build(){
@@ -11469,9 +11469,11 @@ y = ${d.stride===1?"x + c":"c"}`;
   e("prev").onclick=()=>seek([...marks].reverse().find(n=>n<at-.1)??0);
   e("next").onclick=()=>seek(marks.find(n=>n>at+.1)??100);
   e("seek").onpointerdown=pause;e("seek").oninput=()=>seek(+e("seek").value);
-  for(const key of ["point","act","stride"])e(key).onchange=()=>{build();seek(0)};
+  for(const key of ["point","act","stride"])e(key).onchange=()=>{
+    mobile.setAttribute("data-nn-no-autoplay","");build();seek(0);
+  };
   e("back").onclick=()=>{pause();setupDepthwiseLab(host);E("dw-inverted").focus()};
-  build();paint();
+  build();paint();mobile.setAttribute("data-nn-quiet-motion","");nnVerticalAuto(mobile,"mob2-play","svg.im-map");
 }
 
 function setupDepthwiseLab(host){
@@ -11542,7 +11544,7 @@ function setupDepthwiseLab(host){
     position:()=>i,end:()=>3,render,interval:1150,label:j=>beats[j],
     onStart:()=>{if(E("dw-player").getBoundingClientRect().bottom>innerHeight)framePlayback(E("dw-player"))}});
   E("dw-rank").onclick=()=>{time.pause();setupDepthwiseRank(host);E("dw-rank-play").focus()};
-  E("dw-inverted").onclick=()=>{time.pause();setupInvertedMobile(host);E("im-play").focus()};
+  E("dw-inverted").onclick=()=>{time.pause();setupInvertedMobile(host);E("mob2-play").focus()};
   E("dw-back").onclick=()=>{time.pause();setupGroupLab();restoreGroupIndex();E("group-depthwise").focus()};
   E("dw-channel").onchange=E("dw-delta").oninput=()=>{
     ch=+E("dw-channel").value;delta=+E("dw-delta").value;read=traceDepthwise(ch,delta);
