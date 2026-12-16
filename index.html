@@ -31781,6 +31781,45 @@ function mountSameAttentionOutput(){
  for(const b of el.querySelectorAll("[data-asv]"))b.onclick=()=>paint(+b.dataset.asv);
  paint(5);
 }
+function mountAttentionBlocks(){
+ const d=document.createElement("details");d.className="stack-code";d.id="att-block-softmax";
+ const scores=[0,1,5,6],v=[0,10,50,60],rows=[];
+ let m=-Infinity,l=0,z=0;
+ for(let j=0;j<4;j+=2){
+  const n=Math.max(m,...scores.slice(j,j+2)),q=Math.exp(m-n);
+  l*=q;z*=q;
+  for(let k=j;k<j+2;k++){const w=Math.exp(scores[k]-n);l+=w;z+=w*v[k];}
+  m=n;rows.push([m,l,z,l?z/l:0]);
+ }
+ const bad=(rows[0][3]+(50+60*Math.E)/(1+Math.E))/2;
+ d.innerHTML=`<summary>两块分别做 softmax，再平均，为什么错？</summary>
+  <p>同一条查询的分数是 <code>[0, 1, 5, 6]</code>，对应值是 <code>[0, 10, 50, 60]</code>。分成两块只为改变计算顺序，不能改变整行的归一化范围。</p>
+  <table class="att-sv-table" aria-label="同一行注意力分块计算"><thead><tr><th scope="col">已读到</th><th scope="col">最大值 m</th><th scope="col">分母 L</th><th scope="col">分子 Z</th><th scope="col">Z/L</th></tr></thead><tbody>${rows.map((r,j)=>'<tr><th scope="row">第 '+(j+1)+' 块</th>'+r.map((x,k)=>'<td data-ab-row="'+j+'" data-ab-col="'+k+'">'+x.toFixed(5)+'</td>').join('')+'</tr>').join('')}</tbody></table>
+  <p>第二块把最大值从 1 拉到 6，所以先把第一块的分子和分母<strong>同时乘 e⁻⁵</strong>，再加第二块的贡献。若把两个局部结果直接平均，会得到 <code data-ab-bad>${bad.toFixed(5)}</code>，错在给了两块同样的总权重。</p>
+  <details class="stack-code"><summary>用 PyTorch 比较分块与整行</summary><pre><code></code></pre></details>
+  <p>这里只复算 <a href="https://arxiv.org/abs/2205.14135">FlashAttention</a> 用到的一条在线归一化思路，不是 GPU 内核，也不测加速。</p>`;
+ d.querySelector('pre code').textContent=`import torch
+s = torch.tensor([0., 1., 5., 6.], dtype=torch.float64)
+v = torch.tensor([0., 10., 50., 60.], dtype=s.dtype)
+m = s.new_tensor(float("-inf"))
+den = num = s.new_zeros(())
+rows = []
+for sb, vb in zip(s.split(2), v.split(2)):
+    n = torch.maximum(m, sb.max())
+    rescale = (m-n).exp()
+    w = (sb-n).exp()
+    den = den*rescale + w.sum()
+    num = num*rescale + w @ vb
+    m = n
+    rows.append([m.item(), den.item(), num.item(), (num/den).item()])
+whole = s.softmax(0) @ v
+wrong = torch.stack([a.softmax(0) @ b for a,b in zip(s.split(2),v.split(2))]).mean()
+assert torch.allclose(num/den, whole)
+assert not torch.allclose(wrong, whole)
+print(rows)
+print(wrong.item())`;
+ E("att-same-output").before(d);
+}
 function setupAttMatrix(root){
  root.innerHTML=attFrame(1,"两条查询，会不会抢同一份权重？",
  '<p>不会。每条查询都独立看同一组键，对自己的那一行做 softmax，再各自用权重汇总值。同一个值可以被两行同时读取，而且读取的比例可以不同。</p>')+
@@ -31814,7 +31853,7 @@ function setupAttMatrix(root){
  };
  E("att-matrix-left").onclick=()=>{second=false;render();};
  E("att-matrix-right").onclick=()=>{second=true;render();};
- more.onchange=render;render();mountSameAttentionOutput();
+ more.onchange=render;render();mountSameAttentionOutput();mountAttentionBlocks();
 }
 
 function nnSelfAttention(x){
