@@ -10165,16 +10165,16 @@ function traceSeparableSobel(row,col,scale=1){
 globalThis.NNlabSeparableSobel=traceSeparableSobel;
 function setupSeparableSobel(){
   const host=E("cnn-padding");
-  host.innerHTML=samplingTabs("coverage")+`<section class="sim-card tc-board" id="sp-board">
-   <header><div><span class="micro">CNN / SPATIALLY SEPARABLE FILTER</span><h3>一个 3 × 3 核，什么时候能拆成两步？</h3></div><span class="phase-tag" id="sp-phase"></span></header>
-   <div class="tc-options"><button id="sp-back">返回 · 两层感受野</button><label>输出位置<select id="sp-window">${Array.from({length:6},(_,i)=>'<option value="'+i+'" '+(i===1?"selected":"")+'>'+(Math.floor(i/3)+1)+', '+(i%3+1)+'</option>').join("")}</select></label><label>输入倍率<select id="sp-scale"><option value="1">1×</option><option value="2">2×</option><option value="-1">−1×</option></select></label></div>
-   <svg class="tc-map avp-map" viewBox="0 0 840 251" role="img" aria-labelledby="sp-svg-title sp-desc"><title id="sp-svg-title">Sobel 的水平差和竖直加权由同一图像窗口计算</title><desc id="sp-desc"></desc><g id="sp-base"></g><g id="sp-flow" aria-hidden="true"></g></svg>
-   <p class="tc-calc" id="sp-note"></p>
-   <div class="tc-controls"><button id="sp-prev">上一步</button><button class="primary" id="sp-play">连续播放</button><button id="sp-next">下一步</button><label>进度 <input id="sp-seek" type="range" min="0" max="3" step=".01" value="0" aria-label="Sobel 分离卷积进度"></label></div>
+  host.innerHTML=samplingTabs("coverage")+`<section class="sim-card tc-board" id="sob-board" data-nn-quiet-motion>
+   <header><div><span class="micro">CNN / SPATIALLY SEPARABLE FILTER</span><h3>一个 3 × 3 核，什么时候能拆成两步？</h3></div><span class="phase-tag" id="sob-phase"></span></header>
+   <div class="tc-options"><button id="sob-back">返回 · 两层感受野</button><label>输出位置<select id="sob-window">${Array.from({length:6},(_,i)=>'<option value="'+i+'" '+(i===1?"selected":"")+'>'+(Math.floor(i/3)+1)+', '+(i%3+1)+'</option>').join("")}</select></label><label>输入倍率<select id="sob-scale"><option value="1">1×</option><option value="2">2×</option><option value="-1">−1×</option></select></label></div>
+   <svg class="tc-map avp-map" viewBox="0 0 840 251" role="img" aria-labelledby="sob-svg-title sob-desc"><title id="sob-svg-title">Sobel 的水平差和竖直加权由同一图像窗口计算</title><desc id="sob-desc"></desc><g id="sob-base"></g><g id="sob-flow" aria-hidden="true"></g></svg>
+   <p class="tc-calc" id="sob-note"></p>
+   <div class="tc-controls"><button id="sob-prev">上一步</button><button class="primary" id="sob-play">连续播放</button><button id="sob-next">下一步</button><label>进度 <input id="sob-seek" type="range" min="0" max="3" step=".01" value="0" aria-label="Sobel 分离卷积进度"></label></div>
   </section><details class="sim-card"><summary>PyTorch 对照 · 相同 Sobel 核的两种计算</summary>
    <p>这里是空间维度拆分，不是深度可分离卷积（按通道卷积，再做 1×1 混合）。只有能写成外积的核才能用一对 1D 核精确替换；四邻域拉普拉斯核就不能这样拆。两层之间不插入激活或额外偏置。在大图内区复用水平中间图时，按所有核项计约 6 次乘法对 9 次，不等于实测运行更快。</p>
-   <p><a href="https://docs.opencv.org/4.x/d4/d86/group__imgproc__filter.html">OpenCV：Sobel 与可分离滤波</a></p><pre><code id="sp-code"></code></pre></details>`;
-  const el=k=>E("sp-"+k),cap=v=>Math.max(0,Math.min(1,v));
+   <p><a href="https://docs.opencv.org/4.x/d4/d86/group__imgproc__filter.html">OpenCV：Sobel 与可分离滤波</a></p><pre><code id="sob-code"></code></pre></details>`;
+  const el=k=>host.querySelector("#sob-"+k),cap=v=>Math.max(0,Math.min(1,v));
   const tx=(x,y,t,sz=14)=>`<text x="${x}" y="${y}" text-anchor="middle" style="font-size:${sz}px">${t}</text>`;
   const tile=(x,y,w,t,cl="",id="")=>`<g class="${cl}" data-sp="${id}" transform="translate(${x} ${y})"><rect x="${-w/2}" y="-13" width="${w}" height="26" rx="4"/>${tx(0,5,t)}</g>`;
   const phases=["读 3 × 3 输入","横向计算三条差值","竖直加权相加","与整核对照"];
@@ -10237,9 +10237,14 @@ print(dense[0,0,${row},${col}], factorized[0,0,${row},${col}])`;
     activeTimeline?.();activeTimeline=stop;if(pos===3)pos=0;
     t0=performance.now()-pos*1420;active=true;draw();raf=requestAnimationFrame(tick);
   };
-  for(const [id,fn] of [["sp-back",setupCoverageLab],["lens-coverage",setupCoverageLab],["lens-padding",setupPaddingLab],["lens-sampling",setupSamplingLab],["lens-fit",setupFirstFit],["lens-transpose",setupTransposeConv]])
-    E(id).onclick=()=>{stop();fn();E(id==="sp-back"?"rf-separable":id)?.focus()};
+  for(const [id,fn] of [["sob-back",setupCoverageLab],["lens-coverage",setupCoverageLab],["lens-padding",setupPaddingLab],["lens-sampling",setupSamplingLab],["lens-fit",setupFirstFit],["lens-transpose",setupTransposeConv]])
+    E(id).onclick=()=>{stop();fn();E(id==="sob-back"?"rf-separable":id)?.focus()};
+  el("play").addEventListener("click",event=>{
+    if(!matchMedia("(prefers-reduced-motion: reduce)").matches)return;
+    event.stopImmediatePropagation();seek(pos===3?0:3);
+  },true);
   build();draw();
+  nnVerticalAuto(el("board"),"sob-play","svg");
 }
 function traceDilationGrid(mixed=false,diagonal=false){
  const H=14,W=14, A=[6,6],B=[6+Number(diagonal),7],rates=mixed?[1,2,3]:[2,2,2];
@@ -10352,7 +10357,7 @@ function setupCoverageLab(){
   host.insertAdjacentHTML("beforeend",'<details class="stack-code" id="rd-detail"><summary>进阶 · 二维卷积中的栅格盲点</summary><section id="rd-grid"></section></details>');
   setupDilationGrid();
   const range=E("rf-seek"),play=E("rf-play"),plan=E("rf-plan"),pick=E("rf-pixel");
-  E("rf-separable").onclick=()=>{stop();setupSeparableSobel();E("sp-back").focus()};
+  E("rf-separable").onclick=()=>{stop();setupSeparableSobel();E("sob-back").focus()};
   const xat=i=>208+i*56;
   const tracks=[34,131,228],cap=x=>Math.max(0,Math.min(1,x));
   let p=0,raf=0,playing=false,start=0,t,packets;
