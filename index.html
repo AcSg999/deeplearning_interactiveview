@@ -30957,6 +30957,41 @@ function mountNNLabStudyPath(model,page){
   else if(guide)guide.before(nav);
   else root.prepend(nav);
 }
+function mountResnetCrossGradient(demo){
+  const panel=document.createElement("details");
+  panel.className="stack-code";panel.id="nn-res-cross-grad";
+  panel.innerHTML=`<summary>进阶 · 这一拍输出没变，梯度为什么会跨通道？</summary>
+  <p>保持当前输入 <code>x = [1, 0]</code>，只允许残差分支把第二个通道写入第一个：<code>F(x) = [a × x₂, 0]</code>。无论 a 取多少，此刻 <code>F(x) = [0, 0]</code>；但若轻推一下 x₂，带连接时第一个输出会变。</p>
+  <div class="att-tools controls">
+    <label for="res-cross-a">残差连接 a <select id="res-cross-a"><option value="0">0 · 不跨通道</option><option value="1" selected>+1 · 同向</option><option value="-1">−1 · 反向</option></select></label>
+    <label for="res-cross-up">从哪个输出送入梯度？ <select id="res-cross-up"><option value="1">y₁ · [1, 0]</option><option value="2">y₂ · [0, 1]</option></select></label>
+  </div>
+  <table class="nn-res-training" aria-label="恒等路线与跨通道残差的梯度"><thead><tr><th scope="col">回到输入的梯度</th><th scope="col">x₁ 通道</th><th scope="col">x₂ 通道</th></tr></thead><tbody id="res-cross-rows"></tbody></table>
+  <p id="res-cross-note" role="status" aria-atomic="true"></p>
+  <details class="stack-code"><summary>用 PyTorch 复算当前梯度</summary><pre><code id="res-cross-code"></code></pre></details>
+  <p class="nn-res-ref">算在相加处，没有末端 ReLU、投影或参数训练。一点的输出相同，不代表附近变化方向也相同。<a href="https://arxiv.org/abs/1603.05027">恒等映射推导，He 等 §2</a>。</p>`;
+  demo.after(panel);
+  const a=E("res-cross-a"),up=E("res-cross-up");
+  function show(){
+    const k=+a.value,one=up.value==="1",g=one?[1,0]:[0,1],r=[0,k*g[0]],total=[g[0]+r[0],g[1]+r[1]];
+    const rows=[["恒等捷径",g],["残差分支",r],["回到 x：两路相加",total]];
+    E("res-cross-rows").innerHTML=rows.map(([label,vals])=>'<tr><th scope="row">'+label+'</th>'+vals.map(n=>'<td data-cross-g="'+n+'">'+String(n).replace("-","−")+'</td>').join("")+'</tr>').join("");
+    E("res-cross-note").textContent="当前读出 y = [1, 0] 不变。"+(k&&one?
+      "y₁ 的误差信号沿残差传入 x₂，值为 "+(k>0?"+1":"−1")+"；捷径仍只把它传给 x₁。":
+      one?"a = 0，y₁ 此时不依赖 x₂；x₂ 的梯度为 0。":"y₂ 只沿捷径读取 x₂；这次上游没有给残差写入的 y₁ 送梯度。");
+    E("res-cross-code").textContent=`import torch
+x = torch.tensor([1., 0.], dtype=torch.float64, requires_grad=True)
+a = ${k}.0
+f = torch.stack((a * x[1], 0 * x[1]))
+y = x + f
+g = x.new_tensor(${JSON.stringify(g)})
+via_skip, = torch.autograd.grad(x, x, g)
+via_residual, = torch.autograd.grad(f, x, g, retain_graph=True)
+total, = torch.autograd.grad(y, x, g)
+print(y.tolist(), via_skip.tolist(), via_residual.tolist(), total.tolist())`;
+  }
+  a.onchange=up.onchange=show;show();
+}
 function mountResnetPrinciple(root){
   if(E("nn-res-main"))return;
   const demo=E("res-stack-panel"),nodes=[...root.children].filter(n=>n!==demo);
@@ -31027,6 +31062,7 @@ function mountResnetPrinciple(root){
   }
   target.addEventListener("change",showTarget);showTarget();
   E("nn-res-backward").append(demo);
+  mountResnetCrossGradient(demo);
   const replay=E("rv-detail");
   E("nn-res-replay").append(replay);
   replay.firstElementChild.textContent="展开五轮训练回放与 PyTorch 代码";
