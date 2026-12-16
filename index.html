@@ -31610,6 +31610,10 @@ function mountResnetPrinciple(root){
     <p>同样的卷积层、初始权重、数据和优化器，训练五轮。这个算例的目标接近复制输入，正好检验「保留再修改」是否有用。</p>
     <table class="nn-res-training" id="nn-res-run-summary" aria-label="六块卷积的训练损失和梯度对照"><thead><tr><th scope="col">网络</th><th scope="col">训练前损失</th><th scope="col">五轮后损失</th><th scope="col">损失下降</th><th scope="col">初始梯度倍率</th></tr></thead><tbody>${trainingRows}</tbody></table>
     <p><b>先看起点：</b>有捷径的网络一开始损失反而更高。五轮后它降得更多；无捷径也有更新，只是降幅小到前后显示成同一个数。</p>
+    <div class="att-tools controls" role="group" aria-label="到回放里核对初始梯度">
+      <button type="button" data-res-read-lane="0" aria-controls="rv-detail">追有捷径的初始梯度</button>
+      <button type="button" data-res-read-lane="1" aria-controls="rv-detail">追无捷径的初始梯度</button>
+    </div>
     <p class="nn-res-ref">初始梯度倍率 = 训练前输入端的梯度范数 ÷ 输出端的梯度范数。用各自的输出端作分母，比较信号经过六块后变成多少，而不是比较两条网的损失大小。倍率可以大于 1；这个算例不保证其他任务也会更好。损失为半均方误差，整表可用下方 PyTorch 代码复算。</p>
     <div id="nn-res-replay"></div>
     <details class="stack-code" id="nn-res-paper">
@@ -31648,10 +31652,23 @@ function mountResnetPrinciple(root){
   const replay=E("rv-detail");
   E("nn-res-replay").append(replay);
   replay.firstElementChild.textContent="展开五轮训练回放与 PyTorch 代码";
+  replay.style.scrollMarginTop="76px";
   replay.addEventListener("toggle",()=>{
-    if(!replay.open)return;
+    if(!replay.open){replay.removeAttribute("data-nn-no-autoplay");return;}
     nnVerticalAuto(E("rv-player"),"rv-play","#rv-board");
   });
+  for(const trigger of article.querySelectorAll("[data-res-read-lane]")){
+    trigger.addEventListener("click",()=>{
+      // An explicit checkpoint should stay put rather than immediately autoplaying.
+      replay.setAttribute("data-nn-no-autoplay","");
+      replay.open=true;
+      E("rv-lane").value=trigger.dataset.resReadLane;
+      const first=replay.querySelector('[data-rv-mark="0"]');
+      first.click();
+      first.focus({preventScroll:true});
+      replay.scrollIntoView({block:"start",behavior:"instant"});
+    });
+  }
   E("res-lens-stack").hidden=true;
   root.residualView("stack");
   addon.addEventListener("toggle",()=>{if(!addon.open)root.residualView("stack");else if(E("res-lens-stack").getAttribute("aria-pressed")==="true")root.residualView("step");});
