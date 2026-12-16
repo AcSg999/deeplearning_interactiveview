@@ -831,7 +831,7 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .ck-board .ck-tile[data-intensity="5"]{fill:color-mix(in srgb,var(--accent) 62%,var(--paper))}
 .ck-board .ck-center{stroke:var(--muted);stroke-dasharray:3 4;pointer-events:none}
 .ck-board .ck-hot{stroke:var(--accent);stroke-width:2}
-.ck-board #ck-stamp-outline{fill:none;stroke:var(--accent);stroke-width:2;stroke-dasharray:4 3}
+.ck-board #cb-stamp-outline{fill:none;stroke:var(--accent);stroke-width:2;stroke-dasharray:4 3}
 .ck-board .ck-stamp-tile{fill:var(--paper);stroke:var(--accent);opacity:.85}
 .rz-board{width:min(100%,810px)}
 .rz-board .rz-label{font-family:inherit;font-size:14px;fill:var(--ink);font-weight:680}
@@ -10977,21 +10977,22 @@ function transposeTopics(mode){
 function setupCheckerboard(){
   const host=E("cnn-padding");
   host.innerHTML=samplingTabs("transpose")+transposeTopics("checker")+
-  '<section class="cnn-stack-sheet" id="ck-panel" aria-labelledby="ck-title">'+
-  '<header class="stack-head"><div><span class="micro">TRANSPOSED CONV / OVERLAP</span><h2 id="ck-title">常量输入，为什么输出像棋盘？</h2></div>'+
-  '<div class="head-controls"><label>卷积核<select id="ck-mode"><option value="0">3 × 3 · 全 1</option><option value="1">4 × 4 · 全 1</option><option value="2">4 × 4 · 左上角改 2</option></select></label></div></header>'+
+  '<section class="cnn-stack-sheet" id="cb-panel" aria-labelledby="cb-title">'+
+  '<header class="stack-head"><div><span class="micro">TRANSPOSED CONV / OVERLAP</span><h2 id="cb-title">常量输入，为什么输出像棋盘？</h2></div>'+
+  '<div class="head-controls"><label>卷积核<select id="cb-mode"><option value="0">3 × 3 · 全 1</option><option value="1">4 × 4 · 全 1</option><option value="2">4 × 4 · 左上角改 2</option></select></label></div></header>'+
   '<p class="stack-note">输入 3 × 3 全 1、步幅 2、无填充。一个输入把整块权重送到输出；移动的虚线框标出它真正覆盖的格子。</p>'+
-  '<svg class="ck-board" viewBox="0 0 740 270" role="img" aria-labelledby="ck-svgt ck-svgd"><title id="ck-svgt">二维转置卷积的重叠累加</title><desc id="ck-svgd"></desc>'+
+  '<svg class="ck-board" viewBox="0 0 740 270" role="img" aria-labelledby="cb-svgt cb-svgd"><title id="cb-svgt">二维转置卷积的重叠累加</title><desc id="cb-svgd"></desc>'+
   '<text x="20" y="22" class="ck-cap">输入 · 3 × 3</text><text x="166" y="22" class="ck-cap">卷积核</text><text x="420" y="22" class="ck-cap">输出 · 当前累加值</text>'+
-  '<g id="ck-input"></g><g id="ck-weight"></g><g id="ck-output"></g><rect id="ck-center" fill="none" rx="2" class="ck-center"/>'+
-  '<g id="ck-stamp" aria-hidden="true"><rect id="ck-stamp-outline" rx="3"/><g id="ck-stamp-values"></g></g>'+
-  '<text id="ck-range" class="ck-cap" x="22" y="197"></text><text class="ck-cap" x="22" y="224">输出虚线内用于比较，外缘不算。</text>'+
-  '<text id="ck-pair" class="ck-cap" x="22" y="248"></text></svg>'+
-  '<p class="head-detail" id="ck-note" aria-live="polite"></p>'+
-  '<div class="stack-transport"><button id="ck-prev">上一步</button><button class="primary" id="ck-play">连续播放</button><button id="ck-next">下一步</button>'+timelineMarkup("ck")+'</div></section>'+
-  '<details class="stack-code"><summary>PyTorch 复核：输出值与重叠次数分开验证</summary><pre><code id="ck-code"></code></pre>'+
+  '<g id="cb-input"></g><g id="cb-weight"></g><g id="cb-output"></g><rect id="cb-center" fill="none" rx="2" class="ck-center"/>'+
+  '<g id="cb-stamp" aria-hidden="true"><rect id="cb-stamp-outline" rx="3"/><g id="cb-stamp-values"></g></g>'+
+  '<text id="cb-range" class="ck-cap" x="22" y="197"></text>'+
+  '<text id="cb-pair" class="ck-cap" x="22" y="248"></text><g id="cb-compare" aria-hidden="true"></g></svg>'+
+  '<p class="head-detail" id="cb-note" aria-live="polite"></p>'+
+  '<div class="stack-transport"><button id="cb-prev">上一步</button><button class="primary" id="cb-play">连续播放</button><button id="cb-next">下一步</button>'+timelineMarkup("cb")+'</div></section>'+
+  '<details class="stack-code"><summary>PyTorch 复核：输出值与重叠次数分开验证</summary><pre><code id="cb-code"></code></pre>'+
   '<p><a href="https://distill.pub/2016/deconv-checkerboard/">Odena 等：Deconvolution and Checkerboard Artifacts</a> · 这里仅隔离重叠和权重，不代表每个网络中的棋盘纹都来自同一原因。</p></details>';
-  const mode=E("ck-mode"),play=E("ck-play"),bar=E("ck-seek"),prev=E("ck-prev"),next=E("ck-next");
+  const scope=host.querySelector("#cb-panel"),get=id=>scope.querySelector("#"+id);
+  const mode=get("cb-mode"),play=get("cb-play"),bar=get("cb-seek"),prev=get("cb-prev"),next=get("cb-next");
   const reduced=matchMedia("(prefers-reduced-motion: reduce)"),OX=420,OY=35,S=27;
   let data,input,out,stamp,p=0,raf=0,running=false,start=0,previous="",lastCell="";
   const tile=(x,y,sz,v,cls)=>
@@ -10999,15 +11000,15 @@ function setupCheckerboard(){
   const grid=(matrix,x,y,d,cls)=>matrix.flatMap((row,r)=>row.map((v,c)=>tile(x+c*d,y+r*d,d,v,cls))).join("");
   function build(){
     data=traceCheckerboard(+mode.value);
-    E("ck-input").innerHTML=grid(data.x,20,36,29,"ck-tile");
-    E("ck-weight").innerHTML=grid(data.w,166,36,29,"ck-tile");
-    E("ck-output").innerHTML=grid(data.y.map(row=>row.map(()=>0)),OX,OY,S,"ck-tile");
-    E("ck-stamp-values").innerHTML=grid(data.w,0,0,S,"ck-stamp-tile");
-    input=[...E("ck-input").children];out=[...E("ck-output").children];stamp=E("ck-stamp");
-    const size=data.k*S-1,inside=(data.n-2*data.trim)*S,edge=E("ck-center");
+    get("cb-input").innerHTML=grid(data.x,20,36,29,"ck-tile");
+    get("cb-weight").innerHTML=grid(data.w,166,36,29,"ck-tile");
+    get("cb-output").innerHTML=grid(data.y.map(row=>row.map(()=>0)),OX,OY,S,"ck-tile");
+    get("cb-stamp-values").innerHTML=grid(data.w,0,0,S,"ck-stamp-tile");
+    input=[...get("cb-input").children];out=[...get("cb-output").children];stamp=get("cb-stamp");
+    const size=data.k*S-1,inside=(data.n-2*data.trim)*S,edge=get("cb-center");
     for(const [k,v] of Object.entries({x:OX+data.trim*S-1,y:OY+data.trim*S-1,width:inside,height:inside}))edge.setAttribute(k,v);
-    E("ck-stamp-outline").setAttribute("width",size);E("ck-stamp-outline").setAttribute("height",size);
-    E("ck-code").textContent="import torch\nfrom torch.nn import functional as F\nx = torch.ones(1, 1, 3, 3)\nw = torch.tensor("+JSON.stringify(data.w)+", dtype=x.dtype)[None, None]\ny = F.conv_transpose2d(x, w, stride=2)\ncoverage = F.conv_transpose2d(x, torch.ones_like(w), stride=2)\nprint(y[0, 0])\nprint(coverage[0, 0])";
+    get("cb-stamp-outline").setAttribute("width",size);get("cb-stamp-outline").setAttribute("height",size);
+    host.querySelector("#cb-code").textContent="import torch\nfrom torch.nn import functional as F\nx = torch.ones(1, 1, 3, 3)\nw = torch.tensor("+JSON.stringify(data.w)+", dtype=x.dtype)[None, None]\ny = F.conv_transpose2d(x, w, stride=2)\ncoverage = F.conv_transpose2d(x, torch.ones_like(w), stride=2)\nprint(y[0, 0])\nprint(coverage[0, 0])";
     lastCell="";
   }
   function render(){
@@ -11018,6 +11019,15 @@ function setupCheckerboard(){
     stamp.style.opacity=live&&!landed?"1":"0";
     const stampId=i+":"+landed+":"+live;
     if(stampId!==lastCell){
+      const compared=get("cb-compare");
+      compared.innerHTML=p<96?"":[[2,2,"A","var(--accent)"],[2,3,"B","var(--blue)"]].map(([r,c,letter,col],j)=>{
+        const adds=data.frames.map(({after,before})=>after[r][c]-before[r][c]).filter(Boolean);
+        const x=OX+c*S,y=OY+r*S;
+        return '<rect x="'+(x-1)+'" y="'+(y-1)+'" width="'+S+'" height="'+S+'" rx="3" fill="none" stroke="'+col+'" stroke-width="2"/>'+
+          '<text x="22" y="'+(197+24*j)+'" style="fill:'+col+'" data-cb-terms="'+adds.join(",")+'">'+
+          letter+' ['+r+','+c+'] · '+adds.length+' 次：'+adds.join(' + ')+' = '+data.y[r][c]+'</text>'+
+          '<text x="'+(x+21)+'" y="'+(y+8)+'" style="font-size:9px;fill:'+col+'">'+letter+'</text>';
+      }).join("");
       lastCell=stampId;
       const z=landed?phase.after:phase.before;
       input.forEach((cell,j)=>cell.querySelector("rect").classList.toggle("ck-hot",live&&i===j));
@@ -11031,9 +11041,9 @@ function setupCheckerboard(){
         "4 × 4 的内部格都被盖 4 次，边缘仍较少。这个例子只有全 1 权重，均匀重叠才得到均匀值。":
         "重叠次数仍然是 4；只加重左上角后，内部变成 4 和 5。整除步幅也不保证没有棋盘纹。"):
         "处理输入第 "+(phase.r+1)+" 行、第 "+(phase.c+1)+" 格：核落在输出左上坐标 ("+(2*phase.r)+", "+(2*phase.c)+")，覆盖到的格子累加。";
-      if(msg!==previous){previous=msg;E("ck-note").textContent=msg;E("ck-svgd").textContent=msg}
-      E("ck-range").textContent=p>=96?"内部数值范围："+data.min+"–"+data.max:"输出大小："+data.n+" × "+data.n;
-      E("ck-pair").textContent=p>=96&&+mode.value>0?"内部重叠次数始终是 4。":"";
+      if(msg!==previous){previous=msg;get("cb-note").textContent=msg;get("cb-svgd").textContent=msg}
+      get("cb-range").textContent=p>=96?"":"输出大小："+data.n+" × "+data.n;
+      get("cb-pair").textContent=p>=96?"A / B 是相邻内部格，坐标从 0 开始。":"";
     }
     bar.max=100;bar.value=Math.round(p);bar.nextElementSibling.textContent=Math.round(p)+"%";
     bar.setAttribute("aria-valuetext",p>=96?"汇总完成":p<3?"准备":"第 "+(i+1)+" / 9 个输入，"+Math.round(p)+"%");
@@ -11048,13 +11058,13 @@ function setupCheckerboard(){
   const marks=[0,...Array.from({length:9},(_,i)=>3+10.25*(i+.86)),100];
   prev.onclick=()=>seek([...marks].reverse().find(x=>x<p-.1)??0);
   next.onclick=()=>seek(marks.find(x=>x>p+.1)??100);
-  mode.onchange=()=>{build();seek(0)};
+  mode.onchange=()=>{scope.setAttribute("data-nn-no-autoplay","");build();seek(0)};
   E("ct-topic-path").onclick=()=>{stop();setupTransposeConv();E("ct-topic-path").focus()};
   E("ct-topic-resize").onclick=()=>{stop();setupResizeConv();E("ct-topic-resize").focus()};
   for(const [tab,open] of [["padding",setupPaddingLab],["sampling",setupSamplingLab],["fit",setupFirstFit],["coverage",setupCoverageLab]])
     E("lens-"+tab).onclick=()=>{stop();open();E("lens-"+tab).focus()};
   E("ct-topic-pixel").onclick=()=>{stop();setupPixelLab();E("ct-topic-pixel").focus()};
-  build();render();
+  build();render();scope.setAttribute("data-nn-quiet-motion","");nnVerticalAuto(scope,"cb-play","svg.ck-board");
 }
 
 function setupTransposeConv(){
