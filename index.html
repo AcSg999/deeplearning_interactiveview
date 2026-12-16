@@ -5893,12 +5893,14 @@ function setupRnnFuture(host){
   rebuild();paint(0);
 }
 const lstmWh=Object.freeze([.43,.25,-.48,.57]);
+const lstmSingle=Object.freeze({xs:[.8,-.50,.40],wx:[.85,-.62,1.15,.76],
+  b:[-.15,.85,.02,.18],h0:.10,c0:.53,offset:-3});
 function lstmMemoryTrace(intervene=false,hiddenFeedback=true){
-  const xs=[.8,-.50,.40],wx=[.85,-.62,1.15,.76],wh=hiddenFeedback?lstmWh:[0,0,0,0],b=[-.15,.85,.02,.18],
+  const {xs,wx,b,h0,c0,offset}=lstmSingle,wh=hiddenFeedback?lstmWh:[0,0,0,0],
     sig=v=>1/(1+Math.exp(-v));
-  let h=.10,c=.53;
+  let h=h0,c=c0;
   return xs.map((x,t)=>{
-    const z=wx.map((w,j)=>w*x+wh[j]*h+b[j]+(intervene&&j===3&&t===1?-3:0));
+    const z=wx.map((w,j)=>w*x+wh[j]*h+b[j]+(intervene&&j===3&&t===1?offset:0));
     const i=sig(z[0]),f=sig(z[1]),g=Math.tanh(z[2]),o=sig(z[3]),
       kept=f*c,written=i*g,cell=kept+written,hidden=o*Math.tanh(cell);
     const row={x,prevH:h,prevC:c,i,f,g,o,kept,written,cell,hidden};
@@ -6049,17 +6051,52 @@ function makeLstmEvidence(){
     // they are comparable even after the recurrent feedback is removed.
     const size=50*Math.min(1,Math.abs(d)/.03);
     const meter=term?`<i class="lstm-delta-meter" aria-hidden="true" data-sign="${neg?"negative":"positive"}" style="--left:${neg?50-size:50}%;--span:${size}%"></i>`:"";
-    return `<div class="future-row" role="row"${term?` data-lstm-term="${key}"`:""}><b role="rowheader">${label}</b><span role="cell"><code>${fmt(a)}</code></span><span role="cell"><code>${fmt(b)}</code></span><span role="cell" class="lstm-delta-value"><code data-lstm-delta="${key}">${signed(d)}</code>${meter}</span></div>`;
+    return `<div class="future-row" role="row" data-lstm-evidence="${key}" data-base="${a}" data-modified="${b}"${term?` data-lstm-term="${key}"`:""}><b role="rowheader">${label}</b><span role="cell"><code>${fmt(a)}</code></span><span role="cell"><code>${fmt(b)}</code></span><span role="cell" class="lstm-delta-value"><code data-lstm-delta="${key}">${signed(d)}</code>${meter}</span></div>`;
   };
   reading.innerHTML=`<div class="epoch-title"><div><h3>只关小输出门，第三拍的记忆值为什么反而变大？</h3></div></div>
     <p class="rs-flow">第二拍只改 <code>o₂</code>，不改 <code>c₂</code>。但第三拍用新的 <code>h₂</code> 重算门值。在这个算例里，旧记忆的保留量和新内容的写入量都变了。把最后三行放在一起看。</p>
     <div class="controls res-mode"><label><input type="checkbox" id="lstm-cut-feedback"> 切断隐藏状态到各门的反馈 <code>Wₕₕ = 0</code></label></div>
     <div id="lstm-causal-table" role="table" aria-label="原算例与只压低第二拍输出门的数值对照"></div>
     <p class="epoch-note" id="lstm-feedback-result" aria-live="polite"></p>
-    <p class="epoch-note">每组内的输入、初态与参数相同；只在干预列把第二拍的输出门预激活减 3。差值 = 干预 − 原算例；三条横条共用 ±0.03 的刻度。这是这个算例的结果，不是输出门的一般规律。</p>`;
+    <p class="epoch-note">每组内的输入、初态与参数相同；只在干预列把第二拍的输出门预激活减 3。差值 = 干预 − 原算例；三条横条共用 ±0.03 的刻度。这是这个算例的结果，不是输出门的一般规律。</p>
+    <details class="stack-code"><summary>用 PyTorch LSTMCell 复算这五行</summary>
+    <p class="epoch-note">代码跟随上方开关。LSTMCell 的门按 i、f、g、o 排列，仅第二拍临时改第 4 项输入偏置。最后一列为「干预减原算例」；本页不执行 Python。</p>
+    <pre><code id="lstm-feedback-code"></code></pre></details>`;
   const off=reading.querySelector("#lstm-cut-feedback"),table=reading.querySelector("#lstm-causal-table"),result=reading.querySelector("#lstm-feedback-result");
   function update(){
     const a=lstmMemoryTrace(false,!off.checked),b=lstmMemoryTrace(true,!off.checked);
+    const {xs,wx,b:bias,h0,c0,offset}=lstmSingle,wh=off.checked?[0,0,0,0]:lstmWh;
+    reading.querySelector("#lstm-feedback-code").textContent=`import torch
+from torch import nn
+
+D = torch.float64
+inputs = ${JSON.stringify(xs)}
+bias = torch.tensor(${JSON.stringify(bias)}, dtype=D)
+cell = nn.LSTMCell(1, 1, dtype=D)
+
+@torch.no_grad()
+def run(intervene):
+    cell.weight_ih[:, 0].copy_(torch.tensor(${JSON.stringify(wx)}, dtype=D))
+    cell.weight_hh[:, 0].copy_(torch.tensor(${JSON.stringify(wh)}, dtype=D))
+    cell.bias_hh.zero_()
+    h = torch.tensor([${h0}], dtype=D)
+    c = torch.tensor([${c0}], dtype=D)
+    for t, value in enumerate(inputs, start=1):
+        x = torch.tensor([value], dtype=D)
+        cell.bias_ih.copy_(bias)
+        if intervene and t == 2:
+            cell.bias_ih[3] += ${offset}  # output-gate logit only
+        zi, zf, zg, zo = cell.weight_ih @ x + cell.weight_hh @ h + cell.bias_ih
+        kept, written = zf.sigmoid() * c, zi.sigmoid() * zg.tanh()
+        h, c = cell(x, (h, c))
+        if t == 2:
+            c2, h2 = c.item(), h.item()
+    return dict(c2=c2, h2=h2, kept=kept.item(), written=written.item(), cell=c.item())
+
+base, modified = run(False), run(True)
+for key, baseline in base.items():
+    changed = modified[key]
+    print(f"{key:8} {baseline:.5f}  {changed:.5f}  {changed-baseline:+.5f}")`;
     table.innerHTML='<div class="future-row future-axis" role="row"><b role="columnheader">量</b><span role="columnheader">原算例</span><span role="columnheader">压低 o₂</span><span role="columnheader">差值</span></div>'+
       pair("c₂ · 本拍记忆","c2",a[1].cell,b[1].cell)+
       pair("h₂ · 本拍读出","h2",a[1].hidden,b[1].hidden)+
