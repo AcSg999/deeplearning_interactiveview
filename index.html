@@ -31139,6 +31139,50 @@ print("matched", compare(aligned))
 print("broadcast", compare(labels))  # 故意复现警告；不要在真实训练里沿用`;
  return fold;
 }
+function nnStateSnapshotEvidence(){
+ const fold=document.createElement("details");
+ fold.id="torch-state-snapshot";fold.className="stack-code";
+ let w=2;
+ const saved=w,steps=[w,...Array.from({length:2},()=>w-=.1*2*w)];
+ const box=(v,k)=>'<td data-tss-case="'+k+'"><code>'+v.toFixed(2)+'</code></td>';
+ fold.innerHTML=`<summary>为什么「最佳权重」会悄悄变成最后一轮的权重？</summary>
+  <p>假设刚评估完，决定保留此刻的 <code>w = 2.00</code>，然后再训练两步。<code>state_dict()</code> 有自己的字典，但其中的张量仍和模型共用存储。</p>
+  <table class="nn-res-training" aria-label="继续训练时，共享引用与独立权重快照的对照">
+   <thead><tr><th scope="col">同一个权重</th><th scope="col">保存当下</th><th scope="col">SGD 一步后</th><th scope="col">SGD 两步后</th></tr></thead>
+   <tbody>
+    <tr data-tss-row="current"><th scope="row">正在训练的模型</th>${steps.map(box).join('')}</tr>
+    <tr data-tss-row="shared"><th scope="row"><code>state_dict()</code> · 共享存储</th>${steps.map(box).join('')}</tr>
+    <tr data-tss-row="snapshot"><th scope="row"><code>deepcopy(state_dict())</code> · 独立快照</th>${steps.map((_,i)=>box(saved,i)).join('')}</tr>
+   </tbody>
+  </table>
+  <p>第一步的梯度是 <code>2w = 4</code>，所以 <code>w</code> 变成 <code>1.60</code>。共享存储的那一行也变了，独立快照才保留 <code>2.00</code>。也可以在当下直接用 <code>torch.save</code> 写盘；要从同一点继续训练，还要另存优化器状态。</p>
+  <details class="stack-code"><summary>用 PyTorch 核对参数随步数的变化</summary><pre><code id="torch-state-snapshot-code"></code></pre></details>
+  <p class="nn-res-ref"><a href="https://docs.pytorch.org/tutorials/beginner/saving_loading_models.html#save-load-state-dict-recommended">PyTorch：保存与恢复模型</a></p>`;
+ fold.querySelector("#torch-state-snapshot-code").textContent=`from copy import deepcopy
+import torch
+from torch import nn
+
+model = nn.Linear(1, 1, bias=False, dtype=torch.float64)
+with torch.no_grad():
+    model.weight.fill_(2.0)
+shared = model.state_dict()
+snapshot = deepcopy(shared)
+optimizer = torch.optim.SGD(model.parameters(), lr=0.1)
+x = torch.ones(1, 1, dtype=torch.float64)
+
+def read():
+    return (model.weight.item(), shared["weight"].item(), snapshot["weight"].item())
+
+history = [read()]
+for _ in range(2):
+    optimizer.zero_grad()
+    model(x).square().sum().backward()
+    optimizer.step()
+    history.append(read())
+
+print([[round(w, 2) for w in step] for step in history])`;
+ return fold;
+}
 function mountNNTorchReading(){
  const root=E("torch-start"),cards=E("torch-cards");
  if(!root||root.querySelector(":scope > .nn-layer-article"))return;
@@ -31150,6 +31194,7 @@ function mountNNTorchReading(){
    const block=document.createElement("section"),row=document.createElement("div");row.className="nn-layer-torch-cards";
    block.append(nnLabText("h3",headings[i]),row);row.append(...buckets[i]);
    if(i===0)block.append(nnViewLayoutEvidence());
+   if(i===3)block.append(nnStateSnapshotEvidence());
    cards.append(block);
  }
  nnLayerLayout(root,["torch-start","#torch-cards,#torch-accum","怎么把数据变成一次可验证的训练？",
