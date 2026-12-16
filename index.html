@@ -30682,6 +30682,39 @@ for bias in (0, 1):
  fold.querySelector("#lfb-half").textContent=`第一次剩下一半或更少：偏置 0 到第 ${first.half} 步（${pct(first.c[first.half])}）；偏置 +1 到第 ${second.half} 步（${pct(second.c[second.half])}）。+1 让这项记忆多留了两步，不是多写了内容。`;
  return fold;
 }
+function lstmTerminalEvidence(){
+ const fold=document.createElement('details');
+ fold.className='stack-code';fold.id='nn-lstm-terminal';
+ const xs=[.2,.8,-.4],run=order=>{
+  const h=[];let c=0;
+  order.forEach(t=>{c=.5*c+.5*Math.tanh(xs[t]);h[t]=.5*Math.tanh(c);});
+  return h;
+ };
+ const forward=run([0,1,2]),reverse=run([2,1,0]),fmt=x=>x.toFixed(5);
+ fold.innerHTML=`<summary>双向 LSTM：为什么不能取最后一行当作整段状态？</summary>
+ <p>看同一组三个输入 <code>[0.2, 0.8, −0.4]</code>。正向从第 1 拍走到第 3 拍；反向从第 3 拍走回第 1 拍。<code>output</code> 按输入的位置排，而不是按两条链的计算顺序排。</p>
+ <table class="nn-res-training" aria-label="前向与反向最终状态的输出位置">
+ <thead><tr><th scope="col">输入位置</th><th scope="col">正向隐藏状态</th><th scope="col">反向隐藏状态</th></tr></thead>
+ <tbody>${xs.map((_,i)=>'<tr><th scope="row">第 '+(i+1)+' 拍</th><td data-lstm-dir="f" data-i="'+i+'">'+fmt(forward[i])+(i===2?' · 正向走完':'')+'</td><td data-lstm-dir="r" data-i="'+i+'">'+fmt(reverse[i])+(i===0?' · 反向走完':'')+'</td></tr>').join('')}</tbody></table>
+ <p><code>output[:, -1]</code> 取的是第 3 拍：正向已走完，反向才刚开始。想拿两边各自走完的状态，取顶层的 <code>h_n[-2]</code> 和 <code>h_n[-1]</code>；反向的最终值也可在无填充的本例中从 <code>output[:, 0, 1:]</code> 找到。<code>c_n</code> 则是最终记忆单元，不是这张表中的隐藏状态。</p>
+ <details class="stack-code"><summary>用 PyTorch 核对输出与状态</summary><pre><code></code></pre></details>
+ <p><a href="https://docs.pytorch.org/docs/2.7/generated/torch.nn.LSTM.html">PyTorch 2.7 LSTM：Outputs 与双向说明</a></p>`;
+ fold.querySelector('pre code').textContent=`import torch
+from torch import nn
+x = torch.tensor([[[.2], [.8], [-.4]]], dtype=torch.float64)
+lstm = nn.LSTM(1, 1, batch_first=True, bidirectional=True, dtype=x.dtype)
+with torch.no_grad():
+    for p in lstm.parameters():
+        p.zero_()
+    lstm.weight_ih_l0[2, 0] = 1.0           # candidate gate g
+    lstm.weight_ih_l0_reverse[2, 0] = 1.0
+    y, (h_n, c_n) = lstm(x)
+assert torch.allclose(h_n[0], y[:, -1, :1])
+assert torch.allclose(h_n[1], y[:, 0, 1:])
+assert not torch.allclose(h_n[1], y[:, -1, 1:])
+print(y[0].tolist())`;
+ return fold;
+}
 function extraLstmEquation(root){
  const strip=nnLabText("p","cₜ = fₜ × cₜ₋₁ + iₜ × gₜ；hₜ = oₜ × tanh(cₜ)","epoch-note");
  const body=root.querySelector("#lstm-panel");
@@ -31059,7 +31092,7 @@ function mountNNVerticalReading(key){
    if(E("lp-detail")?.parentElement!==root)root.append(E("lp-detail"));
    extraLstmEquation(root);
    const evidence=document.createDocumentFragment();
-   evidence.append(makeLstmEvidence(),lstmForgetBiasEvidence());
+   evidence.append(makeLstmEvidence(),lstmForgetBiasEvidence(),lstmTerminalEvidence());
    nnLayerLayout(root,sp,{extra:evidence,fit:"#lstm-play-window",quietMotion:true});
    for(const id of ["lstm-forward","lstm-back","lstm-intervene"]){
      const control=E(id);control.addEventListener(control.type==="checkbox"?"change":"click",()=>root.nnLayerCancel?.(),{once:true});
