@@ -32235,6 +32235,49 @@ print("valid Q:", a[~pad])
 }
 globalThis.NNlabMaskIntersection=nnMaskIntersection;
 
+
+function mountNextTokenTarget(root){
+ const tokens=["我","爱","跑","〈结束〉"],ids=tokens.map((_,i)=>i);
+ const logits=ids.map(i=>ids.map(j=>j===i?4:j===i+1?1:0));
+ root.innerHTML=`<summary>训练对齐 · 能读当前位置，为什么不等于偷看答案？</summary>
+ <section class="sim-card" aria-labelledby="nt-title" style="padding:16px 18px">
+ <header><span class="micro">CAUSAL ATTENTION / NEXT TOKEN</span><h3 id="nt-title">遮罩决定能看什么，标签决定要猜什么</h3></header>
+ <p>固定输入「我 · 爱 · 跑 · 〈结束〉」和因果遮罩。这个假想模型偏爱复制当前词：当前词的 logit 是 4，真实下一词是 1，其余是 0。只换标签，不换模型。</p>
+ <div class="att-tools controls" role="group" aria-label="标签对齐方式">
+ <button type="button" data-nt-mode="next">正确：下一词</button><button type="button" data-nt-mode="same">错位：当前词</button></div>
+ <div class="att-pool-compare"><table aria-label="因果训练逐词对照"><thead><tr><th scope="col">输入位置</th><th scope="col">能读到的前缀</th><th scope="col">该位置的标签</th><th scope="col">逐词损失</th></tr></thead><tbody id="nt-rows"></tbody></table></div>
+ <p class="head-detail" id="nt-note" role="status"></p>
+ <p>最后一行没有给定的下一词，两路都排除；这不妨碍上一行学习预测结束符。若模型内部已移位标签，调用方不要再移一次。</p>
+ <details class="stack-code"><summary>PyTorch 对照 · 用同一组 logits 复算</summary><pre><code id="nt-code"></code></pre>
+ <p>浏览器展示固定算例，不执行 PyTorch。<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.CrossEntropyLoss.html">CrossEntropyLoss 官方文档</a></p></details>
+ </section>`;
+ const buttons=root.querySelectorAll("[data-nt-mode]");
+ function show(mode){
+  const target=ids.map(i=>i===ids.length-1?-100:mode==="next"?i+1:i);
+  const loss=logits.map((row,i)=>target[i]===-100?0:Math.log(row.reduce((acc,v)=>acc+Math.exp(v-4),0))+4-row[target[i]]);
+  const mean=loss.reduce((a,b)=>a+b,0)/3;
+  buttons.forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.ntMode===mode)));
+  E("nt-rows").innerHTML=ids.map(i=>'<tr><th scope="row">'+(i+1)+' · '+tokens[i]+'</th><td>'+tokens.slice(0,i+1).join(' · ')+'</td>'+
+    '<td>'+ (target[i]===-100?'—（排除）':tokens[target[i]])+'</td><td data-nt-loss>'+loss[i].toFixed(4)+'</td></tr>').join("");
+  E("nt-note").textContent=(mode==="next"?
+   "读到「我」时，标签是「爱」；模型偏爱复制「我」，因此受罚。"+
+   "标签里的下一词参与算损失，不是这一行注意力可读的输入。":
+   "读到「我」时，标签也是「我」；模型复制输入就能得低损失。遮罩依然正确，错的是训练目标。")+
+   " 有效位置均值："+mean.toFixed(4)+"。";
+  E("nt-note").dataset.mean=mean.toFixed(4);
+  E("nt-code").textContent=`import torch
+import torch.nn.functional as F
+
+# 列顺序：我、爱、跑、结束
+z = torch.tensor(${JSON.stringify(logits)}, dtype=torch.float64)
+target = torch.tensor(${JSON.stringify(target)})
+print(F.cross_entropy(z, target, ignore_index=-100, reduction="none").tolist())
+print(F.cross_entropy(z, target, ignore_index=-100).item())`;
+ }
+ buttons.forEach(b=>b.addEventListener("click",()=>show(b.dataset.ntMode)));
+ show("next");
+}
+
 function setupAttCausal(root){
  root.innerHTML=attFrame(1,"只改未来词，过去位置会被影响吗？",
   '<p>全可见自注意力里，会。生成文本时，位置 i 不能读取将来的位置 j。遮罩挡住 j &gt; i，当前位置仍可读自己。</p>')+
@@ -32263,7 +32306,7 @@ function setupAttCausal(root){
   '<div class="att-pool-compare"><table aria-label="Key 遮罩与 Query 输出对照"><thead><tr><th scope="col">查询行</th><th scope="col">对 K₁ / K₂ / K₃ 的权重</th><th scope="col">MHA 输出</th><th scope="col">逐词损失</th></tr></thead><tbody id="att-key-padding-rows"></tbody></table></div>'+
   '<p id="att-key-padding-note" role="status"></p>'+
   '<p class="sim-note">Q、K 的投影设为 0，V 直接读取输入。本表展示算例，网页不执行 PyTorch。<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.MultiheadAttention.html">PyTorch：key_padding_mask</a></p>'+
-  '<details><summary>复算：检查第 3 行和第 3 列</summary><pre><code id="att-key-padding-code"></code></pre></details></details><details class="stack-code" id="att-mask-intersection"></details><p class="att-next">'+attLink("self","回看自注意力")+"　"+attLink("heads","下一节：多头注意力")+'</p>');
+  '<details><summary>复算：检查第 3 行和第 3 列</summary><pre><code id="att-key-padding-code"></code></pre></details></details><details class="stack-code" id="att-mask-intersection"></details><details class="stack-code" id="att-next-token"></details><p class="att-next">'+attLink("self","回看自注意力")+"　"+attLink("heads","下一节：多头注意力")+'</p>');
  const emptyChoice=E("att-mask-empty");
  const emptyDraw=()=>{
   const keep=emptyChoice.value==="keep";
@@ -32306,6 +32349,7 @@ print(y[~pad])  # 有效 query 的输出；算逐词损失时同样筛选目标`
  };
  padMode.addEventListener("change",drawKeyPadding);drawKeyPadding();
  mountNNMaskIntersection(E("att-mask-intersection"));
+ mountNextTokenTarget(E("att-next-token"));
  const q=[[0],[0],[0]],k=[[0],[1],[2]];let masked=false,changed=false;
  const fmt=(n,d)=>attNum(n,d);
  const scene=E("att-mask-stage"),diagram=E("att-mask-route"),play=E("att-mask-play"),seek=E("att-mask-seek");
