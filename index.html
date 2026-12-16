@@ -33414,10 +33414,10 @@ function setupAttentionLesson(page){
    '<p>比较正好站在最右测站上（q = 6）和已走出测站范围（q = 20）。改上面的同一个 σ，两行一起更新。</p>'+
    '<div class="att-pool-compare"><table aria-label="近查询与超范围查询的对照"><thead><tr><th scope="col">查询</th><th scope="col">离最近键</th><th scope="col">最高原始分</th><th scope="col">最近键权重</th><th scope="col">汇总读数</th></tr></thead><tbody id="att-pool-reach"></tbody></table></div>'+
    '<p>Softmax 回答的是「现有测站里该读谁」，不会因为所有测站都远就自动拒答。最高权重不等于可靠度；需要拒答时，可以另看覆盖距离，而不是把权重当成置信度。</p></details>'+
-   '<details class="stack-code"><summary>用 PyTorch 复算这一个例子</summary><pre><code id="att-code"></code></pre></details>'+
+   '<details class="stack-code" id="att-pool-pytorch"><summary>用 PyTorch 复算当前查询</summary><p id="att-code-state"></p><pre><code id="att-code"></code></pre><p>复制到本地 PyTorch 运行，可依次核对分数、权重、四个贡献和总和；这段代码会跟随上方查询与带宽。</p></details>'+
    '<p class="att-next">'+attLink("scoring","下一节：把距离打分换成点积")+'</p>'+
    '<p class="sim-note">阅读：<a href="https://d2l.ai/chapter_attention/queries-keys-values.html">Dive into Deep Learning · Queries, Keys, and Values</a></p>');
- E("att-code").textContent='import torch\nk = torch.tensor([0., 2., 4., 6.], dtype=torch.float64)\nv = torch.tensor([11., 23., 16., 30.], dtype=torch.float64)\nq, sigma = 1., 1.\nscores = -0.5 * ((q - k) / sigma).square()\nw = scores.softmax(dim=0)\nprint(w, w @ v, v.mean())';
+
  const diag=E("att-diagram"),seek=E("att-seek"),play=E("att-play"),band=E("att-band"),note=E("att-pool-line");
  let q=1,qFrom=1,pathStart=0,progress=0,playing=false,id=0,stamp=0,begin=0,stepShown=-1;
  const xs=[131,310,489,668],arrivals=[82,87,92,97],flight=12,
@@ -33428,6 +33428,25 @@ function setupAttentionLesson(page){
   '每张数值牌是 αᵢ × vᵢ，只在到达时计入左框。',
   '四项都已计入；右侧均值没有随 q 改变。'
  ];
+ function syncPoolCode(){
+  const sigma=Number(band.value),a=nnAttentionPool(q,sigma);
+  const label=E("att-code-state");
+  label.dataset.query=q;label.dataset.sigma=sigma;
+  label.textContent="当前算例：q = "+q+"，σ = "+sigma+"。";
+  E("att-code").textContent=`import torch
+
+k = torch.tensor(${JSON.stringify(a.keys)}, dtype=torch.float64)
+v = torch.tensor(${JSON.stringify(a.values)}, dtype=torch.float64)
+q, sigma = ${q}, ${sigma}
+scores = -0.5 * ((q - k) / sigma).square()
+weights = scores.softmax(dim=0)
+terms = weights * v
+print("scores ", scores.tolist())
+print("weights", weights.tolist())
+print("terms  ", terms.tolist())
+print("pool   ", terms.sum().item())
+print("mean   ", v.mean().item())`;
+ }
  const cap=(x,a=0,b=1)=>Math.max(a,Math.min(b,x)),smooth=x=>x*x*(3-2*x);
  const label=(x,y,t,cls="")=>'<text x="'+x+'" y="'+y+'" class="'+cls+'">'+t+'</text>';
  function paint(){
@@ -33492,10 +33511,12 @@ function setupAttentionLesson(page){
   const prev=q;if(reducedMotion.matches){q=qFrom=newQ;set(100);}
   else{q=newQ;qFrom=prev;pathStart=0;set(0);play.click();}
   E("att-qleft").setAttribute("aria-pressed",String(q===1));E("att-qright").setAttribute("aria-pressed",String(q===5));
+  syncPoolCode();
  }
  E("att-qleft").onclick=()=>change(1);E("att-qright").onclick=()=>change(5);
  function poolCompare(){
   const sigma=+band.value,left=nnAttentionPool(1,sigma),right=nnAttentionPool(5,sigma);
+  syncPoolCode();
   E("att-pool-sigma").textContent="同一个 σ = "+sigma;
   E("att-compare-band").value=band.value;
   const v=left.values,lo=Math.min(...v),hi=Math.max(...v),x=a=>106+620*(a-lo)/(hi-lo);
