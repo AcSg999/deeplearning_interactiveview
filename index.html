@@ -21205,7 +21205,7 @@ function setupConvLab(){
    '<aside><div class="sim-card sim-caption"><span class="micro">这一拍 / THIS STEP</span><div class="step" id="conv-caption" aria-live="polite"></div><button class="primary" id="conv-apply" hidden>应用一次 SGD</button></div>'+
    '<div class="sim-card sim-caption" id="conv-breakdown"><span class="micro">数值拆解 / CONTRIBUTIONS</span><div id="conv-terms" class="conv-terms"></div></div></aside></div>'+
    '<p class="sim-note">这里使用和 <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Conv2d.html">PyTorch Conv2d</a> 一致的互相关定义，核不翻转。浏览器用本地数值计算；<a href="#cnn/examples">查看逐结构 PyTorch 示例 →</a></p>';
-  let k=[...cnnKernel],step=0,picked=4,update=null;
+  let k=[...cnnKernel],step=0,picked=4,source=0,update=null;
   const last=marks.length-1,rate=.15;
   const number=n=>Math.abs(n)<.00005?"0":Number(n.toFixed(4)).toString();
   const name=(prefix,i)=>{const [r,c]=cnnCoord(i);return prefix+"["+r+","+c+"]"};
@@ -21214,15 +21214,16 @@ function setupConvLab(){
     const s=cnnTrace(cnnImage,k,cnnTarget),forward=step<9,gradient=step>=10;
     const tile=s.tiles[forward?step:0],u=s.contributions[picked];
     const index=tile[picked].offset,highlighted=new Set(tile.map(v=>v.offset));
+    const sourcePixel=s.tiles[source][picked];
     E("conv-input").innerHTML=cnnImage.map((v,i)=>
-      '<span class="conv-cell'+(forward&&highlighted.has(i)?' window':'')+(forward&&i===index?' selected':'')+'" data-pixel="'+i+'">'+number(v)+'</span>').join("");
+      '<span class="conv-cell'+(forward&&highlighted.has(i)?' window':'')+((forward&&i===index||gradient&&i===sourcePixel.offset)?' selected':'')+'" data-pixel="'+i+'">'+number(v)+'</span>').join("");
     E("conv-weights").innerHTML=k.map((v,i)=>
       '<button type="button" class="conv-cell'+(gradient?' gradients':'')+'" data-weight="'+i+'" aria-label="'+name("权重",i)+'" aria-pressed="'+(i===picked)+'">'+number(v)+'</button>').join("");
     E("conv-output").innerHTML=s.output.map((v,i)=>
-      '<button type="button" class="conv-cell'+(gradient?' gradients':'')+'" data-output="'+i+'" aria-label="'+name("输出",i)+'" aria-pressed="'+(i===step)+'">'+(i<completed?number(v):"·")+'</button>').join("");
+      '<button type="button" class="conv-cell'+(gradient?' gradients':'')+(gradient&&i===source?' selected':'')+'" data-output="'+i+'" aria-label="'+name("输出",i)+'" aria-pressed="'+(i===step)+'">'+(i<completed?number(v):"·")+'</button>').join("");
     for(const n of vpCells())if(n.textContent.length>=6)n.dataset.long="";
     function vpCells(){return E("cwflow-view").querySelectorAll(".conv-cell")}
-    E("conv-window-help").textContent=forward?"窗口位置（从 0 开始）："+name("z",step)+"。深色标出与 "+name("w",picked)+" 对应的输入格。":gradient?"点一个核权重，右侧显示九个输出位置对它的贡献。":"九个输出都已得到。和同位置的九个目标值比较。";
+    E("conv-window-help").textContent=forward?"窗口位置（从 0 开始）："+name("z",step)+"。深色标出与 "+name("w",picked)+" 对应的输入格。":gradient?"选一个核权重，再点右侧九格中的一格，追踪它用的输入值和上游梯度。":"九个输出都已得到。和同位置的九个目标值比较。";
     let title,lead,formula,terms;
     if(forward){
       title="只算 "+name("z",step);lead="把窗口与核里对应的数相乘，再相加。下一拍移动的是窗口，不是换一个核。";
@@ -21236,11 +21237,14 @@ function setupConvLab(){
       title=step===10?"每个位置都给同一个权重贡献梯度":"拿累加后的梯度更新核";
       lead=step===10?"对应输入格 × 该位置的损失梯度。下面九格相加，只更新一个 "+name("w",picked)+"，不是为每个窗口存一份权重。":"学习率固定为 0.15。播放到这里不会改权重，按按钮才执行一次。";
       formula="∂L/∂"+name("w",picked)+" = "+u.map(v=>"("+number(v)+")").join(" + ")+" = "+number(s.grad[picked]);
-      terms=u.map(v=>'<span class="grads">'+number(v)+'</span>');
+      terms=u.map((v,i)=>'<button type="button" class="conv-cell grads" data-conv-contrib="'+i+'" aria-label="'+name("输出",i)+' 的贡献" aria-pressed="'+(i===source)+'">'+number(v)+'</button>');
     }
     E("conv-caption").innerHTML='<h3>'+title+'</h3><p>'+lead+'</p><code class="formula">'+formula+'</code>'+
       (update?'<p class="conv-update">最近一次 SGD：损失 '+number(update.before)+' → '+number(update.after)+'</p>':'');
-    E("conv-terms").innerHTML='<p>'+(forward?'对应格的乘积':gradient?name("w",picked)+" 的逐位置梯度贡献":"目标值")+'</p><div class="conv-grid" style="--n:3">'+terms.join("")+'</div>';
+    E("conv-terms").innerHTML='<p>'+(forward?'对应格的乘积':gradient?name("w",picked)+" 的逐位置梯度贡献":"目标值")+'</p><div class="conv-grid" style="--n:3">'+terms.join("")+'</div>'+
+      (gradient?'<p class="sim-note" id="conv-source" aria-live="polite" data-x="'+sourcePixel.value+'" data-dz="'+s.dz[source]+'" data-product="'+u[source]+'" data-total="'+s.grad[picked]+'">'+
+       '(x['+Math.floor(sourcePixel.offset/5)+','+sourcePixel.offset%5+'] = '+number(sourcePixel.value)+')'+
+       ' × '+name("∂L/∂z",source)+' ('+number(s.dz[source])+') → '+number(u[source])+'。这是九项中的一项。</p>':'');
     E("conv-apply").hidden=completed!==marks.length;
     wrap.querySelectorAll("[data-conv-step]").forEach((b,i)=>{
       if(i===step)b.setAttribute("aria-current","step");else b.removeAttribute("aria-current");
@@ -21249,7 +21253,14 @@ function setupConvLab(){
   }
   const timeline=attachConvWindowFlow(paint,marks);
   const go=timeline.seek;
-  E("conv-reset").onclick=()=>{k=[...cnnKernel];update=null;picked=4;go(0)};
+  const claim=()=>E("cwflow-focus").setAttribute("data-nn-no-autoplay","");
+  for(const id of ["conv-film","conv-weights","conv-output","conv-terms"]){
+    const control=E(id);
+    control.addEventListener("pointerdown",claim,true);
+    control.addEventListener("click",claim,true);
+    control.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" ")claim()},true);
+  }
+  E("conv-reset").onclick=()=>{k=[...cnnKernel];update=null;picked=4;source=0;go(0)};
   E("conv-apply").onclick=()=>{
     const before=cnnTrace(cnnImage,k,cnnTarget);
     k=k.map((v,j)=>v-rate*before.grad[j]);
@@ -21263,6 +21274,11 @@ function setupConvLab(){
   E("conv-weights").onclick=e=>{
     const b=e.target.closest("[data-weight]");
     if(b){timeline.pause();picked=+b.dataset.weight;timeline.refresh();wrap.querySelector('[data-weight="'+picked+'"]').focus()}
+  };
+  const chooseSource=i=>{timeline.pause();source=i;timeline.refresh()};
+  E("conv-terms").onclick=e=>{
+    const b=e.target.closest("[data-conv-contrib]");
+    if(b){chooseSource(+b.dataset.convContrib);E("conv-terms").querySelector('[data-conv-contrib="'+source+'"]').focus()}
   };
   E("conv-output").onclick=e=>{
     const b=e.target.closest("[data-output]");
