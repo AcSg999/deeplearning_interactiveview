@@ -13275,6 +13275,52 @@ function cnnHeadCoupling(value=3, index=0, other=1){
   return {z,p,sigmoid,y,ce,per,bce:per.reduce((a,b)=>a+b,0),dce,dbce,target};
 }
 globalThis.NNlabHeadCoupling=cnnHeadCoupling;
+function mountPositiveBceWeight(anchor){
+  const d=document.createElement("details");
+  d.id="bp-detail";d.className="stack-code";
+  d.innerHTML=`<summary>进阶 · BCE：给正例加权，为什么负例梯度不变？</summary>
+  <section class="sim-card" aria-labelledby="bp-title" style="padding:12px 14px">
+    <header><div><span class="micro">BCE / POSITIVE WEIGHT</span><h3 id="bp-title">只放大正例，不改变平均的分母</h3></div></header>
+    <p class="sim-note">同一类的四个样本，1 个正例、3 个负例。输入 logit 都是 0，所以预测都为 0.5。先把预测固定，只看损失和梯度的变化。</p>
+    <div class="tc-options" role="group" aria-label="正例权重"><button type="button" data-bp-weight="1" aria-pressed="true">正例 ×1</button>
+      <button type="button" data-bp-weight="3" aria-pressed="false">正例 ×3</button></div>
+    <table aria-label="单样本损失与平均损失梯度" style="width:100%;table-layout:fixed;text-align:center;font-variant-numeric:tabular-nums;margin:.6rem 0">
+      <thead><tr><th scope="col">样本</th><th scope="col">目标</th><th scope="col">未平均损失</th><th scope="col">∂L / ∂logit</th></tr></thead>
+      <tbody id="bp-rows"></tbody>
+    </table>
+    <p class="tc-calc" id="bp-result" aria-live="polite"></p>
+    <p class="sim-note">梯度为负，更新会把该 logit 往上推；为正则往下。只有当这四项都随同一个偏置等量改变时，四项才直接相加成为那个偏置的梯度。加权不是改预测阈值，也不保证实际指标变好。</p>
+    <details class="stack-code"><summary>PyTorch 对照 · 复现每一项损失及梯度</summary><pre><code id="bp-code"></code></pre>
+      <p class="sim-note">网页用公式显示数值。运行代码用 <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.modules.loss.BCEWithLogitsLoss.html">PyTorch</a> 核对；这不是训练循环。</p>
+    </details>
+  </section>`;
+  anchor.append(d);
+  const e=k=>d.querySelector("#bp-"+k),fmt=x=>x.toFixed(6);
+  const buttons=[...d.querySelectorAll("[data-bp-weight]")];
+  function render(weight){
+    const target=[1,0,0,0],loss=target.map(y=>Math.LN2*(y?weight:1)),
+      grad=target.map(y=>(.5-y)*(y?weight:1)/target.length);
+    buttons.forEach(b=>{const active=+b.dataset.bpWeight===weight;b.setAttribute("aria-pressed",String(active));b.classList.toggle("primary",active)});
+    e("rows").innerHTML=target.map((y,i)=>`<tr style="background:${y?'var(--wash)':'transparent'}"><th scope="row">${i+1}</th><td>${y}</td><td data-bp-loss>${fmt(loss[i])}</td><td data-bp-grad>${fmt(grad[i])}</td></tr>`).join("");
+    const numerator=loss.reduce((a,b)=>a+b,0),mean=numerator/target.length;
+    e("result").innerHTML=`加权损失之和 ${fmt(numerator)} ÷ <strong>4 个元素</strong> = <strong data-bp-mean>${fmt(mean)}</strong>。${weight===3?'不是除以 3 + 1 + 1 + 1；三个负例的梯度仍然各是 +0.125。':'先看基线：三个负例的梯度各是 +0.125，正例是 −0.125。'}`;
+    e("code").textContent=`import torch
+from torch import nn
+
+z = torch.zeros(4, dtype=torch.float64, requires_grad=True)
+y = z.new_tensor([1, 0, 0, 0])
+w = z.new_tensor([${weight}])
+parts = nn.BCEWithLogitsLoss(pos_weight=w, reduction="none")(z, y)
+loss = nn.BCEWithLogitsLoss(pos_weight=w, reduction="mean")(z, y)
+loss.backward()
+print(parts.tolist())
+print(z.grad.tolist())
+print(loss.item())
+`;
+  }
+  buttons.forEach(b=>b.onclick=()=>render(+b.dataset.bpWeight));
+  render(1);
+}
 function mountHeadCoupling(anchor){
   const d=document.createElement("details");d.id="hc-detail";d.className="stack-code";
   d.innerHTML=`<summary>进阶动画 · 同一张图有猫也有狗：该用 Softmax 还是 Sigmoid？</summary>
@@ -13293,7 +13339,7 @@ function mountHeadCoupling(anchor){
   </section><details class="sim-card"><summary>PyTorch 对照 · 同一组 logits 的概率、损失与梯度</summary><pre id="hc-code"></pre>
     <p><a href="https://docs.pytorch.org/docs/2.12/generated/torch.nn.CrossEntropyLoss.html">CrossEntropyLoss</a> · <a href="https://docs.pytorch.org/docs/2.12/generated/torch.nn.BCEWithLogitsLoss.html">BCEWithLogitsLoss</a>。两者都直接接 logits，不先过 Softmax 或 Sigmoid。</p>
   </details>`;
-  anchor.before(d);
+  anchor.before(d);mountPositiveBceWeight(d);
   const e=k=>E("hc-"+k),labels=["猫","狗","自行车"],colors=["#47686b","#9a593c","#777260"],X=[378,537,696],
     Z=["z₀","z₁","z₂"],pct=x=>(x*100).toFixed(1)+"%",fmt=x=>Number(x.toFixed(4)).toString().replace("-","−");
   const clip=x=>Math.max(0,Math.min(1,x)),mix=(a,b,t)=>a+(b-a)*t,rm=matchMedia("(prefers-reduced-motion: reduce)");
