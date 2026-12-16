@@ -5633,6 +5633,43 @@ function tracePackedOrder(caseId,manual=false){
   return {lengths,original,sorted,inverse,packed,states,final:manual?sorted:original};
 }
 globalThis.NNlabPackedOrder=Object.freeze({trace:tracePackedOrder});
+// Compare target order, not shape. A token ID makes a wrong pairing visible.
+function setupPackedLabelCheck(getFixture){
+  const d=E("plab-detail"), q=k=>d.querySelector("#plab-"+k);
+  let wrong=false;
+  const buttons=[...d.querySelectorAll("[data-plab-order]")];
+  function render(){
+    const t=getFixture(),token=(i,k)=>({key:"ABCD"[i]+(k+1),value:10*(i+1)+k+1});
+    const chronological=Array.from({length:5},(_,k)=>t.sorted.filter(i=>k<t.lengths[i]).map(i=>token(i,k))).flat();
+    const rowMajor=(t.final).flatMap(i=>Array.from({length:t.lengths[i]},(_,k)=>token(i,k)));
+    const target=wrong?rowMajor:chronological,miss=target.filter((p,i)=>p.key!==chronological[i].key).length;
+    const score=target.reduce((sum,p,i)=>sum+(p.value-chronological[i].value)**2,0)/target.length;
+    buttons.forEach(b=>{const on=(b.dataset.plabOrder==="flat")===wrong;b.setAttribute("aria-pressed",String(on));b.classList.toggle("primary",on)});
+    q("rows").innerHTML=chronological.slice(0,6).map((p,i)=>`<tr style="background:${p.key===target[i].key?'transparent':'var(--wash)'}"><th scope="row">${i+1}</th><td data-plab-pred>${p.key} · ${p.value}</td><td data-plab-label>${target[i].key} · ${target[i].value}</td><td>${p.key===target[i].key?'对齐':'错配'}</td></tr>`).join("");
+    q("result").innerHTML=`两边都是 ${target.length} 格。全表 ${miss} 格错配，<strong>MSE = <span data-plab-score>${score.toFixed(6)}</span></strong>。${wrong?'遮掉了 PAD，却仍按样本依次读。':'同一条样本的同一拍对应同一个标签。'}`;
+    q("code").textContent=`import torch
+from torch.nn.utils.rnn import pack_padded_sequence
+
+lengths = torch.tensor(${JSON.stringify(t.lengths)})
+axis = torch.arange(5)
+ids = (10 * torch.arange(1, 5)[:, None] + axis + 1).double()
+order = torch.tensor(${JSON.stringify(t.sorted)})
+batch = torch.tensor(${JSON.stringify(t.final)})
+# A fixed predictor emits each valid token ID, so correctly paired MSE is 0.
+packed = pack_padded_sequence(ids[batch], lengths[batch], batch_first=True,
+                              enforce_sorted=${t.manual?"True":"False"})
+assert packed.sorted_indices is None or packed.sorted_indices.tolist() == order.tolist()
+pred = packed.data
+${wrong?'# Wrong: row-major masking has the same length but a different order.\nlabels = ids[batch][axis[None, :] < lengths[batch, None]]':'# Pack labels with the exact permutation and lengths used for the input.\nlabels = pack_padded_sequence(ids[order], lengths[order],\n                             batch_first=True).data'}
+print(pred.tolist())
+print(labels.tolist())
+print(torch.nn.functional.mse_loss(pred, labels).item())
+`;
+  }
+  buttons.forEach(b=>b.onclick=()=>{wrong=b.dataset.plabOrder==="flat";render()});
+  render();
+  return render;
+}
 function setupPackedOrder(){
   const d=E("po-detail"),host=E("po-player");
   host.innerHTML='<p class="pad-subtitle">四个样本跟着各自的长度和最终状态走。比较由 PyTorch 排序与自己先排序。</p>'+
@@ -5643,9 +5680,19 @@ function setupPackedOrder(){
     '<div class="pad-transport" aria-label="打包顺序播放控制"><button id="po-prev">上一步</button><button class="primary" id="po-play">连续播放</button><button id="po-next">下一步</button>'+timelineMarkup("po")+'</div>'+
     '<p class="pad-foot">这里用单向单隐藏单元 RNN，固定权重、不训练。索引从 0 开始；字母只表示样本身份。</p>'+
     '<details class="stack-code"><summary>PyTorch 对照：看哪些输出已恢复顺序</summary><pre><code id="po-code"></code></pre>'+
-    '<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.utils.rnn.pad_packed_sequence.html">PyTorch：解包顺序</a></details>';
+    '<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.utils.rnn.pad_packed_sequence.html">PyTorch：解包顺序</a></details>'+
+    '<details class="stack-code" id="plab-detail"><summary>算逐步损失：同样 14 个元素，标签一定对齐吗？</summary>'+
+    '<section class="sim-card" style="padding:12px 14px" aria-labelledby="plab-title">'+
+    '<header><div><span class="micro">PACKED DATA / LABEL ORDER</span><h3 id="plab-title">输出按时间读，标签也要按时间读</h3></div></header>'+
+    '<p class="sim-note">沿用上方的长度和排序选项。A1 是样本 A 的第一拍；给每拍一个唯一编号，设预测恰好等于正确标签。只比较排列，不训练 RNN。</p>'+
+    '<div class="tc-options" role="group" aria-label="标签排列"><button type="button" data-plab-order="pack">用相同排列打包</button><button type="button" data-plab-order="flat">去 PAD 后按样本读</button></div>'+
+    '<table aria-label="打包顺序前六格" style="width:100%;table-layout:fixed;text-align:center;margin:.6rem 0"><thead><tr><th scope="col">前六格</th><th scope="col">打包输出</th><th scope="col">标签</th><th scope="col">配对</th></tr></thead><tbody id="plab-rows"></tbody></table>'+
+    '<p class="tc-calc" id="plab-result" aria-live="polite"></p>'+
+    '<details class="stack-code"><summary>PyTorch：复现整条排列和 MSE</summary><pre><code id="plab-code"></code></pre><p class="sim-note"><a href="https://docs.pytorch.org/docs/main/generated/torch.nn.utils.rnn.pack_padded_sequence.html">PyTorch 打包标签说明</a>。这里的 .data 是 PackedSequence 的字段，不是拿张量 .data 绕过梯度。</p></details>'+
+    '</section></details>';
   const beats=["调用者顺序","内部按长度排列","递推得最终状态","检查返回顺序"];
   let at=0,id=0,watch=0,manual=false;
+  const repaintLabels=setupPackedLabelCheck(()=>({...tracePackedOrder(id,manual),manual}));
   const symbol=j=>"ABCD"[j];
   function render(i){
     at=i;const t=tracePackedOrder(id,manual);
@@ -5676,7 +5723,7 @@ function setupPackedOrder(){
   }
   const time=connectTimeline({prefix:"po",playId:"po-play",prevId:"po-prev",nextId:"po-next",position:()=>at,end:()=>3,
     render,interval:1200,label:i=>beats[i],onStart:()=>framePlayback(d)});
-  E("po-case").onchange=E("po-sort").onchange=()=>{id=+E("po-case").value;manual=E("po-sort").value==="manual";time.seek(0);example()};
+  E("po-case").onchange=E("po-sort").onchange=()=>{id=+E("po-case").value;manual=E("po-sort").value==="manual";time.seek(0);example();repaintLabels()};
   E("po-watch").onchange=e=>{watch=+e.target.value;time.seek(at)};
   d.querySelector("summary").onclick=()=>{if(!d.open){activeTimeline?.();requestAnimationFrame(()=>{if(d.open)framePlayback(d)})}};
   d.ontoggle=()=>{if(!d.open)time.pause()};render(0);example();
