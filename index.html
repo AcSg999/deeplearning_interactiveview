@@ -30808,6 +30808,32 @@ assert not torch.allclose(h_n[1], y[:, -1, 1:])
 print(y[0].tolist())`;
  return fold;
 }
+function lstmLayerDropEvidence(){
+ const fold=document.createElement("details");
+ fold.className="stack-code";fold.id="nn-lstm-layer-drop";
+ fold.innerHTML=`<summary>两层 LSTM：dropout 真正丢的是哪条线？</summary>
+ <section class="sim-card" aria-labelledby="lld-title" style="padding:12px 14px">
+ <header><div><span class="micro">LSTM / BETWEEN LAYERS</span><h3 id="lld-title">切断的是层间输入，不是把顶层状态清零</h3></div></header>
+ <p class="sim-note">同一组 4 拍输入、同一份权重。只切换 train/eval；观察第一层输出、它送给第二层的值，以及第二层的输出。</p>
+ <div class="tc-options" role="group" aria-label="LSTM 层间 dropout 模式"><button type="button" data-lld-mode="1">训练态 · p=0.5</button><button type="button" data-lld-mode="0">推理态</button></div>
+ <table aria-label="两层 LSTM 逐位置层间观测" style="width:100%;table-layout:fixed;text-align:center;margin:.6rem 0;font-variant-numeric:tabular-nums">
+ <thead><tr><th scope="col">输入位置</th><th scope="col">第 1 层 h</th><th scope="col">层间送入第 2 层</th><th scope="col">第 2 层输出</th></tr></thead><tbody id="lld-rows"></tbody></table>
+ <p class="tc-calc" id="lld-note" aria-live="polite"></p>
+ <p class="sim-note">内置 dropout 只在非末层输出与下一层之间生效；单层没有这条边。表里是 CPU PyTorch 固定样本（seed 7），不是浏览器在跑训练，也不是所有后端都会抽到相同掩码。</p>
+ <details class="stack-code"><summary>PyTorch：拆层复现，并对照内置两层 LSTM</summary><pre><code id="lld-code"></code></pre><p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.LSTM.html">PyTorch LSTM：层间 dropout</a></p></details>
+ </section>`;
+ const rows=[[[0.03957914576994636,0.15751827484880154,0.014983104751586136,0.1019899754550146],[0.03957914576994636,0.15751827484880154,0.014983104751586136,0.1019899754550146],[0.0079125242189348,0.0358170298978067,0.023603604131238763,0.033868980934271764]],[[0.03957914576994636,0.15751827484880154,0.014983104751586136,0.1019899754550146],[0.07915829153989272,0.3150365496976031,0.0,0.0],[0.015805261668691145,0.07025552364258134,0.0405409094595535,0.023338498450293333]]];
+ const q=k=>fold.querySelector("#lld-"+k),buttons=[...fold.querySelectorAll("[data-lld-mode]")];
+ q("code").textContent="import torch\nfrom torch import nn\nfrom torch.nn import functional as F\nimport warnings\n\nx = torch.tensor([[[.2], [.8], [-.4], [.5]]], dtype=torch.float64)\ndef model(layers, drop):\n    net = nn.LSTM(1, 1, num_layers=layers, dropout=drop,\n                  bias=False, batch_first=True, dtype=x.dtype)\n    with torch.no_grad():\n        for k in range(layers):\n            a = getattr(net, f\"weight_ih_l{k}\")\n            b = getattr(net, f\"weight_hh_l{k}\")\n            a.zero_(); b.zero_()\n            a[2, 0] = .8\n            b[2, 0] = .3\n    return net\n\nlower, upper = model(1, 0), model(1, 0)\nstack = model(2, .5)\nwith warnings.catch_warnings(record=True) as notes:\n    warnings.simplefilter(\"always\")\n    single = model(1, .5)\nassert notes and \"num_layers\" in str(notes[0].message)\n\nfor training in (False, True):\n    stack.train(training)\n    with torch.no_grad():\n        h, _ = lower(x)\n        torch.manual_seed(7)\n        fed = F.dropout(h, p=.5, training=training)\n        out, _ = upper(fed)\n        torch.manual_seed(7)\n        fused, (h_n, _) = stack(x)\n        assert torch.allclose(out, fused)\n        assert torch.allclose(h_n[0], h[:, -1])\n        assert torch.allclose(single.train(training)(x)[0], h)\n    print([j.flatten().tolist() for j in (h, fed, fused)])\n";
+ function paint(mode){
+  const [h,fed,out]=rows[mode],fmt=v=>v.toFixed(6);
+  q("rows").innerHTML=h.map((v,i)=>`<tr style="background:${fed[i]===0?'var(--wash)':'transparent'}"><th scope="row">${i+1}</th><td data-lld-cell="0">${fmt(v)}</td><td data-lld-cell="1">${fmt(fed[i])}</td><td data-lld-cell="2">${fmt(out[i])}</td></tr>`).join("");
+  q("note").textContent=mode?"第 3、4 拍的层间输入被置零，顶层输出却没清零，因为顶层还在递推之前的状态。留下来的两拍按 1/(1−0.5) 放大。":"推理态不做层间 dropout，第二层直接读第一层的 h。第一层输出与训练态完全相同。";
+  buttons.forEach(b=>{const active=+b.dataset.lldMode===mode;b.setAttribute("aria-pressed",String(active));b.classList.toggle("primary",active)});
+ }
+ buttons.forEach(b=>b.onclick=()=>paint(+b.dataset.lldMode));
+ paint(1);return fold;
+}
 function extraLstmEquation(root){
  const strip=nnLabText("p","cₜ = fₜ × cₜ₋₁ + iₜ × gₜ；hₜ = oₜ × tanh(cₜ)","epoch-note");
  const body=root.querySelector("#lstm-panel");
@@ -31185,7 +31211,7 @@ function mountNNVerticalReading(key){
    if(E("lp-detail")?.parentElement!==root)root.append(E("lp-detail"));
    extraLstmEquation(root);
    const evidence=document.createDocumentFragment();
-   evidence.append(makeLstmEvidence(),lstmForgetBiasEvidence(),lstmTerminalEvidence());
+   evidence.append(makeLstmEvidence(),lstmForgetBiasEvidence(),lstmTerminalEvidence(),lstmLayerDropEvidence());
    nnLayerLayout(root,sp,{extra:evidence,fit:"#lstm-play-window",quietMotion:true});
    for(const id of ["lstm-forward","lstm-back","lstm-intervene"]){
      const control=E(id);control.addEventListener(control.type==="checkbox"?"change":"click",()=>root.nnLayerCancel?.(),{once:true});
