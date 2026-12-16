@@ -22673,15 +22673,15 @@ function traceFrozenBN(lr,shift=0){
 }
 globalThis.NNlabFrozenBN=traceFrozenBN;
 function setupFrozenBN(host){
-  host.innerHTML=`<section class="sim-card tc-board" id="fb-board">
-    <header><div><span class="micro">TRANSFER LEARNING / FROZEN BATCHNORM</span><h3>冻结了参数，为什么统计量还会变？</h3></div><span id="fb-phase" class="phase-tag"></span></header>
-    <div class="tc-options"><label>学习率<select id="fb-lr"><option>.01</option><option selected>.02</option><option>.03</option></select></label><label>输入整体偏移<select id="fb-shift"><option>0</option><option>1</option><option>2</option></select></label></div>
-    <svg class="tc-map avp-map" viewBox="0 0 840 258" role="img" aria-labelledby="fb-title fb-desc">
-      <title id="fb-title">冻结 BatchNorm 时两条支路的前向、梯度与统计量</title><desc id="fb-desc"></desc><g id="fb-base"></g><g id="fb-flow" aria-hidden="true"></g></svg>
-    <p class="tc-calc" id="fb-note"></p>
-    <div class="tc-controls"><button id="fb-prev">上一步</button><button id="fb-play" class="primary">连续播放</button><button id="fb-next">下一步</button><label>进度 <input id="fb-seek" type="range" min="0" max="5" step=".01" value="0" aria-label="五轮完整训练进度"></label></div>
-  </section><details class="sim-card"><summary>PyTorch 对照 · 两路完整 SGD</summary><p>每轮遍历全部四个样本并更新一次。两路只冻结 BN 的 γ、β，线性头都训练。train 使用本批有偏方差归一化，但用无偏方差更新缓冲区；eval 使用已有均值和方差，并不关闭梯度。<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.BatchNorm1d.html">BatchNorm1d</a> · <a href="https://docs.pytorch.org/docs/stable/notes/autograd.html">Autograd 的三类开关</a></p><pre><code id="fb-code"></code></pre></details>`;
-  const e=k=>E("fb-"+k),f=v=>v.toFixed(3),clamp=v=>Math.max(0,Math.min(1,v));
+  host.innerHTML=`<section class="sim-card tc-board" id="frbn-board" data-nn-quiet-motion>
+    <header><div><span class="micro">TRANSFER LEARNING / FROZEN BATCHNORM</span><h3>冻结了参数，为什么统计量还会变？</h3></div><span id="frbn-phase" class="phase-tag"></span></header>
+    <div class="tc-options"><label>学习率<select id="frbn-lr"><option>.01</option><option selected>.02</option><option>.03</option></select></label><label>输入整体偏移<select id="frbn-shift"><option>0</option><option>1</option><option>2</option></select></label></div>
+    <svg class="tc-map avp-map" viewBox="0 0 840 258" role="img" aria-labelledby="frbn-title frbn-desc">
+      <title id="frbn-title">冻结 BatchNorm 时两条支路的前向、梯度与统计量</title><desc id="frbn-desc"></desc><g id="frbn-base"></g><g id="frbn-flow" aria-hidden="true"></g></svg>
+    <p class="tc-calc" id="frbn-note"></p>
+    <div class="tc-controls"><button id="frbn-prev">上一步</button><button id="frbn-play" class="primary">连续播放</button><button id="frbn-next">下一步</button><label>进度 <input id="frbn-seek" type="range" min="0" max="5" step=".01" value="0" aria-label="五轮完整训练进度"></label></div>
+  </section><details class="sim-card"><summary>PyTorch 对照 · 两路完整 SGD</summary><p>每轮遍历全部四个样本并更新一次。两路只冻结 BN 的 γ、β，线性头都训练。train 使用本批有偏方差归一化，但用无偏方差更新缓冲区；eval 使用已有均值和方差，并不关闭梯度。<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.BatchNorm1d.html">BatchNorm1d</a> · <a href="https://docs.pytorch.org/docs/stable/notes/autograd.html">Autograd 的三类开关</a></p><pre><code id="frbn-code"></code></pre></details>`;
+  const e=k=>host.querySelector("#frbn-"+k),f=v=>v.toFixed(3),clamp=v=>Math.max(0,Math.min(1,v));
   const tx=(x,y,t,size=14)=>`<text x="${x}" y="${y}" text-anchor="middle" style="font-size:${size}px">${t}</text>`;
   const box=(x,y,w,v,st="",key="")=>`<g data-fb="${key}" class="${st}" transform="translate(${x} ${y})"><rect x="${-w/2}" y="-13" width="${w}" height="27" rx="4"/>${tx(0,4,v)}</g>`;
   let data,p=0,run=false,raf=0,start;
@@ -22751,11 +22751,16 @@ for training in (True, False):
   function tick(now){p=Math.min(5,(now-start)/1140);if(p===5||!host.isConnected||host.closest("[hidden]")){stop();return}draw();raf=requestAnimationFrame(tick)}
   e("play").onclick=()=>{if(run){stop();return}activeTimeline?.();framePlayback(e("board"));if(reducedMotion.matches){seek(5);return}
     if(p===5)p=0;run=true;activeTimeline=stop;start=performance.now()-p*1140;draw();raf=requestAnimationFrame(tick)};
+  e("seek").onpointerdown=stop;
   e("seek").oninput=ev=>seek(+ev.target.value);
   e("prev").onclick=()=>seek(Math.max(0,Math.ceil(p)-1));
   e("next").onclick=()=>seek(Math.min(5,Math.floor(p)+1));
   e("lr").onchange=e("shift").onchange=()=>{build();seek(0)};
   build();draw();
+  const cancelAuto=nnVerticalAuto(e("board"),"frbn-play","svg");
+  e("play").addEventListener("click",()=>{if(!globalThis.NNlabAutoStarting)cancelAuto?.()});
+  for(const id of ["lr","shift"])e(id).addEventListener("change",()=>cancelAuto?.());
+  e("seek").addEventListener("input",()=>{if(!globalThis.NNlabAutoStarting)cancelAuto?.()});
 }
 // NNlab: the same squared deviations separate into two estimators in BatchNorm.
 function torchVarianceTrace(size=2,m=.5){
