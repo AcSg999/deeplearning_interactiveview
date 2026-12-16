@@ -31582,13 +31582,18 @@ function setupAttHeads(root){
  root.innerHTML=attFrame(1,"为什么不是算一次注意力，再把结果切开？",
   '<p>因为每个头在汇总之前就有自己的 Q、K、V 和一组权重。两头可以对同一组位置作出不同选择。</p>')+
   attFrame(2,"只改第二个头的查询，跟踪两份结果",
-  '<div class="att-scene" id="att-heads-stage"><div class="att-tools controls" role="group" aria-label="查询" data-nn-manual-playback>'+
+  '<div class="att-scene" id="att-heads-stage" data-nn-quiet-motion><div class="att-tools controls" role="group" aria-label="查询" data-nn-manual-playback>'+
   '<button id="att-heads-a">Q = (1, 1)</button><button id="att-heads-b">Q = (1, −1)</button></div>'+
   '<svg id="att-heads-diagram" viewBox="0 0 760 282" role="img" aria-label="两个头各算自己的加权和，然后拼接并做输出投影"></svg>'+
   '<div id="att-heads-status" aria-live="polite"></div><div class="sim-controls att-tools"><button id="att-heads-play" class="primary">播放</button><button id="att-heads-next">下一步</button>'+timelineMarkup("att-heads")+'</div></div>')+
   attFrame(3,"先各自读取，再拼接，最后混合",
   '<p>这里投影固定为取第一或第二个坐标，每头维度为 1，因此缩放除数 √1 = 1。真实模型中各头投影可学习，头不保证自动分工。本例把两个头的输出 <code>[h₁, h₂]</code> 拼在一起；拼接只排位置，随后 Wᴼ 才会线性混合。</p>'+
   '<p>只改 Q 的第二坐标时，h₁ 不受影响；Wᴼ 把两头都用于两个输出坐标，所以两个结果都可能变。动画依次送出矩阵的两列，是为了看清相加；真实实现不必先算完第一列再算第二列。</p>'+
+  '<details class="stack-code" id="att-heads-shared"><summary>同样是两维，为什么宽单头不能直接代替双头？</summary>'+
+  '<p>沿用上图的 Q、K、V 及输出投影。先比较投影前的读数：宽单头先合并两维打分，然后两个值坐标共用一行权重；双头每个坐标各算一行。</p>'+
+  '<table class="att-matrix"><caption id="att-heads-shared-caption"></caption><thead><tr><th scope="col">归一化范围</th><th scope="col">键 1</th><th scope="col">键 2</th><th scope="col">读到的值</th></tr></thead><tbody id="att-heads-shared-rows"></tbody></table>'+
+  '<p class="sim-note" id="att-heads-shared-note" aria-live="polite"></p>'+
+  '<p class="sim-note">两路都遵循本身的缩放：宽单头除以 √2，双头的每头除以 √1。Q = (1, 1) 时宽单头两分数相等，所以无论正缩放是多少都只能对半分。</p></details>'+
   '<details class="stack-code"><summary>用 PyTorch MultiheadAttention 复算</summary><pre><code id="att-heads-code"></code></pre></details>'+
   '<p class="att-next">'+attLink("causal","回看单头的因果遮罩")+"　"+attLink("position","下一节：位置编码")+' <a href="https://arxiv.org/abs/1706.03762">原论文 §3.2.2</a></p>');
  const k=[[2,0],[0,2]],v=[[10,2],[30,8]];
@@ -31649,9 +31654,18 @@ function setupAttHeads(root){
  seek.max=100;seek.oninput=()=>set(+seek.value);
  E("att-heads-next").onclick=()=>set(beats.find(x=>x>t+.1)??100);
  play.onclick=()=>{if(playing){stop();return;}activeTimeline?.();if(reducedMotion.matches){set(beats.find(x=>x>t+.1)??0);return;}if(t>=100)t=0;from=t;start=0;playing=true;activeTimeline=stop;play.textContent="暂停";id=requestAnimationFrame(tick);};
- function choice(v){
-  second=v;E("att-heads-a").setAttribute("aria-pressed",String(!v));E("att-heads-b").setAttribute("aria-pressed",String(v));
-  E("att-heads-code").textContent='import torch\nm = torch.nn.MultiheadAttention(2, 2, bias=False, batch_first=True, dtype=torch.float64)\nwith torch.no_grad():\n    m.in_proj_weight.copy_(torch.eye(2, dtype=torch.float64).repeat(3, 1))\n    m.out_proj.weight.copy_(torch.tensor([[1., 1.], [1., -1.]], dtype=torch.float64))\nt = lambda x: torch.tensor(x, dtype=torch.float64)\nq = t([[[1, '+(v?-1:1)+']]])\nk, v = t([[[2, 0], [0, 2]]]), t([[[10, 2], [30, 8]]])\ny, a = m(q, k, v, average_attn_weights=False)\nprint(a, y)';
+ function choice(vary){
+  second=vary;E("att-heads-a").setAttribute("aria-pressed",String(!vary));E("att-heads-b").setAttribute("aria-pressed",String(vary));
+  const q=[1,vary?-1:1],wide=nnAttentionMatrix([q],k,v),split=nnTwoAttentionHeads(q,k,v);
+  const row=(type,name,scores,w,values)=>'<tr data-heads-compare="'+type+'"><th scope="row">'+name+'</th>'+
+    w.map((n,i)=>'<td data-weight="'+n+'" data-score="'+scores[i]+'"><small>分数 '+attNum(scores[i])+'</small><strong>'+attNum(n*100,1)+'%</strong></td>').join("")+
+    '<td class="att-matrix-out" data-readout="'+values.join(",")+'">'+(values.length>1?pair(values):attNum(values[0]))+'</td></tr>';
+  E("att-heads-shared-caption").textContent="Q = ("+q.join(", ")+") · 输出投影之前";
+  E("att-heads-shared-rows").innerHTML=row("wide","宽单头 · 共用",wide.scores[0],wide.weights[0],wide.output[0])+
+    split.weights.map((w,i)=>row("split-"+i,"双头 · h"+(i+1),split.scores[i],w,[split.heads[i]])).join("");
+  E("att-heads-shared-note").textContent=vary?"现在两头都偏向键 1，但权重仍是分别算出的；这个查询没有让两头必须分工。":
+    "两个头都在读同一对键，但头 1 偏向键 1、头 2 偏向键 2。把宽单头的输出再切开，也切不出第二行权重。";
+  E("att-heads-code").textContent='import torch\nm = torch.nn.MultiheadAttention(2, 2, bias=False, batch_first=True, dtype=torch.float64)\nwith torch.no_grad():\n    m.in_proj_weight.copy_(torch.eye(2, dtype=torch.float64).repeat(3, 1))\n    m.out_proj.weight.copy_(torch.tensor([[1., 1.], [1., -1.]], dtype=torch.float64))\nt = lambda x: torch.tensor(x, dtype=torch.float64)\nq = t([[[1, '+(vary?-1:1)+']]])\nk, v = t([[[2, 0], [0, 2]]]), t([[[10, 2], [30, 8]]])\ny, a = m(q, k, v, average_attn_weights=False)\nprint(a, y)\nwide = torch.nn.MultiheadAttention(2, 1, bias=False, batch_first=True, dtype=torch.float64)\nwide.load_state_dict(m.state_dict())  # Only num_heads changes.\nwide_y, wide_a = wide(q, k, v, average_attn_weights=False)\nprint(wide_a, wide_y)';
  }
  E("att-heads-a").onclick=()=>{choice(false);set(reducedMotion.matches?100:0);if(!reducedMotion.matches)play.click();};
  E("att-heads-b").onclick=()=>{choice(true);set(reducedMotion.matches?100:0);if(!reducedMotion.matches)play.click();};
