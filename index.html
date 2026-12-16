@@ -30445,7 +30445,7 @@ function nnVerticalAuto(slot,id,selector,fitSelector){
  const scope=controls.closest("section,.lab,.seq-player,.ide")||slot;
  const seek=controls.querySelector("input[type=range]")||
    scope.querySelector("input[type=range][id$='-seek'],input[type=range][id$='-progress'],input[type=range][id='seek']");
- const reducedStart=seek?nnReducedPlayback(play,seek):null;
+ if(seek)nnReducedPlayback(play,seek);
  nnAutoRegistered.add(play);
  const requested=selector&&slot.querySelector(selector),fit=fitSelector&&slot.querySelector(fitSelector);
  let diagram=requested&&requested!==slot?requested:null;
@@ -30487,7 +30487,8 @@ function nnVerticalAuto(slot,id,selector,fitSelector){
    raf=0;
    if(!inFrame())return;
    stop();
-   if(reduced.matches&&reducedStart&&!slot.hasAttribute("data-nn-quiet-motion")){reducedStart();return;}
+   // A viewport event never advances the example in reduced-motion mode.
+   // Explicit Play and the existing keyboard/seek controls are still available.
    if(reduced.matches)return;
    globalThis.NNlabAutoStarting=true;
    try{play.click();}finally{globalThis.NNlabAutoStarting=false;}
