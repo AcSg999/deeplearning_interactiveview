@@ -31795,6 +31795,75 @@ function nnPositionAttention(keys,values,position,order){
  const {scores,weights,output}=nnAttentionMatrix([[1]],K,V);
  return {keys:K.flat(),values:V.flat(),scores:scores[0],weights:weights[0],output:output[0][0]};
 }
+function nnRopePair(q,k,theta=Math.PI/6){
+ const rotate=p=>[Math.cos(p*theta),Math.sin(p*theta)];
+ const Q=rotate(q),K=rotate(k);
+ return {Q,K,gap:k-q,dot:Q[0]*K[0]+Q[1]*K[1]};
+}
+function setupRopePair(){
+ const host=E("att-rope-stage"),plot=E("att-rope-diagram"),bar=E("att-rope-seek"),play=E("att-rope-play"),note=E("att-rope-note");
+ const c=[190,572],y=135,R=65;
+ const staticLane=(x,i)=>`<g transform="translate(${x} ${y})">
+  <rect x="-171" y="-126" width="342" height="228" rx="9" class="att-average"/>
+  <text x="0" y="-104" class="att-query-label">${i?"移动后的 Q、K":"参照：Q 在 1，K 在 3"}</text>
+  <circle r="65" fill="none" stroke="var(--line)" stroke-dasharray="2 4"/>
+  <path d="M-75 0H75 M0 -72V72" class="att-axis"/>
+  <path id="att-rope-arc-${i}" fill="none" stroke="currentColor" opacity=".58" stroke-width="1.6"/>
+  <g id="att-rope-q-${i}" data-rope-arrow="Q"><path d="M0 0H65 M55 -5L65 0L55 5" stroke="#287a69" fill="none" stroke-width="3"/></g>
+  <g id="att-rope-k-${i}" data-rope-arrow="K"><path d="M0 0H65 M55 -5L65 0L55 5" stroke="#98522d" fill="none" stroke-width="3" stroke-dasharray="6 2"/></g>
+  <circle r="3" fill="currentColor"/>
+  <text x="0" y="90" id="att-rope-cos-${i}" class="att-number"></text>
+ </g>`;
+ plot.innerHTML=c.map(staticLane).join("");
+ let mode="both",at=0,raf=0,running=false;
+ const cap=u=>Math.max(0,Math.min(1,u)),smooth=u=>u*u*(3-2*u);
+ const text=(id,value)=>{const el=E(id);if(el.textContent!==value)el.textContent=value;};
+ function lane(i,p,k){
+  const answer=nnRopePair(p,k),coord=t=>[46*Math.cos(Math.PI*t/6),-46*Math.sin(Math.PI*t/6)];
+  E("att-rope-q-"+i).setAttribute("transform","rotate("+(-30*p)+")");
+  E("att-rope-k-"+i).setAttribute("transform","rotate("+(-30*k)+")");
+  const a=coord(p),b=coord(k);
+  E("att-rope-arc-"+i).setAttribute("d",`M${a.join(" ")} A46 46 0 0 0 ${b.join(" ")}`);
+  text("att-rope-cos-"+i,"间距 "+attNum(answer.gap,1)+" · 点积 "+attNum(answer.dot,3));
+  return answer;
+ }
+ function render(pos){
+  at=Math.max(0,Math.min(100,pos));const u=smooth(cap((at-8)/82));
+  const q=mode==="both"?1+3*u:1,k=mode==="both"?3+3*u:3+2*u;
+  lane(0,1,3);const d=lane(1,q,k);
+  plot.dataset.dot=String(d.dot);plot.dataset.gap=String(d.gap);
+  const msg=at<8?"两边用的是同一对单位向量，区别只有旋转角。":
+   mode==="both"?"两支箭头同转：各自方向变了，夹角仍为 60°，点积保持 0.500。":
+   "只转动 K：夹角从 60° 变到 120°，点积从 0.500 变到 −0.500。";
+  text("att-rope-note",msg);
+  text("att-rope-positions","右图位置：Q "+attNum(q,1)+"，K "+attNum(k,1)+(at>8&&at<90?"（转动中的插值）":""));
+  bar.value=Math.round(at);bar.nextElementSibling.textContent=Math.round(at)+"%";
+  bar.setAttribute("aria-valuetext",Math.round(at)+"%；右图位置差 "+attNum(d.gap,1)+"，点积 "+attNum(d.dot,3));
+ }
+ function stop(){cancelAnimationFrame(raf);raf=0;running=false;if(activeTimeline===stop)activeTimeline=null;
+  play.textContent=at>=100?"重播":at>0?"继续播放":"播放";play.setAttribute("aria-pressed","false");}
+ function seek(a){stop();render(a);stop();}
+ play.onclick=()=>{
+  if(running){stop();return;}activeTimeline?.();
+  if(reducedMotion.matches){seek(at>=100?0:100);return;}
+  if(at>=100)render(0);
+  const from=at;let start=null;
+  running=true;activeTimeline=stop;play.textContent="暂停";play.setAttribute("aria-pressed","true");
+  function frame(now){if(!running||!host.isConnected||host.closest("[hidden],details:not([open])")){stop();return;}
+   if(start===null)start=now;render(from+(now-start)/27);if(at<100)raf=requestAnimationFrame(frame);else stop();
+  }
+  raf=requestAnimationFrame(frame);
+ };
+ bar.max=100;bar.oninput=()=>seek(+bar.value);
+ const beats=[8,34,62,90,100];
+ E("att-rope-next").onclick=()=>seek(beats.find(x=>x>at+.1)??100);
+ for(const b of host.querySelectorAll("[data-rope-mode]"))b.onclick=()=>{
+  mode=b.dataset.ropeMode;for(const q of host.querySelectorAll("[data-rope-mode]"))q.setAttribute("aria-pressed",String(q===b));seek(0);
+ };
+ host.closest("details").addEventListener("toggle",()=>{if(!host.closest("details").open)stop()});
+ render(0);nnVerticalAuto(host,"att-rope-play","#att-rope-diagram");
+}
+
 function setupAttPosition(root){
  root.innerHTML=attFrame(1,"只交换两个词，为什么第一个输出可能完全不变？",
  '<p>没有位置线索时，无遮罩自注意力把每个键和值作为一对汇总。换顺序会把两对键值连同权重一起重排；只要第一个词没动，它的查询和加权和就不变。</p>')+
@@ -31807,7 +31876,17 @@ function setupAttPosition(root){
  '<p>这是一组固定线性投影的缩小例子：每个输入是 <code>[k, v, q]</code>，Q 读第三维、K 读第一维、V 读第二维。位置向量只加到第一维，所以只改变 K。没有位置向量时，交换两个词只会重排权重；加入位置向量后，位置不随词移动，交换会改变分数和第一个词的输出。</p>'+
  '<p>结论针对<b>无位置、无 mask</b>的自注意力：完整输出会跟着输入重新排序，并不意味着整条输出矩阵原封不动。实际 Transformer 可以用正弦位置编码、学习的位置向量等；这里的数字只是用来显示先后顺序怎样进入计算。</p>'+
  '<details class="stack-code"><summary>用 PyTorch 复算两种词序</summary><pre><code id="att-pos-code"></code></pre></details>'+
+ '<details class="stack-code" id="att-rope-detail"><summary>进阶 · RoPE：各自旋转，为什么点积只看位置差？</summary>'+
+ '<section class="att-scene" id="att-rope-stage" aria-label="RoPE 的同移与改间距对照"><p>内容向量固定为 (1, 0)。每个位置单位转 30°：青色实线是 Q，棕色虚线是 K。左图始终不动。</p>'+
+ '<div class="att-tools controls" role="group" aria-label="移动方式" data-nn-manual-playback><button type="button" data-rope-mode="both" aria-pressed="true">Q、K 都移 3 格</button>'+
+ '<button type="button" data-rope-mode="key" aria-pressed="false">只移 K 2 格</button></div>'+
+ '<svg id="att-rope-diagram" viewBox="0 0 760 244" role="img" aria-label="左图固定，右图两支单位箭头一起旋转或只旋转 K，实时比较夹角与点积"></svg>'+
+ '<p id="att-rope-positions" class="sim-note"></p><p id="att-rope-note" role="status"></p>'+
+ '<div class="sim-controls att-tools"><button type="button" id="att-rope-play" class="primary">播放</button><button type="button" id="att-rope-next">单步</button>'+timelineMarkup("att-rope")+'</div>'+
+ '</section><p><code>(Rₚq)ᵀ(Rᵣk) = qᵀRᵣ₋ₚk</code>：同一个二维平面里，公共旋转在点积中抵消。真实 RoPE 对不同二维分量使用不同频率；不旋转 V。本例只看缩放前的一个 Q·K 分数，不代表注意力权重一定随距离下降。<a href="https://arxiv.org/abs/2104.09864">RoFormer §3.2</a></p></details>'+
+
  '<p class="att-next">'+attLink("heads","回看多头注意力")+"　"+attLink("block","下一节：Transformer 编码器块")+' <a href="https://arxiv.org/abs/1706.03762">原论文 §3.5 · Positional Encoding</a></p>');
+ setupRopePair();
  const keys=[0,Math.log(2),Math.log(4)],values=[10,20,40],zero=[0,0,0],pos=[0,Math.log(4),-Math.log(2)];
  const before=[0,1,2],after=[0,2,1],slots=[94,233,372],beats=[0,28,64,82,100];
  const svg=E("att-pos-diagram"),note=E("att-pos-status"),seek=E("att-pos-seek"),play=E("att-pos-play");
