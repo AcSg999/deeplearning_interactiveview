@@ -30682,6 +30682,17 @@ function mountLeNetReadingRoute(){
  for(const node of [sheet,training])node.classList.add("nn-layer-core");
  for(const node of [first,replay])node.setAttribute("data-nn-quiet-motion","");
  first.append(sheet);article.append(intro,first,check,replay);root.append(article);
+ // Claim the current diagram before a focus-induced scroll can trigger the
+ // untouched default replay. The separate five-epoch player stays independent.
+ const inspect="#lenet-input,#lenet-strip button:not(:disabled),#lenet-output,#lenet-field-axis,"+
+   "#lenet-row,#lenet-column,#lenet-pin,#lenet-scan-reset,#lenet-head-pick,#lenet-head-seek";
+ const claimChoice=e=>{
+   if(!e.target.closest?.(inspect))return;
+   if(e.type==="keydown"&&!/^(Enter| |Arrow(Left|Right|Up|Down)|Home|End|Page(Up|Down))$/.test(e.key))return;
+   root.nnLayerCancel?.();
+ };
+ for(const type of ["pointerdown","keydown","click","input","change"])
+   sheet.addEventListener(type,claimChoice,true);
  const extra=nnLabFold("可选专题：S2、C3、C5 与原版输出","原有对照、代码和实验停点都保留。");
  extra.classList.add("nn-layer-more");extra.append(...original.filter(n=>n!==sheet&&n!==training));root.append(extra);
  const pin=nnExperimentLocation;
