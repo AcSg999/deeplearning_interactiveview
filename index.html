@@ -3155,7 +3155,11 @@ function appearUi(key,element,distance=5){
   finishUiMotion(key,element,[{opacity:.76,transform:"translateY("+distance+"px)"},{opacity:1,transform:"none"}],210);
 }
 reducedMotion.addEventListener?.("change",()=>{
-  if(reducedMotion.matches){for(const a of uiMotion.values())a.cancel();uiMotion.clear()}
+  if(!reducedMotion.matches)return;
+  // Keep the exact frame when the system preference changes during playback.
+  // The existing stop callback also clears RAF/timers and updates the transport.
+  activeTimeline?.();
+  for(const a of uiMotion.values())a.cancel();uiMotion.clear();
 });
 let shownGraphStep=-1;
 function graph(a,force=false){
