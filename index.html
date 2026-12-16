@@ -188,6 +188,10 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 #rnn-history-case p{margin:5px 0}
 @media(max-width:530px){#rnn-history-case .rnn-history-row{grid-template-columns:minmax(0,1fr) 1.2rem minmax(0,1fr)}#rnn-history-case .rnn-history-row>span:first-child{grid-column:1/-1}}
 #att-scale-variance{margin-block:14px}
+#att-kv-heads .att-sv-table{width:min(100%,46rem);border-collapse:collapse;margin-block:8px;font-variant-numeric:tabular-nums}
+#att-kv-heads .att-sv-table :is(th,td){text-align:left;padding:.45rem .54rem;border-bottom:1px solid var(--line)}
+#att-kv-heads .att-sv-table thead th{font-size:.8rem;color:var(--muted);font-weight:650}
+#att-kv-heads .att-sv-table td:last-child{color:var(--accent);font-family:var(--mono)}
 #att-scale-variance .att-sv-table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;margin-block:6px}
 #att-scale-variance :is(th,td){padding:4px 9px;border-bottom:1px solid var(--line);text-align:left}
 #att-scale-variance th:first-child{width:19%}
@@ -32147,6 +32151,51 @@ function nnKVCacheTrace(X){
  }
  return out;
 }
+function nnKVHeadSharing(heads){
+ const q=[-1,1,0,2];
+ const k=[[0,Math.log(2)],[Math.log(2),0],[0,-Math.log(2)],[0,0]];
+ const v=[[2,8],[1,5],[3,11],[6,10]];
+ const shared=4/heads;
+ const rows=q.map((query,i)=>{
+  const kv=Math.floor(i/shared),raw=k[kv].map(key=>query*key),max=Math.max(...raw);
+  const exp=raw.map(n=>Math.exp(n-max)),den=exp[0]+exp[1],w=exp.map(n=>n/den);
+  return {q:query,kv,weights:w,y:w[0]*v[kv][0]+w[1]*v[kv][1]};
+ });
+ return {q,k:k.slice(0,heads),v:v.slice(0,heads),rows,bytes:2*2*heads*1*2};
+}
+function setupKVHeadSharing(){
+ const host=E("att-kv-heads");
+ const modes=[[4,"MHA · 4 个"],[2,"GQA · 2 个"],[1,"MQA · 1 个"]];
+ host.innerHTML=`<p>固定 <b>4 个查询头</b>，每个都读两个已缓存的位置。只切换有几套 K/V。<b>共享的是 K、V，不是查询，也不是权重。</b></p>
+ <div class="att-tools controls" role="group" aria-label="选择缓存头数">${modes.map(([h,name])=>'<button type="button" data-kvh-mode="'+h+'" aria-pressed="false">'+name+'</button>').join("")}</div>
+ <table class="att-sv-table" aria-label="各查询头的缓存映射和读出"><thead><tr><th scope="col">查询头</th><th scope="col">读取哪套 K/V</th><th scope="col">两个位置的权重</th><th scope="col">读出</th></tr></thead><tbody id="att-kvh-rows"></tbody></table>
+ <p class="sim-note" id="att-kvh-bytes" role="status" aria-atomic="true"></p>
+ <p class="sim-note">只计已分配的 K/V 内容：2（K 与 V）× 2（位置）× K/V 头数 × 1（每头维数）× 2 字节（FP16）。数值读出用浮点高精度算，不是实测内存或速度。真实延迟还取决于内核与缓存实现；换头数也不保证与原模型同输出。<a href="https://aclanthology.org/2023.emnlp-main.298/">GQA 原论文与结构图</a></p>
+ <details class="stack-code"><summary>用 PyTorch 复算当前分组</summary><pre><code id="att-kvh-code"></code></pre></details>`;
+ function show(h){
+  const d=nnKVHeadSharing(h),fmt=n=>Number(n.toFixed(3));
+  host.querySelectorAll("button[data-kvh-mode]").forEach(b=>b.setAttribute("aria-pressed",String(+b.dataset.kvhMode===h)));
+  E("att-kvh-rows").innerHTML=d.rows.map(({q,kv,weights,y},i)=>
+   '<tr data-kvh-head="'+i+'" data-kvh-cache="'+kv+'" data-kvh-output="'+y+'"><th scope="row">Q'+(i+1)+' = '+q+'</th>'+
+   '<td>K/V '+(kv+1)+' · V=[ '+d.v[kv].join(", ")+' ]</td><td data-kvh-weights="'+weights.join(",")+'">'+weights.map(n=>fmt(n*100)+"%").join(" / ")+'</td><td><b>'+fmt(y)+'</b></td></tr>').join("");
+  E("att-kvh-bytes").dataset.bytes=d.bytes;
+  E("att-kvh-bytes").textContent="仍有 4 行查询；只存 "+h+" 套 K/V：此例 "+d.bytes+" B，未共享时 32 B。Q1 与 Q2 "+(h<4?"读同一套缓存却得到不同权重。":"各读自己的缓存。");
+  E("att-kvh-code").textContent=`import torch
+from torch.nn import functional as F
+q = torch.tensor(${JSON.stringify(d.q)}, dtype=torch.float64).view(1, 4, 1, 1)
+k = torch.tensor(${JSON.stringify(d.k)}, dtype=torch.float64).view(1, ${h}, 2, 1)
+v = torch.tensor(${JSON.stringify(d.v)}, dtype=torch.float64).view(1, ${h}, 2, 1)
+# Explicit matching for portable CPU verification, not actual cache storage.
+by_head = torch.arange(4) // (4 // ${h})
+y = F.scaled_dot_product_attention(q, k[:, by_head], v[:, by_head])
+print(y.flatten())
+# Math reference for grouped reads. The temporary expanded tensors are not
+# a low-memory production implementation.`;
+ }
+ host.querySelectorAll("button[data-kvh-mode]").forEach(b=>b.onclick=()=>show(+b.dataset.kvhMode));
+ show(2);
+}
+
 function setupAttKV(root){
  root.innerHTML=attFrame(1,"生成一个新词，为什么不用重算旧词的 K、V？",
  '<p>因果遮罩不让旧位置看未来。输入前缀、位置和模型固定时，旧的 K、V 不会因为右边多来一个词而改变。把它们存起来，下一步只投影新词，但新查询仍要读这一层缓存里的全部前缀。</p>')+
@@ -32163,7 +32212,9 @@ function setupAttKV(root){
  '<p class="att-tools controls" role="group" aria-label="对照第一步和第四步"><button id="att-kv-mask-first" type="button">第 1 步</button><button id="att-kv-mask-last" type="button">第 4 步</button></p>'+
  '<table class="att-sv-table" aria-label="同一个当前查询，不同遮罩下可访问的键和值"><thead><tr><th scope="col">本步的单行 Q</th><th scope="col">允许读取的位置</th><th scope="col">输出向量</th></tr></thead><tbody id="att-kv-mask-rows"></tbody></table>'+
  '<p class="sim-note" id="att-kv-mask-read"></p></details>'+
- '<details class="stack-code"><summary>用 PyTorch 逐步核对整段、缓存和左上角遮罩</summary><pre><code id="att-kv-code"></code></pre></details>');
+ '<details class="stack-code"><summary>用 PyTorch 逐步核对整段、缓存和左上角遮罩</summary><pre><code id="att-kv-code"></code></pre></details>'+
+ '<details class="stack-code" id="att-kvh-detail"><summary>进阶 · 4 个查询头，为什么可以只存 2 套 K/V？</summary><div id="att-kv-heads"></div></details>');
+ setupKVHeadSharing();
  const X=[[1,-1],[0,2],[1.5,.5],[-1,1]],cases=nnKVCacheTrace(X);
  const svg=E("att-kv-diagram"),note=E("att-kv-status"),seek=E("att-kv-seek"),play=E("att-kv-play");
  svg.innerHTML='<g id="att-kv-ink"></g><g id="att-kv-packet-row"></g>';
