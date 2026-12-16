@@ -3520,9 +3520,12 @@ function denseEpochTrace(){
   const samples=[
     {id:"A",x:[.8,-.3],y:.4},{id:"B",x:[.15,.65],y:.18},{id:"C",x:[-.45,.3],y:-.24}
   ];
-  const evaluate=p=>samples.reduce((a,q)=>a+denseTrace(q.x,p,q.y).loss,0)/samples.length;
+  function evaluate(p,epoch,n){
+    const evidence=samples.map(q=>({id:q.id,loss:denseTrace(q.x,p,q.y).loss}));
+    return {epoch,n,phase:"eval",p,evidence,mean:evidence.reduce((a,q)=>a+q.loss,0)/evidence.length};
+  }
   let p=structuredClone(denseInitial);
-  const frames=[{epoch:0,n:0,phase:"eval",p,mean:evaluate(p)}];
+  const frames=[evaluate(p,0,0)];
   for(let epoch=1;epoch<=5;epoch++){
     for(const [i,q] of samples.entries()){
       const n=(epoch-1)*samples.length+i,t=denseTrace(q.x,p,q.y);
@@ -3531,7 +3534,7 @@ function denseEpochTrace(){
       frames.push({epoch,n:n+1,phase:"step",p:after,prior:p,q,t,after:denseTrace(q.x,after,q.y)});
       p=after;
     }
-    frames.push({epoch,n:epoch*samples.length,phase:"eval",p,mean:evaluate(p)});
+    frames.push(evaluate(p,epoch,epoch*samples.length));
   }
   return frames;
 }
@@ -3656,13 +3659,15 @@ function setupDenseEpochs(el){
     E("dense-epoch-title").textContent=ev?(i?"轮末":"初始")+"平均损失："+dec(f.mean):"样本 "+f.q.id+(up?" · 已更新权重":" · 三条梯度回到同一通道");
     E("dense-epoch-channels").innerHTML=t?'<figcaption>拼接后的通道 · '+(up?"用新参数重算":"当前前向")+'</figcaption><div class="channel-view">'+(up?f.after:t).block.map((v,j)=>
       '<span class="'+(j<2?"origin-a":"origin-b")+'"'+(j===k?' data-picked':'')+'><small>'+names[j]+'</small><b>'+dec(v)+'</b></span>').join("")+'</div>':
-      '<p class="sim-note">轮末只读平均损失。拖到任意样本拍可查看四个通道。</p>';
+      '<figcaption>固定同一组权重 · 样本损失</figcaption><div class="channel-view" aria-label="训练集平均损失的组成">'+
+      f.evidence.map(q=>'<span class="origin-a" data-dense-eval="'+q.id+'" data-loss="'+q.loss+'"><small>样本 '+q.id+'</small><b>'+dec(q.loss)+'</b></span>').join("")+
+      '<span class="origin-b" data-dense-mean="'+f.mean+'"><small>三样本平均</small><b>'+dec(f.mean)+'</b></span></div>';
     E("dense-epoch-terms").innerHTML=(t?
       row("读出直达",dec(t.dBlock[k]))+row("第二层 → 原通道",dec(t.from2[k]))+
       row("经第一层返回",dec(t.dx1[k]))+row("三份之和 ∂L/∂x₀",dec(t.dx[k])):"")+
       row("第一层权重 W₁["+k+"]",up?dec(f.prior.w1[k])+" → "+dec(f.p.w1[k]):
         dec(f.p.w1[k])+(t?"；梯度 "+dec(t.grad.w1[k]):""));
-    E("dense-epoch-note").textContent=ev?"评估拍不更新任何权重。":up?
+    E("dense-epoch-note").textContent=ev?"分别重算 A、B、C 再取平均；不是把训练过程中三次更新时的旧损失相加。这一拍不更新权重。":up?
       "上表是更新前的三份梯度；用新参数重算后，该样本损失 "+dec(t.loss)+" → "+dec(f.after.loss)+"。":
       "Concat 按槽位拆回原来各组。原输入被三个地方读取，所以要把贡献相加，而不是把三份梯度再拼成更宽的向量。";
     const xy=points.map((q,j)=>[48+59*j,112-82*q.mean/max]);
