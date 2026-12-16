@@ -31052,6 +31052,50 @@ function mountNNVerticalReading(key){
  }
  nnLayerLayout(root,sp);
 }
+function nnViewLayoutEvidence(){
+ const fold=document.createElement("details");
+ fold.id="torch-view-layout";fold.className="stack-code";
+ const store=[0,1,2,3,4,5];
+ function describe(shape,strides){
+   const [a,b]=shape,[i,j]=strides;
+   const offsets=Array.from({length:a},(_,row)=>Array.from({length:b},(_,col)=>row*i+col*j)).flat();
+   return {shape,strides,copy:!offsets.every((k,j)=>k===j),values:offsets.map(k=>store[k])};
+ }
+ const cases=[describe([2,3],[3,1]),describe([3,2],[1,3])];
+ const badge=(x,k)=>'<code data-tvl-case="'+k+'">'+JSON.stringify(x).replaceAll(',',', ')+'</code>';
+ fold.innerHTML=`<summary>转置后还是 6 个数，为什么 view(-1) 会报错？</summary>
+   <p>同一块存储 <code>[0, 1, 2, 3, 4, 5]</code>。转置只交换行和列的读法，不先搬数据。这里 stride 表示沿该轴走一步，在存储里跳过几个元素。</p>
+   <table class="nn-res-training" aria-label="原矩阵与转置矩阵的形状、步幅和展平对照">
+    <thead><tr><th scope="col">观察项</th><th scope="col">原矩阵 x</th><th scope="col">转置 x.T</th></tr></thead>
+    <tbody>
+    <tr data-tvl-row="shape"><th scope="row">形状</th>${cases.map((a,k)=>'<td>'+badge(a.shape,k)+'</td>').join('')}</tr>
+    <tr data-tvl-row="strides"><th scope="row">stride</th>${cases.map((a,k)=>'<td>'+badge(a.strides,k)+'</td>').join('')}</tr>
+    <tr data-tvl-row="view"><th scope="row"><code>view(-1)</code></th>${cases.map((a,k)=>'<td data-tvl-case="'+k+'">'+(a.copy?'报错 · 无法按一个固定步幅展平':'成功 · 共享存储')+'</td>').join('')}</tr>
+    <tr data-tvl-row="values"><th scope="row"><code>reshape(-1)</code> 的顺序</th>${cases.map((a,k)=>'<td>'+badge(a.values,k)+'</td>').join('')}</tr>
+    <tr data-tvl-row="copy"><th scope="row"><code>reshape</code> 在本例</th>${cases.map((a,k)=>'<td data-tvl-case="'+k+'">'+(a.copy?'复制成新的存储':'共享原存储')+'</td>').join('')}</tr>
+    </tbody>
+   </table>
+   <p>转置后按行读要跳 <code>0 → 3 → 1 → 4 → 2 → 5</code>，不能用一个步幅表示。<code>reshape</code> 保留这个读出顺序，必要时复制。别把它当作总是复制，或总是共享。</p>
+   <details class="stack-code"><summary>用 PyTorch 核对步幅和存储</summary><pre><code id="torch-view-layout-code"></code></pre></details>
+   <p class="nn-res-ref">API：<a href="https://docs.pytorch.org/docs/stable/generated/torch.Tensor.view.html">view</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.reshape.html">reshape</a></p>`;
+ fold.querySelector("#torch-view-layout-code").textContent=`import torch
+
+x = torch.arange(6).reshape(2, 3)
+
+def describe(a):
+    flat = a.reshape(-1)
+    same_store = flat.untyped_storage().data_ptr() == a.untyped_storage().data_ptr()
+    try:
+        a.view(-1)
+        view_works = True
+    except RuntimeError:
+        view_works = False
+    return list(a.shape), list(a.stride()), view_works, flat.tolist(), same_store
+
+print("x", describe(x))
+print("x.T", describe(x.T))`;
+ return fold;
+}
 function nnMseBatchEvidence(){
  const fold=document.createElement("details");
  fold.id="torch-mse-batch";fold.className="stack-code";
@@ -31104,7 +31148,9 @@ function mountNNTorchReading(){
  cards.classList.add("nn-layer-torch");
  for(let i=0;i<4;i++){
    const block=document.createElement("section"),row=document.createElement("div");row.className="nn-layer-torch-cards";
-   block.append(nnLabText("h3",headings[i]),row);row.append(...buckets[i]);cards.append(block);
+   block.append(nnLabText("h3",headings[i]),row);row.append(...buckets[i]);
+   if(i===0)block.append(nnViewLayoutEvidence());
+   cards.append(block);
  }
  nnLayerLayout(root,["torch-start","#torch-cards,#torch-accum","怎么把数据变成一次可验证的训练？",
    "张量和批次 → 模型前向 → 反传得到梯度 → 优化器更新。下面按这个顺序读，卡片正面讲概念、背面看代码。",
