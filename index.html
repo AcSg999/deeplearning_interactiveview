@@ -31198,6 +31198,58 @@ function nnAttentionMatrix(q,k,v){
  const output=weights.map(row=>v[0].map((_,c)=>row.reduce((s,x,j)=>s+x*v[j][c],0)));
  return {scores,weights,output};
 }
+function nnSameAttentionOutput(v3=5){
+ if(![3,5,9].includes(v3))throw RangeError("Use the three fixed value comparisons");
+ const q=[[1,0],[0,1]],design=[[.2,.2,.6],[.4,.4,.2]];
+ const k=design[0].map((p,j)=>[p,design[1][j]].map(x=>Math.sqrt(2)*Math.log(x)));
+ const v=[[2],[8],[v3]];
+ const d=nnAttentionMatrix(q,k,v);
+ return {q,k,v,...d,terms:d.weights.map(row=>row.map((w,i)=>w*v[i][0]))};
+}
+globalThis.NNlabSameAttentionOutput=nnSameAttentionOutput;
+function mountSameAttentionOutput(){
+ const el=E("att-same-output");
+ el.insertAdjacentHTML("beforeend",
+   '<p>两条查询读同一组键和值，权重不同。先看 V₃ = 5，再只改 V₃：权重不动，原来相同的两个输出会分开。</p>'+
+   '<div class="att-tools controls" role="group" aria-label="只修改第三个值">'+
+   [3,5,9].map(x=>'<button type="button" data-asv="'+x+'" aria-pressed="'+(x===5)+'">V₃ = '+x+'</button>').join("")+'</div>'+
+   '<table class="att-matrix"><caption>每格：权重 → 进入输出的乘积</caption><thead><tr><th scope="col">查询</th>'+
+   '<th scope="col">V₁ = 2</th><th scope="col">V₂ = 8</th><th scope="col" id="as-v3">V₃ = 5</th><th scope="col">总输出</th></tr></thead>'+
+   '<tbody id="as-rows"></tbody></table><p id="as-note" role="status"></p>'+
+   '<details class="stack-code"><summary>PyTorch 对照：真实点积、softmax 与加权和</summary><pre><code id="as-code"></code></pre>'+
+   '<p class="sim-note">为了构造这个反例，把两组所需权重取 log，分别写入键的两个分量，并补回 √2。Q₁、Q₂ 分别读其中一列。'+
+   '<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.functional.scaled_dot_product_attention.html">PyTorch 缩放点积注意力</a></p></details>');
+ function paint(v3){
+  const d=nnSameAttentionOutput(v3);
+  E("as-v3").textContent="V₃ = "+v3;
+  for(const b of el.querySelectorAll("[data-asv]"))b.setAttribute("aria-pressed",String(+b.dataset.asv===v3));
+  E("as-rows").innerHTML=d.weights.map((r,i)=>'<tr><th scope="row">Q'+(i?"₂":"₁")+'</th>'+
+   r.map((w,j)=>'<td data-weight="'+w+'" data-term="'+d.terms[i][j]+'"><strong>'+attNum(w*100,0)+'%</strong>'+
+     '<span aria-hidden="true" class="att-matrix-bar"><i style="width:'+(w*100)+'%"></i></span><small>贡献 '+attNum(d.terms[i][j])+'</small></td>').join("")+
+   '<td class="att-matrix-out" data-output="'+d.output[i][0]+'">'+attNum(d.output[i][0])+'</td></tr>').join("");
+  E("as-note").textContent=v3===5?
+   "在各自那一行里，前两项的权重相等，所以分给这两项的总权重乘的是它们的均值 5。第三项也是 5，两条输出因此相同。只凭这个输出，推不回权重。":
+   "V₃ 从 5 改到 "+v3+"，对它权重更高的 Q₁ 变化更大。两条输出现在分别是 "+attNum(d.output[0][0])+" 和 "+attNum(d.output[1][0])+"。";
+  E("as-code").textContent=[
+    "import math",
+    "import torch",
+    "from torch.nn.functional import scaled_dot_product_attention as sdpa",
+    "",
+    "q = torch.eye(2, dtype=torch.float64)",
+    "p = torch.tensor([[.2, .2, .6], [.4, .4, .2]], dtype=q.dtype)",
+    "k = math.sqrt(2) * p.T.log()",
+    "v = torch.tensor([[2.], [8.], ["+v3+".]], dtype=q.dtype)",
+    "s = q @ k.T / math.sqrt(2)",
+    "a = s.softmax(dim=-1)",
+    "print(a)",
+    "print(a * v.flatten())",
+    "print(a @ v)",
+    "print(sdpa(q[None, None], k[None, None], v[None, None], dropout_p=0)[0, 0])"
+  ].join("\n");
+ }
+ for(const b of el.querySelectorAll("[data-asv]"))b.onclick=()=>paint(+b.dataset.asv);
+ paint(5);
+}
 function setupAttMatrix(root){
  root.innerHTML=attFrame(1,"两条查询，会不会抢同一份权重？",
  '<p>不会。每条查询都独立看同一组键，对自己的那一行做 softmax，再各自用权重汇总值。同一个值可以被两行同时读取，而且读取的比例可以不同。</p>')+
@@ -31207,7 +31259,7 @@ function setupAttMatrix(root){
  '<p>有 2 条查询、3 个键，权重就是 <b>2×3</b>；每个值包含 2 个特征，所以输出是 <b>2×2</b>。softmax 沿键维度做，求和为 1 的是每一行，不是每一列。</p>'+
  '<p>只改 Q₂，分数、权重和输出都只在第二行变化。固定 Q、K 再改 V₂，各行权重原样保留；每条输出的第二项加上 <code>12 × 这行给 V₂ 的权重</code>。</p>'+
  '<p>这里 Q、K、V 是直接给出的数字。下一节再看它们怎样从同一个序列得到。' + attLink("self","下一节：自注意力") + '</p>'+
- '<details class="stack-code"><summary>PyTorch 复算：逐行 softmax 与值的变化</summary><pre><code id="att-matrix-code"></code></pre></details><p class="att-next">'+attLink("scoring","回看缩放点积")+'</p>');
+ '<details class="stack-code"><summary>PyTorch 复算：逐行 softmax 与值的变化</summary><pre><code id="att-matrix-code"></code></pre></details><details class="stack-code" id="att-same-output"><summary>可选对照 · 输出相同，权重也一定相同吗？</summary></details><p class="att-next">'+attLink("scoring","回看缩放点积")+'</p>');
  const k=[[2,0],[0,2],[0,0]],v=[[2,10],[8,20],[4,0]],cols=['匹配 K₁','匹配 K₂','匹配 K₃'];
  const vec=r=>'('+r.map(x=>attNum(x)).join(', ')+')';
  const more=E("att-matrix-value");
@@ -31231,7 +31283,7 @@ function setupAttMatrix(root){
  };
  E("att-matrix-left").onclick=()=>{second=false;render();};
  E("att-matrix-right").onclick=()=>{second=true;render();};
- more.onchange=render;render();
+ more.onchange=render;render();mountSameAttentionOutput();
 }
 
 function nnSelfAttention(x){
