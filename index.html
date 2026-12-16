@@ -2106,6 +2106,9 @@ pre{background:#212122;color:#f3f3ed;border-radius:12px;padding:16px;overflow:au
 .ls-map .ls-key,.ls-map .p rect{fill:var(--mint);stroke:var(--accent)}
 .ls-map .q rect{stroke:var(--accent);stroke-dasharray:2 2}
 .ls-map .ls-plus{fill:var(--mint);stroke:var(--accent)}
+.ls-map .ls-hard{fill:var(--surface);stroke:var(--line)}
+.ls-map .ls-reverse{fill:var(--mint);stroke:var(--accent);stroke-width:2}
+#ls-map g[data-ls-hard] text,#ls-map g[data-ls-g] text{font-size:12px}
 .ls-map .ls-minus{stroke:var(--accent);stroke-dasharray:3 2}
 .cam-map{max-height:270px}
 .cam-map .cam-pos{fill:var(--mint);stroke:var(--accent)}
@@ -12836,11 +12839,11 @@ function traceSmoothing(epsilon,sharp){
 function setupSmoothing(){
   const panel=E("ls-player"),detail=E("ls-detail");
   panel.innerHTML='<header class="stack-head"><div><span class="micro">CROSS ENTROPY / LABEL SMOOTHING</span>'+
-    '<h2 id="ls-title">预测太自信时，标签平滑会把梯度往哪推？</h2></div>'+
+    '<h2 id="ls-title">同一个预测，为什么标签平滑能反转梯度？</h2></div>'+
     '<div class="head-controls"><label>平滑 ε <select id="ls-epsilon"><option value="0">0 · 硬标签</option><option value=".2" selected>0.20</option><option value=".5">0.50</option></select></label>'+
     '<label>预测 <select id="ls-confidence"><option value="sharp">对 A 极有把握</option><option value="near">A、B 接近</option></select></label></div></header>'+
-    '<p class="stack-note">固定正确类 A。ε 的概率质量均匀分给 <strong>所有四个类别</strong>，包括 A：所以 ε = 0.20 时，A 是 0.85，其他类各 0.05。</p>'+
-    '<svg id="ls-map" class="ls-map" viewBox="0 0 700 225" role="img" aria-label="四类概率、软目标与交叉熵梯度。"></svg>'+
+    '<p class="stack-note">固定同一组预测和正确类 A。硬标签的目标是 [1, 0, 0, 0]；平滑把 ε 均分给 <strong>所有四类</strong>，包括 A。两行只改变目标，不改变预测。</p>'+
+    '<svg id="ls-map" class="ls-map" viewBox="0 0 700 260" role="img" aria-label="四类概率、软目标与交叉熵梯度。"></svg>'+
     '<p id="ls-note" class="head-detail"></p>'+
     '<div class="stack-transport"><button id="ls-prev">上一步</button><button id="ls-play" class="primary">连续播放</button>'+
     '<button id="ls-next">下一步</button>'+timelineMarkup("ls")+'</div>'+
@@ -12849,24 +12852,29 @@ function setupSmoothing(){
     ' · 单样本、不加类别权重；这里只演示梯度，不修改参数。</p></details>';
   const svg=E("ls-map"),reduce=matchMedia("(prefers-reduced-motion: reduce)");
   let f=0,d=traceSmoothing(.2,true),ticket=0;
+  const dir=g=>g>0?"↓":g<0?"↑":"＝";
   const coord=(i,y)=>[206+126*i,y],fmt=n=>n.toFixed(3).replace("-", "−");
   const cell=(i,y,n,style="",attr="")=>'<g '+attr+' transform="translate('+coord(i,y).join(" ")+')">'+
     '<rect x="-36" y="-16" width="72" height="32" class="'+style+'" rx="4"/><text y="1" dominant-baseline="central">'+n+'</text></g>';
   function paint(frame,move=false){
     cancelAnimationFrame(ticket);f=frame;
-    const k=f-1,animated=k>=0&&move&&!reduce.matches,g=d.g[k];
-    svg.innerHTML='<g class="ls-labels"><text x="84" y="76">预测 p</text><text x="84" y="126">目标 q</text><text x="84" y="192">梯度 p − q</text>'+
+    const k=f-1,animated=k>=0&&move&&!reduce.matches,g=d.g[k],hard=d.p.map((p,i)=>p-(i===0?1:0));
+    svg.innerHTML='<g class="ls-labels"><text x="84" y="76">预测 p</text><text x="84" y="126">目标 q</text><text x="84" y="179">硬标签梯度</text><text x="84" y="227">当前目标梯度</text>'+
       ['A（正确）','B','C','D'].map((a,i)=>'<text x="'+coord(i,0)[0]+'" y="33">'+a+'</text>').join("")+'</g>'+
       '<path class="ls-guide" d="M138 153H630"/>'+
       d.p.map((x,i)=>cell(i,72,fmt(x),i===k?"ls-key":"",'data-ls-p="'+i+'"')).join("")+
       d.q.map((x,i)=>cell(i,122,fmt(x),i===k?"ls-key":"",'data-ls-q="'+i+'"')).join("")+
-      d.g.map((x,i)=>cell(i,185,i<f&&!(animated&&i===k)?fmt(x):"·",
-        i<f&&!(animated&&i===k)?x>=0?"ls-plus":"ls-minus":"",'data-ls-g="'+i+'"')).join("");
+      hard.map((x,i)=>cell(i,175,i<f?fmt(x)+" "+dir(x):"·",i<f?"ls-hard":"","data-ls-hard='"+i+"'")).join("")+
+      d.g.map((x,i)=>{const visible=i<f&&!(animated&&i===k),flip=x*hard[i]<0;
+        return cell(i,223,visible?fmt(x)+" "+dir(x):"·",visible?(flip?"ls-reverse":x>=0?"ls-plus":"ls-minus"):"",
+          "data-ls-g='"+i+"'"+(visible&&flip?" data-ls-flip='true'":""));
+      }).join("");
     const letter="ABCD"[k];
     E("ls-note").textContent=k<0?"先观察同一组预测：切换 ε 只会改目标，不会改 logits 或预测概率。":
       letter+"： "+fmt(d.p[k])+" − "+fmt(d.q[k])+" = "+fmt(g)+"。若把各 logits 当成独立变量沿梯度下降，"+
       "这一项会"+(g>0?"降低":g<0?"提高":"保持")+letter+" 的 logit。"+
-      (f===4&&!animated?" 四项梯度加总为 0；当前损失 "+fmt(d.loss)+"。":"");
+      (!animated&&g*hard[k]<0?" 硬标签则会"+(hard[k]>0?"降低":"提高")+letter+"。":"")+
+      (f===4&&!animated?" 发生方向反转："+(d.g.map((x,i)=>x*hard[i]<0?"ABCD"[i]:"").filter(Boolean).join("、")||"无")+"。↑↓ 表示单独更新 logit 的方向。":"");
     if(!animated)return;
     const create=(val,cls)=>{
       const t=document.createElementNS("http://www.w3.org/2000/svg","g");t.classList.add("ls-chip",cls);
@@ -12879,8 +12887,8 @@ function setupSmoothing(){
     function tick(now){
       if(!a.isConnected)return;
       start??=now;const t=Math.min(1,(now-start)/500),u=t*t*(3-2*t),spread=25*Math.sin(Math.PI*t);
-      a.setAttribute("transform","translate("+(x-spread)+" "+(72+113*u)+")");
-      b.setAttribute("transform","translate("+(x+spread)+" "+(122+63*u)+")");
+      a.setAttribute("transform","translate("+(x-spread)+" "+(72+151*u)+")");
+      b.setAttribute("transform","translate("+(x+spread)+" "+(122+101*u)+")");
       if(t>.75)a.style.opacity=b.style.opacity=String(1-(t-.75)*2.5);
       if(t<1)ticket=requestAnimationFrame(tick);else paint(frame);
     }
@@ -12897,9 +12905,11 @@ function setupSmoothing(){
       "print(q, loss.item(), z.grad)\ntorch.testing.assert_close(z.grad, p - q)";
   }
   // Make the comparison snippet use the same precision as logits.
-  E("ls-epsilon").onchange=E("ls-confidence").onchange=choose;
+  E("ls-epsilon").onchange=E("ls-confidence").onchange=()=>{
+    panel.setAttribute("data-nn-no-autoplay","");choose();
+  };
   detail.ontoggle=()=>{if(!detail.open){t.pause();paint(f)}};
-  choose();return t;
+  choose();panel.setAttribute("data-nn-quiet-motion","");nnVerticalAuto(panel,"ls-play","#ls-map");return t;
 }
 
 // Integer targets only: removing a sample and removing a class are different axes.
