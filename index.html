@@ -3044,6 +3044,10 @@ body .top .wrap {max-width:1130px;width:calc(100% - 48px);gap:22px}
 .db-total th:first-child{text-align:left}
 .db-total tbody tr:last-child{background:var(--paper-soft,#f2f4f5);color:var(--ink,#132536);font-weight:700}
 #db-block-takeaway{padding:.54rem .65rem;border-left:2px solid var(--line);line-height:1.5}
+#lfb-detail .lfb-board{padding:12px 16px;margin-top:8px}
+#lfb-detail .lfb-board>p{margin:.45rem 0}
+#lfb-chart{width:100%;max-height:236px;display:block;margin:.25rem auto 0}
+#lfb-chart text{fill:var(--ink);font:13px system-ui}
 </style>
 </head>
 <body>
@@ -30422,6 +30426,59 @@ function nnLayerLayout(root,sp,{extra=null,nextLabel="下一章 →",mode="graph
  const link=nnExperimentLocation?.entry;
  if(link?.root===root.id){nnLabReveal(E(link.open));nnLabReveal(E(link.id));}
 }
+function lstmForgetBiasEvidence(){
+ const fold=document.createElement("details");fold.id="lfb-detail";fold.className="stack-code";
+ fold.innerHTML=`<summary>不写新内容时，遗忘门偏置为何改变记忆留存速度？</summary>
+  <section class="sim-card lfb-board" aria-label="遗忘门偏置的留存对照">
+   <p>固定 <code>c₀ = 1</code>，禁止新写入并把所有权重置零。只比较遗忘门总偏置 0 与 +1；这个例子每步乘同一个 <code>f = σ(b_f)</code>，不做训练。</p>
+   <div class="mlp-lenses" role="group" aria-label="经过多少步"><button type="button" data-lfb-step="1">1 步</button><button type="button" data-lfb-step="4">4 步</button><button type="button" data-lfb-step="8">8 步</button><button type="button" data-lfb-step="12">12 步</button></div>
+   <svg id="lfb-chart" viewBox="0 0 620 232" role="img" aria-label="两条曲线共用 0% 到 100% 的纵轴，显示每一步剩余记忆"></svg>
+   <p id="lfb-note" class="epoch-note" aria-live="polite"></p>
+   <p class="sim-note">真实 LSTM 的 f 也依赖输入和上一步隐藏状态。这是两个手设偏置，不是 PyTorch 的默认值。实际初始化只改变留存倾向，不保证训练更好。参见 <a href="https://proceedings.mlr.press/v37/jozefowicz15.html">Jozefowicz 等的实证研究</a> 与 <a href="https://docs.pytorch.org/docs/2.7/generated/torch.nn.LSTMCell.html">PyTorch LSTMCell</a>。</p>
+   <details><summary>PyTorch · 复算两组 cₜ（只设一份偏置）</summary><pre><code id="lfb-code"></code></pre></details>
+  </section>`;
+ const X=k=>49+43*k,Y=v=>184-158*v;
+ const trace=[0,1].map(b=>{
+   const f=1/(1+Math.exp(-b));
+   return {b,f,c:Array.from({length:13},(_,k)=>f**k)};
+ });
+ const chart=fold.querySelector("#lfb-chart"),note=fold.querySelector("#lfb-note"),buttons=[...fold.querySelectorAll("[data-lfb-step]")];
+ const pct=v=>(v*100).toFixed(v<.01?3:2)+"%";
+ function paint(n){
+   buttons.forEach(btn=>btn.setAttribute("aria-pressed",String(+btn.dataset.lfbStep===n)));
+   const ink=["var(--muted)","var(--accent)"];
+   const text=(x,y,t,anchor="start",extra="")=>`<text x="${x}" y="${y}" text-anchor="${anchor}" ${extra}>${t}</text>`;
+   const grid=[1,.75,.5,.25,0].map(v=>`<line x1="49" x2="565" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/>`+text(41,Y(v)+4,(100*v)+"%","end")).join("");
+   const labels=[0,1,4,8,12].map(k=>text(X(k),203,String(k),"middle")).join("");
+   const paths=trace.map((row,i)=>`<polyline fill="none" stroke="${ink[i]}" stroke-width="2.6" ${i===0?'stroke-dasharray="6 4"':''} points="${row.c.map((v,k)=>X(k)+","+Y(v)).join(" ")}"/>
+     <circle cx="${X(n)}" cy="${Y(row.c[n])}" r="5" fill="${ink[i]}" data-lfb-value="${row.c[n]}" data-lfb-f="${row.f}"/>`).join("");
+   chart.innerHTML=grid+labels+text(565,222,"经过步数","end")+text(175,222,"虚线 · 偏置 0","middle")+text(349,222,"实线 · 偏置 +1","middle")+
+     `<line x1="${X(n)}" x2="${X(n)}" y1="26" y2="184" stroke="var(--line)" stroke-width="2"/>`+paths;
+   note.textContent=`第 ${n} 步：f = 0.500 剩下 ${pct(trace[0].c[n])}；f ≈ 0.731 剩下 ${pct(trace[1].c[n])}。没有新写入；每条曲线都把自己的剩余记忆再乘一次 f。`;
+ }
+ for(const b of buttons)b.onclick=()=>paint(Number(b.dataset.lfbStep));
+ fold.querySelector("#lfb-code").textContent=`import torch
+from torch import nn
+
+def trace(b):
+    cell = nn.LSTMCell(1, 1, dtype=torch.float64)
+    with torch.no_grad():
+        for p in cell.parameters():
+            p.zero_()
+        cell.bias_ih[1] = b  # i, f, g, o; bias_hh stays zero.
+        x = h = torch.zeros(1, 1, dtype=torch.float64)
+        c = torch.ones_like(h)
+        values = [c.item()]
+        for _ in range(12):
+            h, c = cell(x, (h, c))
+            values.append(c.item())
+    return values
+
+print(trace(0))
+print(trace(1))`;
+ paint(8);
+ return fold;
+}
 function extraLstmEquation(root){
  const strip=nnLabText("p","cₜ = fₜ × cₜ₋₁ + iₜ × gₜ；hₜ = oₜ × tanh(cₜ)","epoch-note");
  const body=root.querySelector("#lstm-panel");
@@ -30794,7 +30851,9 @@ function mountNNVerticalReading(key){
  if(key==="rnn/lstm"){
    if(E("lp-detail")?.parentElement!==root)root.append(E("lp-detail"));
    extraLstmEquation(root);
-   nnLayerLayout(root,sp,{extra:makeLstmEvidence(),fit:"#lstm-play-window",quietMotion:true});
+   const evidence=document.createDocumentFragment();
+   evidence.append(makeLstmEvidence(),lstmForgetBiasEvidence());
+   nnLayerLayout(root,sp,{extra:evidence,fit:"#lstm-play-window",quietMotion:true});
    for(const id of ["lstm-forward","lstm-back","lstm-intervene"]){
      const control=E(id);control.addEventListener(control.type==="checkbox"?"change":"click",()=>root.nnLayerCancel?.(),{once:true});
    }
