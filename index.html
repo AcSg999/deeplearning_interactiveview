@@ -13217,6 +13217,49 @@ function setupMicroBatch(){
   setup();paint();host.setAttribute("data-nn-quiet-motion","");nnVerticalAuto(host,"mb-play",".mb-map");return {pause};
 }
 
+
+function setupEmptyStep(){
+  const box=E("empty-step");
+  box.innerHTML=`<section class="sim-card" aria-labelledby="es-title" style="padding:16px 18px">
+<header><span class="micro">EMPTY SUPERVISION / ADAMW</span><h3 id="es-title">全批忽略、梯度是 0，参数还会变吗？</h3></header>
+<p>同一个分类头参数 <b>w = 1</b>，唯一标签为 −100。这里只用 <code>sum</code> 汇总，避开空批次的均值 NaN。三路都新建 AdamW，学习率 0.1，没有历史动量。</p>
+<div class="head-stage" role="group" aria-label="权重衰减"><button type="button" data-es-decay="0.2">衰减 0.2</button><button type="button" data-es-decay="0">关闭衰减</button></div>
+<table class="stable-board" aria-label="空监督批次的三种处理"><thead><tr><th scope="col">处理</th><th scope="col">w.grad</th><th scope="col">更新后 w</th><th scope="col">AdamW 步数</th></tr></thead><tbody>
+<tr><th scope="row">整批跳过</th><td><code>None</code></td><td data-es-w>1.00</td><td data-es-t>0</td></tr>
+<tr><th scope="row">不反传，仍调用 step()</th><td><code>None</code></td><td data-es-w>1.00</td><td data-es-t>0</td></tr>
+<tr><th scope="row">反传零损失，再 step()</th><td><code>0</code></td><td data-es-w></td><td data-es-t>1</td></tr></tbody></table>
+<p class="head-detail" id="es-note" aria-live="polite"></p>
+<p>一个训练步若没有有效监督，可以跳过优化器更新。梯度累积时只跳过空的小批，别清掉其它小批已经累积的有效梯度。</p>
+<details class="stack-code"><summary>PyTorch 对照 · 检查参数和步数</summary><pre><code id="es-code"></code></pre>
+<p>浏览器只是展示这个对照，不执行 Python。<a href="https://docs.pytorch.org/docs/stable/generated/torch.optim.Optimizer.zero_grad.html">PyTorch：None 与零梯度</a></p></details></section>`;
+  const rows=box.querySelectorAll("[data-es-w]");
+  const switches=box.querySelectorAll("[data-es-decay]");
+  function paint(decay){
+    switches.forEach(b=>b.setAttribute("aria-pressed",String(Number(b.dataset.esDecay)===decay)));
+    rows[2].textContent=(1-.1*decay).toFixed(2);
+    E("es-note").textContent=decay?
+      "零梯度不是 None。第 3 路进入 AdamW 更新：1 × (1 − 0.1 × 0.2) = 0.98。变化来自权重衰减，不是标签提供了梯度。":
+      "关闭衰减且没有历史动量，参数这次都是 1.00。但第 3 路仍推进优化器步数，和跳过并不等价。";
+    E("es-code").textContent=`import torch
+import torch.nn.functional as F
+
+for mode in ("skip", "none", "zero"):
+    w = torch.nn.Parameter(torch.tensor(1., dtype=torch.float64))
+    opt = torch.optim.AdamW([w], lr=0.1, weight_decay=${decay})
+    opt.zero_grad(set_to_none=True)
+    if mode == "zero":
+        z = torch.stack((w, -w)).reshape(1, 2)
+        loss = F.cross_entropy(z, torch.tensor([-100]), reduction="sum")
+        loss.backward()
+    if mode != "skip":
+        opt.step()
+    grad = None if w.grad is None else w.grad.item()
+    print((mode, grad, w.item(), int(opt.state.get(w, {}).get("step", 0))))`;
+  }
+  switches.forEach(b=>b.addEventListener("click",()=>paint(Number(b.dataset.esDecay))));
+  paint(.2);
+}
+
 function setupLossMean(){
   E("cnn-stack").innerHTML=stackLenses("mean")+`
 <section class="cnn-stack-sheet" id="mean-player" aria-labelledby="mean-title">
@@ -13241,6 +13284,7 @@ function setupLossMean(){
 <details class="stack-code" id="ls-detail"><summary>进阶 · 标签平滑会改变哪个方向的梯度？</summary><section id="ls-player" class="epoch-panel" aria-labelledby="ls-title"></section></details>
 <details class="stack-code" id="ia-detail"><summary>进阶 · 忽略目标行，为什么还会更新 C 列？</summary><section id="ia-player" class="epoch-panel" aria-labelledby="ia-title"></section></details>
 <details class="stack-code" id="mb-detail"><summary>进阶 · 梯度累积：两个小批次，不一定各占一半</summary><section id="mb-player" class="epoch-panel" aria-labelledby="mb-title"></section></details>
+<details class="stack-code" id="empty-step-detail"><summary>进阶 · 空监督批次：零梯度不等于跳过更新</summary><div id="empty-step"></div></details>
 <details class="stack-code mean-detail-table"><summary>查看逐行数值：logits、损失和梯度</summary><table class="stable-board mean-board" aria-label="交叉熵逐样本贡献"><thead><tr><th>样本 / logits</th><th>标签</th><th>权重</th><th>加权损失</th><th>平均损失回传到 logits</th></tr></thead><tbody id="mean-values"></tbody></table></details>
 <details class="stack-code"><summary>PyTorch 对照：逐样本、求和、平均和梯度</summary><pre><code id="mean-code"></code></pre><p><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.CrossEntropyLoss.html">CrossEntropyLoss 官方文档</a></p></details>`;
   const steps=["读 logits 与标签","算各样本的贡献","分流到两个汇总槽","计算分母与均值","查看梯度"];
@@ -13295,6 +13339,7 @@ function setupLossMean(){
   const t=connectTimeline({prefix:"mean",playId:"mean-play",prevId:"mean-prev",nextId:"mean-next",position:()=>step,end:()=>4,render:view,interval:920,label:i=>steps[i],
     onStart:()=>{if(E("mean-player").getBoundingClientRect().bottom>innerHeight)framePlayback(E("mean-player"))}});
   const smoothing=setupSmoothing(),ignoreAxis=setupIgnoreAxis(),microBatch=setupMicroBatch();
+  setupEmptyStep();
   E("mean-stages").querySelectorAll("button").forEach((b,i)=>b.onclick=()=>t.seek(i));
   E("mean-mask").onchange=E("mean-path").onchange=E("mean-weight").onchange=()=>{t.pause();t.seek(step)};
   for(const [key,setup] of [["stack",setupCnnStack],["head",setupCnnHead],["pool",setupPoolGrad],["stable",setupCnnStable]])
