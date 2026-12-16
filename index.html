@@ -29316,21 +29316,36 @@ for training in (True, False):
 # train False 0.0  None
 # eval  True  1.0  2.0
 # eval  False 1.0  None`},
- {group:"使用模型",title:"保存与恢复参数",key:"state_dict",doc:"saveloadrun_tutorial.html",
-  brief:"state_dict 保存参数和持久缓冲区，不保存你的模型类。恢复前先创建相同结构。",
-  flow:["参数","权重快照","相同结构"],answer:"只加载自己刚写入的权重，输出 True。为方便独立运行，用内存替代磁盘文件。",
+ {group:"使用模型",title:"没有梯度的量，也可能要保存",key:"state_dict · buffer",reference:"https://docs.pytorch.org/docs/2.7/generated/torch.nn.Module.html#torch.nn.Module.register_buffer",
+  brief:"只保存可训练参数，恢复时可能漏值。模型的持久缓冲区也入 state_dict，例如常见 BatchNorm 的运行均值；临时缓冲区可以不存。",
+  flow:["参数：进入优化器","持久缓冲：保存，不进优化器","临时缓冲：不保存"],answer:"本例保存 [offset, weight]，优化器收到的参数只有 [weight]。恢复后 offset 是 3，临时 scratch 仍是新模型的 0。同一个输入的预测都是 5。",
   code:`import io
 import torch
 from torch import nn
 
-model, restored = nn.Linear(2, 1), nn.Linear(2, 1)
+class Shift(nn.Module):
+    def __init__(self, fill):
+        super().__init__()
+        self.weight = nn.Parameter(torch.tensor(2.0))
+        self.register_buffer("offset", torch.tensor(fill))
+        self.register_buffer("scratch", torch.tensor(fill), persistent=False)
+
+    def forward(self, x):
+        return self.weight * x + self.offset
+
+model, restored = Shift(3.0), Shift(0.0)
+optimizer = torch.optim.SGD(model.parameters(), lr=0.1)
 buf = io.BytesIO()
 torch.save(model.state_dict(), buf)
 buf.seek(0)
 state = torch.load(buf, weights_only=True)
 restored.load_state_dict(state)
-x = torch.ones(1, 2)
-print(torch.equal(model(x), restored(x)))`}
+for name, value in model.named_parameters():
+    if any(value is p for g in optimizer.param_groups for p in g["params"]):
+        print("optimizer:", name)
+x = torch.tensor(1.0)
+print("saved:", sorted(state), "scratch:", restored.scratch.item())
+print("predictions:", model(x).item(), restored(x).item())`}
 ];
 globalThis.NNlabTorchCards=Object.freeze(torchCards.map(c=>Object.freeze({title:c.title,code:c.code})));
 // A and B are the whole dataset. Each contributes half its item gradient
