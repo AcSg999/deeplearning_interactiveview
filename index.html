@@ -32080,7 +32080,7 @@ function setupAttMatrix(root){
  '<p>有 2 条查询、3 个键，权重就是 <b>2×3</b>；每个值包含 2 个特征，所以输出是 <b>2×2</b>。softmax 沿键维度做，求和为 1 的是每一行，不是每一列。</p>'+
  '<p>只改 Q₂，分数、权重和输出都只在第二行变化。固定 Q、K 再改 V₂，各行权重原样保留；每条输出的第二项加上 <code>12 × 这行给 V₂ 的权重</code>。</p>'+
  '<p>这里 Q、K、V 是直接给出的数字。下一节再看它们怎样从同一个序列得到。' + attLink("self","下一节：自注意力") + '</p>'+
- '<details class="stack-code"><summary>PyTorch 复算：逐行 softmax 与值的变化</summary><pre><code id="att-matrix-code"></code></pre></details><details class="stack-code" id="att-same-output"><summary>可选对照 · 输出相同，权重也一定相同吗？</summary></details><p class="att-next">'+attLink("scoring","回看缩放点积")+'</p>');
+ '<details class="stack-code"><summary>PyTorch 复算：逐行 softmax 与值的变化</summary><pre><code id="att-matrix-code"></code></pre></details><details class="stack-code" id="att-matrix-axis"><summary>排错 · 为什么不能沿查询维度做 softmax？</summary><p>下表继续用上方选中的 Q₁、Q₂、K、V。固定 Q₁，只切换上方 Q₂：正常结果下 Q₁ 权重不动，错按列归一化时，Q₂ 会改变 Q₁ 能分到的权重。</p><div class="att-pool-compare"><table aria-label="逐行与逐列 softmax 对 Q₁ 的影响"><thead><tr><th scope="col">归一化方向</th><th scope="col">Q₁ → K₁</th><th scope="col">Q₁ → K₂</th><th scope="col">Q₁ → K₃</th><th scope="col">Q₁ 权重总和</th><th scope="col">Q₁ 输出</th></tr></thead><tbody id="att-axis-rows"></tbody></table></div><p class="sim-note">此处错误输出只是反例，不会写回上面的权重矩阵。有意做跨查询竞争的机制是另一种设计。</p></details><details class="stack-code" id="att-same-output"><summary>可选对照 · 输出相同，权重也一定相同吗？</summary></details><p class="att-next">'+attLink("scoring","回看缩放点积")+'</p>');
  const k=[[2,0],[0,2],[0,0]],v=[[2,10],[8,20],[4,0]],cols=['匹配 K₁','匹配 K₂','匹配 K₃'];
  const vec=r=>'('+r.map(x=>attNum(x)).join(', ')+')';
  const more=E("att-matrix-value");
@@ -32089,6 +32089,18 @@ function setupAttMatrix(root){
   const q=[[1,0],second?[0,1]:[1,0]],raw=nnAttentionMatrix(q,k,v);
   const values=more.checked?[v[0],[v[1][0],v[1][1]+12],v[2]]:v;
   const x=more.checked?nnAttentionMatrix(q,k,values):raw;
+  // Normalize across the two queries only in the explicitly wrong comparison.
+  const across=k.map((_,j)=>{
+   const hi=Math.max(x.scores[0][j],x.scores[1][j]);
+   const p=x.scores.map(scores=>Math.exp(scores[j]-hi));
+   return p[0]/(p[0]+p[1]);
+  });
+  const bad=values[0].map((_,i)=>across.reduce((acc,w,j)=>acc+w*values[j][i],0));
+  E("att-axis-rows").innerHTML=[[x.weights[0],x.output[0]],[across,bad]].map(([w,y],i)=>
+   '<tr data-axis-row="'+i+'"><th scope="row">'+(i?'按列 · dim=0（错误）':'按行 · dim=-1（正确）')+'</th>'+
+   w.map(p=>'<td data-axis-w="'+p+'">'+attNum(100*p,1)+'%</td>').join("")+
+   '<td data-axis-sum="'+w.reduce((a,b)=>a+b,0)+'">'+attNum(w.reduce((a,b)=>a+b,0),3)+'</td>'+
+   '<td data-axis-y="'+y.join(',')+'">'+vec(y)+'</td></tr>').join("");
   E("att-matrix-left").setAttribute("aria-pressed",String(!second));E("att-matrix-right").setAttribute("aria-pressed",String(second));
   E("att-matrix-grid").innerHTML='<table class="att-matrix"><caption>分数 → 同行权重 → 加权汇总</caption><thead><tr><th scope="col">查询</th>'+
    cols.map((c,i)=>'<th scope="col">'+c+'<small>K = '+vec(k[i])+'<br>V = '+vec(values[i])+'</small></th>').join('')+
@@ -32100,7 +32112,7 @@ function setupAttMatrix(root){
   E("att-matrix-status").textContent=more.checked?
    '与同一组查询的原值对比：权重都不变。Q₁ 的输出第二项增加 '+attNum(12*x.weights[0][1])+'，Q₂ 增加 '+attNum(12*x.weights[1][1])+'。':
    second?'只改 Q₂，第二行权重和输出变了；第一行没有动。':'两条查询一样，两行算出来也一样。现在换一次 Q₂。';
-  E("att-matrix-code").textContent='import torch\nQ = torch.tensor('+JSON.stringify(q)+', dtype=torch.float64)\nK = torch.tensor('+JSON.stringify(k)+', dtype=torch.float64)\nV0 = torch.tensor('+JSON.stringify(v)+', dtype=torch.float64)\nV = torch.tensor('+JSON.stringify(values)+', dtype=torch.float64)\nS = Q @ K.T / K.shape[-1] ** 0.5\nA = S.softmax(dim=-1)\nprint(A, A.sum(dim=-1), A @ V, A @ (V - V0))';
+  E("att-matrix-code").textContent='import torch\nQ = torch.tensor('+JSON.stringify(q)+', dtype=torch.float64)\nK = torch.tensor('+JSON.stringify(k)+', dtype=torch.float64)\nV0 = torch.tensor('+JSON.stringify(v)+', dtype=torch.float64)\nV = torch.tensor('+JSON.stringify(values)+', dtype=torch.float64)\nS = Q @ K.T / K.shape[-1] ** 0.5\nA = S.softmax(dim=-1)\nprint(A, A.sum(dim=-1), A @ V, A @ (V - V0))\n# Diagnostic only: an intentionally wrong normalization axis.\nB = S.softmax(dim=0)\nprint(B[0], B.sum(dim=-1)[0], (B @ V)[0])';
  };
  E("att-matrix-left").onclick=()=>{second=false;render();};
  E("att-matrix-right").onclick=()=>{second=true;render();};
