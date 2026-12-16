@@ -30548,6 +30548,59 @@ function nnLayerLayout(root,sp,{extra=null,nextLabel="下一章 →",mode="graph
  const link=nnExperimentLocation?.entry;
  if(link?.root===root.id){nnLabReveal(E(link.open));nnLabReveal(E(link.id));}
 }
+function nnPaddingGradientEvidence(){
+ const fold=document.createElement("details");
+ fold.className="stack-code";fold.id="rnn-pad-gradient";
+ const input=[.8,-.4,0,0],ix=.65,hh=.55,b=.3;
+ function probe(length){
+   const h=Array(4).fill(0);
+   for(let t=length-1;t>=0;t--)h[t]=Math.tanh(ix*input[t]+hh*(h[t+1]??0)+b);
+   const dx3=length===2?0:ix*hh**2*h.slice(0,3).reduce((acc,v)=>acc*(1-v*v),1);
+   return [h[0],dx3,0];
+ }
+ const runs=[probe(4),probe(2)];
+ const rows=[
+   ["第 1 拍的反向状态 h₁",0],
+   ["损失对第 3 拍输入 x₃ 的梯度",1],
+   ["损失对 PAD 嵌入权重的梯度",2]
+ ];
+ const f=v=>v===0?"0":v.toFixed(4);
+ fold.innerHTML=`<summary>PAD 的嵌入梯度为 0，为什么还会改变反向状态？</summary>
+   <p>只改 RNN 是否跳过末尾两个 PAD。两路都用 <code>padding_idx=0</code>，嵌入后输入为 <code>[0.8, −0.4, 0, 0]</code>，有效长度为 2。把损失 <code>J</code> 设为第 1 拍的反向状态；不更新权重。</p>
+   <table class="nn-res-training" aria-label="PAD 嵌入梯度与循环跳步对照">
+     <thead><tr><th scope="col">同一组权重</th><th scope="col">普通张量 · 走 4 步</th><th scope="col">Packed · 走 2 步</th></tr></thead>
+     <tbody>${rows.map(([name,j])=>'<tr><th scope="row">'+name+'</th>'+runs.map((r,i)=>'<td data-pg-value="'+r[j]+'" data-pg-run="'+i+'" data-pg-row="'+j+'"><code>'+f(r[j])+'</code></td>').join('')+'</tr>').join('')}</tbody>
+   </table>
+   <p><b>两种「零」不一样。</b>普通张量仍算了 PAD 两步，零输入也会经过偏置和递推；<code>x₃</code> 仍影响损失。<code>padding_idx</code> 只让嵌入权重的 PAD 行收不到这笔梯度。Packed 才让这两步不参与计算。</p>
+   <details class="stack-code"><summary>用 PyTorch 复算两路和两种梯度</summary><pre><code id="rnn-pad-gradient-code"></code></pre></details>
+   <p class="nn-res-ref">API：<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Embedding.html">Embedding</a> · <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.utils.rnn.pack_padded_sequence.html">pack_padded_sequence</a></p>`;
+ fold.querySelector("code#rnn-pad-gradient-code").textContent=`import torch
+from torch import nn
+from torch.nn.utils.rnn import pack_padded_sequence, pad_packed_sequence
+
+embed = nn.Embedding(3, 1, padding_idx=0, dtype=torch.float64)
+rnn = nn.RNN(1, 1, bidirectional=True, batch_first=True, dtype=torch.float64)
+with torch.no_grad():
+    embed.weight[:, 0] = torch.tensor([0., .8, -.4], dtype=torch.float64)
+    for name, p in rnn.named_parameters():
+        p.fill_(.65 if name.startswith("weight_ih") else
+                .55 if name.startswith("weight_hh") else
+                .3 if name.startswith("bias_ih") else 0.)
+
+def run(packed):
+    x = embed(torch.tensor([[1, 2, 0, 0]]))
+    seq = pack_padded_sequence(x, [2], batch_first=True) if packed else x
+    y, _ = rnn(seq)
+    if packed:
+        y, _ = pad_packed_sequence(y, batch_first=True, total_length=4)
+    j = y[0, 0, 1]  # 第 1 拍，反向链的值
+    dx, de = torch.autograd.grad(j, (x, embed.weight))
+    return j.item(), dx[0, 2, 0].item(), de[0, 0].item()
+
+for packed in (False, True):
+    print("packed" if packed else "dense", run(packed))`;
+ return fold;
+}
 function lstmForgetBiasEvidence(){
  const fold=document.createElement("details");fold.id="lfb-detail";fold.className="stack-code";
  fold.innerHTML=`<summary>不写新内容时，遗忘门偏置为何改变记忆留存速度？</summary>
@@ -30976,7 +31029,11 @@ function mountNNVerticalReading(key){
    const curr=[...root.children].find(n=>!n.hidden&&n.querySelector("button[id*='play']")&&!n.matches(".nn-guide-hub,details,.nn-guide"));
    if(curr)curr.classList.add("nn-layer-picked");
  }
- if(key==="rnn/length")E("packed-morph-stage").open=true;
+ if(key==="rnn/length"){
+   E("packed-morph-stage").open=true;
+   nnLayerLayout(root,sp,{extra:nnPaddingGradientEvidence(),quietMotion:true});
+   return;
+ }
  if(key==="densenet/bottleneck"){
    E("dbm-detail").open=true;
    const block=E("db-block-detail");block.remove();
