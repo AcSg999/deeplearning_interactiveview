@@ -22995,9 +22995,58 @@ print("eval", bn(probe).flatten().tolist())
   e("size").onchange=e("m").onchange=refresh;
   refresh();
 }
+function setupBNBeforeBias(host){
+ host.innerHTML=`<section class="sim-card" aria-labelledby="cbb-title" style="padding:16px 18px">
+ <header><span class="micro">CONV → BATCHNORM / BIAS</span><h3 id="cbb-title">偏置 +3，BatchNorm 什么时候把它抵消？</h3></header>
+ <p class="sim-note">同一个 1×1 卷积，权重固定为 1。对照无偏置和偏置 +3。两组 BN 的 γ=1、β=0；卷积与 BN 之间没有激活。</p>
+ <div class="tc-options" role="group" aria-label="BN 统计量来源">
+ <button type="button" data-cbb-mode="train">训练：用当前批统计</button>
+ <button type="button" data-cbb-mode="fixed">推理：两路共用旧均值</button>
+ <button type="button" data-cbb-mode="paired">推理：均值跟着偏置移</button></div>
+ <table aria-label="有无卷积偏置的输出" style="width:100%;table-layout:fixed;text-align:center;margin:.7rem 0;font-variant-numeric:tabular-nums">
+ <thead><tr><th scope="col">同一输入</th><th scope="col">BN 输出 · 无偏置</th><th scope="col">BN 输出 · 偏置 +3</th><th scope="col">差值</th></tr></thead><tbody id="cbb-rows"></tbody></table>
+ <p id="cbb-note" class="tc-calc" aria-live="polite"></p>
+ <p class="sim-note">从头训练时，后面直接接 BatchNorm 的卷积通常可用 <code>bias=False</code>。别直接删已训练模型的卷积偏置却不处理运行均值；也不能把同样结论套到 Conv → ReLU → BN。</p>
+ <details class="stack-code"><summary>用 PyTorch 核对两路输出</summary><pre><code id="cbb-code"></code></pre><p><a href="https://docs.pytorch.org/tutorials/recipes/recipes/tuning_guide.html#disable-bias-for-convolutions-directly-followed-by-a-batch-norm">PyTorch 性能指南：Conv 与 BatchNorm</a></p></details>
+ </section>`;
+ const data=[1,2,4,5],buttons=[...host.querySelectorAll("[data-cbb-mode]")],e=k=>host.querySelector("#cbb-"+k);
+ function render(mode){
+  const train=mode==="train",shifted=mode!=="fixed",rvar=train?2.5:3,
+    mu=[3,shifted?6:3],fmt=n=>n.toFixed(6);
+  const out=(v,j)=>(v+3*j-mu[j])/Math.sqrt(rvar+.00001);
+  e("rows").innerHTML=data.map(v=>`<tr><th scope="row">${v}</th><td data-cbb="a">${fmt(out(v,0))}</td><td data-cbb="b">${fmt(out(v,1))}</td><td data-cbb="diff">${fmt(out(v,1)-out(v,0))}</td></tr>`).join("");
+  e("note").textContent=mode==="train"?"加了 +3 的那路，批均值也从 3 变 6；减完均值，两路相等。":
+    mode==="fixed"?"推理时两路仍减旧均值 3。偏置 +3 留在分子里，所以两路不再相等。":
+    "推理也能抵消，但有条件：两路保存的均值分别是 3 和 6，差值正好等于偏置。这里固定两路运行方差为 3。";
+  buttons.forEach(b=>{const on=b.dataset.cbbMode===mode;b.setAttribute("aria-pressed",String(on));b.classList.toggle("primary",on)});
+  e("code").textContent=`import torch
+from torch import nn
+
+x = torch.tensor([1., 2., 4., 5.], dtype=torch.float64).view(2, 1, 1, 2)
+def branch(bias, running_mean):
+    conv = nn.Conv2d(1, 1, 1, bias=bias is not None, dtype=x.dtype)
+    bn = nn.BatchNorm2d(1, affine=False, dtype=x.dtype)
+    with torch.no_grad():
+        conv.weight.fill_(1.)
+        if bias is not None:
+            conv.bias.fill_(bias)
+        bn.running_mean.fill_(running_mean)
+        bn.running_var.fill_(3.)
+        bn.train(${train?"True":"False"})
+        return bn(conv(x)).flatten()
+
+a, b = branch(None, 3.), branch(3., ${mu[1]}.)
+print(a.tolist())
+print(b.tolist())
+print((b-a).tolist())
+`;
+ }
+ buttons.forEach(b=>b.onclick=()=>render(b.dataset.cbbMode));
+ render("train");
+}
 const bnLessonTopics=[
   ["统计怎么算","跟着一格回传，或者核对前向归一化、运行缓冲区与可学习参数各算什么。",[
-    ["variance","var","两种方差"],["gradient","gradient","单点反传"],["affine","affine","仿射参数"]
+    ["variance","var","两种方差"],["gradient","gradient","单点反传"],["affine","affine","仿射参数"],["convBias","conv-bias","Conv 偏置会消失吗？"]
   ]],
   ["没有合适的 batch","比较按样本的归一化；冻结时分清统计量与可学习参数。",[
     ["instance","instance","实例归一化"],["rms","rms","RMSNorm"],["frozen","frozen","冻结与微调"]
@@ -23127,7 +23176,7 @@ function setupBatchNorm(mode="running",openTopics=[],showExtras=false){
   add(main,[["running","running","01 批统计 → 运行统计"],["axes","axes","02 哪些轴一起算？"]]);
   root.append(main);
   const el=document.createElement("div");el.id="bn-lesson";
-  const extras=nnLabFold("专题实验 · 按问题选","这 8 个实验是选读，不必按顺序做完。");
+  const extras=nnLabFold("专题实验 · 按问题选","这 9 个实验是选读，不必按顺序做完。");
   extras.id="bn-other-labs";extras.open=showExtras||bnLessonTopics.some(([, ,items])=>items.some(([key])=>key===mode));
   for(const [i,[label,note,items]] of bnLessonTopics.entries()){
     const fold=nnLabFold(label,note);fold.dataset.bnTopic=String(i);
@@ -23138,7 +23187,7 @@ function setupBatchNorm(mode="running",openTopics=[],showExtras=false){
   root.append(extras,el);
   mountNNLabReadingRoute("resnet/bn");
   const cases={repvgg:setupRepVgg,instance:setupInstanceLab,rms:setupRmsLab,gradient:setupBatchNormGradient,
-    fold:setupBatchNormFold,variance:setupTorchVariance,frozen:setupFrozenBN,affine:setupAffineSharing,axes:setupNormAxes};
+    fold:setupBatchNormFold,variance:setupTorchVariance,frozen:setupFrozenBN,affine:setupAffineSharing,axes:setupNormAxes,convBias:setupBNBeforeBias};
   if(cases[mode]){cases[mode](el);return}
   const labels=["初始状态","第 1 批","第 2 批","第 3 批","第 4 批","第 5 批","换同伴再评估"];
   let step=0,ch=0,track=true,momentum=.1,trace=bnDemoTrace(momentum,track),pair=0,railKey="";
