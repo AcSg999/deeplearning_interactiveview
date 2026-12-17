@@ -33552,6 +33552,10 @@ function setupAttentionLesson(page){
     '<p>按原论文的解释，当维度较大时，未经缩放的点积可能把 softmax 推到过于饱和的区域，得到很小的梯度。缩放是为了控制这类分数量级，不是为了保证每一行的权重都均匀。</p>'+
     '<details class="stack-code" id="att-scale-gradient"><summary>权重接近 100% 时，梯度究竟变小多少？</summary></details>'+
     '<details class="stack-code" id="att-scale-variance"><summary>为什么是 √dₖ？看独立分量与同号分量的区别</summary></details>'+
+    '<details class="stack-code" id="att-scale-stability"><summary>减最大值和除 √dₖ，是一回事吗？</summary>'+
+    '<p>用同一行点积 (2, 8) 和同一组 V = (10, 30)。两个操作都不换赢家，只有一个会改变间距。</p>'+
+    '<div class="att-tools controls" role="group" aria-label="Softmax 分数的变换"><button type="button" id="att-stability-shift" aria-pressed="true">统一加 1000</button><button type="button" id="att-stability-scale" aria-pressed="false">统一除以 √2</button></div>'+
+    '<div id="att-stability-read" role="status"></div><p class="sim-note">这是同一行有限分数的对照。减该行最大值只在指数计算前做公共平移，不改概率；真实实现不用先算可能溢出的 exp。<a href="https://docs.pytorch.org/docs/stable/generated/torch.logsumexp.html">PyTorch：稳定的 logsumexp</a>。</p></details>'+
     '<p class="sim-note">阅读：<a href="https://arxiv.org/abs/1706.03762">Attention Is All You Need · §3.2.1 脚注 4</a></p>')+
    attFrame(4,"每项分数都没变，结果还会变吗？",
     '<div id="att-repeat-pair"></div><p class="att-next">'+attLink("matrix","下一节：并排比较两条查询")+'</p>');
@@ -33574,6 +33578,27 @@ function setupAttentionLesson(page){
   }
   const raw=result("raw"),scaled=result("dot");
   E("att-score-invariant").textContent="相比不缩放，K₂ 的权重由 "+attNum(raw.alpha[1]*100,2)+"% 变为 "+attNum(scaled.alpha[1]*100,2)+"%；它依然最高。";
+  function stabilityCard(label,score){
+   const highest=Math.max(...score),safe=score.map(z=>z-highest),n=safe.map(z=>Math.exp(z)),sum=n.reduce((a,b)=>a+b,0),w=n.map(x=>x/sum);
+   const output=w.reduce((a,x,i)=>a+x*values[i],0),gap=Math.abs(score[1]-score[0]);
+   const direct=score.map(Math.exp).every(Number.isFinite);
+   const pair=a=>"("+a.map(z=>attNum(z,3)).join(", ")+")";
+   return '<div><dt>'+label+'</dt><dd data-ss-score="'+score.join(",")+'" data-ss-safe="'+safe.join(",")+
+    '" data-ss-weight="'+w.join(",")+'" data-ss-output="'+output+'" data-ss-gap="'+gap+'" data-ss-direct="'+direct+'">分数 '+pair(score)+'；间距 '+attNum(gap,3)+
+    '<br>减行最大值后 '+pair(safe)+'<br>权重 ('+w.map(x=>attNum(100*x,3)+"%").join(", ")+')<br><strong>加权输出 '+attNum(output,3)+'</strong>'+
+    (direct?'':'<br>直接算 exp 已溢出，∞/∞ 不是权重。')+'</dd></div>';
+  }
+  function paintStability(scale){
+   E("att-stability-shift").setAttribute("aria-pressed",String(!scale));
+   E("att-stability-scale").setAttribute("aria-pressed",String(scale));
+   const changed=scale?scaled.score:raw.score.map(z=>z+1000);
+   E("att-stability-read").innerHTML='<dl class="att-gloss">'+stabilityCard("原点积",raw.score)+stabilityCard(scale?"除以 √2 后":"加 1000 后",changed)+'</dl><p>'+
+    (scale?'缩放改了分数间距，所以权重与输出变了。':'平移不改间距；稳定归一化以后，权重和输出都不变。')+'</p>';
+  }
+  E("att-stability-shift").onclick=()=>paintStability(false);
+  E("att-stability-scale").onclick=()=>paintStability(true);
+  paintStability(false);
+
   for(const m of methods)E("att-score-"+m).onclick=()=>paint(m);
   paint("distance");return;
  }
