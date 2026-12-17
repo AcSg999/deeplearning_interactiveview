@@ -31107,6 +31107,56 @@ assert not torch.allclose(h_n[1], y[:, -1, 1:])
 print(y[0].tolist())`;
  return fold;
 }
+function lstmDetachEvidence(){
+ const fold=document.createElement("details");
+ fold.className="stack-code";fold.id="nn-lstm-detach";
+ const xs=[.2,.8,-.4,.7],fmt=n=>n.toFixed(5);
+ const run=mode=>{
+  let h=0,c=0,dh=xs.map(()=>0),dc=xs.map(()=>0);
+  for(let t=0;t<xs.length;t++){
+   if(t===2&&mode!=="none")dh.fill(0);
+   if(t===2&&mode==="hc")dc.fill(0);
+   const g=Math.tanh(xs[t]+.8*h);
+   c=.5*c+.5*g;let a=Math.tanh(c);h=.5*a;
+   dc=dc.map((v,i)=>.5*v+.5*(1-g*g)*((i===t?1:0)+.8*dh[i]));
+   dh=dc.map(v=>.5*(1-a*a)*v);
+  }
+  return {h,dh};
+ };
+ const rows=[["none","不截断"],["h","只分离 h₂"],["hc","同时分离 h₂、c₂"]];
+ fold.innerHTML=`<summary>分段训练：LSTM 只 detach h，为什么还会串回上一段？</summary>
+ <p><b>同样的前向值，不等于同样的梯度。</b> 两段分别输入 <code>[0.2, 0.8]</code> 和 <code>[−0.4, 0.7]</code>，边界传递相同的 h₂、c₂；只改变哪些张量带着上一段的计算历史。</p>
+ <table class="nn-res-training" aria-label="LSTM 段边界处三种梯度路径">
+ <thead><tr><th scope="col">段边界</th><th scope="col">最后读出 h₄</th><th scope="col">第 1–2 拍梯度</th><th scope="col">第 3–4 拍梯度</th></tr></thead>
+ <tbody>${rows.map(([mode,label])=>{const {h,dh}=run(mode);return '<tr data-h="'+h+'" data-dx="'+dh.join(',')+'"><th scope="row">'+label+'</th><td>'+fmt(h)+'</td><td>'+dh.slice(0,2).map(fmt).join(' / ')+'</td><td>'+dh.slice(2).map(fmt).join(' / ')+'</td></tr>';}).join('')}</tbody></table>
+ <p>本例以 <code>L = h₄</code> 作梯度探针，表中是 <code>∂L/∂xₜ</code>。只分离 h₂，前两拍依然能沿记忆 c₂ 收到梯度；两个都分离才截断这条跨段状态路径。<code>detach()</code> 不是重置状态，也不会禁止第二段更新共享权重。若第一段有自己的损失，仍可在第一段反传。</p>
+ <p class="sim-note">例中 i=f=o=0.5，gₜ=tanh(xₜ+0.8hₜ₋₁)，无参数更新。网页按公式计算；下方用真实 PyTorch 核对。<a href="https://docs.pytorch.org/docs/2.7/generated/torch.nn.LSTMCell.html">LSTMCell</a> · <a href="https://github.com/pytorch/examples/blob/main/word_language_model/main.py#L935-L945">PyTorch 分段训练示例</a></p>
+ <details class="stack-code"><summary>用 PyTorch 核对三组梯度</summary><pre><code></code></pre></details>`;
+ fold.querySelector('pre code').textContent=`import torch
+from torch import nn
+def measure():
+    x0=[.2,.8,-.4,.7]
+    T=lambda x:torch.tensor(x,dtype=torch.float64)
+    cell=nn.LSTMCell(1,1,dtype=torch.float64)
+    with torch.no_grad():
+        for p in cell.parameters(): p.zero_()
+        cell.weight_ih[2,0]=1
+        cell.weight_hh[2,0]=.8
+    for mode in ['none','h','hc']:
+        x=T(x0).requires_grad_()
+        h=c=T([[0.]])
+        for t,xt in enumerate(x):
+            if t==2:
+                if mode in ('h','hc'): h=h.detach()
+                if mode=='hc': c=c.detach()
+            h,c=cell(xt.reshape(1,1),(h,c))
+        (dx,)=torch.autograd.grad(h.sum(),x)
+        yield h.item(),dx.tolist()
+if __name__=='__main__':
+    for val in measure():print(val)
+`;
+ return fold;
+}
 function lstmLayerDropEvidence(){
  const fold=document.createElement("details");
  fold.className="stack-code";fold.id="nn-lstm-layer-drop";
@@ -31517,7 +31567,7 @@ function mountNNVerticalReading(key){
    if(E("lp-detail")?.parentElement!==root)root.append(E("lp-detail"));
    extraLstmEquation(root);
    const evidence=document.createDocumentFragment();
-   evidence.append(makeLstmEvidence(),lstmForgetBiasEvidence(),lstmTerminalEvidence(),lstmLayerDropEvidence());
+   evidence.append(makeLstmEvidence(),lstmForgetBiasEvidence(),lstmTerminalEvidence(),lstmLayerDropEvidence(),lstmDetachEvidence());
    nnLayerLayout(root,sp,{extra:evidence,fit:"#lstm-play-window",quietMotion:true});
    for(const id of ["lstm-forward","lstm-back","lstm-intervene"]){
      const control=E(id);control.addEventListener(control.type==="checkbox"?"change":"click",()=>root.nnLayerCancel?.(),{once:true});
