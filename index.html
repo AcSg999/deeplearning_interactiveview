@@ -6041,6 +6041,34 @@ print("仅直路", ${q.f}**4, "全部路径", dx.item())`;
   program();render(0);
 }
 
+function mountLstmProjection(host){
+ const lens=document.createElement("details");
+ lens.className="stack-code";lens.id="lstm-projection-lens";
+ lens.innerHTML=`<summary>PyTorch 的 proj_size 变小，LSTM 的记忆也变小吗？</summary>
+ <p>记忆宽度固定为 3。两拍输入都是 0，初始 h₀ = 0，输入门、遗忘门和输出门都固定为 1/2。每拍用 tanh(0.8 × 上一拍 h 的第一项) 生成第一项候选记忆，其余候选为 0。投影用 Wₕᵣ = [1, 0, −0.5]。</p>
+ <div class="att-tools controls" role="group" aria-label="LSTM 是否投影"><button type="button" id="lstm-projection-plain">普通 LSTM</button><button type="button" id="lstm-projection-narrow">proj_size = 1</button></div>
+ <div class="att-pool-compare"><table aria-label="记忆与反馈读出的两个时间步"><thead><tr><th scope="col">时间步</th><th scope="col">记忆 cₜ</th><th scope="col">读出／反馈 hₜ</th></tr></thead><tbody id="lstm-projection-rows"></tbody></table></div>
+ <p id="lstm-projection-note" role="status"></p><p class="sim-note">投影放在输出门之后：h = Wₕᵣ × [o ⊙ tanh(c)]。不是截取 c，也不是只在整段结束时接一个线性层。<a href="https://docs.pytorch.org/docs/2.7/generated/torch.nn.LSTM.html">PyTorch LSTM · 投影和张量形状</a>。</p>`;
+ host.append(lens);
+ const plain=lens.querySelector("#lstm-projection-plain"),narrow=lens.querySelector("#lstm-projection-narrow");
+ function render(projected){
+  let c=[.5,-.25,.75],h=0;
+  const rows=[];
+  for(let t=1;t<=2;t++){
+   c=c.map((v,i)=>.5*v+(i===0?.5*Math.tanh(.8*h):0));
+   const out=c.map(v=>.5*Math.tanh(v)),read=projected?[out[0]-.5*out[2]]:out;
+   h=read[0];rows.push({c,read});
+  }
+  const str=v=>"["+v.map(x=>x.toFixed(5)).join(", ")+"]";
+  lens.querySelector("#lstm-projection-rows").innerHTML=rows.map(({c,read},i)=>
+   '<tr data-lp-cell="'+c.join(",")+'" data-lp-hidden="'+read.join(",")+'"><th scope="row">第 '+(i+1)+' 拍</th><td>'+str(c)+'</td><td>'+str(read)+'</td></tr>').join("");
+  plain.setAttribute("aria-pressed",String(!projected));narrow.setAttribute("aria-pressed",String(projected));
+  lens.querySelector("#lstm-projection-note").textContent=projected?
+   "c 仍有 3 个分量，h 只有 1 个。第一拍 c₁ 完全一样；下一拍读到投影后的 h₁，c₂ 的第一项才变。":
+   "c 和 h 都有 3 个分量。现在记住 c₁；切到投影后，先确认它不变，再看第二拍的 c₂。";
+ }
+ plain.onclick=()=>render(false);narrow.onclick=()=>render(true);render(false);
+}
 function makeLstmEvidence(){
   const reading=document.createElement("section");reading.className="sim-card epoch-panel";reading.id="lstm-reading";
   const fmt=x=>x.toFixed(5).replace("-","−");
@@ -33940,7 +33968,7 @@ function route(){
   if(routeModel==="cnn"&&routePage==="start")mountSharedKernel();
   if(routeModel==="densenet")denseDemo();
   if(routePage==="length")setupRnnLength();
-  if(routePage==="lstm"){setupLstmMemory(E("lstm-panel"));mountLstmPaths(E("lstm-panel"));}
+  if(routePage==="lstm"){setupLstmMemory(E("lstm-panel"));mountLstmPaths(E("lstm-panel"));mountLstmProjection(E("lstm-panel"));}
   if(routePage==="pyramid")pyramidDemo();else if(routeModel==="rnn"&&routePage==="start")recurrentDemo();
   E("overview").hidden=routeModel!=="attention"&&routePage!=="start"&&routePage!=="pyramid"&&routePage!=="length"&&routePage!=="lstm"&&routePage!=="xor"&&routePage!=="examples";E("lab").hidden=routePage!=="lab"||routeModel!=="mlp";E("coding").hidden=routePage!=="coding";
   E("cnn-lab").hidden=routePage!=="lab"||routeModel!=="cnn";
