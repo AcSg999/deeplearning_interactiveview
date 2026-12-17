@@ -31540,6 +31540,18 @@ function mountInceptionReadingRoute(){
   "辅助头只在训练时加损失，推理用主头。已有梯度实验和五轮训练仍可展开，各自说明权重与数据来源。");
  training.classList.add("nn-layer-more");
  training.append(...original.filter(q=>![flow,paper,handoff].includes(q)));
+ const linear=nnLabFold("1×1 降维之后，能把两层卷积合成一层吗？",
+  "先看不加激活的情况：把 3×3 每个偏移的权重乘上同一组 1×1 通道系数，就得到一个等价宽核。Inception v1 在降维后有 ReLU，不能照样合并。");
+ linear.id="nn-inception-projection-relu";
+ linear.classList.add("stack-code");
+ const matrix=document.createElement("table");
+ matrix.innerHTML='<caption>只切换 1×1 后的 ReLU，读同一中心格</caption><thead><tr><th scope="col">两通道输入</th><th scope="col">1×1 → 3×3</th><th scope="col">合成宽核</th><th scope="col">1×1 → ReLU → 3×3</th></tr></thead><tbody><tr><th scope="row">x： [2, −1, 1]；[1, 2, 0]</th><td>−4</td><td>−4</td><td>2</td></tr><tr><th scope="row">−x</th><td>4</td><td>4</td><td>6</td></tr><tr><th scope="row">全零</th><td>0</td><td>0</td><td>0</td></tr></tbody>';
+ const code=document.createElement("pre");
+ code.append(nnLabText("code","import torch\nfrom torch.nn.functional import conv2d\nx = torch.tensor([[[[2., -1., 1.]], [[1., 2., 0.]]]], dtype=torch.double)\nA = x.new_tensor([1., -1.]).reshape(1, 2, 1, 1)\nB = x.new_zeros(1, 1, 3, 3)\nB[0, 0, 1] = x.new_tensor([1., 2., 1.])\nK = B * A\nrows = []\nfor sample in (x, -x, torch.zeros_like(x)):\n    z = conv2d(sample, A)\n    row = tuple(float(y[0, 0, 0, 1]) for y in\n                (conv2d(z, B, padding=1), conv2d(sample, K, padding=1),\n                 conv2d(z.relu(), B, padding=1)))\n    rows.append(row)\n    print(row)\nassert rows == [(-4., -4., 2.), (4., 4., 6.), (0., 0., 0.)]\n"));
+ linear.append(nnLabText("p","投影取两通道的差，得到 [1, −3, 1]。3×3 只用中间一行 [1, 2, 1]；中心格读到 1 − 6 + 1 = −4。有 ReLU 时，中间的 −3 变成 0，结果变成 2。"),
+ matrix,nnLabText("p","若一个固定卷积连同偏置也能复现右列，那么 x 和 −x 的输出均值必须等于零输入的输出。但右列 (2 + 6) / 2 = 4，不等于 0。这里读的是宽卷积的激活前输出，不是模型预测；算例用自设权重。"),code);
+ training.append(linear);
+
  flow.classList.add("nn-layer-core");paper.classList.add("nn-layer-core");
  paper.hidden=false;first.append(flow);check.append(handoff);
  const ref=nnLabText("a","原论文：图 2、表 1 与辅助分类器 →");ref.href="https://openaccess.thecvf.com/content_cvpr_2015/papers/Szegedy_Going_Deeper_With_2015_CVPR_paper.pdf";check.append(ref);
