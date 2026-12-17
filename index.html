@@ -23407,6 +23407,26 @@ function setupBatchNorm(mode="running",openTopics=[],showExtras=false){
     '<aside><div class="sim-card sim-caption"><span class="micro">THIS STEP</span><div class="step" id="bn-note" aria-live="polite"></div></div>'+
     '<p class="sim-note">γ、β 固定；连续 5 批只演示前向与统计量更新，不做 SGD，也不是 5 个 epoch。 <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.BatchNorm2d.html">PyTorch BatchNorm2d</a></p></aside></div>';
   setupBNCumulative(el);
+  const single=document.createElement("details");
+  single.className="stack-code";single.id="bn-single-spatial";
+  const singleCases=[
+    {shape:[1,2,1,2],train:true,track:true},
+    {shape:[1,2,1,1],train:true,track:true},
+    {shape:[1,2,1,1],train:false,track:true},
+    {shape:[1,2,1,1],train:false,track:false}
+  ];
+  single.innerHTML='<summary>Batch size = 1，为什么过了全局池化才报错？</summary>'+
+    '<p>比较同一个 BatchNorm2d 放在全局池化前后。N 都是 1，但训练时要检查<strong>每个通道有多少数参与统计</strong>，不是数有几个通道。</p>'+
+    '<table class="att-matrix"><caption>固定 N = 1、C = 2</caption><thead><tr><th scope="col">输入 N×C×H×W</th><th scope="col">模式</th><th scope="col">本批每通道 N×H×W</th><th scope="col">PyTorch 规则</th></tr></thead><tbody>'+
+    singleCases.map(({shape,train,track})=>{
+      const n=shape[0]*shape[2]*shape[3],needs=train||!track,ok=!needs||n>1;
+      return '<tr data-bn-count="'+n+'" data-bn-valid="'+ok+'"><th scope="row">'+shape.join('×')+
+        '</th><td><code>'+(train?'train()':'eval()')+'</code>'+(track?'':' · 无跟踪')+'</td><td>'+n+
+        '</td><td>'+(ok?(needs?'可用当前批':'可用已保存的统计'):'报错：每通道只有 1 个数')+'</td></tr>';
+    }).join("")+'</tbody></table>'+
+    '<p class="sim-note">这里假定普通 BatchNorm2d，不跨设备汇总。开启跟踪的模型在推理时可读已保存的统计；没有缓冲区时，<code>eval()</code> 仍使用当前批。训练遇到这个错误先查形状和批次，不要直接把整个模型改成评估态。<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.BatchNorm2d.html">PyTorch BatchNorm2d</a></p>';
+  el.append(single);
+
   const num=v=>Number(v.toFixed(3)).toString();
   const vals=xs=>xs.map(num).join(" · ");
   const rows=(id,data)=>E(id).innerHTML=data.map(([label,value])=>'<div><b>'+label+'</b><code>'+value+'</code></div>').join("");
