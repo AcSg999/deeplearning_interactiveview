@@ -32215,24 +32215,27 @@ function nnCausalAttention(q,k,v,causal=true){
  const output=weights.map(row=>v[0].map((_,c)=>row.reduce((sum,x,j)=>sum+x*v[j][c],0)));
  return {scores,weights,output};
 }
-function nnMaskIntersection(valid){
- const v=[10,20,30,90],i=v.map((_,j)=>j);
- const history=i.map(q=>i.map(k=>k<=q)),live=i.map(()=>i.map(k=>k<valid));
+function nnMaskIntersection(valid,side="right"){
+ const base=[10,20,30,90],i=base.map((_,j)=>j);
+ const v=side==="left"?base.slice(valid).concat(base.slice(0,valid)):base;
+ const queryValid=i.map(k=>side==="left"?k>=i.length-valid:k<valid);
+ const history=i.map(q=>i.map(k=>k<=q)),live=i.map(()=>queryValid.slice());
  const keep=history.map((row,q)=>row.map((a,k)=>a&&live[q][k]));
  const summarize=mask=>mask.map(row=>{
    const count=row.filter(Boolean).length;
    const weight=row.map(a=>a?1/count:0);
-   return {weight,y:weight.reduce((s,w,k)=>s+w*v[k],0)};
+   return {weight,count,y:weight.reduce((s,w,k)=>s+w*v[k],0)};
  });
  const wrong=history.map((row,q)=>row.map((a,k)=>a||live[q][k]));
- return {v,history,live,keep,wrong,y:summarize(keep),wrongY:summarize(wrong),queryValid:i.map(q=>q<valid)};
+ return {v,history,live,keep,wrong,y:summarize(keep),wrongY:summarize(wrong),queryValid};
 }
 function mountNNMaskIntersection(host){
  if(!host)return;
  host.innerHTML=`<summary>合起来看：因果和 padding 都开，哪些格还能读？</summary>
- <p>查询既不能看未来，也不能读填充键。先跟一行看两条规则怎样叠加，再比较最终读出的值。</p>
+ <p>查询既不能看未来，也不能读填充键。先跟一行看两条规则怎样叠加。把补齐从右边移到左边，注意第一行为什么可能完全无键。</p>
  <section class="att-score" id="amx-stage" aria-label="因果与补齐遮罩的交集" data-nn-quiet-motion>
- <div class="att-tools controls"><label>右侧补齐前有 <select id="amx-length"><option value="2">2 个词</option><option value="3">3 个词</option><option value="4">4 个词</option></select></label>
+ <div class="att-tools controls"><label>有效词数 <select id="amx-length"><option value="2">2 个词</option><option value="3">3 个词</option><option value="4">4 个词</option></select></label>
+ <label>补齐放在 <select id="amx-side"><option value="right">右边</option><option value="left">左边</option></select></label>
  <label>跟踪 <select id="amx-query"><option value="0" selected>Q₁</option><option value="1">Q₂</option><option value="2">Q₃</option><option value="3">Q₄</option></select></label></div>
  <svg id="amx-map" viewBox="0 0 810 228" aria-labelledby="amx-title amx-desc" role="img"><title id="amx-title">两条允许读取规则合并为一张遮罩</title><desc id="amx-desc"></desc><g id="amx-shapes"></g></svg>
  <p class="stack-note" id="amx-note" aria-live="off" style="min-height:2.9em"></p>
@@ -32240,7 +32243,7 @@ function mountNNMaskIntersection(host){
  </section>
  <p>SDPA 的布尔值 <code>True</code> 表示允许，所以用 <code>历史允许 &amp; 有效键</code>。<code>nn.MultiheadAttention</code> 的布尔输入相反，<code>True</code> 表示禁止，所以要合并的是 <code>未来屏蔽 | padding 屏蔽</code>。两种写法得到同一组可读格。padding 查询仍可能有输出；逐词损失要另按有效查询位筛选。</p>
  <details><summary>PyTorch 复算 · 同一张掩码用两套 API</summary><pre><code id="amx-code"></code></pre></details>
- <p class="sim-note">固定 Q、K 为零，让可见项等权；网页只展示算例，不运行 PyTorch。<a href="https://docs.pytorch.org/docs/2.7/generated/torch.nn.MultiheadAttention.html">MultiheadAttention</a> · <a href="https://docs.pytorch.org/docs/2.7/generated/torch.nn.functional.scaled_dot_product_attention.html">SDPA</a></p>`;
+ <p class="sim-note">固定 Q、K 为零，让可见项等权。PyTorch 2.7.1 CPU 核对：无键行 SDPA 返回 0，MHA 此处请求权重时返回 NaN，不请求权重时与 SDPA 一致。网页不运行 PyTorch。<a href="https://docs.pytorch.org/docs/2.7/generated/torch.nn.MultiheadAttention.html">MultiheadAttention</a> · <a href="https://docs.pytorch.org/docs/2.7/generated/torch.nn.functional.scaled_dot_product_attention.html">SDPA</a></p>`;
  const e=id=>host.querySelector("#amx-"+id),scene=e("stage"),bar=e("seek"),play=e("play"),reduced=matchMedia("(prefers-reduced-motion: reduce)");
  const ink="var(--ink)",muted="var(--ink-2)",line="var(--line)",accent="var(--accent)",paper="var(--surface)",mint="var(--mint)",rose="var(--rose)";
  const text=(x,y,value,size=13,fill=ink,end="middle")=>`<text x="${x}" y="${y}" font-size="${size}" fill="${fill}" text-anchor="${end}" font-family="system-ui,sans-serif">${value}</text>`;
@@ -32250,7 +32253,7 @@ function mountNNMaskIntersection(host){
  const marks=[0,33,66,100],fmt=v=>String(Number(v.toFixed(3)));
  let p=0,raf=0,start=0,run=false,cancelAuto;
  const draw=()=>{
-  const n=+e("length").value,q=+e("query").value,d=nnMaskIntersection(n),pick=d.y[q],wrong=d.wrongY[q];
+  const n=+e("length").value,q=+e("query").value,side=e("side").value,d=nnMaskIntersection(n,side),pick=d.y[q],wrong=d.wrongY[q];
   const k=p>=100?3:p>=66?2:p>=33?1:0, at=k===3?1:k===2?cap((p-68)/28,0,1):0;
   const easing=at*at*(3-2*at), mq=d.queryValid[q]?"有效查询":"补齐查询";
   let m=text(810,19,"Q"+(q+1)+" · "+mq,12,muted,"end");
@@ -32278,10 +32281,16 @@ function mountNNMaskIntersection(host){
    if(at>0&&at<1&&!reduced.matches)m+=rect(px-12,py-12,24,24,mint,accent)+text(px,py+4,d.v[j],11,accent);
    if(at>=1)m+=rect(626+j*34,119,28,29,mint,accent)+text(640+j*34,138,d.v[j],12,accent);
   }
-  m+=text(cx+23,171,at>=1?"平均 = "+fmt(pick.y):"等合并后再读",16,at>=1?accent:muted);
+  m+=text(cx+23,171,at>=1?(pick.count?"平均 = "+fmt(pick.y):"无键 · SDPA = 0"):"等合并后再读",16,at>=1?accent:muted);
   m+=text(25,209,"✓ 允许读取    × 不允许    · 尚未叠加",12,muted,"start");
-  const note=k===0?`Q${q+1} 只能读到 K${q+1}，未来列不参与。`:k===1?`K${n<4?n+1:"₄"}${n<4?" 起是补齐，只屏蔽列，不清零查询行。":" 仍是有效词：没有补齐列。"}`:k===2?`这一行只留下 ${d.keep[q].filter(Boolean).length} 个键；其他位置的权重为 0。`:
-     `正确输出 ${fmt(pick.y)}；若把「允许」误写成 OR，会读出 ${fmt(wrong.y)}。${d.queryValid[q]?"本行参与逐词损失。":"本行虽有输出，算逐词损失仍须排除。"}`;
+  const pads=d.queryValid.flatMap((v,i)=>v?[]:["K"+(i+1)]).join("、");
+  const note=k===0?`Q${q+1} 只能读到 K${q+1}，未来列不参与。`:k===1?
+    (pads?`${pads} 是补齐，只屏蔽这些键列，不删除查询行。`:"没有补齐列。"):k===2?
+    (pick.count?`这一行留下 ${pick.count} 个键，其余键的权重为 0。`:"历史里只有补齐，真实词又在未来，所以没有任何可读键。"):
+    (pick.count?`均值 ${fmt(pick.y)}；把「允许」误写成 OR 会读到 ${fmt(wrong.y)}。`:
+      "无键不是均匀平均：SDPA 返回 0，直接 softmax 全 −∞ 会是 NaN。")+
+    (d.queryValid[q]?" 本行是有效查询。":" 本行是补齐，算逐词损失时须排除。");
+  e("map").dataset.readable=String(pick.count);e("map").dataset.output=at>=1?String(pick.y):"";
   e("shapes").innerHTML=m;e("desc").textContent=note;e("note").textContent=note;
   bar.max=100;bar.value=Math.round(p);bar.nextElementSibling.textContent=Math.round(p)+"%";
   bar.setAttribute("aria-valuetext",captions[k]+" · "+Math.round(p)+"%");
@@ -32296,28 +32305,33 @@ function mountNNMaskIntersection(host){
  e("prev").onclick=()=>seek([...marks].reverse().find(t=>t<p-.1)??0);
  e("next").onclick=()=>seek(marks.find(t=>t>p+.1)??100);
  function code(){
-  const n=+e("length").value;
+  const n=+e("length").value,side=e("side").value,d=nnMaskIntersection(n,side);
   e("code").textContent=`import torch
 from torch import nn
 from torch.nn.functional import scaled_dot_product_attention as sdpa
-v = torch.tensor([10.,20.,30.,90.], dtype=torch.float64).view(1,4,1)
+v = torch.tensor(${JSON.stringify(d.v)}, dtype=torch.float64).view(1,4,1)
 idx = torch.arange(4)
 future = idx[None,:] > idx[:,None]
-pad = idx[None,:] >= ${n}
+pad = idx[None,:] ${side==="left"?"< "+(4-n):">= "+n}
 keep = ~future & ~pad
 z = torch.zeros_like(v).unsqueeze(1)
 m = nn.MultiheadAttention(1, 1, batch_first=True, bias=False, dtype=v.dtype)
 with torch.no_grad():
     m.in_proj_weight.copy_(v.new_tensor([[0.], [0.], [1.]]))
     m.out_proj.weight.fill_(1.)
-    b, w = m(v, v, v, attn_mask=future, key_padding_mask=pad)
+    b, w = m(v, v, v, attn_mask=future, key_padding_mask=pad, need_weights=True)
+    c, _ = m(v, v, v, attn_mask=future, key_padding_mask=pad, need_weights=False)
 a = sdpa(z,z,v.unsqueeze(1),attn_mask=keep).squeeze(1)
-torch.testing.assert_close(a,b)
-print(keep, w[0], a[0,:,0])
-print("valid Q:", a[~pad])
+nonempty = keep.any(dim=-1)
+torch.testing.assert_close(a[:, nonempty], b[:, nonempty])
+torch.testing.assert_close(a, c)
+print("可读键数:", keep.sum(dim=-1).tolist())
+print("SDPA:", a[0,:,0].tolist())
+print("MHA need_weights=True:", b[0,:,0].tolist())
+print("有效查询:", a[~pad].flatten().tolist())
 `;
  }
- for(const id of ["query","length"])e(id).onchange=()=>{cancelAuto?.();code();seek(0)};
+ for(const id of ["query","length","side"])e(id).onchange=()=>{cancelAuto?.();code();seek(0)};
  host.ontoggle=()=>{if(!host.open&&run)pause()};
  play.addEventListener("click",()=>{if(!globalThis.NNlabAutoStarting)cancelAuto?.()});
  code();draw();cancelAuto=nnVerticalAuto(scene,"amx-play","#amx-map");
