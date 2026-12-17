@@ -8283,7 +8283,11 @@ function setupConvMatmul(){
     '<p class="stack-note">两个输入通道，各取同一位置的 2×2 窗口，按通道排成一列。两组卷积核各做一次点积，写到两张输出图的同一位置。</p>'+
     '<svg class="unpool-map cm-map" viewBox="0 0 755 240" role="img" aria-labelledby="cm-vt cm-vd"><title id="cm-vt">滑窗复制到列，分别乘积求和，写入两张输出图</title><desc id="cm-vd"></desc><g id="cm-base"></g><g id="cm-moving" aria-hidden="true"></g></svg>'+
     '<p class="head-detail" id="cm-note" aria-live="polite"></p><div class="stack-transport"><button id="cm-prev">上一步</button><button id="cm-play" class="primary">连续播放</button><button id="cm-next">下一步</button>'+timelineMarkup("cm")+'</div>'+
-    '<details class="stack-code"><summary>PyTorch 对照：Conv2d = Unfold + matmul + reshape</summary><pre><code id="cm-code"></code></pre><p>这里是 CNN 用的互相关，不翻核。Unfold 按 C、核行、核列展平；核的展平顺序必须相同。这个等式不代表生产实现一定显式创建 Unfold 矩阵。<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.modules.fold.Unfold.html">PyTorch Unfold 文档</a></p></details>';
+    '<details class="stack-code"><summary>PyTorch 对照：Conv2d = Unfold + matmul + reshape</summary><pre><code id="cm-code"></code></pre><p>这里是 CNN 用的互相关，不翻核。Unfold 按 C、核行、核列展平；核的展平顺序必须相同。这个等式不代表生产实现一定显式创建 Unfold 矩阵。<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.modules.fold.Unfold.html">PyTorch Unfold 文档</a></p></details>'+
+    '<details class="stack-code" id="cm-orientation"><summary>为什么手算翻了核，结果就不一样？</summary>'+
+    '<p>保持同一个输入窗口、输出通道和偏置。只比较核 1：Conv2d 按屏幕上的顺序用核；数学卷积在这个对齐的窗口内先把每个通道的核旋转 180°。选另一个输出格可以看到，两者的差不是固定常数。</p>'+
+    '<table class="att-matrix"><caption id="cm-orientation-caption"></caption><thead><tr><th scope="col">计算方式</th><th scope="col">通道 A 的核</th><th scope="col">通道 B 的核</th><th scope="col">含偏置的输出</th></tr></thead><tbody id="cm-orientation-rows"></tbody></table>'+
+    '<p class="sim-note">每个 2×2 核按行读：左上、右上、左下、右下。只倒转空间位置，不交换 A 和 B。两种约定都可训练；只有拿同一套固定权重比较时，必须对齐约定。<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Conv2d.html">PyTorch Conv2d 公式</a></p></details>';
   const read=k=>E("cm-"+k).value,play=E("cm-play"),bar=E("cm-seek"),pref=matchMedia("(prefers-reduced-motion: reduce)");
   const text=(x,y,s,a="")=>'<text x="'+x+'" y="'+y+'" '+a+'>'+s+'</text>';
   const sq=(x,y,s,a="",cls="")=>'<g transform="translate('+x+' '+y+')" class="'+cls+'" '+a+'><rect x="-14" y="-9.5" width="28" height="19" rx="3"/><text y="4">'+s+'</text></g>';
@@ -8300,6 +8304,14 @@ function setupConvMatmul(){
       E("cm-pick").value=q.n===2&&pad===0?1:0;
     }
     k=+read("pick");
+    const K=q.kernels[0],turn=[...K.slice(0,4).reverse(),...K.slice(4,8).reverse()];
+    const coords="第 "+(Math.floor(k/q.n)+1)+" 行，第 "+(k%q.n+1)+" 列";
+    E("cm-orientation-caption").textContent=coords+" · 两路共用偏置 "+q.bias[0];
+    E("cm-orientation-rows").innerHTML=[["Conv2d · 原方向",K],["数学卷积 · 翻空间核",turn]].map(([name,v])=>{
+      const y=v.reduce((sum,w,i)=>sum+w*q.cols[k][i].value,q.bias[0]);
+      return '<tr><th scope="row">'+name+'</th><td><code>['+v.slice(0,4).join(", ")+']</code></td><td><code>['+v.slice(4).join(", ")+']</code></td><td data-orientation-out="'+y+'"><strong>'+y+'</strong></td></tr>';
+    }).join("");
+
     let html=text(108,23,"01  原图 · 两个通道")+text(293,23,"02  窗口列")+text(464,23,"03  对应相乘")+text(645,23,"04  写回输出");
     html+='<path d="M238 30v193 M338 30v193 M575 30v193" stroke="var(--line)" fill="none"/>';
     for(let ch=0;ch<2;ch++){
