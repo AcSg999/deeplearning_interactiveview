@@ -18909,6 +18909,59 @@ function traceLeNetC5(n,channel){
   return {grid:x[channel],weight:w[channel][0][0],side,windows,grad:windows.reduce((s,p)=>s+p.contribution,0)};
 }
 globalThis.NNlabLeNetC5=Object.freeze({trace:traceLeNetC5});
+function mountLeNetF6Position(host,onSize){
+ const q=k=>host.querySelector("#lf6-"+k);
+ host.innerHTML=`<summary>继续追到 F6：120 × 2 × 2 能直接展平吗？</summary>
+ <section class="att-score" aria-labelledby="lf6-title">
+  <header><span class="micro">LeNet-5 / C5 → F6</span><h3 id="lf6-title">一组 F6 权重，在每个位置读 120 个通道</h3></header>
+  <label for="lf6-size">C5 空间大小 <select id="lf6-size"><option value="1">1 × 1 · 原尺寸</option><option value="2">2 × 2 · 扩大输入</option></select></label>
+  <p id="lf6-shape" role="status"></p>
+  <div class="att-pool-compare"><table aria-label="F6 第一个神经元在各位置的读数">
+   <thead><tr><th scope="col">空间位置</th><th scope="col">输入 · C₁ / C₁₂₀</th><th scope="col">F6 第 1 维 · 激活前</th></tr></thead><tbody id="lf6-rows"></tbody></table></div>
+  <p>结果仍有 84 个输出通道。这里固定一套权重，只把 F6 第 1 维算给你看：<code>0.5 × C₁ − 0.25 × C₁₂₀ + 0.2</code>。示例特征与参数是手设的，不是论文训练权重。</p>
+  <p>可以把 F6 改写成 <code>Conv2d(120, 84, 1)</code>，在每一格重用同一组权重。保留 2 × 2 的输出不是得到了一个全图预测；后面的分类和空间聚合还要另行定义。</p>
+  <details><summary>PyTorch 复算：Linear 逐位置应用与 1×1 卷积</summary><pre><code id="lf6-code"></code></pre></details>
+  <p class="sim-note">浏览器只演示算例。<a href="https://leon.bottou.org/papers/lecun-98h">LeNet-5 原论文，图 2 与 II-B</a>。</p>
+ </section>`;
+ const draw=()=>{
+  const n=+q("size").value,rows=[];
+  for(let r=0;r<n;r++)for(let c=0;c<n;c++){
+   const a=1+2*r+c,b=2+r+3*c,y=.5*a-.25*b+.2;
+   rows.push(`<tr data-lf6-pos="${r},${c}"><th scope="row">(${r}, ${c})</th><td>${a} / ${b}</td><td data-lf6-y="${y}">${y.toFixed(2)}</td></tr>`);
+  }
+  q("rows").innerHTML=rows.join("");
+  q("shape").textContent=n===1?
+   "C5 是 120 × 1 × 1。展平刚好 120 个值，原 F6 输出一条 84 维向量。":
+   "C5 是 120 × 2 × 2。全展平是 480 个值，不能塞给要求 120 个值的 F6；逐格读则得到 84 × 2 × 2。";
+  q("code").textContent=`import torch
+from torch import nn
+
+n = ${n}
+z = torch.zeros(1, 120, n, n, dtype=torch.float64)
+r, c = torch.arange(n)[:, None], torch.arange(n)[None, :]
+z[0, 0] = 1 + 2*r + c
+z[0, 119] = 2 + r + 3*c
+f6 = nn.Linear(120, 84, dtype=z.dtype)
+conv = nn.Conv2d(120, 84, 1, dtype=z.dtype)
+with torch.no_grad():
+    f6.weight.zero_()
+    f6.bias.zero_()
+    f6.weight[0, 0] = .5
+    f6.weight[0, 119] = -.25
+    f6.bias[0] = .2
+    conv.weight.copy_(f6.weight[:, :, None, None])
+    conv.bias.copy_(f6.bias)
+
+local = f6(z.permute(0, 2, 3, 1)).permute(0, 3, 1, 2)
+torch.testing.assert_close(local, conv(z))
+if n == 1:
+    torch.testing.assert_close(f6(z.flatten(1)), local[:, :, 0, 0])
+print(tuple(local.shape), local[0, 0].detach().tolist())`;
+ };
+ q("size").onchange=()=>onSize(+q("size").value+4);draw();
+ return n=>{q("size").value=String(n);draw()};
+}
+
 function setupLeNetC5(){
   const detail=E("lc5-detail"),host=E("lc5-player");
   host.innerHTML=`<header class="stack-head"><div><span class="micro">LeNet-5 / C5</span><h2>一套权重，从一格滑到四格</h2></div><label>输入尺寸 <select id="lc5-size"><option value="5">5 × 5 · 论文尺寸</option><option value="6" selected>6 × 6 · 放大对照</option></select></label></header>
@@ -18918,9 +18971,11 @@ function setupLeNetC5(){
     <p id="lc5-note" class="in-caption"></p><p id="lc5-total" class="stack-note"></p>
     <div class="in-transport"><button id="lc5-prev">上一步</button><button class="primary" id="lc5-play">连续播放</button><button id="lc5-next">下一步</button><label>进度 <input id="lc5-seek" type="range" min="0" value="0" step=".001"></label></div>
     <details class="stack-code"><summary>PyTorch 对照 · 单窗口线性层、卷积和反传</summary><pre><code id="lc5-code"></code></pre></details>
+    <details class="stack-code" id="lc5-f6-position"></details>
     <p class="stack-note"><a id="lc5-to-example" href="#cnn/coding?examples=c5">在工作台看共享权重怎样写 →</a></p>
     <p class="stack-note">示例权重不是论文训练权重。只看 120 个输出通道中的一个、先不加 tanh；完整 C5 的参数量始终是 120 × (16 × 25 + 1) = 48,120。<a href="https://leon.bottou.org/papers/lecun-98h">LeCun 等，II-B 节</a>。</p>`;
   const e=id=>E("lc5-"+id),s=v=>String(v).replace("-","−");
+  const showF6=mountLeNetF6Position(e("f6-position"),size=>{e("size").value=String(size);e("size").dispatchEvent(new Event("change",{bubbles:true}));});
   const clamp=(a,b,x)=>Math.max(a,Math.min(b,x)),mix=(a,b,t)=>a+t*(b-a);
   const ease=q=>(q=clamp(0,1,q),q*q*(3-2*q)),reduced=matchMedia("(prefers-reduced-motion: reduce)");
   const cell=25,ix=197,iy=43,outX=201,outY=238,outW=63,outH=32;
@@ -18928,6 +18983,7 @@ function setupLeNetC5(){
   const label=(x,y,t,k="",align="start")=>`<text x="${x}" y="${y}" text-anchor="${align}" class="${k}">${t}</text>`;
   const path=(x,y,a,b,k="")=>`<path class="c5-guide ${k}" d="M${x} ${y} L${a} ${b}"/>`;
   let n=6,ch=0,tr=traceLeNetC5(n,ch),at=0,playing=false,raf=0,last=null;
+  showF6(n-4);
   const end=()=>tr.windows.length+1;
   const out=p=>[outX+p.c*outW,outY+p.r*outH];
   const inp=(r,c)=>[ix+c*cell,iy+r*cell];
@@ -19030,7 +19086,7 @@ function setupLeNetC5(){
   e("prev").onclick=()=>seek(Math.ceil(at)-1);e("next").onclick=()=>seek(Math.floor(at)+1);
   e("seek").oninput=ev=>seek(+ev.target.value);
   e("back").onchange=()=>seek(tr.windows.length);
-  e("size").onchange=e("channel").onchange=()=>{n=+e("size").value;ch=+e("channel").value;tr=traceLeNetC5(n,ch);seek(0);snippet()};
+  e("size").onchange=e("channel").onchange=()=>{n=+e("size").value;ch=+e("channel").value;tr=traceLeNetC5(n,ch);showF6(n-4);seek(0);snippet()};
   detail.querySelector("summary").onclick=()=>{if(!detail.open){activeTimeline?.();requestAnimationFrame(()=>{if(detail.open)framePlayback(detail)})}};
   detail.ontoggle=()=>{if(!detail.open)pause()};
   function snippet(){
