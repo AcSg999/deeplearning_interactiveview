@@ -32741,6 +32741,10 @@ function setupAttHeads(root){
   '<table class="att-matrix"><caption id="att-heads-shared-caption"></caption><thead><tr><th scope="col">归一化范围</th><th scope="col">键 1</th><th scope="col">键 2</th><th scope="col">读到的值</th></tr></thead><tbody id="att-heads-shared-rows"></tbody></table>'+
   '<p class="sim-note" id="att-heads-shared-note" aria-live="polite"></p>'+
   '<p class="sim-note">两路都遵循本身的缩放：宽单头除以 √2，双头的每头除以 √1。Q = (1, 1) 时宽单头两分数相等，所以无论正缩放是多少都只能对半分。</p></details>'+
+  '<details class="stack-code" id="att-heads-average"><summary>为什么 PyTorch 返回的热图看起来两边一样？</summary>'+
+  '<p>默认返回的是各头权重的平均值。沿用上图，分别查看头 1、头 2 和默认返回值。两头各自偏向不同的键时，平均图可能恰好是 50/50。</p>'+
+  '<table class="att-matrix"><caption>同一次前向：返回的注意力权重</caption><thead><tr><th scope="col">读取方式</th><th scope="col">键 1</th><th scope="col">键 2</th></tr></thead><tbody id="att-heads-average-rows"></tbody></table>'+
+  '<p class="sim-note"><code>average_attn_weights=False</code> 保留逐头权重，带 batch 时返回形状由 (N, L, S) 变为 (N, H, L, S)。这里只改变返回的权重，不改变每个头实际读到的值或 Wᴼ 的输出。</p></details>'+
   '<details class="stack-code"><summary>用 PyTorch MultiheadAttention 复算</summary><pre><code id="att-heads-code"></code></pre></details>'+
   '<p class="att-next">'+attLink("causal","回看单头的因果遮罩")+"　"+attLink("position","下一节：位置编码")+' <a href="https://arxiv.org/abs/1706.03762">原论文 §3.2.2</a></p>');
  const k=[[2,0],[0,2]],v=[[10,2],[30,8]];
@@ -32807,6 +32811,9 @@ function setupAttHeads(root){
   const row=(type,name,scores,w,values)=>'<tr data-heads-compare="'+type+'"><th scope="row">'+name+'</th>'+
     w.map((n,i)=>'<td data-weight="'+n+'" data-score="'+scores[i]+'"><small>分数 '+attNum(scores[i])+'</small><strong>'+attNum(n*100,1)+'%</strong></td>').join("")+
     '<td class="att-matrix-out" data-readout="'+values.join(",")+'">'+(values.length>1?pair(values):attNum(values[0]))+'</td></tr>';
+  const mean=split.weights[0].map((w,i)=>(w+split.weights[1][i])/2);
+  E("att-heads-average-rows").innerHTML=[["头 1",split.weights[0]],["头 2",split.weights[1]],["默认 · 两头平均",mean]].map(([name,weights])=>
+   '<tr><th scope="row">'+name+'</th>'+weights.map(w=>'<td data-head-weight="'+w+'">'+attNum(w*100,1)+'%</td>').join("")+'</tr>').join("");
   E("att-heads-shared-caption").textContent="Q = ("+q.join(", ")+") · 输出投影之前";
   E("att-heads-shared-rows").innerHTML=row("wide","宽单头 · 共用",wide.scores[0],wide.weights[0],wide.output[0])+
     split.weights.map((w,i)=>row("split-"+i,"双头 · h"+(i+1),split.scores[i],w,[split.heads[i]])).join("");
