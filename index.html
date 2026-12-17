@@ -31415,6 +31415,23 @@ function mountBiRNNTrainingRoute(){
  const history=nnLayerText("00","先看单向","这一拍输入没变，状态为什么变了？",
   "固定第二拍，只改第一拍。如果单元每次只看当前输入，第二拍两次的结果就该一样。下面看循环状态多带来了什么。");
  history.append(nnRnnHistoryContrast());
+ const silo=nnLabFold("换下一条序列时，detach 和清零是同一回事吗？",
+  "不是。detach 只断开反传，仍把上条序列的状态交给新输入。两个本应独立的样本，就不能只做 detach。");
+ silo.className="stack-code";silo.id="nn-rnn-stream-boundary";
+ const table=document.createElement("table"),rows=document.createElement("tbody");
+ table.innerHTML='<caption>固定权重，前条输入 (0.8, 0.6)，新条只读 −0.2</caption><thead><tr><th scope="col">新条的初态</th><th scope="col">新条输出</th><th scope="col">新输出对前条末输入的梯度</th></tr></thead>';
+ for(const [i,v] of [[0.8114396077107492, -0.197375320224904, null], [0.8114396077107492, 0.42120144074477395, 0.22477468619282912], [0.8114396077107492, 0.42120144074477395, null]].entries()){
+   const row=document.createElement("tr");row.dataset.trace=JSON.stringify(v);
+   const head=nnLabText("th",["清零","沿用","沿用，但 detach"][i]);head.scope="row";
+   row.append(head,nnLabText("td",v[1].toFixed(3)),nnLabText("td",v[2]===null?"未连通":v[2].toFixed(3)));rows.append(row);
+ }
+ table.append(rows);
+ const panel=document.createElement("details"),pre=document.createElement("pre");
+ panel.append(nnLabText("summary","用 PyTorch 的 RNNCell 复算"));pre.append(nnLabText("code","import torch\nfrom torch import nn\ncell = nn.RNNCell(1, 1, bias=False, dtype=torch.double)\nwith torch.no_grad():\n    cell.weight_ih.fill_(1)\n    cell.weight_hh.fill_(.8)\nrows = []\nfor mode in (\"reset\", \"carry\", \"detach\"):\n    prev = torch.tensor([[.8], [.6]], dtype=torch.double, requires_grad=True)\n    last = cell(prev[1:], cell(prev[:1]))\n    seed = None if mode == \"reset\" else last if mode == \"carry\" else last.detach()\n    h = cell(prev.new_tensor([[-.2]]), seed)\n    (old_grad,) = torch.autograd.grad(h, prev, allow_unused=True)\n    rows.append([last.item(), h.item(), None if old_grad is None else old_grad[-1].item()])\nprint(rows)\n"));panel.append(pre);
+ const ref=nnLabText("a","PyTorch：RNNCell 初态 →");ref.href="https://docs.pytorch.org/docs/stable/generated/torch.nn.RNNCell.html";
+ silo.append(table,nnLabText("p","两条路径都不向前条回传时，输出仍可能不同：清零让新条只看自己的输入；detach 仍传来会改变输出的初态。独立或洗牌过的序列应各自初始化（不一定用零）；同一条长序列切成连续片段时，才可以按序保留末状态、按需要截断反传。这里是固定参数的单向单元，不是整段训练。"),panel,ref);
+ history.append(silo);
+
  const first=nnLayerText("01","拆一条序列","中间位置先凑齐，两头还得等",
   "跟着同一条三位置序列走一遍。加到两层时，上层两条链都读取下层同一位置拼成的一对；并没有多出三个时间位置。");
  const train=nnLayerText("02","连续五轮","每个时间位都算贡献，但只更新一遍共享权重",
