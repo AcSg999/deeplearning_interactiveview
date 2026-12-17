@@ -31723,11 +31723,12 @@ function mountResnetPrinciple(root){
     <h3 id="nn-res-forward">保留已有特征，只学要改的部分</h3>
     <p>固定三个输入，切换目标映射。普通分支要给出整个 <code>H(x)</code>，残差分支只负责 <code>F(x) = H(x) − x</code>，恒等捷径始终把 <code>x</code> 送到加法处。</p>
     <p class="att-tools controls nn-res-target-control"><label for="nn-res-target">目标映射
-      <select id="nn-res-target"><option value="identity">原样传递 · H(x) = x</option><option value="offset" selected>都加 0.2 · H(x) = x + 0.2</option><option value="negate">反号 · H(x) = −x</option></select>
+      <select id="nn-res-target"><option value="identity">原样传递 · H(x) = x</option><option value="offset" selected>都加 0.2 · H(x) = x + 0.2</option><option value="scale">放大 20% · H(x) = 1.2x</option><option value="negate">反号 · H(x) = −x</option></select>
     </label></p>
     <table class="nn-res-training" aria-label="同输入下两种分支各要学什么"><thead><tr><th scope="col">输入 x</th><th scope="col">普通分支 H(x)</th><th scope="col">残差分支 F(x)</th><th scope="col">相加 x + F(x)</th></tr></thead>
       <tbody id="nn-res-target-rows"></tbody></table>
     <p id="nn-res-target-note" role="status"></p>
+    <p class="nn-res-ref">把分支写成 <code>wx + b</code>：<span id="nn-res-affine-summary">普通分支 <b id="nn-res-affine-plain"></b>；残差分支 <b id="nn-res-affine-branch"></b>，加回 x 后恢复目标斜率。</span></p>
     <p class="nn-res-ref">表里是分支要达到的目标，不是训练结果；数值取在相加处，尚未经过可能接在后面的 ReLU。<a href="https://arxiv.org/abs/1512.03385">原论文 §3.1</a>。</p>
   </section>
   <section class="nn-res-chapter" id="nn-res-backward" aria-labelledby="nn-res-backward-title">
@@ -31764,17 +31765,22 @@ function mountResnetPrinciple(root){
   addon.id="nn-res-addon";addon.append(...nodes);root.append(article,addon);
   const target=E("nn-res-target");
   function showTarget(){
-    const mode=target.value,same=mode==="identity",offset=mode==="offset";
+    const mode=target.value,same=mode==="identity",offset=mode==="offset",scale=mode==="scale";
+    const w=same||offset?1:scale?1.2:-1,b=offset?.2:0,dw=w-1;
     const cases=[-1,1,3].map(x=>{
-      const h=same?x:offset?x+.2:-x,f=h-x;
+      const h=w*x+b,f=dw*x+b;
       return [x,h,f,x+f];
     });
+    const pair=(weight,bias)=>"w = "+weight.toFixed(1).replace("-","−")+"，b = "+bias.toFixed(1);
+    E("nn-res-affine-plain").textContent=pair(w,b);
+    E("nn-res-affine-branch").textContent=pair(dw,b);
     E("nn-res-target-rows").innerHTML=cases.map(([x,h,f,y])=>
       '<tr><th scope="row">'+x.toFixed(1)+'</th><td data-value="'+h+'">'+h.toFixed(1)+'</td>'+
       '<td data-value="'+f+'"><strong>'+f.toFixed(1)+'</strong></td><td data-value="'+y+'">'+y.toFixed(1)+'</td></tr>').join("");
     E("nn-res-target-note").textContent=same?
       "要原样传递：普通分支必须分别复现每个输入，残差分支对所有样本都输出 0 即可。":
       offset?"目标是小幅修正时：三个输入的目标不同，但残差分支都只需要输出同一个 +0.2。":
+      scale?"要放大 20%：普通分支学 1.2x，残差分支学 0.2x。增量随输入增大，不是每个位置都加同一个常数。":
       "目标若是反号：F(x) = −2x，幅度反而大于 H(x)。残差是差值，不保证它总是小。";
   }
   target.addEventListener("change",showTarget);showTarget();
