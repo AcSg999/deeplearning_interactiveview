@@ -31735,6 +31735,11 @@ function mountResnetPrinciple(root){
     <span class="micro">02 / 反向 · 梯度怎么走</span>
     <h3 id="nn-res-backward-title">卷积分支走不通时，捷径还能传梯度</h3>
     <p>从最右侧送入梯度 <b>1</b>。点「只播第 2 块」，看同一份梯度分到主路和捷径，再在左端相加。先看默认主路归零，再对照 −0.75、−1、−1.25：两路方向相反，总和依次是同向但更小、归零、反向。换成四块时，入站梯度已被右侧两块改变，但第 2 块的倍率仍是 1 + F′。</p>
+    <p class="nn-res-ref">上面只算到加法。若损失先经过加法之后的 ReLU，梯度可能还没到分岔处就变成 0。固定同一个输入，换要追踪的输出，直接核对到达加法的梯度：</p>
+    <div class="att-tools controls" role="group" aria-label="对照末端 ReLU 的通道梯度">
+      <button type="button" data-res-gate-axis="0" aria-controls="res-order-panel">追 y₁ · 末端截断</button>
+      <button type="button" data-res-gate-axis="1" aria-controls="res-order-panel">追 y₂ · 末端放行</button>
+    </div>
   </section>
   <section class="nn-res-chapter" aria-labelledby="nn-res-evidence">
     <span class="micro">03 / 验证 · 六块卷积</span>
@@ -31784,7 +31789,20 @@ function mountResnetPrinciple(root){
       "目标若是反号：F(x) = −2x，幅度反而大于 H(x)。残差是差值，不保证它总是小。";
   }
   target.addEventListener("change",showTarget);showTarget();
-  E("nn-res-backward").append(demo);
+  E("nn-res-backward").insertBefore(demo,E("nn-res-backward").querySelector(".nn-res-ref"));
+  for(const trigger of article.querySelectorAll("[data-res-gate-axis]")){
+    trigger.addEventListener("click",()=>{
+      E("res-order-panel").setAttribute("data-nn-no-autoplay","");
+      addon.open=true;
+      root.residualView("order");
+      E("ra-input").value="0";
+      E("ra-axis").value=trigger.dataset.resGateAxis;
+      const seek=E("ra-seek");
+      seek.value="5";seek.dispatchEvent(new Event("input",{bubbles:true}));
+      seek.focus({preventScroll:true});
+      E("res-order-panel").scrollIntoView({block:"center",behavior:"instant"});
+    });
+  }
   mountResnetCrossGradient(demo);
   const replay=E("rv-detail");
   E("nn-res-replay").append(replay);
