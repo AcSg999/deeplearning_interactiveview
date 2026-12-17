@@ -31310,7 +31310,46 @@ function mountDenseTrainingRoute(){
  article.append(intro,first,replay,result);
  const extra=nnLabFold("可选扩展：保存与重算","这是另一个算例，比较反向时保存中间拼接、或按需重算它的差异。");
  extra.classList.add("nn-layer-more");
- if(remat)extra.append(remat);
+ if(remat){
+  const audit=document.createElement("details");
+  audit.id="nn-dense-remat-bn";audit.className="stack-code";
+  const batch=[2,4],ema=(last)=>last.map((v,i)=>.9*v+.1*batch[i]);
+  const first=ema([0,0]),second=ema(first),fmt=a=>a.map(v=>v.toFixed(2)).join(" / ");
+  audit.innerHTML=`<summary>同一批数据，重算会让 BatchNorm 多记一次吗？</summary>
+  <p><b>这段训练态 BN 会。</b> 两组都只前向一次、反向一次。同一批数据的均值是 <code>[2, 4]</code>，初始运行均值为零，动量 0.1。不调用优化器。</p>
+  <table class="nn-res-training" aria-label="重算前后 BatchNorm 运行状态">
+  <thead><tr><th scope="col">BN → 线性层</th><th scope="col">前向后：计数 / 运行均值</th><th scope="col">反向后：计数 / 运行均值</th></tr></thead>
+  <tbody><tr data-count="1" data-mean="${first.join(',')}"><th scope="row">不重算</th><td>1 · ${fmt(first)}</td><td>1 · ${fmt(first)}</td></tr>
+  <tr data-count="2" data-mean="${second.join(',')}"><th scope="row">checkpoint 重算整个小块</th><td>1 · ${fmt(first)}</td><td>2 · ${fmt(second)}</td></tr></tbody></table>
+  <p>本例输出、输入梯度和线性层权重梯度一致：训练态归一化用的是这一批的数据。不同的是运行均值缓冲区，之后切到 <code>eval()</code> 才会用到它。上一实验没有 BN；有状态的层要按实际重算边界核对，不能把这里的两次写入推广到所有 checkpoint。</p>
+  <details class="stack-code"><summary>用 PyTorch 核对一次前向和一次反向</summary><pre><code></code></pre></details>
+  <p class="sim-note">表格按指数移动平均公式生成，代码含 PyTorch 2.7 的实际核对。<a href="https://docs.pytorch.org/docs/2.7/checkpoint.html">PyTorch checkpoint</a> · <a href="https://docs.pytorch.org/docs/2.7/generated/torch.nn.BatchNorm1d.html">BatchNorm1d</a></p>`;
+  audit.querySelector("pre code").textContent=`import torch
+from torch import nn
+from torch.utils.checkpoint import checkpoint
+
+def run(recompute):
+    dtype = torch.float64
+    x = torch.tensor([[0., 2.], [2., 4.], [4., 6.]], dtype=dtype,
+                     requires_grad=True)
+    bn = nn.BatchNorm1d(2, momentum=.1, dtype=dtype)
+    block = nn.Sequential(bn, nn.Linear(2, 1, bias=False, dtype=dtype))
+    with torch.no_grad():
+        block[1].weight.copy_(torch.tensor([[.4, -.7]], dtype=dtype))
+    forward = checkpoint(block, x, use_reentrant=False) if recompute else block(x)
+    before = (bn.num_batches_tracked.item(), bn.running_mean.tolist())
+    forward.square().mean().backward()
+    after = (bn.num_batches_tracked.item(), bn.running_mean.tolist())
+    return forward.detach(), x.grad, block[1].weight.grad, before, after
+
+if __name__ == '__main__':
+    a, b = run(False), run(True)
+    for x, y in zip(a[:3], b[:3]):
+        torch.testing.assert_close(x, y)
+    print("plain:", a[3:], "\\ncheckpoint:", b[3:])
+`;
+  remat.append(audit);extra.append(remat);
+ }
  const extras=original.filter(n=>![one,five,lead,refs].includes(n));
  extra.append(...extras);
  root.append(article,extra);
