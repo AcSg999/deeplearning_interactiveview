@@ -7296,6 +7296,7 @@ function setupSequenceMask(host){
    <label>循环权重<select id="rmsk-scale"><option value="1">w = 0.92</option><option value=".4">w = 0.368</option><option value="1.45">w = 1.334</option></select></label></div>
    <svg id="rmsk-map" class="tc-map avp-map" viewBox="0 0 864 251" role="img" aria-labelledby="rmsk-viz rmsk-desc"><title id="rmsk-viz">对比只忽略损失和同时跳过递推</title><desc id="rmsk-desc"></desc><g id="rmsk-rows"></g><g id="rmsk-tokens" aria-hidden="true"></g></svg>
    <p id="rmsk-note" class="tc-calc"></p>
+   <p id="rmsk-result" class="epoch-note" hidden>最后一格分类损失 L：只忽略标签 <strong id="rmsk-loss-only"></strong>；同时跳过该输入 <strong id="rmsk-loss-held"></strong>。改上方「该位置输入」，看哪一边的 L 会跟着变。</p>
    <div class="tc-controls"><button id="rmsk-prev">上一步</button><button id="rmsk-play" class="primary">连续播放</button><button id="rmsk-next">下一步</button><label>进度 <input id="rmsk-seek" type="range" min="0" max="100" value="0" aria-label="状态掩码进度"></label></div>
    <details class="stack-code"><summary>PyTorch 对照 · 同一标签掩码，两套递推</summary><pre><code id="rmsk-code"></code></pre>
    <p>最后一步有分类标签，前三步都没有直接损失。右侧只跳过所选的无效输入；其他没标签但有效的输入不跳过。h₀ = 0.15，候选值为 tanh(0.85xₜ + whₜ₋₁)，logits 为 [hₜ, −hₜ]。<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.CrossEntropyLoss.html">CrossEntropyLoss</a>。</p></details></section>`;
@@ -7325,7 +7326,7 @@ for hold in (False, True):
     logits = torch.stack((h, -h), dim=1)
     loss = F.cross_entropy(logits, torch.tensor([-100,-100,-100,0]))
     loss.backward()
-    print(hold, h.detach(), x.grad, w.grad)`;
+    print(hold, "loss", loss.item(), "h", h.detach(), "dx", x.grad, "dw", w.grad)`;
   }
   function draw(){
     const s=marks.findLastIndex(k=>p>=k),next=Math.min(s+1,9),back=p>=44,hShown=Math.min(s,4),gShown=Math.max(0,s-4);
@@ -7361,7 +7362,13 @@ for hold in (False, True):
     const msg=s===9?`t = ${k+1} 的直接梯度两边都是 0，但输入梯度是 ${fmt(one.dx[k])} / ${fmt(two.dx[k])}；后者仍会把隐藏态梯度传回旧状态。`:
       !back?(t===k?`同一个时间格，左边算出 h = ${fmt(one.y[k])}，右边跳过输入，直接复制旧状态 ${fmt(two.y[k])}。`:"前向：上方输入和上一拍状态送到当前格。最后一格才有分类标签。"):
       (t===k?"直接损失为 0，不代表总梯度为 0。右边从旧状态反传，却不向被跳过的输入写梯度。":"反向：最后一格的损失沿隐藏状态向前面的时间格传递。");
-    e("note").textContent=msg;e("desc").textContent=msg;
+    e("result").hidden=s!==9;
+    if(s===9){
+      e("loss-only").textContent=one.loss.toFixed(4);
+      e("loss-held").textContent=two.loss.toFixed(4);
+    }
+    e("note").textContent=msg;
+    e("desc").textContent=msg+(s===9?" "+e("result").textContent:"");
     e("play").textContent=running?"暂停":p>=100?"从头播放":"连续播放";e("play").setAttribute("aria-pressed",String(running));
   }
   const stop=()=>{running=false;cancelAnimationFrame(raf);draw()};
