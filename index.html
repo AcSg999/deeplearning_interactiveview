@@ -13227,6 +13227,27 @@ function setupMicroBatch(){
     <svg class="unpool-map mb-map" viewBox="0 0 750 253" role="img" aria-labelledby="mb-art mb-desc"><title id="mb-art">两份梯度进入同一个累加槽，五轮初始权重与损失</title><desc id="mb-desc"></desc><g id="mb-static"></g><g id="mb-curve"></g><g id="mb-chips"></g></svg>
     <p id="mb-note" class="head-detail" aria-live="polite"></p><div class="stack-transport"><button id="mb-prev">上一步</button><button class="primary" id="mb-play">连续播放</button><button id="mb-next">下一步</button>${timelineMarkup("mb")}</div>
     <details class="stack-code"><summary>PyTorch 对照：两次 backward，只 step 一次</summary><pre><code id="mb-code"></code></pre><p>这里是无权重、可按样本独立相加的损失。忽略标签或类别加权时，用实际有效分母；BatchNorm 这类跨样本算子也未必等价。错误加权不一定让短期全批 loss 更高；判断是否等价，要比较同一权重上的梯度。<a href="https://docs.pytorch.org/tutorials/recipes/recipes/zeroing_out_gradients.html">PyTorch：梯度累积</a></p></details>`;
+  const mbBn=document.createElement("details");
+  mbBn.className="stack-code";mbBn.id="mb-bn-boundary";
+  const x=[0,2,8,10],target=[0,0,1,1];
+  const rows=[["train · 一次 4 条",false,true],["train · 两次 2 条",true,true],
+    ["eval · 一次 4 条",false,false],["eval · 两次 2 条",true,false]].map(([label,split,train])=>{
+    const chunks=split?[x.slice(0,2),x.slice(2)]:[x];
+    const collect=chunks.map(chunk=>{
+      const u=train?chunk.reduce((s,v)=>s+v,0)/chunk.length:5;
+      const variance=train?chunk.reduce((s,v)=>s+(v-u)**2,0)/chunk.length:17;
+      return {u,z:chunk.map(v=>(v-u)/Math.sqrt(variance+1e-5))};
+    });
+    const z=collect.flatMap(q=>q.z),grad=z.reduce((s,v,i)=>s+2*(v-target[i])*v/4,0);
+    return '<tr data-mbb-z="'+z.join(",")+'" data-mbb-grad="'+grad+'"><th scope="row">'+label+
+      '</th><td>'+collect.map(q=>q.u).join(" / ")+'</td><td>'+z.map(v=>v.toFixed(3)).join("、")+
+      '</td><td><strong>'+grad.toFixed(3)+'</strong></td></tr>';
+  }).join("");
+  mbBn.innerHTML='<summary>已经按样本数加权，为什么遇到 BatchNorm 仍不等价？</summary>'+
+    '<p>固定四个输入 [0, 2, 8, 10]、标签 [0, 0, 1, 1]。先归一化得 z，再算预测 wz，w = 1。两种切法都按 4 条样本求平均平方误差，只算一步梯度，还没有更新参数。</p>'+
+    '<table class="att-matrix"><caption>两路采用同一个损失分母</caption><thead><tr><th scope="col">归一化模式与切法</th><th scope="col">使用的均值</th><th scope="col">四个 z</th><th scope="col">∂L/∂w</th></tr></thead><tbody>'+rows+'</tbody></table>'+
+    '<p class="sim-note">训练态切批改变了前向的 z，累积梯度无法把 z 换回去。评估态在两路都读取同一份固定统计（均值 5、方差 17），所以本例恢复等价。这里用无仿射 BatchNorm1d、ε = 10⁻⁵；不是建议为训练而关闭 BN。<a href="#resnet/bn">回看批统计与运行统计 →</a></p>';
+  host.append(mbBn);
   const play=E("mb-play"),bar=E("mb-seek"),pref=matchMedia("(prefers-reduced-motion: reduce)");
   const txt=(x,y,s,a="")=>'<text x="'+x+'" y="'+y+'" '+a+'>'+s+'</text>';
   const rect=(x,y,w,h,a="")=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="5" '+a+'/>';
