@@ -26120,6 +26120,25 @@ function setupGradClip(){
  <p class="epoch-note" id="gc-note"></p>
  <details><summary>PyTorch 复现实验</summary><pre id="gc-code"></pre></details>
  <p class="epoch-note">三组从相同权重出发：2→2→1 的 MLP、5 条人工样本（含一条较大的目标值）、每轮做 1 次整批 SGD。线图只显示训练损失。本例没有验证哪种方法泛化更好。<a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.utils.clip_grad_norm_.html">按范数</a> / <a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.utils.clip_grad_value_.html">按元素</a></p>`;
+
+ const order=nnLabFold("梯度累积：每个微批先裁，和累积完再裁，等价吗？",
+  "不等价。范数裁剪保留被裁那条向量的方向；先裁各微批会改它们合并时的相对权重。");
+ order.id="nn-clip-accum";order.className="stack-code";
+ const result=document.createElement("table");
+ result.innerHTML='<caption>相同梯度 (6, 0)、(−2, 2)，裁剪上限为 2</caption><thead><tr><th scope="col">顺序</th><th scope="col">合成梯度</th><th scope="col">L₂ 长度</th></tr></thead>';
+ const rows=document.createElement("tbody");
+ for(const [i,v] of [[1.788853981999921, 0.8944269909999605, 1.9999995527865042], [0.5857866042934505, 1.4142130623732716, 1.5307333313013207]].entries()){
+   const tr=document.createElement("tr");tr.dataset.gradient=JSON.stringify(v);
+   const tag=nnLabText("th",i?"各自裁剪 → 累积":"累积 → 裁剪一次");tag.scope="row";
+   tr.append(tag,nnLabText("td","("+v[0].toFixed(3)+", "+v[1].toFixed(3)+")"),nnLabText("td",v[2].toFixed(3)));
+   rows.append(tr);
+ }
+ result.append(rows);
+ const ref=nnLabText("a","PyTorch：clip_grad_norm_ →");ref.href="https://docs.pytorch.org/docs/stable/generated/torch.nn.utils.clip_grad_norm_.html";
+ const snip=document.createElement("details");snip.append(nnLabText("summary","用 PyTorch 复算"));
+ const code=document.createElement("pre");code.append(nnLabText("code","import torch\nfrom torch.nn.utils import clip_grad_norm_\nw = torch.nn.Parameter(torch.zeros(2, dtype=torch.double))\nx = w.new_tensor([[6., 0.], [-2., 2.]])\n# Two already scaled loss terms at the same parameter point.\n# Their sum is the objective; neither route updates w in between.\nout = []\nfor split in (False, True):\n    w.grad = None\n    partial = []\n    for row in x:\n        (w @ row).backward()\n        if split:\n            clip_grad_norm_([w], 2.)\n            partial.append(w.grad.clone())\n            w.grad = None\n    if split:\n        final = torch.stack(partial).sum(0)\n    else:\n        clip_grad_norm_([w], 2.)\n        final = w.grad\n    out.append([*final.tolist(), final.norm().item()])\nprint(out)\n"));snip.append(code);
+ order.append(result,nnLabText("p","先相加得到 (4, 2)，再把长度缩到 2，方向仍是 (4, 2) 的方向。若每份先缩，第一份横向贡献削得更多，最后方向明显偏竖。若目的是模拟一次大批量更新的全局裁剪，应在损失已统一缩放、梯度累积完之后裁，再做一次 optimizer.step()。这个对照不更新模型，也不是五轮训练。"),snip,ref);
+ host.append(order);
  const {lanes,cap,eta,idx}=gradClipTrace,svg=E("gc-board"),seek=E("gc-seek"),play=E("gc-play"),step=E("gc-step");
  E("gc-code").textContent="\"\"\"Five full-batch epochs with SGD, with and without clipping.\"\"\"\nimport torch\nfrom torch import nn\n\ndef traced():\n    torch.set_num_threads(1)\n    x = torch.tensor([[1., .2], [-1., .1], [.1, .9], [.1, -.9], [4., 1.]], dtype=torch.float64)\n    y = torch.tensor([[.8], [-.8], [.2], [-.2], [5.0]], dtype=x.dtype)\n    q = {\"samples\": x.tolist(), \"target\":y.flatten().tolist(), \"eta\": .16, \"cap\": .60,\n         \"idx\":[6,3], \"lanes\":[]}\n    for mode in (\"norm\",\"value\",\"none\"):\n        net = nn.Sequential(nn.Linear(2, 2), nn.Tanh(), nn.Linear(2, 1)).double()\n        with torch.no_grad():\n            net[0].weight.copy_(torch.tensor([[.65,.25],[.13,-.31]], dtype=x.dtype))\n            net[0].bias.copy_(torch.tensor([.02,-.25], dtype=x.dtype))\n            net[2].weight.copy_(torch.tensor([[.45,-.23]], dtype=x.dtype))\n            net[2].bias.fill_(.05)\n        params = list(net.parameters())\n        opt = torch.optim.SGD(params, lr=q[\"eta\"])\n        rows = []\n        for e in range(6):\n            opt.zero_grad(set_to_none=True)\n            pred = net(x)\n            loss = (pred-y).square().mean()/2\n            loss.backward()\n            pack = lambda v: torch.cat([t.reshape(-1) for t in v])\n            raw = pack([p.grad.detach().clone() for p in params])\n            if mode == \"norm\":\n                initial_norm = nn.utils.clip_grad_norm_(params, q[\"cap\"], error_if_nonfinite=True)\n                torch.testing.assert_close(initial_norm, raw.norm())\n            elif mode == \"value\":\n                nn.utils.clip_grad_value_(params, q[\"cap\"])\n            used = pack([p.grad for p in params])\n            weights = pack([p.detach() for p in params])\n            rows.append(dict(loss=loss.item(), y=pred.detach().flatten().tolist(), raw=raw.tolist(),\n                used=used.tolist(), norm=raw.norm().item(), after=used.norm().item(), w=weights.tolist(),\n                cosine=torch.dot(raw,used).item()/(raw.norm().item()*used.norm().item())))\n            if e<5:\n                opt.step()\n        q[\"lanes\"].append(rows)\n    return q\n\n\nq = traced()\nfor lane in q[\"lanes\"]:\n    print([round(row[\"loss\"],6) for row in lane])\n";
  const colors=["#236c59","#a05739","#536897"];
