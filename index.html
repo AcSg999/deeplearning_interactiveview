@@ -32154,6 +32154,53 @@ function mountNNLabReadingRoute(key){
     const [name,note,ids]=inline,cards=ids.map(E).filter(Boolean);
     if(cards.length){const fold=nnLabFold(name,note);cards[0].before(fold);fold.append(...cards);}
   }
+
+  if(key==="cnn/padding"&&!root.querySelector("#nn-dilation-grid")){
+    const card=nnLabFold("同样看 9 × 9，为什么有些像素没接上？",
+      "范围一样，不代表覆盖一样。同样两层 3 × 3、步幅 1、不补边，膨胀率 2 → 2 只连到 25 格，1 → 3 连到全部 81 格。");
+    card.id="nn-dilation-grid";
+    card.style.marginBlock="1.2rem";
+    const toolbar=nnLabText("div","","mlp-lenses");
+    const comparison=document.createElement("div");comparison.style.cssText="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(10px,3vw,26px);max-width:580px";
+    const live=nnLabText("p","","nn-guide-topic-note");live.setAttribute("aria-live","polite");
+    const rows=[[[[1.0,0.0,2.0,0.0,3.0,0.0,2.0,0.0,1.0],[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],[2.0,0.0,4.0,0.0,6.0,0.0,4.0,0.0,2.0],[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],[3.0,0.0,6.0,0.0,9.0,0.0,6.0,0.0,3.0],[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],[2.0,0.0,4.0,0.0,6.0,0.0,4.0,0.0,2.0],[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],[1.0,0.0,2.0,0.0,3.0,0.0,2.0,0.0,1.0]],[0.0,6.0]],[[[1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0],[1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0],[1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0],[1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0],[1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0],[1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0],[1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0],[1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0],[1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0]],[1.0,1.0]]],views=[],buttons=[];
+    const inks=["var(--teal,#156465)","var(--rust,#ad5836)"];
+    for(const [i,[weights,probes]] of rows.entries()){
+      const fig=document.createElement("figure");fig.style.cssText="margin:0;text-align:center";
+      const label=nnLabText("figcaption",i===0?"2 → 2 · 25 / 81 格":"1 → 3 · 81 / 81 格");
+      const grid=document.createElement("div");grid.style.cssText="display:grid;grid-template-columns:repeat(9,1fr);gap:2px;margin:10px auto 6px;max-width:205px";
+      grid.setAttribute("role","img");grid.setAttribute("aria-label",i===0?"只有偶数横纵偏移有路径":"9 行 9 列均有路径");
+      const dots=[];
+      for(const w of weights.flat()){
+        const dot=nnLabText("span",w===0?"·":String(w));dot.setAttribute("aria-hidden","true");dot.style.cssText="aspect-ratio:1;display:grid;place-items:center;border-radius:2px;border:1px solid var(--line,#c9c3b6);font:600 clamp(8px,1.15vw,12px) ui-monospace,monospace";
+        if(w>0){dot.style.color="#fff";dot.style.background=inks[i];dot.style.borderColor="transparent";}
+        dots.push(dot);grid.append(dot);
+      }
+      const v=nnLabText("p","");v.style.margin="5px 0";
+      fig.append(label,grid,v);comparison.append(fig);views.push({dots,v,probes});
+    }
+    function probe(n){
+      for(const [i,v] of views.entries()){
+        for(const [j,dot] of v.dots.entries()){
+          const isProbe=j===41+n;
+          dot.style.outline=isProbe?"2px solid var(--ink,#181613)":"";
+          dot.style.outlineOffset=isProbe?"1px":"";
+          dot.style.zIndex=isProbe?"1":"";
+        }
+        v.v.textContent="中心输出 = "+v.probes[n];
+      }
+      buttons.forEach((b,i)=>b.setAttribute("aria-pressed",String(i===n)));
+      live.textContent=n===0?"只把中心右边第 1 格置 1：左边没有路径，右边有一条。":"只把中心右边第 2 格置 1：两边都读得到，左边有六条路径，右边只有一条。";
+    }
+    for(const [i,label] of ["右移 1 格","右移 2 格"].entries()){
+      const b=nnLabText("button",label);b.type="button";b.addEventListener("click",()=>probe(i));buttons.push(b);toolbar.append(b);
+    }
+    const codeBox=document.createElement("details"),pre=document.createElement("pre");
+    codeBox.append(nnLabText("summary","用 PyTorch 复算两个网格"));pre.append(nnLabText("code","import torch\nimport torch.nn.functional as F\ntorch.set_num_threads(1)\nw = torch.ones((1,1,3,3), dtype=torch.float64)\nresult=[]\nfor a,b in [(2,2),(1,3)]:\n    x=torch.zeros((1,1,9,9), dtype=w.dtype, requires_grad=True)\n    conv=lambda v:F.conv2d(F.conv2d(v,w,dilation=a),w,dilation=b)\n    y=conv(x).squeeze()\n    g=torch.autograd.grad(y,x)[0][0,0]\n    probes=[]\n    for col in (5,6):\n        sample=x.detach().clone()\n        sample[0,0,4,col]=1\n        probes.append(conv(sample).item())\n    result.append([g.tolist(),probes])\nprint(result)\n"));codeBox.append(pre);
+    const ref=nnLabText("a","Wang 等：混合膨胀卷积与栅格效应 →");ref.href="https://arxiv.org/abs/1702.08502";
+    card.append(toolbar,comparison,live,nnLabText("p","每格数字是它到中心输出的路径数（两层权重均为 1 时也等于输入梯度）。2 → 2 的两次采样都只跨偶数格，叠加后仍是偶数；1 → 3 则让每个相距 3 格的取样点先读到左右邻居。这里说明覆盖，不等于任何膨胀率组合都能补洞，也不是分割精度的对照。","nn-guide-topic-note"),codeBox,ref);
+    root.append(card);probe(0);
+  }
   const topics=nnChapterTopics[key]??(poolLens?nnPoolTopics:key==="cnn/stack"&&E("lens-stack")?.getAttribute("aria-pressed")==="true"?nnStackTopics:null);
   if(topics){
     const cards=Array.from(root.querySelectorAll(":scope > details.stack-code")).filter(card=>!spec.required?.includes(card.id)&&!(poolLens&&card.id==="pool-code"));
