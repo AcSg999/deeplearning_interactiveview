@@ -19693,7 +19693,8 @@ function setupLeNet(){
     '<div class="lenet-step-foot">'+
     '<div id="lenet-head-toolbar" class="lenet-head-toolbar" hidden><label id="lenet-vector-controls">追踪 <select id="lenet-head-pick"></select></label><div id="lenet-spatial-controls" hidden><label>行 <select id="lenet-row" aria-label="输出单元所在行"></select></label> <label>列 <select id="lenet-column" aria-label="输出单元所在列"></select></label> <button type="button" id="lenet-pin">重播单格</button> <button type="button" id="lenet-scan-reset">继续扫窗</button></div><label class="timeline"><span>层内进度</span><input aria-label="层内进度" type="range" min="0" max="100" step="1" id="lenet-head-seek" value="100"><output id="lenet-head-status"></output></label></div><p class="micro" id="lenet-window-values" hidden></p>'+
     '</div></div>'+
-    '<div class="lenet-reading"><div><span id="lenet-step" class="micro"></span><p id="lenet-summary"></p><p id="lenet-stats"></p></div>'+
+    '<div class="lenet-reading"><div><span id="lenet-step" class="micro"></span><p id="lenet-summary"></p><p id="lenet-stats"></p>'+
+    '<p id="lenet-f6-handoff" hidden><a href="#cnn/lenet/lenet-f6?at=0&amp;size=2">继续：看 2×2 的 C5 怎样接到 F6 →</a></p></div>'+
     '<figure class="lenet-wires"><figcaption>第 <select id="lenet-output" aria-label="C3 输出通道">'+lenetC3.map((_,i)=>'<option value="'+i+'">'+(i+1)+'</option>').join("")+'</select> 个 C3 输出读取哪些 S2 通道？</figcaption>'+
     '<div id="lenet-channels"></div><small id="lenet-count"></small></figure></div>'+
     '<div class="lenet-field" id="lenet-field"><svg id="lenet-field-map" role="img"></svg>'+
@@ -19781,6 +19782,7 @@ function setupLeNet(){
     const summary=i===0&&trace[0].w!==32?"对照输入是 36×36 灰度图；论文原版使用 32×32。":
      i===1?"六个 5×5 核，各生成一张图。无填充、步幅 1，边长由 "+trace[0].w+" 变为 "+f.w+"。":f.text;
     E("lenet-summary").textContent=summary+(i===5&&f.w>1?" 此时输出 2×2；原 F6 只收 120 个值，因此演示停在 C5。":"");
+    E("lenet-f6-handoff").hidden=!(i===5&&f.w>1);
     E("lenet-stats").textContent=(f.rf?"在输入上的理论感受野 "+f.rf+" × "+f.rf:"向量长度 "+f.c)+(f.params?" · "+f.params.toLocaleString("en-US")+" 个可训练参数":"");
     drawMask();drawField();
     morph.show(i,trace[0].w,selected,changed||i===3);
@@ -30312,6 +30314,7 @@ const nnExperiments=[
  {key:"lenet-c3-cancel",route:"cnn/lenet",root:"cnn-lenet",id:"lc3-sum-lesson",seek:"lc3-sum-time",parents:true,opts:{mix:"lc3-sum-scale",probe:"lc3-sum-probe"},ranges:["mix","probe"],kind:"反传实验",title:"两条边都存在，C3 梯度仍可能抵消",tags:"C3 LeNet 抵消 两路 反传 梯度 Δx ΔL"},
  {key:"lenet-c3",route:"cnn/lenet",root:"cnn-lenet",id:"lc3-detail",seek:"lc3-seek",opts:{out:"lc3-out",src:"lc3-src",wire:"lc3-wiring"},kind:"结构实验",title:"C3 部分接线与反传",tags:"c3 稀疏 连接 部分连接 卷积反传"},
  {key:"lenet-c5",route:"cnn/lenet",root:"cnn-lenet",id:"lc5-detail",seek:"lc5-seek",opts:{size:"lc5-size",channel:"lc5-channel",back:"lc5-back"},kind:"结构实验",title:"C5 单窗口线性层与滑窗",tags:"c5 全连接 滑窗 参数共享"},
+ {key:"lenet-f6",route:"cnn/lenet",root:"cnn-lenet",id:"lc5-f6-position",opts:{size:"lf6-size"},parents:true,focus:"#lf6-title",kind:"数值对照",title:"F6：为什么 480 项不能直接展平接入",tags:"f6 c5 逐位置 1×1 全连接 形状"},
  {key:"lenet-prototypes",route:"cnn/lenet",root:"cnn-lenet",id:"lre-detail",seek:"lre-seek",opts:{sample:"lre-sample",axis:"lre-axis"},kind:"五轮训练",title:"固定原型怎样学出特征",tags:"rbf 原型距离 固定 分类 特征"},
  {key:"weight-int8",route:"cnn/stack",root:"cnn-stack",id:"wq-detail",seek:"wq-seek",opts:{size:"wq-size",pos:"wq-pos"},kind:"部署实验",title:"INT8 权重怎样让小卷积核归零",tags:"量化 权重量化 int8 quantization 逐通道 共享尺度 fake quant"},
  {key:"activation-zero-point",route:"cnn/stack",root:"cnn-stack",id:"az-detail",seek:"az-seek",opts:{range:"az-range",pos:"az-pos"},kind:"部署实验",title:"激活量化的零点与卷积补边",tags:"量化 激活量化 零点 补零 zero point padding uint8 quantization 仿射"},
@@ -31291,7 +31294,14 @@ function mountLeNetReadingRoute(){
      sheet.querySelector('[data-lenet-beat="5"]').click();
      E("lenet-play-window").scrollIntoView({block:"center",behavior:"instant"});
      E("lenet-play").focus({preventScroll:true});
-   });item.append(b);shapeDiff.append(item);
+   });item.append(b);
+   if(width===36){
+     const link=nnLabText("a","为什么不能全展平？看 F6 的逐格输出 →");
+     link.id="lenet-shape-f6";
+     link.href="#cnn/lenet/lenet-f6?at=0&size=2";
+     item.append(link);
+   }
+   shapeDiff.append(item);
  }
  check.append(shapeDiff);
  const replay=nnLayerText("03","复跑训练","同一初值，冻结 C1 会改变哪一步？",
@@ -32005,7 +32015,7 @@ function openNNLab(address){
     setupGroupLab();mountNNLabReadingRoute(q.route);mountNNLabStudyPath("cnn","groups");nodes=nnLabNodes(q);
   }
   const {card,seek,root}=nodes;
-  if(!card||!seek)return;
+  if(!card||(q.seek&&!seek))return;
   for(const [key,id] of Object.entries(q.opts??{})){
     const el=card.querySelector("#"+id),value=params.get(key)??(q.key==="lenet-c3"&&key==="wire"?"original":null);
     if(el?.tagName==="SELECT"&&Array.from(el.options).some(o=>o.value===value)){
@@ -32023,7 +32033,7 @@ function openNNLab(address){
     }
   }
   const n=params.get("at");
-  if(n!==null&&/^\d{1,7}(\.\d{1,4})?$/.test(n)&&Number.isFinite(+n)){
+  if(seek&&n!==null&&/^\d{1,7}(\.\d{1,4})?$/.test(n)&&Number.isFinite(+n)){
     seek.value=Math.max(+seek.min,Math.min(+seek.max,+n));
     seek.dispatchEvent(new Event("input",{bubbles:true}));
   }
