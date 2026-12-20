@@ -1,4 +1,8 @@
-# NNlab / 神经网络实验室
+# NN Lab / 神经网络实验室
+
+Hi there! NN Lab is a hands-on learning lab where you can explore neural networks through interactive lessons and experiments.
+
+Learn the ideas behind neural networks step by step, adjust model settings, and see how your changes affect learning. Whether you're just getting started or looking to strengthen your understanding, NN Lab helps make deep learning concepts easier to explore.
 
 浏览器只有一个页面。结构和数值动画可离线打开。手写区是 VS Code 风格编辑器加 Notebook 式的运行与输出；打开 localhost 版本后，不用切换到另一个编辑器或终端。
 
