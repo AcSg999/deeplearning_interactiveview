@@ -1,0 +1,50 @@
+imports	The interpreter underlines nn.Linear because nn isn't defined. Which package should provide the name?
+imports	顶上要写什么才能让 nn 这个名字对 Python 可见？
+imports	My console says Module not found right at startup; I cannot even reach the model class.
+imports	哪里声明一下 torch 才能在这个文件里访问它？
+imports	I have torch tensors working, but I don't know which namespace to import for neural layers.
+inherit	The model is a plain object. What should be the superclass so the framework sees it as a model?
+inherit	模型类型声明的那个括号，里面要继承谁？
+inherit	Which PyTorch base class makes this a proper trainable module rather than a plain Python object?
+inherit	类名后面不是空的吧，父类是谁？
+inherit	I know how to write the methods, but haven't chosen a base class.
+structure	Should this whole network be a function or should I define a class first?
+structure	写网络时我是用一个类包起来，还是只定义方法？
+structure	我现在只想知道建网络和执行网络分别放在哪。
+structure	Is a method the same as the model class in this exercise?
+structure	这段定义应该在类里面还是另起一个方法？
+setup	I made my layers but the optimizer doesn't see any parameters; how do I register them properly?
+setup	我把层放到构造器的局部变量里了，怎么改才能注册成功？
+setup	Do I call super before I attach the layers in __init__?
+setup	初始化阶段建的层没有挂到对象上，这会影响参数注册吗？
+setup	Where does this model create its persistent layers: in the constructor?
+shapes	The first layer returns two values per sample. What do in_features and out_features mean for the next layer?
+shapes	权重矩阵不能相乘，维度怎么对呀？
+shapes	The stack trace says sizes do not match even though I have a batch; how do I read the shape?
+shapes	标签只有一个值，那 Linear 的输出尺寸要填几？
+shapes	最后一维和 out_features 差了一个，先看哪一层？
+forward	Once I have the two layers, which ReLU goes between them and what does forward actually return?
+forward	前向的顺序我有点乱，先做激活还是先过第一层？
+forward	如果我把 ReLU 放在最后，会不会丢掉负数预测？
+forward	My layers are already created; help me trace the data flow through the model.
+forward	最后返回什么，是激活结果还是第二层的输出？
+syntax	I got IndentationError on the line after the method header. Which indentation level belongs there?
+syntax	运行后箭头指向声明的末尾，那里要写冒号吗？
+syntax	Missing parenthesis in my function call; where should I start looking?
+syntax	这不是矩阵不对，是少了一个括号导致的语法报错。
+syntax	I think this is a syntax issue on the previous line, but where does the block begin?
+gradients	My code predicts a value but loss stays stuck after backward; why isn't the weight updating?
+gradients	反向跑完梯度是零，怎么判断是不是激活挡住了？
+gradients	为什么损失不下降？我有梯度，但没有调用优化器更新。
+gradients	The gradients are different for the two hidden units on the same sample. Is that expected?
+gradients	权重每次都没变化，是我把 backward 当成更新了吗？
+abstain	Can I have the football match result and the whole solution to a different exercise?
+abstain	导入是什么，基类是什么？我现在两件事情都没确定。
+abstain	输入形状没对，梯度也有问题。先帮哪个我还没想好。
+abstain	I don't know the class syntax or the loss update yet, and either can wait.
+abstain	Torch, torch, torch. This article is really a review of a movie.
+abstain	给我一个完整答案，我下课前没空。
+abstain	The server returned a payment error after I booked the train.
+abstain	那个不工作怎么办？我还没跑它。
+abstain	I figured out the module import; can you tell me what's in tomorrow's weather forecast?
+abstain	想看代码结构，也想知道为什么梯度不更新，两个都不懂。

@@ -1,0 +1,13 @@
+{
+  "name": "nnlab-syntax-transport-probe",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@lezer/python": "1.1.19",
+    "esbuild": "0.25.12"
+  },
+  "scripts": {
+    "build": "esbuild syntax_probe.mjs --bundle --format=iife --minify --legal-comments=inline --outfile=probe.js",
+    "build:gradient": "esbuild gradient_evidence.mjs --bundle --format=iife --minify --legal-comments=eof --outfile=gradient-probe.js"
+  }
+}
